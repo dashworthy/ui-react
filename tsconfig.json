@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "declaration": false,
+    "noEmit": true,
+    "types": ["node", "vitest/globals", "@testing-library/jest-dom", "vite/client"],
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "@dashworthy/ui-react": ["./src/index.ts"],
+      "@dashworthy/ui-react/grid": ["./src/grid.ts"],
+      "@dashworthy/ui-react/widgets": ["./src/widgets.ts"],
+      "@dashworthy/visualizations-react": ["../visualizations-react/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

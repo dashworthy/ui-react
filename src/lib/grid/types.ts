@@ -1,0 +1,148 @@
+import { ToolbarItemKind } from '../../components/toolbar';
+import type {
+    FilterOperator,
+    FilterSetOperator,
+    SortOperator,
+} from '@dashworthy/visualizations-react';
+
+export { ToolbarItemKind };
+
+export type ColumnType =
+    | 'text'
+    | 'number'
+    | 'date'
+    | 'datetime'
+    | 'time'
+    | 'boolean'
+    | 'point'
+    | 'chip';
+export type ColumnPin = 'none' | 'left' | 'right';
+
+export type GridColumnSchema = {
+    field: string;
+    header: string;
+    type: ColumnType;
+    pin: ColumnPin;
+    is_row_key: boolean;
+    is_sortable: boolean;
+    is_filterable: boolean;
+    is_hidden: boolean;
+    meta: Record<string, unknown>;
+};
+
+export type FloatingFilterSchema = {
+    field: string;
+    header: string;
+    type: 'date_range';
+    meta: Record<string, unknown>;
+};
+
+export type DefaultSort = { field: string; sort_operator: SortOperator };
+
+/** Whether one column is shown, as a dashboard widget saves it. */
+export type ColumnVisibility = { field: string; is_hidden: boolean };
+
+export type GridSchema = {
+    visualization_key: string;
+    columns: GridColumnSchema[];
+    floating_filters: FloatingFilterSchema[];
+    default_sorts: DefaultSort[];
+    /** True when the grid keeps saved views; a page grid then shows the view picker. */
+    views?: boolean;
+};
+
+/** A per-column filter value stored in TanStack columnFilters state. */
+export type ColumnFilterValue = { operator: FilterOperator; value: unknown };
+
+/**
+ * What a column stores in TanStack columnFilters: a set of conditions plus how
+ * they combine (Match All = And / Match Any = Or). One column → one wire set.
+ */
+export type ColumnFilterSet = {
+    setOperator: FilterSetOperator;
+    filters: ColumnFilterValue[];
+};
+
+/** A grid row: a flat map of aliased field -> value (e.g. column_name -> 'Ada'). */
+export type GridRow = Record<string, unknown>;
+
+export type GridRequestBody = {
+    per_page: number;
+    page: number;
+    sorts: Array<{ field: string; sort_operator: SortOperator }>;
+    filter_sets: Array<{
+        filter_set_operator: FilterSetOperator;
+        filters: Array<{
+            field: string;
+            value: unknown;
+            filter_operator: FilterOperator;
+        }>;
+    }>;
+};
+
+/** Laravel LengthAwarePaginator JSON (subset we consume). */
+export type GridDataResponse = {
+    data: GridRow[];
+    current_page: number;
+    per_page: number;
+    total: number;
+    last_page: number;
+    from: number | null;
+    to: number | null;
+};
+
+/**
+ * The standard row actions. The grid draws them the same on every page: not
+ * in the Actions menu but as toolbar icon buttons right after the add
+ * action, `edit` a Pencil, then `delete` a Trash2 in the destructive colour.
+ */
+export type RowActionIntent = 'edit' | 'delete';
+
+/**
+ * An action on the selected rows. A standard action names its `intent` and
+ * may not bring its own icon; any other action passes its own `icon`.
+ *
+ * A standard action is disabled while `enabled(rows)` is false, and left
+ * out entirely when `visible` is false: a viewer who may never use it here
+ * (they lack the permission) does not see it.
+ */
+export type RowAction<Row = GridRow> = {
+    label: string;
+    run: (rows: Row[]) => void;
+    enabled?: (rows: Row[]) => boolean;
+} & (
+    | { intent: RowActionIntent; icon?: never; visible?: boolean }
+    | { intent?: never; icon?: React.ReactNode; visible?: never }
+);
+
+/**
+ * A grid page's add action, shown as the first toolbar item: an icon button
+ * with the standard Plus icon, its label as accessible name and tooltip. A
+ * viewer who may not use it does not see it (`visible: false`) rather than
+ * seeing it disabled.
+ */
+export type GridPrimaryAction = {
+    label: string;
+    run: () => void;
+    visible?: boolean;
+};
+
+/**
+ * A grid-flavored toolbar item: run/enabled receive the currently selected
+ * rows. Bound to the generic Toolbar via bindGridToolbarItems().
+ */
+export type GridToolbarItem<Row = GridRow> =
+    | {
+          kind: ToolbarItemKind.Menu;
+          label: string;
+          icon?: React.ReactNode;
+          items: RowAction<Row>[];
+      }
+    | {
+          kind: ToolbarItemKind.Button;
+          /** Rendered as the tooltip text and the button's aria-label. */
+          label: string;
+          icon: React.ReactNode;
+          run: (rows: Row[]) => void;
+          enabled?: (rows: Row[]) => boolean;
+      };

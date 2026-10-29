@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { rowKeyField, schemaToColumnDefs } from './schema-to-column-defs';
+import type { GridSchema } from './types';
+
+const schema: GridSchema = {
+    visualization_key: 'grids.users',
+    columns: [
+        {
+            field: 'column_id',
+            header: 'Id',
+            type: 'number',
+            pin: 'left',
+            is_row_key: true,
+            is_sortable: true,
+            is_filterable: true,
+            is_hidden: false,
+            meta: {},
+        },
+        {
+            field: 'column_name',
+            header: 'Name',
+            type: 'text',
+            pin: 'none',
+            is_row_key: false,
+            is_sortable: true,
+            is_filterable: true,
+            is_hidden: false,
+            meta: {},
+        },
+        {
+            field: 'column_updated_at',
+            header: 'Updated',
+            type: 'datetime',
+            pin: 'none',
+            is_row_key: false,
+            is_sortable: false,
+            is_filterable: false,
+            is_hidden: true,
+            meta: {},
+        },
+        {
+            field: 'column_is_active',
+            header: 'Active',
+            type: 'boolean',
+            pin: 'none',
+            is_row_key: false,
+            is_sortable: false,
+            is_filterable: true,
+            is_hidden: false,
+            meta: {},
+        },
+    ],
+    floating_filters: [],
+    default_sorts: [],
+};
+
+describe('schemaToColumnDefs', () => {
+    it('maps each schema column to a TanStack ColumnDef keyed by field', () => {
+        const defs = schemaToColumnDefs(schema);
+        expect(defs.map((d) => d.id)).toEqual([
+            'column_id',
+            'column_name',
+            'column_updated_at',
+            'column_is_active',
+        ]);
+    });
+
+    it('carries sortability and header from the schema', () => {
+        const defs = schemaToColumnDefs(schema);
+        const name = defs.find((d) => d.id === 'column_name')!;
+        const updated = defs.find((d) => d.id === 'column_updated_at')!;
+        expect(name.enableSorting).toBe(true);
+        expect(updated.enableSorting).toBe(false);
+        expect(name.header).toBe('Name');
+    });
+
+    it('exposes the row-key field', () => {
+        expect(rowKeyField(schema)).toBe('column_id');
+    });
+
+    it('disables hiding for the row-key column and allows it for others', () => {
+        const defs = schemaToColumnDefs(schema);
+        const id = defs.find((d) => d.id === 'column_id')!;
+        const name = defs.find((d) => d.id === 'column_name')!;
+        expect(id.enableHiding).toBe(false);
+        expect(name.enableHiding).toBe(true);
+    });
+
+    it('renders boolean cells as Yes/No, and null as an em dash', () => {
+        const defs = schemaToColumnDefs(schema);
+        const boolCol = defs.find((d) => d.id === 'column_is_active')!;
+        const cell = boolCol.cell as (ctx: {
+            getValue: () => unknown;
+        }) => unknown;
+        expect(cell({ getValue: () => true })).toBe('Yes');
+        expect(cell({ getValue: () => false })).toBe('No');
+        expect(cell({ getValue: () => null })).toBe('—');
+    });
+
+    it('sets a plain filterFn on every column so TanStack does not auto-remove server-side filter values', () => {
+        // A ColumnFilterValue object has no [0]/[1], so a number column's inferred
+        // inNumberRange.autoRemove would strip it from state. A plain fn has no
+        // autoRemove, keeping the value. See schema-to-column-defs.tsx.
+        const defs = schemaToColumnDefs(schema);
+
+        for (const def of defs) {
+            expect(typeof def.filterFn).toBe('function');
+        }
+    });
+
+    it('carries the source schema column in meta', () => {
+        const defs = schemaToColumnDefs(schema);
+        const name = defs.find((d) => d.id === 'column_name')!;
+        expect(name.meta).toEqual({
+            schema: schema.columns.find((c) => c.field === 'column_name'),
+        });
+    });
+
+    it('falls back to the first column when no column is marked as the row key', () => {
+        const noRowKeySchema: GridSchema = {
+            ...schema,
+            columns: schema.columns.map((c) => ({ ...c, is_row_key: false })),
+        };
+        expect(rowKeyField(noRowKeySchema)).toBe('column_id');
+    });
+});
