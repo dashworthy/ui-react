@@ -123,18 +123,20 @@ export function useVisualizationData<T>(
     }, [send, url, body, attemptKey]);
 
     /**
-     * A manual retry clears the failure and shows loading from the first
-     * render. With no url there is nothing to retry, so nothing changes.
+     * A manual retry or reload clears the failure and shows loading from the
+     * first render. With no url there is nothing to retry, and while disabled
+     * nothing is posted (the request it waits for will be fresh), so nothing
+     * changes.
      */
     const refetch = useCallback(() => {
-        if (url === null) {
+        if (!enabled || url === null) {
             return Promise.resolve();
         }
 
         setOutcome({ status: 'loading', forKey: attemptKey });
 
         return fetchNow();
-    }, [fetchNow, url, attemptKey]);
+    }, [fetchNow, enabled, url, attemptKey]);
 
     const fetchForChange = useEffectEvent(() => {
         void fetchNow();

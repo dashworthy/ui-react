@@ -84,6 +84,19 @@ describe('useVisualizationData', () => {
         await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     });
 
+    it('posts nothing on refetch while disabled', async () => {
+        const { result } = renderHook(() =>
+            useVisualizationData('/u', {}, { enabled: false }),
+        );
+
+        await act(async () => {
+            await result.current.refetch();
+        });
+
+        expect(request).not.toHaveBeenCalled();
+        expect(result.current.status).toBe('ready');
+    });
+
     it('posts nothing and reports failed with no url', () => {
         const { result } = renderHook(() => useVisualizationData(null, {}));
 

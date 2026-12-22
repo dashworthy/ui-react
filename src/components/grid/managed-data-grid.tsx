@@ -6,7 +6,15 @@ import {
 import type { ColumnDef, ColumnPinningState } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, SlidersHorizontal } from 'lucide-react';
 import { SortOperator } from '../../headless';
-import { useEffect, useMemo, useState } from 'react';
+import {
+    useEffect,
+    useEffectEvent,
+    useImperativeHandle,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
+import type { Ref } from 'react';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';
 import { bindGridToolbarItems } from '../../lib/grid/bind-grid-toolbar-items';
@@ -70,6 +78,17 @@ import { GridViewPicker } from './grid-view-picker';
  */
 type GridVariant = 'page' | 'embedded';
 
+/**
+ * What a grid's `ref` holds. `refetch()` posts the grid's current request
+ * again (same page, page size, sorts and filters) and settles once the new
+ * rows are applied; the rows on screen, the person's filters, sorts, page and
+ * selection stay as they are. A host calls it after a write, rather than
+ * remounting the grid.
+ */
+export type ManagedDataGridHandle = {
+    refetch: () => Promise<void>;
+};
+
 type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     dataUrl: string;
     /**
@@ -116,6 +135,8 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * filters. They are not shown in the grid's own filter controls.
      */
     baseFilterSets?: GridRequestBody['filter_sets'];
+    /** Receives the grid's handle, to reload its rows (see `ManagedDataGridHandle`). */
+    ref?: Ref<ManagedDataGridHandle>;
 };
 
 const NO_BASE_FILTER_SETS: GridRequestBody['filter_sets'] = [];
@@ -164,6 +185,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     baseFilterSets = NO_BASE_FILTER_SETS,
     selectable = false,
     views,
+    ref,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -255,6 +277,27 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         request,
         !viewsLoading,
     );
+
+    useImperativeHandle(ref, () => ({ refetch }), [refetch]);
+
+    // A reload after a delete can find the page past the last one (the
+    // paginator answers the page asked for, with no rows): move back to the
+    // last page, which posts once more.
+    const lastPage = meta?.last_page ?? null;
+    const isPastLastPage =
+        meta !== null &&
+        lastPage !== null &&
+        meta.current_page > lastPage &&
+        page > lastPage;
+    const moveToLastPage = useEffectEvent((last: number) =>
+        tableState.setPage(last),
+    );
+
+    useEffect(() => {
+        if (isPastLastPage && lastPage !== null) {
+            moveToLastPage(lastPage);
+        }
+    }, [isPastLastPage, lastPage]);
 
     // The body skeletons while the views list loads and while the first page
     // loads; a later request keeps the rows on screen until the new ones land.
@@ -623,18 +666,33 @@ type SchemaFetchingGridProps<Row extends GridRow = GridRow> = Omit<
     schemaUrl: string;
 };
 
-/** Fetches the schema over XHR, then hands off to `ManagedDataGridTable`. */
+/**
+ * Fetches the schema over XHR, then hands off to `ManagedDataGridTable`. Its
+ * handle exists from the first render: `refetch()` reloads the table's rows
+ * once the schema has arrived, and before that settles without a request,
+ * since the first rows the grid asks for will be fresh.
+ */
 function SchemaFetchingGrid<Row extends GridRow = GridRow>({
     schemaUrl,
+    ref,
     ...rest
 }: SchemaFetchingGridProps<Row>) {
     const { schema, status } = useVisualizationSchema<GridSchema>(schemaUrl);
+    const table = useRef<ManagedDataGridHandle>(null);
+
+    useImperativeHandle(
+        ref,
+        () => ({
+            refetch: () => table.current?.refetch() ?? Promise.resolve(),
+        }),
+        [],
+    );
 
     if (!schema) {
         return <GridLoadingFrame status={status} />;
     }
 
-    return <ManagedDataGridTable schema={schema} {...rest} />;
+    return <ManagedDataGridTable schema={schema} ref={table} {...rest} />;
 }
 
 /**

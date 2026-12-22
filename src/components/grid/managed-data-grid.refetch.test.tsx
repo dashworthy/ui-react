@@ -1,0 +1,240 @@
+import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
+import { describe, expect, it } from 'vitest';
+import type {
+    GridDataResponse,
+    GridRequestBody,
+    GridRow,
+    GridSchema,
+} from '../../lib/grid/types';
+import { renderWithAdapter, testAdapter } from '../../test-support';
+import { ManagedDataGrid } from './managed-data-grid';
+import type { ManagedDataGridHandle } from './managed-data-grid';
+
+const DATA_URL = '/grids/people/data';
+const SCHEMA_URL = '/grids/people/schema';
+
+const column = (
+    field: string,
+    header: string,
+    type: GridSchema['columns'][number]['type'],
+): GridSchema['columns'][number] => ({
+    field,
+    header,
+    type,
+    pin: 'none',
+    is_row_key: field === 'column_id',
+    is_sortable: true,
+    is_filterable: false,
+    is_hidden: false,
+    meta: {},
+});
+
+const schema: GridSchema = {
+    visualization_key: 'grids.people',
+    columns: [
+        column('column_id', 'Id', 'number'),
+        column('column_name', 'Name', 'text'),
+        column('column_created_at', 'Created At', 'datetime'),
+    ],
+    floating_filters: [],
+    default_sorts: [],
+};
+
+/** One page of the paginator JSON the data endpoint answers. */
+function page(
+    rows: GridRow[],
+    overrides: Partial<GridDataResponse> = {},
+): GridDataResponse {
+    return {
+        data: rows,
+        current_page: 1,
+        per_page: 50,
+        total: rows.length,
+        last_page: 1,
+        from: rows.length ? 1 : null,
+        to: rows.length || null,
+        ...overrides,
+    };
+}
+
+const ada = { column_id: 1, column_name: 'Ada', column_created_at: null };
+
+/**
+ * A grid whose requests go through a recording test adapter: the schema url
+ * answers the schema, and the data url answers whatever `answerWith` last set
+ * (one page holding Ada to begin with).
+ */
+function renderGrid({
+    schemaUrlOnly = false,
+    selectable = false,
+    timezone = 'UTC',
+    answer: firstAnswer = () => page([ada]),
+    schemaPending = false,
+}: {
+    schemaUrlOnly?: boolean;
+    schemaPending?: boolean;
+    selectable?: boolean;
+    timezone?: string;
+    answer?: (body: GridRequestBody) => GridDataResponse;
+} = {}) {
+    let answer = firstAnswer;
+    const adapter = testAdapter({
+        timezone,
+        request: (route, body) =>
+            route.url === SCHEMA_URL && schemaPending
+                ? new Promise(() => {})
+                : Promise.resolve(
+                      route.url === SCHEMA_URL
+                          ? { status: 'ok', data: schema }
+                          : { status: 'ok', data: answer(body as GridRequestBody) },
+                  ),
+    });
+    const ref = createRef<ManagedDataGridHandle>();
+
+    renderWithAdapter(
+        schemaUrlOnly ? (
+            <ManagedDataGrid
+                ref={ref}
+                schemaUrl={SCHEMA_URL}
+                dataUrl={DATA_URL}
+                selectable={selectable}
+            />
+        ) : (
+            <ManagedDataGrid
+                ref={ref}
+                schema={schema}
+                dataUrl={DATA_URL}
+                selectable={selectable}
+            />
+        ),
+        adapter,
+    );
+
+    const dataBodies = () =>
+        adapter.request.mock.calls
+            .filter(([route]) => route.url === DATA_URL)
+            .map(([, body]) => body as GridRequestBody);
+
+    return {
+        ref,
+        dataBodies,
+        answerWith: (next: (body: GridRequestBody) => GridDataResponse) => {
+            answer = next;
+        },
+    };
+}
+
+/** Calls the handle's refetch and waits for it to settle. */
+async function refetch(ref: React.RefObject<ManagedDataGridHandle | null>) {
+    expect(ref.current?.refetch).toBeTypeOf('function');
+
+    await act(async () => {
+        await ref.current!.refetch();
+    });
+}
+
+describe('ManagedDataGrid refetch', () => {
+    it('reloads its rows through the ref', async () => {
+        const grid = renderGrid();
+
+        expect(await screen.findByText('Ada')).toBeInTheDocument();
+        grid.answerWith(() =>
+            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+        );
+
+        await refetch(grid.ref);
+
+        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+    });
+
+    it('repeats the current request when it reloads', async () => {
+        const grid = renderGrid();
+
+        grid.answerWith((body) =>
+            page([{ ...ada, column_name: `Ada ${body.page}` }], {
+                current_page: body.page,
+                last_page: 3,
+                total: 150,
+            }),
+        );
+        await screen.findByText('Ada');
+        await userEvent.click(screen.getByRole('button', { name: /^Name/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+        await screen.findByText('Ada 2');
+        const before = grid.dataBodies();
+
+        await refetch(grid.ref);
+
+        expect(grid.dataBodies()).toHaveLength(before.length + 1);
+        expect(grid.dataBodies().at(-1)).toEqual(before.at(-1));
+        expect(before.at(-1)).toMatchObject({
+            page: 2,
+            sorts: [{ field: 'column_name' }],
+        });
+    });
+
+    it('keeps the selection when it reloads', async () => {
+        const grid = renderGrid({ selectable: true });
+
+        await screen.findByText('Ada');
+        await userEvent.click(screen.getByRole('checkbox', { name: 'Select row' }));
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        grid.answerWith(() =>
+            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+        );
+
+        await refetch(grid.ref);
+
+        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+    });
+
+    it('moves to the last page when the page is past it', async () => {
+        const grid = renderGrid({
+            answer: (body) =>
+                page([{ ...ada, column_name: `Ada ${body.page}` }], {
+                    current_page: body.page,
+                    last_page: 2,
+                    total: 51,
+                }),
+        });
+
+        await screen.findByText('Ada 1');
+        await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+        await screen.findByText('Ada 2');
+        // The only row on page 2 was deleted: page 2 is now past the last page.
+        grid.answerWith((body) =>
+            body.page === 1
+                ? page([ada], { last_page: 1, total: 50 })
+                : page([], { current_page: body.page, last_page: 1, total: 50 }),
+        );
+
+        await refetch(grid.ref);
+
+        await waitFor(() => expect(grid.dataBodies().at(-1)?.page).toBe(1));
+        expect(await screen.findByText('Ada')).toBeInTheDocument();
+    });
+
+    it('reloads a grid that fetched its own schema', async () => {
+        const grid = renderGrid({ schemaUrlOnly: true });
+
+        expect(await screen.findByText('Ada')).toBeInTheDocument();
+        grid.answerWith(() =>
+            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+        );
+
+        await refetch(grid.ref);
+
+        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+    });
+
+    it('settles without a request before its schema arrives', async () => {
+        const grid = renderGrid({ schemaUrlOnly: true, schemaPending: true });
+
+        await refetch(grid.ref);
+
+        expect(grid.dataBodies()).toEqual([]);
+    });
+});
