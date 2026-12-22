@@ -1,8 +1,8 @@
 # @dashworthy/ui-react
 
 Shared React components for dashworthy apps: the UI primitives, the managed data grid, the
-dashboard widgets, the Tailwind theme they are styled with, and the headless hooks that build
-filter and sort payloads for the visualizations API.
+dashboard widgets, a code viewer and a diff view, the Tailwind theme they are styled with, and the
+headless hooks that build filter and sort payloads for the visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
@@ -10,6 +10,8 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
+| `@dashworthy/ui-react/diff` | `DiffView`, two versions of a text, unified or side by side; the line and word diff |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -203,6 +205,70 @@ This repository's
 `skills/`, not part of the installed package) is the full guide: field names for grids, charts,
 metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
+
+## Code
+
+`CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy
+button. Give it a `language` to colour the code; without one, it is plain text.
+
+```tsx
+import { CodeView } from '@dashworthy/ui-react/code';
+
+<CodeView
+  code={yaml}
+  label="review-and-ship.yaml, v7"
+  language="yaml"
+  wrapToggle
+  highlightLines={[21, 22, 23]}
+  scrollToLine={35}
+  markers={[{ line: 35, severity: 'warning', message: 'The gate has no timeout.' }]}
+  className="h-96"
+/>;
+```
+
+- `label` names the code. It is shown in the header and is the code's accessible name.
+- `scrollToLine` scrolls a line into view and marks it as the current line, as a `#L35` link
+  would. The view never reads the URL: the host passes the line.
+- A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A marker
+  past the last line is shown after the last line.
+- `copyable` (default `true`) shows Copy. A screen reader hears whether the copy worked.
+- `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
+- The view fills the height its `className` gives it, and scrolls inside.
+
+The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, strings,
+numbers, booleans, null, comments, anchors, aliases, tags, block scalars and punctuation). It
+colours; it never parses or checks the YAML, so invalid YAML still shows, coloured as well as it
+can be.
+
+## Diff
+
+`DiffView` (from `@dashworthy/ui-react/diff`) compares two versions of a text, such as two
+versions of a flow before you publish one.
+
+```tsx
+import { DiffView } from '@dashworthy/ui-react/diff';
+
+<DiffView oldText={v6} newText={v7} oldLabel="v6" newLabel="v7" label="review-and-ship.yaml" language="yaml" />;
+```
+
+- It shows the change one column (`unified`, the default) or `split` side by side, with a toggle.
+  Set the first layout with `defaultMode`, or hold it yourself with `mode` and `onModeChange`.
+  Narrower than `SPLIT_MIN_WIDTH` (720 pixels), the view shows one column.
+- Added and removed lines show a + or −, and the changed words in a changed line are marked. A
+  screen reader hears "added" or "removed" for each changed line.
+- Unchanged runs fold to a "Show N unchanged lines" button, with `context` lines (default 3)
+  kept next to each change.
+- The header counts the lines added and removed (+N −M). Identical texts show "No changes".
+- CRLF and LF line endings compare as the same. When only the endings differ, the view says so.
+  A last line without a newline is a changed line, with a "No newline at end of file" note.
+- `language="yaml"` colours both sides, with the same tokenizer as `CodeView`.
+
+`diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
+algorithm on lines in linear space; `diffWords` does the same on words inside a changed line.
+
+Both views use the theme's `code-*` colours for syntax and line numbers, and `diff-added`,
+`diff-removed`, `diff-added-word` and `diff-removed-word` for changes. Each text colour has a
+contrast of 4.5:1 or more on each background, in light and dark.
 
 ## Develop
 
