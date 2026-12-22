@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '../../components/badge';
 import type { BadgeVariant } from '../../components/badge';
-import { chipSeverity, formatDateCell } from './cell-format';
+import { cellText, chipSeverity, formatDateCell } from './cell-format';
 import type { Severity } from './cell-format';
 import type { GridColumnSchema, GridRow, GridSchema } from './types';
 
@@ -45,7 +45,7 @@ function renderCell(
 
         return (
             <Badge variant={SEVERITY_VARIANT[severity]} data-severity={severity}>
-                {String(value)}
+                {cellText(value)}
             </Badge>
         );
     }
@@ -57,7 +57,7 @@ function renderCell(
         });
     }
 
-    return String(value);
+    return cellText(value);
 }
 
 export function schemaToColumnDefs(

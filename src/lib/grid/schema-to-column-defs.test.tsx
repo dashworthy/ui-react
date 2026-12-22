@@ -152,6 +152,14 @@ describe('schemaToColumnDefs', () => {
         expect(cell).toHaveTextContent('Jul 1, 2026, 2:30 PM');
     });
 
+    it('shows a value that cannot be read as text as its JSON', () => {
+        // JSON can hold an object whose own toString is not a function.
+        const value = { toString: 'x' };
+
+        expect(renderCellOf('text', value)).toHaveTextContent('{"toString":"x"}');
+        expect(renderChip(value, {})).toHaveTextContent('{"toString":"x"}');
+    });
+
     it("formats a date cell with its column's PHP format", () => {
         const cell = renderCellOf('date', '2026-03-01', { format: 'd/m/Y' });
 

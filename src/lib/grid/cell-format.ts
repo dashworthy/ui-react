@@ -17,6 +17,23 @@ export const SEVERITIES = [
 
 export type Severity = (typeof SEVERITIES)[number];
 
+/**
+ * A cell value as text. JSON can hold an object whose own `toString` is not
+ * a function, which `String` cannot convert: that value is shown as its JSON
+ * rather than breaking the grid's render.
+ */
+export function cellText(value: unknown): string {
+    try {
+        return String(value);
+    } catch {
+        try {
+            return JSON.stringify(value) ?? '';
+        } catch {
+            return '';
+        }
+    }
+}
+
 const isSeverity = (value: unknown): value is Severity =>
     typeof value === 'string' && (SEVERITIES as readonly string[]).includes(value);
 
@@ -33,7 +50,7 @@ export function chipSeverity(
     const map = meta.severity;
     const mapped =
         typeof map === 'object' && map !== null
-            ? (map as Record<string, unknown>)[String(value)]
+            ? (map as Record<string, unknown>)[cellText(value)]
             : undefined;
 
     if (isSeverity(mapped)) {
@@ -68,25 +85,52 @@ const CLOCK = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 const MOMENT =
     /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 
+/**
+ * Milliseconds since the epoch of a UTC calendar time (`monthIndex` from 0).
+ * Unlike `Date.UTC`, a year from 0 to 99 is that year, not 1900 to 1999.
+ */
+function utcMs(
+    year: number,
+    monthIndex: number,
+    day: number,
+    hour = 0,
+    minute = 0,
+    second = 0,
+): number {
+    const date = new Date(Date.UTC(2000, 0, 1, hour, minute, second));
+
+    return date.setUTCFullYear(year, monthIndex, day);
+}
+
+const DAY_MS = 86_400_000;
+
 const isDay = (year: number, month: number, day: number) =>
     month >= 1 &&
     month <= 12 &&
     day >= 1 &&
-    day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+    day <= new Date(utcMs(year, month, 0)).getUTCDate();
 
 const isClock = (hour: number, minute: number, second: number) =>
     hour <= 23 && minute <= 59 && second <= 59;
 
-/** Minutes east of UTC for `Z`, `+02`, `+0200` or `+02:00`; none is UTC. */
-function offsetMinutes(offset: string | undefined): number {
+/**
+ * Minutes east of UTC for `Z`, `+02`, `+0200` or `+02:00`; none is UTC.
+ * Null for an offset no clock has (hours past 23 or minutes past 59).
+ */
+function offsetMinutes(offset: string | undefined): number | null {
     if (offset === undefined || offset.toUpperCase() === 'Z') {
         return 0;
     }
 
     const digits = offset.slice(1).replace(':', '');
-    const minutes = Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2) || 0);
+    const hours = Number(digits.slice(0, 2));
+    const minutes = Number(digits.slice(2) || 0);
 
-    return offset.startsWith('-') ? -minutes : minutes;
+    if (hours > 23 || minutes > 59) {
+        return null;
+    }
+
+    return (offset.startsWith('-') ? -1 : 1) * (hours * 60 + minutes);
 }
 
 /**
@@ -126,16 +170,21 @@ function readDateValue(value: unknown): DateValue | null {
     if (moment) {
         const [year, month, date, hour, minute] = moment.slice(1, 6).map(Number);
         const second = Number(moment[6] ?? 0);
+        const offset = offsetMinutes(moment[7]);
 
-        if (!isDay(year, month, date) || !isClock(hour, minute, second)) {
+        if (
+            !isDay(year, month, date) ||
+            !isClock(hour, minute, second) ||
+            offset === null
+        ) {
             return null;
         }
 
         return {
             kind: 'moment',
             epochMs:
-                Date.UTC(year, month - 1, date, hour, minute, second) -
-                offsetMinutes(moment[7]) * 60_000,
+                utcMs(year, month - 1, date, hour, minute, second) -
+                offset * 60_000,
         };
     }
 
@@ -151,6 +200,7 @@ function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
     if (formatter === undefined) {
         const options: Intl.DateTimeFormatOptions = {
             hourCycle: 'h23',
+            era: 'short',
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
@@ -172,7 +222,7 @@ function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
 }
 
 const weekdayOf = (year: number, month: number, day: number) =>
-    new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    new Date(utcMs(year, month - 1, day)).getUTCDay();
 
 /** A moment's parts as a clock and calendar in `timeZone` show it. */
 function partsIn(epochMs: number, timeZone: string): DateParts {
@@ -181,7 +231,10 @@ function partsIn(epochMs: number, timeZone: string): DateParts {
             .formatToParts(new Date(epochMs))
             .map((part) => [part.type, part.value]),
     );
-    const [year, month, day] = [parts.year, parts.month, parts.day].map(Number);
+    const [month, day] = [parts.month, parts.day].map(Number);
+    // The year before 1 AD is 1 BC: as PHP counts years, year 0, then -1.
+    const year =
+        parts.era === 'BC' ? 1 - Number(parts.year) : Number(parts.year);
 
     return {
         year,
@@ -249,9 +302,12 @@ function formatCharacter(character: string, parts: DateParts): string | undefine
         case 'n':
             return String(parts.month);
         case 'Y':
-            return String(parts.year).padStart(4, '0');
+            return (
+                (parts.year < 0 ? '-' : '') +
+                String(Math.abs(parts.year)).padStart(4, '0')
+            );
         case 'y':
-            return pad2(parts.year % 100);
+            return pad2(Math.abs(parts.year) % 100);
         case 'a':
             return parts.hour < 12 ? 'am' : 'pm';
         case 'A':
@@ -309,6 +365,9 @@ export type DateCellOptions = {
 /**
  * The text a `date`, `datetime` or `time` cell shows for `value`. A moment is
  * moved into `timeZone`; a calendar day or a clock time is shown as written.
+ * In a `date` column a moment at exactly midnight UTC is a calendar day, as
+ * Laravel's `date` cast sends one, so it is not moved to the day before in a
+ * zone west of UTC.
  * The column's PHP `format` is used when given, otherwise `Mar 1, 2026`,
  * `Mar 1, 2026, 2:30 PM` or `2:30 PM` (seconds when not zero), by what the
  * value holds and the column's type. A value that is not a readable date or
@@ -319,10 +378,25 @@ export function formatDateCell(
     type: DateColumnType,
     { timeZone = 'UTC', format, now = new Date() }: DateCellOptions = {},
 ): string {
-    const read = readDateValue(value);
+    let read = readDateValue(value);
 
     if (read === null) {
-        return String(value);
+        return cellText(value);
+    }
+
+    if (
+        type === 'date' &&
+        read.kind === 'moment' &&
+        ((read.epochMs % DAY_MS) + DAY_MS) % DAY_MS === 0
+    ) {
+        const day = new Date(read.epochMs);
+
+        read = {
+            kind: 'day',
+            year: day.getUTCFullYear(),
+            month: day.getUTCMonth() + 1,
+            day: day.getUTCDate(),
+        };
     }
 
     let parts: DateParts;

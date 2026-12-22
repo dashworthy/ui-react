@@ -217,6 +217,60 @@ describe('ManagedDataGrid refetch', () => {
         expect(await screen.findByText('Ada')).toBeInTheDocument();
     });
 
+    it('settles once the new rows are on screen', async () => {
+        const grid = renderGrid();
+
+        await screen.findByText('Ada');
+        grid.answerWith(() =>
+            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+        );
+        let shownWhenSettled = false;
+
+        await act(async () => {
+            await grid.ref.current!.refetch();
+            shownWhenSettled = screen.queryByText('Ada Lovelace') !== null;
+        });
+
+        expect(shownWhenSettled).toBe(true);
+    });
+
+    it('keeps one handle, which reloads the current request', async () => {
+        const grid = renderGrid({
+            answer: (body) =>
+                page([{ ...ada, column_name: `Ada ${body.page}` }], {
+                    current_page: body.page,
+                    last_page: 3,
+                    total: 150,
+                }),
+        });
+
+        await screen.findByText('Ada 1');
+        const handle = grid.ref.current;
+        await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+        await screen.findByText('Ada 2');
+
+        await act(async () => {
+            await handle!.refetch();
+        });
+
+        expect(grid.ref.current).toBe(handle);
+        expect(grid.dataBodies().map((body) => body.page)).toEqual([1, 2, 2]);
+        expect(screen.getByText('Ada 2')).toBeInTheDocument();
+    });
+
+    it('stays on the first page when the server counts no pages', async () => {
+        const grid = renderGrid({
+            answer: () => page([], { last_page: 0, total: 0 }),
+        });
+
+        await waitFor(() => expect(grid.dataBodies()).toHaveLength(1));
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(grid.dataBodies().map((body) => body.page)).toEqual([1]);
+    });
+
     it('reloads a grid that fetched its own schema', async () => {
         const grid = renderGrid({ schemaUrlOnly: true });
 

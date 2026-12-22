@@ -82,7 +82,8 @@ await grid.current?.refetch(); // settles once the new rows are on screen
 ```
 
 `refetch()` posts the grid's current request again: the same page, page size, sorts and filters.
-The old rows stay on screen until the new ones land.
+The old rows stay on screen until the new ones land. The handle is one object for the grid's
+life, so a copy kept from an earlier render still reloads the page the grid shows now.
 
 - If the page is now past the last page (its last rows were deleted), the grid moves to the last
   page.
@@ -108,8 +109,10 @@ Date values are read as the database sends them:
 - A moment (`2026-07-01 13:30:00`, or ISO with `T`, `Z` or an offset) is UTC unless it names an
   offset, and is shown in the adapter's `timezone`.
 - A calendar date (`2026-03-01`) and a clock time (`14:30:00`) are shown as written, with no
-  zone shift.
-- Anything else is shown as written.
+  zone shift. In a `date` column, a moment at exactly midnight UTC
+  (`2026-03-01T00:00:00.000000Z`, as Laravel's `date` cast sends a day) is that calendar day.
+- Anything else, including an impossible date or offset, is shown as written. A value that is
+  not text at all (an object) is shown as its JSON if `String` cannot convert it.
 
 The defaults are `Mar 1, 2026` (date), `Mar 1, 2026, 2:30 PM` (datetime) and `2:30 PM` (time,
 with seconds when they are not zero).

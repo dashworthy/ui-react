@@ -5,6 +5,7 @@ import {
     useRef,
     useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useUiAdapter } from '../adapter';
 
 /** Where a visualization's fetch stands. */
@@ -86,7 +87,12 @@ export function useVisualizationData<T>(
         });
     }
 
-    const fetchNow = useCallback(() => {
+    /**
+     * Posts the current request. `apply` sets the response's state: a fetch
+     * for a change leaves the render to React, and a refetch renders at once,
+     * so its promise settles with the new response on screen.
+     */
+    const fetchNow = useCallback((apply: (update: () => void) => void) => {
         if (url === null) {
             return Promise.resolve();
         }
@@ -106,27 +112,30 @@ export function useVisualizationData<T>(
                 return;
             }
 
-            if (result.status === 'ok') {
-                setData(result.data);
-            }
+            apply(() => {
+                if (result.status === 'ok') {
+                    setData(result.data);
+                }
 
-            setOutcome({
-                status:
-                    result.status === 'ok'
-                        ? 'ready'
-                        : result.status === 'locked'
-                          ? 'locked'
-                          : 'failed',
-                forKey: attemptKey,
+                setOutcome({
+                    status:
+                        result.status === 'ok'
+                            ? 'ready'
+                            : result.status === 'locked'
+                              ? 'locked'
+                              : 'failed',
+                    forKey: attemptKey,
+                });
             });
         });
     }, [send, url, body, attemptKey]);
 
     /**
      * A manual retry or reload clears the failure and shows loading from the
-     * first render. With no url there is nothing to retry, and while disabled
-     * nothing is posted (the request it waits for will be fresh), so nothing
-     * changes.
+     * first render. Its promise settles once its response is on screen, or
+     * once a newer request has taken its place. With no url there is nothing
+     * to retry, and while disabled nothing is posted (the request it waits
+     * for will be fresh), so nothing changes.
      */
     const refetch = useCallback(() => {
         if (!enabled || url === null) {
@@ -135,11 +144,11 @@ export function useVisualizationData<T>(
 
         setOutcome({ status: 'loading', forKey: attemptKey });
 
-        return fetchNow();
+        return fetchNow(flushSync);
     }, [fetchNow, enabled, url, attemptKey]);
 
     const fetchForChange = useEffectEvent(() => {
-        void fetchNow();
+        void fetchNow((update) => update());
     });
 
     useEffect(() => {

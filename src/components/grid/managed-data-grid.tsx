@@ -10,6 +10,7 @@ import {
     useEffect,
     useEffectEvent,
     useImperativeHandle,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -279,12 +280,25 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         !viewsLoading,
     );
 
-    useImperativeHandle(ref, () => ({ refetch }), [refetch]);
+    // One handle for the grid's life: a host that kept it from an earlier
+    // render still reloads the request the grid shows now.
+    const latestRefetch = useRef(refetch);
+
+    useLayoutEffect(() => {
+        latestRefetch.current = refetch;
+    });
+    useImperativeHandle(
+        ref,
+        () => ({ refetch: () => latestRefetch.current() }),
+        [],
+    );
 
     // A reload after a delete can find the page past the last one (the
     // paginator answers the page asked for, with no rows): move back to the
-    // last page, which posts once more.
-    const lastPage = meta?.last_page ?? null;
+    // last page, which posts once more. A paginator never counts fewer than
+    // one page.
+    const lastPage =
+        meta?.last_page === undefined ? null : Math.max(1, meta.last_page);
     const isPastLastPage =
         meta !== null &&
         lastPage !== null &&
