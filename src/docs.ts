@@ -18,3 +18,4 @@ export * from './components/docs/shell-code';
 export * from './components/docs/code-block';
 export * from './components/docs/highlighted-code';
 export * from './components/docs/compare';
+export * from './components/docs/command-card';

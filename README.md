@@ -275,6 +275,12 @@ grammar per language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP, Py
 Other languages show plain. A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and
 shows on every block with that tab.
 
+### Command cards
+
+`CommandCard` reads its `usage` as `--help` writes it and offers a builder for it; the reader's
+mode is kept under `docs-command-mode`. The builder checks `<url>` and `<n>` values. Add checks for
+your own placeholders with `valueChecks`, such as `{ run: { test: /^r-\d+$/, want: 'a run id' } }`.
+
 ## Develop
 
 ```bash
