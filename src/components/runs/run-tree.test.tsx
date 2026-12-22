@@ -474,3 +474,159 @@ describe('RunTree summary', () => {
         expect(count(research, 'usage')).toHaveTextContent(/^\$0\.69 · 109k tokens$/);
     });
 });
+
+describe('RunTree reasons, answers and steering', () => {
+    const run = () =>
+        node('run', 'needs-person', {
+            start: at(0),
+            children: [
+                node('build', 'running', { start: at(0) }),
+                node('test', 'failed', { start: at(0), end: at(5), reason: 'Exit code 1: 2 tests failed.' }),
+                node('gate', 'needs-person', { start: at(5), reason: 'Ship it?' }),
+                node('quiet', 'failed', { start: at(0), end: at(1) }),
+                node('silent', 'needs-person', { start: at(0) }),
+                node('cancelled', 'stopped', { start: at(0), end: at(1) }),
+                node('done', 'done', { start: at(0), end: at(1) }),
+                node('later', 'not-started'),
+            ],
+        });
+
+    it('opens a failed card’s reason in a dialog, and gives focus back on Escape', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={run()} now={T0} />);
+
+        const trigger = within(card('test')).getByRole('button', { name: 'Failed: see why' });
+
+        expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+
+        await user.click(trigger);
+
+        const dialog = screen.getByRole('dialog', { name: 'test: Failed' });
+
+        expect(dialog).toHaveAccessibleDescription('Exit code 1: 2 tests failed.');
+
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+    });
+
+    it('opens what a card waiting on a person asks, offering no answer unless the app takes one', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={run()} now={T0} />);
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+
+        const dialog = screen.getByRole('dialog', { name: 'gate: Needs you' });
+
+        expect(dialog).toHaveAccessibleDescription('Ship it?');
+        expect(within(dialog).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+        expect(within(dialog).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+    });
+
+    it('opens no dialog for a card with no reason and nothing to do', () => {
+        render(<RunTree run={run()} now={T0} />);
+
+        expect(within(card('quiet')).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(card('silent')).queryByRole('button')).not.toBeInTheDocument();
+        expect(within(card('quiet')).getByText('Failed')).toBeInTheDocument();
+    });
+
+    /*
+     | Mill does not answer gates, so it passes no onAnswer and no Approve or
+     | Reject ever shows. An app that does gets them in the dialog, the first
+     | answer focused, and the dialog closes once answered.
+     */
+    it('answers a card that needs a person through onAnswer, the first answer focused', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunTree run={run()} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+
+        const dialog = screen.getByRole('dialog', { name: 'gate: Needs you' });
+
+        expect(within(dialog).getByRole('button', { name: 'Approve' })).toHaveFocus();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
+
+        expect(onAnswer).toHaveBeenCalledOnce();
+        expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate' }), 'reject');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'gate' }), 'approve');
+    });
+
+    it('opens a card waiting on a person with no question when the app can answer it', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={run()} now={T0} onAnswer={vi.fn()} />);
+
+        await user.click(within(card('silent')).getByRole('button', { name: 'Needs you: see what is asked' }));
+
+        expect(screen.getByRole('dialog', { name: 'silent: Needs you' })).toHaveAccessibleDescription(
+            'It does not say what it asks.',
+        );
+    });
+
+    it('offers to retry a failed card in its dialog only when the app steers', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const { unmount } = render(<RunTree run={run()} now={T0} />);
+
+        await user.click(within(card('test')).getByRole('button', { name: 'Failed: see why' }));
+        expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+        unmount();
+
+        render(<RunTree run={run()} now={T0} onSteer={onSteer} />);
+
+        await user.click(within(card('quiet')).getByRole('button', { name: 'Failed: see why' }));
+
+        const dialog = screen.getByRole('dialog', { name: 'quiet: Failed' });
+
+        expect(dialog).toHaveAccessibleDescription('It does not say why it failed.');
+
+        await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+
+        expect(onSteer).toHaveBeenCalledOnce();
+        expect(onSteer).toHaveBeenCalledWith(expect.objectContaining({ id: 'quiet' }), { type: 'retry' });
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('shows no steering on any card unless the app passes onSteer', () => {
+        render(<RunTree run={run()} now={T0} />);
+
+        expect(screen.queryAllByRole('button', { name: /^(Stop|Retry) / })).toEqual([]);
+    });
+
+    /*
+     | A live card can be stopped, a failed or stopped one retried; a card
+     | done or not started has nothing to steer.
+     */
+    it('stops a live card and retries a failed or stopped one through onSteer', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<RunTree run={run()} now={T0} onSteer={onSteer} />);
+
+        expect(within(card('build')).getByRole('button', { name: 'Stop build' })).toBeInTheDocument();
+        expect(within(card('gate')).getByRole('button', { name: 'Stop gate' })).toBeInTheDocument();
+        expect(within(card('test')).getByRole('button', { name: 'Retry test' })).toBeInTheDocument();
+        expect(within(card('cancelled')).getByRole('button', { name: 'Retry cancelled' })).toBeInTheDocument();
+        expect(card('done').querySelector('[data-part="steer"]')).toBeNull();
+        expect(card('later').querySelector('[data-part="steer"]')).toBeNull();
+
+        await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+        await user.click(within(card('cancelled')).getByRole('button', { name: 'Retry cancelled' }));
+
+        expect(onSteer).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: 'build' }), { type: 'stop' });
+        expect(onSteer).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'cancelled' }), { type: 'retry' });
+    });
+});

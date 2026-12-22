@@ -3,11 +3,12 @@ import { createContext, useContext, useId, useMemo, useState } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
 import { mostUrgent, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { countStatuses, flattenRun, rollUpTotals, runsLive } from '../../lib/runs/tree';
-import type { RunMoment, RunNode, RunStatus } from '../../lib/runs/types';
+import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Badge, badgeVariants } from '../badge';
 import { isMuted, RunTreeCard } from './run-tree-card';
+import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 export type RunTreeProps = {
     /** The run: the root card, with its stages, groups, branches and commands under it. */
@@ -20,6 +21,16 @@ export type RunTreeProps = {
      * while anything in it is live.
      */
     now?: RunMoment | null;
+    /**
+     * Answers a card that needs a person. Approve and Reject show in its
+     * dialog only when this is given.
+     */
+    onAnswer?: (node: RunNode, answer: RunAnswer) => void;
+    /**
+     * Steers a card: Stop on a live card, Retry on a failed or stopped one.
+     * The buttons show only when this is given.
+     */
+    onSteer?: (node: RunNode, steer: RunSteer) => void;
     /** The ids of the nodes whose branches start folded. */
     defaultFolded?: readonly string[];
     /** The IANA zone a time's start and end are given in; the viewer's own by default. */
@@ -34,6 +45,8 @@ type TreeContext = {
     names: ReadonlyMap<string, string>;
     folded: ReadonlySet<string>;
     toggleFold: (id: string) => void;
+    onAnswer?: RunTreeProps['onAnswer'];
+    onSteer?: RunTreeProps['onSteer'];
     timeZone?: string;
     formatCost: (amount: number) => string;
 };
@@ -149,7 +162,13 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 idBase={idBase}
                 formatCost={tree.formatCost}
                 timeZone={tree.timeZone}
+                status={
+                    opensReason(node, tree) ? (
+                        <ReasonStatus node={node} onAnswer={tree.onAnswer} onSteer={tree.onSteer} />
+                    ) : undefined
+                }
             >
+                <SteerButtons node={node} onSteer={tree.onSteer} />
                 {children.length > 0 ? <FoldButton node={node} open={open} /> : null}
             </RunTreeCard>
             {open ? (
@@ -235,6 +254,8 @@ export function RunTree({
     run,
     label,
     now: clock,
+    onAnswer,
+    onSteer,
     defaultFolded,
     timeZone,
     formatCost = formatDollars,
@@ -257,6 +278,8 @@ export function RunTree({
 
                 return next;
             }),
+        onAnswer,
+        onSteer,
         timeZone,
         formatCost,
     };
