@@ -11,6 +11,7 @@ that build filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
+| `@dashworthy/ui-react/time-split` | `TimeSplit`, where a run's time went, and the types it takes |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -278,6 +279,55 @@ scrolls sideways in its own box.
   and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
   gives focus back to the card's status.
 
+### Time split
+
+```tsx
+import { TimeSplit } from '@dashworthy/ui-react/time-split';
+
+<TimeSplit slices={slices} />;
+```
+
+Where a run's time went: its whole time, a strip of ticks in proportion with each part's ticks
+together, and a legend of each part's name, time and share. The shares are whole per cents that
+sum to exactly 100%, by largest remainder, and a part with any time shows at least 1%, so no time
+spent reads as none. Pointing at a part's legend row, or at its ticks, lights its ticks and dims
+the rest.
+
+A slice is a share of the run's time, counted once however many branches overlapped in it:
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | `string` | Unique in the split. |
+| `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. |
+| `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. |
+| `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. |
+| `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. |
+
+| `TimeSliceKind` | Spent on | Colour |
+| --- | --- | --- |
+| `needs-person` | A person's turn: a gate or an approval waiting | `warning`, as `needs-person` |
+| `waiting-on-run` | A wait on another run, or a dependency | `muted-foreground`, as `waiting` |
+| `commands` | Commands running | `chart-4` |
+| `working` | The rest of the work | `info`, as `running` |
+
+The table is the split's order, and the order of precedence an app counts by: where branches
+overlap, a moment in a person's turn counts as theirs, then as a wait, then as commands, then as
+work. Parts with no kind follow in the order you give them, in the chart colours.
+
+| Prop | |
+| --- | --- |
+| `slices` | The parts, as above. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while a part grows. |
+| `ticks` | How many ticks the strip has; 60 by default. |
+| `label` | The split's accessible name; `Where the time went` by default. |
+
+- **Live.** While a part grows, the split says `live`, and its times and shares move each
+  second. Nothing in it is a live region, so a screen reader is not told every tick.
+- **No time.** A split whose parts hold no time shows them at `0s`, with a dash for the share and
+  an empty strip; a split with no parts says `No time yet.`
+- **Screen readers.** The strip is hidden from them, as the legend, a list named after the
+  split, says all it shows.
+
 ### Mapping your runs
 
 Build the tree from what your app records. A stage visit is a node, from when it was entered to
@@ -317,6 +367,23 @@ A dependency wait on another run is `waiting`, a branch cancelled because anothe
 `stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id.
+
+For `./time-split`, walk the run from its start to its end, or to now, and count each moment
+once, in the first kind it falls in: a gate waiting, then a dependency wait, then a command
+running, then work. A part still growing, such as a gate waiting now, takes the time counted up
+to the moment it began growing as `ms`, and that moment as `growingSince`:
+
+```ts
+import type { TimeSlice } from '@dashworthy/ui-react/time-split';
+
+const slices: TimeSlice[] = [
+  // The sign-off gate has waited since 14:03:40; the split grows it into now.
+  { id: 'needs-person', name: 'Needs you', kind: 'needs-person', ms: 0,
+    growingSince: '2026-12-22T14:03:40Z' },
+  { id: 'commands', name: 'Running commands', kind: 'commands', ms: 84_000 },
+  { id: 'working', name: 'Working', kind: 'working', ms: 136_000 },
+];
+```
 
 ## Develop
 
