@@ -1,0 +1,283 @@
+import { splitLines } from './tokens';
+import type { CodeToken, CodeTokenKind } from './tokens';
+
+export { tokenizePlain } from './tokens';
+
+/**
+ * What runs on from one line to the next. Each ends at the first non-blank line indented no
+ * deeper than the node it belongs to, so one unclosed quote or bracket can't colour the rest of a
+ * file.
+ */
+type Carry =
+    | { kind: 'none' }
+    | { kind: 'block'; indent: number }
+    | { kind: 'quote'; quote: '"' | "'"; indent: number }
+    | { kind: 'flow'; depth: number; indent: number };
+
+const NONE: Carry = { kind: 'none' };
+
+const NULLS = /^(?:null|Null|NULL|~)$/;
+const BOOLEANS = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const NUMBERS = [
+    /^[-+]?(?:\d+|\d*\.\d+|\d+\.\d*)(?:[eE][-+]?\d+)?$/,
+    /^0x[0-9a-fA-F]+$/,
+    /^0o[0-7]+$/,
+    /^[-+]?\.(?:inf|Inf|INF)$/,
+    /^\.(?:nan|NaN|NAN)$/,
+];
+
+/** The kind of a plain (unquoted) value, by YAML 1.2's core schema. */
+function scalarKind(text: string): CodeTokenKind {
+    if (NULLS.test(text)) {
+        return 'null';
+    }
+
+    if (BOOLEANS.test(text)) {
+        return 'boolean';
+    }
+
+    return NUMBERS.some((pattern) => pattern.test(text)) ? 'number' : 'string';
+}
+
+const isSpace = (char: string | undefined) => char === ' ' || char === '\t';
+const isFlowIndicator = (char: string | undefined) => char === ',' || char === '[' || char === ']' || char === '{' || char === '}';
+
+/** Whether a colon at `at` ends a key: a space, the line's end, or (in a flow) an indicator follows it. */
+function endsKey(line: string, at: number, inFlow: boolean): boolean {
+    const next = line[at + 1];
+
+    return line[at] === ':' && (next === undefined || isSpace(next) || (inFlow && isFlowIndicator(next)));
+}
+
+/** The index just past a quoted scalar opened at `start`, or -1 when the line ends first. */
+function closeQuote(line: string, start: number, quote: '"' | "'"): number {
+    for (let at = start; at < line.length; at++) {
+        if (quote === '"' && line[at] === '\\') {
+            at++;
+        } else if (line[at] === quote) {
+            if (quote === "'" && line[at + 1] === "'") {
+                at++;
+            } else {
+                return at + 1;
+            }
+        }
+    }
+
+    return -1;
+}
+
+/** A line's tokens, gathering runs of whitespace into one text token. */
+class LineTokens {
+    readonly tokens: CodeToken[] = [];
+
+    push(kind: CodeTokenKind, text: string): void {
+        if (text === '') {
+            return;
+        }
+
+        const last = this.tokens.at(-1);
+
+        if (kind === 'text' && last?.kind === 'text') {
+            last.text += text;
+        } else {
+            this.tokens.push({ kind, text });
+        }
+    }
+}
+
+const indentOf = (line: string) => line.length - line.trimStart().length;
+const isBlank = (line: string) => line.trim() === '';
+
+/** Whether a carried state ends at this line: it is not blank and no deeper than its node. */
+function carryEnds(carry: Carry, line: string): boolean {
+    if (carry.kind === 'none' || isBlank(line) || indentOf(line) > carry.indent) {
+        return false;
+    }
+
+    // A flow collection may close at its key's own indent: `tools: [\n  read,\n]`.
+    return !(carry.kind === 'flow' && (line.trimStart().startsWith(']') || line.trimStart().startsWith('}')));
+}
+
+/** Tokenizes one line, given what the line before carried on, and answers what this one carries on. */
+function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carry: Carry } {
+    const out = new LineTokens();
+    let carry = carryEnds(carried, line) ? NONE : carried;
+    let at = 0;
+
+    const leading = indentOf(line);
+    out.push('text', line.slice(0, leading));
+    at = leading;
+
+    if (carry.kind === 'block') {
+        out.push('string', line.slice(at));
+
+        return { tokens: out.tokens, carry };
+    }
+
+    if (carry.kind === 'quote') {
+        const end = closeQuote(line, at, carry.quote);
+
+        if (end === -1) {
+            out.push('string', line.slice(at));
+
+            return { tokens: out.tokens, carry };
+        }
+
+        out.push('string', line.slice(at, end));
+        at = end;
+        carry = NONE;
+    }
+
+    let depth = carry.kind === 'flow' ? carry.depth : 0;
+    let flowIndent = carry.kind === 'flow' ? carry.indent : leading;
+    let next: Carry = NONE;
+    // The column of the node this line opens: its last key, else its last dash, else its indent.
+    let nodeIndent = leading;
+    let onlyDashes = true;
+
+    if (depth === 0 && at === 0 && /^(?:---|\.\.\.)(?=\s|$)/.test(line)) {
+        out.push('punctuation', line.slice(0, 3));
+        at = 3;
+        onlyDashes = false;
+    }
+
+    while (at < line.length) {
+        const char = line[at];
+
+        if (isSpace(char)) {
+            const end = line.slice(at).search(/[^ \t]/);
+            const stop = end === -1 ? line.length : at + end;
+            out.push('text', line.slice(at, stop));
+            at = stop;
+            continue;
+        }
+
+        if (char === '#' && (at === 0 || isSpace(line[at - 1]))) {
+            out.push('comment', line.slice(at));
+            break;
+        }
+
+        if (depth === 0 && char === '-' && onlyDashes && (line[at + 1] === undefined || isSpace(line[at + 1]))) {
+            out.push('punctuation', '-');
+            nodeIndent = at;
+            at++;
+            continue;
+        }
+
+        onlyDashes = false;
+
+        if (char === '[' || char === '{') {
+            if (depth === 0) {
+                flowIndent = nodeIndent;
+            }
+
+            out.push('punctuation', char);
+            depth++;
+            at++;
+            continue;
+        }
+
+        if (char === ']' || char === '}' || (char === ',' && depth > 0)) {
+            out.push('punctuation', char);
+            depth = char === ',' ? depth : Math.max(0, depth - 1);
+            at++;
+            continue;
+        }
+
+        if (char === '&' || char === '*' || char === '!') {
+            const rest = line.slice(at + 1);
+            const end = rest.search(depth > 0 ? /[\s,[\]{}]/ : /\s/);
+            const stop = end === -1 ? line.length : at + 1 + end;
+            out.push(char === '&' ? 'anchor' : char === '*' ? 'alias' : 'tag', line.slice(at, stop));
+            at = stop;
+            continue;
+        }
+
+        if ((char === '|' || char === '>') && depth === 0) {
+            const marker = /^[|>][0-9+-]*/.exec(line.slice(at))![0];
+            const after = line.slice(at + marker.length);
+
+            if (after.trim() === '' || /^[ \t]+#/.test(after)) {
+                out.push('block', marker);
+                next = { kind: 'block', indent: nodeIndent };
+                at += marker.length;
+                continue;
+            }
+        }
+
+        if (char === '"' || char === "'") {
+            const end = closeQuote(line, at + 1, char);
+
+            if (end === -1) {
+                out.push('string', line.slice(at));
+
+                return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: nodeIndent } };
+            }
+
+            const colon = end + (line.slice(end).length - line.slice(end).trimStart().length);
+            const isKey = endsKey(line, colon, depth > 0);
+            out.push(isKey ? 'key' : 'string', line.slice(at, end));
+
+            if (isKey) {
+                nodeIndent = at;
+            }
+
+            at = end;
+            continue;
+        }
+
+        if (char === ':' && endsKey(line, at, depth > 0)) {
+            out.push('punctuation', ':');
+            at++;
+            continue;
+        }
+
+        // A plain scalar runs to a comment, a key's colon, the line's end or (in a flow) an indicator.
+        let end = at;
+
+        while (end < line.length) {
+            if (line[end] === '#' && isSpace(line[end - 1])) {
+                break;
+            }
+
+            if (endsKey(line, end, depth > 0) || (depth > 0 && isFlowIndicator(line[end]))) {
+                break;
+            }
+
+            end++;
+        }
+
+        const text = line.slice(at, end).trimEnd();
+        const isKey = endsKey(line, end, depth > 0);
+        out.push(isKey ? 'key' : scalarKind(text), text);
+
+        if (isKey) {
+            nodeIndent = at;
+        }
+
+        at += text.length;
+    }
+
+    if (depth > 0) {
+        return { tokens: out.tokens, carry: { kind: 'flow', depth, indent: flowIndent } };
+    }
+
+    return { tokens: out.tokens, carry: next };
+}
+
+/**
+ * Splits YAML into coloured tokens, line by line: keys, quoted and plain strings, numbers,
+ * booleans, null, comments, anchors, aliases, tags, block scalars and their bodies, document
+ * markers, list dashes and flow collections. It colours only: it never parses or validates, never
+ * throws, and joining a line's tokens gives the line back.
+ */
+export function tokenizeYaml(text: string): CodeToken[][] {
+    let carry: Carry = NONE;
+
+    return splitLines(text).map((line) => {
+        const result = tokenizeLine(line, carry);
+        carry = result.carry;
+
+        return result.tokens;
+    });
+}
