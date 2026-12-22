@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { spanMs, spanOf, toMs } from './time';
+import { runsToNow, spanMs, spanOf, toMs } from './time';
 import type { RunStatus } from './types';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -100,6 +100,20 @@ describe('spanOf', () => {
         expect(
             spanOf({ status: 'done', start: '2026-12-22T14:00:00Z', end: new Date(T0 + 1_000) }, now),
         ).toEqual({ start: T0, end: T0 + 1_000, live: false });
+    });
+});
+
+describe('runsToNow', () => {
+    it('is true for a live part that says no end it can read, with or without a start', () => {
+        expect(runsToNow({ status: 'running' })).toBe(true);
+        expect(runsToNow({ status: 'waiting', end: 'not a moment' })).toBe(true);
+        expect(runsToNow({ status: 'needs-person' })).toBe(true);
+    });
+
+    it('is false for a part that has ended, or says when it ended', () => {
+        expect(runsToNow({ status: 'done' })).toBe(false);
+        expect(runsToNow({ status: 'running', end: '2026-12-22T14:00:00Z' })).toBe(false);
+        expect(runsToNow({ status: 'not-started' })).toBe(false);
     });
 });
 

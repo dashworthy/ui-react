@@ -41,6 +41,14 @@ export type RunSpan = {
 };
 
 /**
+ * True when `part` is live and says no end: whatever time it has runs up to
+ * now. It may have no start of its own, like a branch between commands.
+ */
+export function runsToNow(part: Pick<RunPart, 'status' | 'end'>): boolean {
+    return isLive(part.status) && toMs(part.end) === null;
+}
+
+/**
  * When `part` ran, as of `now`: from its start to its end, or, while it is
  * live with no end, to now. Null for a part not started or with no start.
  * The end is never before the start, as a viewer's clock may lag the

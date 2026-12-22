@@ -140,6 +140,23 @@ describe('rollUpSpan', () => {
         expect(rollUpSpan(partly, at(999))).toEqual({ start: at(1), end: at(600), live: false });
     });
 
+    /*
+     | A branch between its commands is running but may carry no start of its
+     | own; its time still runs from its subtree's first start to now.
+     */
+    it('runs to now while a live node in it has no start of its own', () => {
+        const branch = node('links', 'running', {
+            children: [node('command', 'done', { start: at(0), end: at(30) })],
+        });
+
+        expect(rollUpSpan(branch, at(600))).toEqual({ start: at(0), end: at(600), live: true });
+        expect(rollUpSpan(node('run', 'done', { children: [branch] }), at(600))).toEqual({
+            start: at(0),
+            end: at(600),
+            live: true,
+        });
+    });
+
     it('has an unknown end when no node in the subtree has one', () => {
         expect(rollUpSpan(node('a', 'stopped', { start: at(3) }), at(500))).toEqual({
             start: at(3),
@@ -234,6 +251,12 @@ describe('countStatuses', () => {
 describe('runsLive', () => {
     it('is true while any started node runs to now', () => {
         expect(runsLive(run)).toBe(true);
+    });
+
+    it('is true while a live node with no start of its own has started work under it', () => {
+        expect(
+            runsLive(node('links', 'running', { children: [node('command', 'done', { start: at(0), end: at(30) })] })),
+        ).toBe(true);
     });
 
     it('is false when every node has ended, or the live ones have not started', () => {

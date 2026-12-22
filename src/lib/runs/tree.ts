@@ -1,5 +1,5 @@
 import { RUN_STATUSES } from './status';
-import { spanOf } from './time';
+import { runsToNow, spanOf } from './time';
 import type { RunSpan } from './time';
 import type { RunNode, RunStatus } from './types';
 
@@ -24,14 +24,14 @@ export function findNode(root: RunNode, id: string): RunNode | null {
 /**
  * A subtree's whole time, as of `now`: from the first start of any node in
  * it (the node's own included) to the last end, running to now while any of
- * them is live. A wall-clock span, not a sum, as parallel branches overlap.
- * It never ends before the latest start in it. Null when nothing in it has
- * started; the end is null when no node that started says when it ended.
+ * them is live, even one with no start of its own. A wall-clock span, not a
+ * sum, as parallel branches overlap. It never ends before the latest start
+ * in it. Null when nothing in it has started; the end is null when no node
+ * that started says when it ended.
  */
 export function rollUpSpan(node: RunNode, now: number): RunSpan | null {
-    const spans = flattenRun(node)
-        .map((part) => spanOf(part, now))
-        .filter((span): span is RunSpan => span !== null);
+    const parts = flattenRun(node);
+    const spans = parts.map((part) => spanOf(part, now)).filter((span): span is RunSpan => span !== null);
 
     if (spans.length === 0) {
         return null;
@@ -39,12 +39,13 @@ export function rollUpSpan(node: RunNode, now: number): RunSpan | null {
 
     const starts = spans.map((span) => span.start);
     const ends = spans.map((span) => span.end).filter((end): end is number => end !== null);
+    const start = Math.min(...starts);
 
-    return {
-        start: Math.min(...starts),
-        end: ends.length > 0 ? Math.max(...starts, ...ends) : null,
-        live: spans.some((span) => span.live),
-    };
+    if (parts.some(runsToNow)) {
+        return { start, end: Math.max(now, ...starts, ...ends), live: true };
+    }
+
+    return { start, end: ends.length > 0 ? Math.max(...starts, ...ends) : null, live: false };
 }
 
 /** A subtree's cost and tokens, summed; null for what no node in it carries. */
@@ -104,9 +105,12 @@ export function countStatuses(root: RunNode): RunCounts {
     return counts;
 }
 
-/** True while any node's time runs up to now: one live, started and not ended. A view's clock ticks only then. */
+/**
+ * True while the run's time runs up to now: a node in it is live and not
+ * ended, and something in it has started. A view's clock ticks only then.
+ */
 export function runsLive(root: RunNode): boolean {
-    return flattenRun(root).some((node) => spanOf(node, 0)?.live === true);
+    return rollUpSpan(root, 0)?.live === true;
 }
 
 /** The ids from each node up to the root, inclusive. */

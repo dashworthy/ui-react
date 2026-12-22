@@ -187,6 +187,36 @@ describe('RunTree cards', () => {
         expect(within(card('tests')).getByText('1m 35s')).toHaveAttribute('title', expect.stringMatching(/^Whole branch/));
     });
 
+    /*
+     | A branch between its commands is running with no start of its own:
+     | its time runs from its first command and keeps ticking.
+     */
+    it('ticks a live branch that has no start of its own', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0 + 600_000);
+
+        render(
+            <RunTree
+                run={node('run', 'running', {
+                    children: [
+                        node('links', 'running', {
+                            children: [node('command', 'done', { start: at(0), end: at(30) })],
+                        }),
+                    ],
+                })}
+                timeZone="UTC"
+            />,
+        );
+
+        const time = within(card('links')).getByText('10m 00s');
+
+        expect(time).toHaveAttribute('title', 'Whole branch: from 2:00:00 PM, still going');
+
+        act(() => vi.advanceTimersByTime(2_000));
+
+        expect(within(card('links')).getByText('10m 02s')).toBeInTheDocument();
+    });
+
     it('shows no time for a card not started', () => {
         render(<RunTree run={node('run', 'not-started')} now={T0} />);
 
