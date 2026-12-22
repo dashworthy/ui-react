@@ -97,6 +97,14 @@ describe('lightHandoffs', () => {
         }
     });
 
+    it('lights only the card and its drop for a handoff a node gave itself', () => {
+        const lights = lightHandoffs(tree({ check: { from: 'check' } }), ['check']);
+
+        expect([...lights.cards]).toEqual(['check']);
+        expect([...lights.drops]).toEqual(['check']);
+        expect(lights.buses.size + lights.stubs.size).toBe(0);
+    });
+
     it('lights the root card alone when the root is handed work from outside', () => {
         const lights = lightHandoffs(tree({ run: { from: 'elsewhere' } }), ['run']);
 
