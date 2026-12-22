@@ -14,16 +14,53 @@ filter and sort payloads for the visualizations API.
 
 ## Install
 
-The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
-so `npm publish` refuses it. Install it from this repository's `0.x` branch:
+The package is on [GitHub Packages](https://github.com/dashworthy/ui-react/pkgs/npm/ui-react),
+private to the dashworthy organization. It is not on the public npm registry.
 
-```bash
-npm install github:dashworthy/ui-react#0.x
+1. Tell npm where `@dashworthy` packages come from. Add an `.npmrc` beside the app's
+   `package.json`:
+
+   ```ini
+   @dashworthy:registry=https://npm.pkg.github.com
+   //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+   ```
+
+2. Give npm a token that can read the organization's packages. The GitHub CLI's token works once
+   it has the `read:packages` scope:
+
+   ```bash
+   gh auth refresh -s read:packages      # once
+   export NODE_AUTH_TOKEN="$(gh auth token)"
+   ```
+
+   A classic personal access token with `read:packages` also works. Without a token, the install
+   of `@dashworthy/ui-react` fails with a 401 or 404 from `npm.pkg.github.com`.
+
+3. Install:
+
+   ```bash
+   npm install @dashworthy/ui-react
+   ```
+
+In GitHub Actions, the workflow's own `GITHUB_TOKEN` installs the package. First, on the package's
+page, open **Package settings**, and under **Manage Actions access** add the app's repository with
+the **Read** role. Then:
+
+```yaml
+permissions:
+  contents: read
+  packages: read
+
+steps:
+  - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+    with:
+      node-version: 22
+      registry-url: https://npm.pkg.github.com
+      scope: '@dashworthy'
+  - run: npm ci
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
-
-The repository is private, so git on the installing machine needs read access to it (an SSH key or
-HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
-`dist/` through the package's `prepare` script, then records the commit in your lock file.
 
 React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
 headless entry imports only React.
@@ -196,6 +233,25 @@ Stories live next to their components (`*.stories.tsx`). Storybook supplies a fa
 
 GitHub Actions runs `npm ci` and `npm test` on Node 22, on Ubuntu and Windows, for every pull
 request and every push to `0.x`.
+
+## Release
+
+1. Set the new version in `package.json` (`npm version minor --no-git-tag-version`) in a pull
+   request, and merge it into `0.x`.
+2. On GitHub, publish a release from `0.x` with the tag `v` and the version, such as `v0.2.0`.
+
+The `publish` workflow checks that the tag matches `package.json`, then runs `npm publish`, which
+runs `npm test` first (`prepublishOnly`) and sends the package to GitHub Packages. A version with a
+pre-release part, such as `0.2.0-next.1`, is published under the `next` dist-tag; install it with
+`npm install @dashworthy/ui-react@next`.
+
+To publish from your own machine instead, use a token with the `write:packages` scope. This
+repository's `.npmrc` sends `NODE_AUTH_TOKEN` to GitHub Packages:
+
+```bash
+gh auth refresh -s write:packages
+NODE_AUTH_TOKEN="$(gh auth token)" npm publish
+```
 
 ## License
 

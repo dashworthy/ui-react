@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "Shared React components, Tailwind theme and Storybook for dashworthy apps.",
   "license": "MIT",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dashworthy/ui-react.git"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -37,6 +40,7 @@
   "scripts": {
     "build": "tsup",
     "prepare": "npm run build",
+    "prepublishOnly": "npm test",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
     "test:watch": "vitest",
@@ -95,5 +99,8 @@
     "typescript": "^5.7.2",
     "vite": "^8.0.0",
     "vitest": "^2.1.9"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
   }
 }

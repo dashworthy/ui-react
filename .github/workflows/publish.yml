@@ -1,0 +1,59 @@
+name: publish
+
+# Publishes @dashworthy/ui-react to GitHub Packages when a release is
+# published. The release's tag must be v and package.json's version, such as
+# v0.2.0. A version with a pre-release part, such as 0.2.0-next.1, goes out
+# under the "next" dist-tag, so `npm install @dashworthy/ui-react` skips it.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    name: Publish to GitHub Packages
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # registry-url writes an .npmrc that sends NODE_AUTH_TOKEN to GitHub Packages.
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@dashworthy'
+
+      - name: Check the tag names package.json's version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but package.json's version is $version. Tag the release v$version."
+            exit 1
+          fi
+
+      # npm ci also runs the prepare script, which builds dist/.
+      - name: Install dependencies
+        run: npm ci
+
+      # prepublishOnly runs npm test first: typecheck, vitest, tsup build, Storybook build.
+      - name: Publish
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          case "$version" in
+            *-*) npm publish --tag next ;;
+            *) npm publish ;;
+          esac
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
