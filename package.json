@@ -28,6 +28,10 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./run-tree": {
+      "types": "./dist/run-tree.d.ts",
+      "import": "./dist/run-tree.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [

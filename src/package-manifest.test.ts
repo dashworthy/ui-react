@@ -26,6 +26,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the run-tree entry to its built files', () => {
+        expect(manifest.exports['./run-tree']).toEqual({
+            types: './dist/run-tree.d.ts',
+            import: './dist/run-tree.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -43,6 +50,7 @@ describe('package manifest', () => {
             .map((target) => target.import.replace(/^\.\/dist\/(.+)\.js$/, 'src/$1.ts'));
 
         expect(built).toContain('src/headless.ts');
+        expect(built).toContain('src/run-tree.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

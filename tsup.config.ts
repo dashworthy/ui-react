@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/grid.ts', 'src/widgets.ts', 'src/headless.ts'],
+  entry: ['src/index.ts', 'src/grid.ts', 'src/widgets.ts', 'src/headless.ts', 'src/run-tree.ts'],
   format: ['esm'],
   dts: true,
   sourcemap: true,
