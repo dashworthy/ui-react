@@ -74,7 +74,7 @@ export const Wrapped: Story = {
 
 /** Highlighted lines, such as the lines a search found. */
 export const HighlightedLines: Story = {
-    args: { highlightLines: [21, 22, 23, 24, 25] },
+    args: { highlightLines: [21, 22, 23, 24, 25], className: undefined },
 };
 
 /** Scrolled to line 64 and marked as the current line, as a `#L64` link would. */
@@ -90,6 +90,7 @@ export const Markers: Story = {
             { line: 35, severity: 'warning', message: 'The gate approve-plan has no timeout, so a run can wait on it for ever.' },
             { line: 66, severity: 'error', message: 'The stage review has no prompt. An agent stage needs one.' },
         ],
+        className: undefined,
     },
 };
 
