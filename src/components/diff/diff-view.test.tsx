@@ -160,6 +160,15 @@ describe('DiffView', () => {
         ]);
     });
 
+    it('greys the whole of a side that has no line, not just its code', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" defaultMode="split" />);
+
+        const cells = [...screen.getAllByRole('row').at(-1)!.querySelectorAll('td')];
+
+        expect(cells.slice(0, 3).map((cell) => cell.classList.contains('bg-muted/40'))).toEqual([true, true, true]);
+        expect(cells.slice(3).map((cell) => cell.classList.contains('bg-diff-added'))).toEqual([true, true, true]);
+    });
+
     it('switches between unified and side by side', async () => {
         render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
 

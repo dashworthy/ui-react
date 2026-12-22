@@ -232,17 +232,20 @@ export function DiffView({
             </tr>
         ));
 
-    const splitSide = (line: DiffLine | undefined, side: 'old' | 'new') => (
-        <>
-            <td className={cn(NUMBER_CELL, line && ROW_BACKGROUND[line.kind], side === 'new' && 'border-l')}>
-                {side === 'old' ? line?.oldNumber : line?.newNumber}
-            </td>
-            <td className={cn(MARK_CELL, line && ROW_BACKGROUND[line.kind])}>
-                <ChangeMark line={line} />
-            </td>
-            <td className={cn(CODE_CELL, 'w-1/2', line ? ROW_BACKGROUND[line.kind] : 'bg-muted/40')}>{line && <LineCode line={line} sides={sides} />}</td>
-        </>
-    );
+    const splitSide = (line: DiffLine | undefined, side: 'old' | 'new') => {
+        // A side with no line here (the other side added or removed one) is greyed across its cells.
+        const background = line ? ROW_BACKGROUND[line.kind] : 'bg-muted/40';
+
+        return (
+            <>
+                <td className={cn(NUMBER_CELL, background, side === 'new' && 'border-l')}>{side === 'old' ? line?.oldNumber : line?.newNumber}</td>
+                <td className={cn(MARK_CELL, background)}>
+                    <ChangeMark line={line} />
+                </td>
+                <td className={cn(CODE_CELL, 'w-1/2', background)}>{line && <LineCode line={line} sides={sides} />}</td>
+            </>
+        );
+    };
 
     const splitRows = (lines: DiffLine[]) =>
         pairChanges(lines).map((row: PairedRow, index) => (
