@@ -160,7 +160,11 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
                     )),
                 )}
                 {Array.from({ length: strip - filled }, (_, index) => (
-                    <span key={`empty-${index}`} data-part="tick" className="min-w-px flex-1 rounded-full bg-muted" />
+                    <span
+                        key={`empty-${index}`}
+                        data-part="tick"
+                        className="min-w-px flex-1 rounded-full bg-muted-foreground/15"
+                    />
                 ))}
             </div>
 
