@@ -143,8 +143,9 @@ this list (such as `T`, `e`, `U`), is printed as written.
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the
 [`dashworthy/visualizations`](https://github.com/dashworthy/visualizations) data endpoints accept.
-It renders nothing and sends nothing: you own the UI and the request. The grid and widgets use
-the same hooks and operators.
+It renders nothing and sends nothing: you own the UI, and you send the body with
+`useVisualizationData` from the main entry, which posts through the adapter. The grid and widgets
+use the same hooks and operators; reach for the hooks only when they do not fit.
 
 - `useFilterSetBuilder`: build one filter set (filters and an `and`/`or` operator).
 - `useFilterSetManager`: hold a list of filter sets.
@@ -160,11 +161,15 @@ const filters = useFilterSetManager();
 const sorts = useSortManager();
 
 const setId = filters.addFilterSet();
-filters.addFilter(setId, { field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' });
-sorts.addSort({ field: 'column_users.created_at', operator: SortOperator.Desc });
+filters.addFilter(setId, { field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' });
+sorts.addSort({ field: 'column_Joined', operator: SortOperator.Desc });
 
 const body = { ...filters.toPayload(), ...sorts.toPayload() };
 ```
+
+A field is a prefix plus the alias a visualizable was declared with, never its query expression:
+`Text::make('users.name', 'Name')` is `column_Name`. Take fields from the schema; the server
+skips a field it does not know without an error, so `column_users.name` filters nothing.
 
 A filter set must hold at least one filter before you send it: the API rejects an empty
 `filters` array. Pass a fields interface as the hooks' type argument (each schema `field` mapped
@@ -172,7 +177,9 @@ to its value type) to have `field` autocomplete and `value` checked per field.
 
 This repository's
 [`building-visualization-queries`](skills/building-visualization-queries/SKILL.md) skill (in
-`skills/`, not part of the installed package) is the full guide, with the operator reference.
+`skills/`, not part of the installed package) is the full guide: field names for grids, charts,
+metrics and floating filters, what each endpoint reads, sending through the adapter, and the
+operator reference.
 
 ## Develop
 
