@@ -12,6 +12,8 @@ import { cn } from '../../lib/utils';
 import { Badge, badgeVariants } from '../badge';
 import { cardDescriptionIds, isMuted, RunTreeCard } from './run-tree-card';
 import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import { useTreeItems } from './use-tree-items';
+import type { ItemCleanup } from './use-tree-items';
 
 export type RunTreeProps = {
     /** The run: the root card, with its stages, groups, branches and commands under it. */
@@ -68,7 +70,7 @@ type TreeContext = {
     /** The connectors lit for the handoffs that just arrived. */
     lights: ConnectorLights;
     /** Keeps each card's tree item, by node id, for the keyboard to move focus to. */
-    register: (id: string, element: HTMLElement | null) => void;
+    register: (id: string, element: HTMLElement | null) => ItemCleanup;
     onAnswer?: RunTreeProps['onAnswer'];
     onSteer?: RunTreeProps['onSteer'];
     timeZone?: string;
@@ -418,14 +420,7 @@ export function RunTree({
         .join(' ');
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(defaultFolded));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
-    const items = useRef(new Map<string, HTMLElement>());
-    const register = useCallback((id: string, element: HTMLElement | null) => {
-        if (element) {
-            items.current.set(id, element);
-        } else if (items.current.get(id)?.isConnected === false) {
-            items.current.delete(id);
-        }
-    }, []);
+    const { register, focus } = useTreeItems();
     const toggleFold = (id: string) =>
         setFolded((current) => {
             const next = new Set(current);
@@ -476,12 +471,6 @@ export function RunTree({
         const { node, parent } = shown[index];
         const hasChildren = (node.children?.length ?? 0) > 0;
         const open = hasChildren && !folded.has(node.id);
-        const focus = (id: string | undefined) => {
-            if (id !== undefined) {
-                items.current.get(id)?.focus();
-            }
-        };
-
         switch (event.key) {
             case 'ArrowDown':
                 focus(shown[index + 1]?.node.id);
