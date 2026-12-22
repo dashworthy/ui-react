@@ -10,7 +10,7 @@ import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../l
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Badge, badgeVariants } from '../badge';
-import { isMuted, RunTreeCard } from './run-tree-card';
+import { cardDescriptionIds, isMuted, RunTreeCard } from './run-tree-card';
 import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 export type RunTreeProps = {
@@ -244,7 +244,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
             aria-setsize={siblings}
             aria-expanded={children.length > 0 ? open : undefined}
             aria-label={`${node.name}, ${statusLabel(node.status)}`}
-            aria-describedby={['caption', 'visit', 'time', 'details'].map((part) => `${idBase}-${part}`).join(' ')}
+            aria-describedby={cardDescriptionIds(node, tree.now, idBase)}
             className={cn(
                 'relative flex flex-col items-start outline-none',
                 level > 1 && 'pt-6 pr-4',

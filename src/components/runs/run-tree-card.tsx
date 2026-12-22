@@ -59,6 +59,40 @@ function ContextMeter({ context }: { context: RunContext }) {
     );
 }
 
+/** A card's time: its whole branch's for a node with children, else its own. */
+function timeOf(node: RunNode, now: number): { whole: boolean; span: RunSpan | null; ms: number | null } {
+    const whole = (node.children?.length ?? 0) > 0;
+    const span = whole ? rollUpSpan(node, now) : spanOf(node, now);
+
+    return { whole, span, ms: spanMs(span) };
+}
+
+/** A card's visit and attempt badge, or null on a first visit and attempt. */
+function visitText(node: RunNode): string | null {
+    const visit = [
+        (node.visit ?? 1) > 1 ? `Visit ${node.visit}` : null,
+        (node.attempt ?? 1) > 1 ? `Attempt ${node.attempt}` : null,
+    ].filter((part): part is string => part !== null);
+
+    return visit.length > 0 ? visit.join(' · ') : null;
+}
+
+/**
+ * The ids, under `idBase`, of the parts that describe a card: its caption,
+ * visit and time when it shows them, and its details.
+ */
+export function cardDescriptionIds(node: RunNode, now: number, idBase: string): string {
+    return [
+        node.caption ? 'caption' : null,
+        visitText(node) !== null ? 'visit' : null,
+        timeOf(node, now).ms !== null ? 'time' : null,
+        'details',
+    ]
+        .filter((part): part is string => part !== null)
+        .map((part) => `${idBase}-${part}`)
+        .join(' ');
+}
+
 export type RunTreeCardProps = {
     node: RunNode;
     now: number;
@@ -96,19 +130,14 @@ export function RunTreeCard({
     className,
     children,
 }: RunTreeCardProps) {
-    const whole = (node.children?.length ?? 0) > 0;
-    const span = whole ? rollUpSpan(node, now) : spanOf(node, now);
-    const ms = spanMs(span);
+    const { whole, span, ms } = timeOf(node, now);
     /* A leaf's totals are its own, with a cost or count that is not a finite number left out. */
     const totals = rollUpTotals(node);
     const usage = [
         totals.cost !== null ? formatCost(totals.cost) : null,
         totals.tokens !== null ? `${formatTokens(totals.tokens)} tokens` : null,
     ].filter((part): part is string => part !== null);
-    const visit = [
-        (node.visit ?? 1) > 1 ? `Visit ${node.visit}` : null,
-        (node.attempt ?? 1) > 1 ? `Attempt ${node.attempt}` : null,
-    ].filter((part): part is string => part !== null);
+    const visit = visitText(node);
     const tools = node.tools ?? [];
     const toolsShown = tools.slice(0, TOOLS_SHOWN);
     const handoff = node.handoff;
@@ -139,9 +168,9 @@ export function RunTreeCard({
                         </p>
                     ) : null}
                 </div>
-                {visit.length > 0 ? (
+                {visit !== null ? (
                     <Badge id={`${idBase}-visit`} data-part="visit" variant="outline">
-                        {visit.join(' · ')}
+                        {visit}
                     </Badge>
                 ) : null}
             </div>

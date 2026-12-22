@@ -129,6 +129,24 @@ describe('RunTree cards', () => {
         expect(card('Sign-off')).toHaveAttribute('data-status', 'needs-person');
     });
 
+    /*
+     | A card describes itself by its caption, its visit, its time and its
+     | details, and points only at the parts it has: a card not started has
+     | no time, and most have no caption or visit.
+     */
+    it('describes each card by the parts it shows, pointing at no part it lacks', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        for (const treeitem of screen.getAllByRole('treeitem')) {
+            const ids = treeitem.getAttribute('aria-describedby')?.split(' ') ?? [];
+
+            expect(ids.length).toBeGreaterThan(0);
+            ids.forEach((id) => expect(document.getElementById(id), `#${id}`).not.toBeNull());
+        }
+
+        expect(item('Sign-off')).toHaveAccessibleDescription(/^gate /);
+    });
+
     it('shows how long a finished card took', () => {
         render(<RunTree run={node('run', 'done', { start: at(0), end: at(65) })} now={T0 + 999_000} />);
 
