@@ -13,3 +13,4 @@ export * from './components/docs/tutorial';
 export * from './components/docs/on-this-page';
 export * from './components/docs/docs-sidebar';
 export * from './components/docs/docs-search';
+export * from './components/docs/version-select';
