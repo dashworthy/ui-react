@@ -1,0 +1,7 @@
+// Two versions of a text, unified or side by side, with changed words marked and unchanged runs folded.
+export { DiffView, SPLIT_MIN_WIDTH } from './components/diff/diff-view';
+export type { DiffViewMode, DiffViewProps } from './components/diff/diff-view';
+
+// The diff DiffView draws: Myers' algorithm on lines, then on words inside a changed line.
+export { diffLines, diffSequence, diffWords, foldUnchanged, pairChanges } from './lib/diff/line-diff';
+export type { DiffLine, FoldedRow, LineDiff, LineEnding, PairedRow, SequenceEdit, WordSegment } from './lib/diff/line-diff';

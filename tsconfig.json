@@ -21,7 +21,9 @@
       "@dashworthy/ui-react": ["./src/index.ts"],
       "@dashworthy/ui-react/grid": ["./src/grid.ts"],
       "@dashworthy/ui-react/widgets": ["./src/widgets.ts"],
-      "@dashworthy/ui-react/headless": ["./src/headless.ts"]
+      "@dashworthy/ui-react/headless": ["./src/headless.ts"],
+      "@dashworthy/ui-react/code": ["./src/code.ts"],
+      "@dashworthy/ui-react/diff": ["./src/diff.ts"]
     }
   },
   "include": ["src"]

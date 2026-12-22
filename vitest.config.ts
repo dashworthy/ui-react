@@ -9,6 +9,8 @@ export default defineConfig({
       '@dashworthy/ui-react/grid': resolve(__dirname, 'src/grid.ts'),
       '@dashworthy/ui-react/widgets': resolve(__dirname, 'src/widgets.ts'),
       '@dashworthy/ui-react/headless': resolve(__dirname, 'src/headless.ts'),
+      '@dashworthy/ui-react/code': resolve(__dirname, 'src/code.ts'),
+      '@dashworthy/ui-react/diff': resolve(__dirname, 'src/diff.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },
