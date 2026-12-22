@@ -250,6 +250,22 @@ heads each step with `StepHeading`, which has a "Mark as done" button. Read the 
 
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+### Shell blocks
+
+`ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
+run ids and comments. To colour your CLI's subcommands too, name it once with `ShellCliProvider`
+(or pass `cli` to one block):
+
+```tsx
+const loom: ShellCli = {
+  name: 'loom',
+  subcommands: ['start', 'next', 'advance', 'status'],
+  groups: { gate: ['approve', 'reject'] },   // `loom gate approve`
+  pairFlags: ['--record'],                    // `--record result=pass`
+};
+
+<ShellCliProvider cli={loom}>{page}</ShellCliProvider>
+```
 
 ## Develop
 
