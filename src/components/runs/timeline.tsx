@@ -79,6 +79,11 @@ const TRACK_PAD_PX = 5;
 const HEADER_ROW_PX = 24;
 /** How far each level of rows is indented. */
 const INDENT_PX = 16;
+/**
+ * Where a label sticks when its bar or header cell starts under the row
+ * panel: just right of the panel, so it stays in view while the bar does.
+ */
+const STICKY_LABEL_PX = ROW_PANEL_PX + 6;
 
 /** Whole class names, so Tailwind finds them in this file. */
 const BAR_COLOURS: Record<RunStatus, string> = {
@@ -552,10 +557,12 @@ export function Timeline({
                                     <div
                                         key={cell.start}
                                         data-part="major"
-                                        className="absolute top-0 truncate border-l px-1.5 text-xs leading-6 font-medium first:border-l-0"
+                                        className="absolute top-0 flex overflow-clip border-l text-xs leading-6 font-medium first:border-l-0"
                                         style={{ left: x(cell.start), width: x(cell.end) - x(cell.start), height: HEADER_ROW_PX }}
                                     >
-                                        {cell.label}
+                                        <span data-part="label" className="sticky truncate px-1.5" style={{ left: STICKY_LABEL_PX }}>
+                                            {cell.label}
+                                        </span>
                                     </div>
                                 ))}
                                 {ticks.map((tick) => (
@@ -571,8 +578,8 @@ export function Timeline({
                                 {live ? (
                                     <div
                                         data-part="now-marker"
-                                        className="absolute bottom-0 -translate-x-1/2 rounded-sm bg-destructive px-1 text-[10px] leading-4 font-medium text-white"
-                                        style={{ left: x(now) }}
+                                        className="absolute -translate-x-1/2 rounded-sm bg-destructive px-1 text-[10px] leading-4 font-medium text-white"
+                                        style={{ left: x(now), top: 4 }}
                                     >
                                         Now
                                     </div>
@@ -703,7 +710,7 @@ export function Timeline({
                                                                     aria-selected={selectable ? selected : undefined}
                                                                     onClick={select ? () => select(bar, row) : undefined}
                                                                     className={cn(
-                                                                        'absolute flex items-center gap-1 overflow-hidden rounded-sm px-1.5 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                                                                        'absolute flex items-center overflow-clip rounded-sm text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
                                                                         BAR_COLOURS[bar.status],
                                                                         select && 'cursor-pointer',
                                                                         selected && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
@@ -715,9 +722,14 @@ export function Timeline({
                                                                         height: BAR_PX,
                                                                     }}
                                                                 >
-                                                                    <Icon aria-hidden="true" className="size-3 shrink-0" />
-                                                                    <span aria-hidden="true" className="truncate">
-                                                                        {bar.name}
+                                                                    <span
+                                                                        aria-hidden="true"
+                                                                        data-part="label"
+                                                                        className="sticky flex min-w-0 items-center gap-1 px-1.5"
+                                                                        style={{ left: STICKY_LABEL_PX }}
+                                                                    >
+                                                                        <Icon aria-hidden="true" className="size-3 shrink-0" />
+                                                                        <span className="truncate">{bar.name}</span>
                                                                     </span>
                                                                     {bar.reason ? (
                                                                         <span id={reasonId} className="sr-only">

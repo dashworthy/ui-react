@@ -361,6 +361,34 @@ describe('Timeline axis', () => {
 
         expect(document.querySelector('[data-slot="timeline-header"]')).toHaveAttribute('aria-hidden', 'true');
     });
+
+    /*
+     | Zoomed in, a bar or an hour that started before the view's left edge
+     | slides under the row panel. Its label sticks just right of the panel
+     | while any of it shows: the bar clips (it does not scroll), so the
+     | sticky label follows the grid's scroll.
+     */
+    it('keeps the labels of a bar or a header cell that starts under the row panel in view', () => {
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        const labelOf = (element: Element) => element.querySelector<HTMLElement>(':scope > [data-part="label"]')!;
+
+        for (const element of [bar('Draft'), document.querySelector('[data-part="major"]')!]) {
+            expect(element).toHaveClass('overflow-clip');
+            expect(element).not.toHaveClass('overflow-hidden');
+            expect(labelOf(element)).toHaveClass('sticky');
+            expect(labelOf(element).style.left).toBe(`${ROW_PANEL_PX + 6}px`);
+        }
+    });
+
+    it('marks now in the header’s top row, clear of the tick labels', () => {
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        const marker = document.querySelector<HTMLElement>('[data-part="now-marker"]')!;
+
+        expect(style(marker, 'left')).toBeCloseTo(x(T0), 6);
+        expect(style(marker, 'top')).toBe(4);
+    });
 });
 
 describe('Timeline zoom', () => {
