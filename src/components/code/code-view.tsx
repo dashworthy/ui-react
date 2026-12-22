@@ -1,0 +1,194 @@
+import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { CodeLanguage } from '../../lib/code/tokens';
+import { cn } from '../../lib/utils';
+import { Button } from '../button';
+import { Toggle } from '../toggle';
+import { CodeTokens, codeLines } from './code-tokens';
+import { useCopy } from './use-copy';
+
+export type CodeMarkerSeverity = 'error' | 'warning' | 'info';
+
+/** A message pinned to a line, such as a problem found when checking the code. Lines count from 1. */
+export type CodeMarker = { line: number; severity: CodeMarkerSeverity; message: string };
+
+export type CodeViewProps = {
+    code: string;
+    /** Names the code, such as "flow.yaml, v7". Shown in the header and used as the table's name. */
+    label: string;
+    /** Colours the code. Without one, the code is shown as plain text. */
+    language?: CodeLanguage;
+    /** Shows a Copy button. Defaults to true. */
+    copyable?: boolean;
+    /** Shows a toggle that wraps long lines. */
+    wrapToggle?: boolean;
+    /** Whether long lines start wrapped. */
+    defaultWrap?: boolean;
+    /** Lines to highlight, counting from 1. */
+    highlightLines?: number[];
+    /** A line to scroll into view and mark as the current one, as a `#L12` link would. */
+    scrollToLine?: number;
+    /** Messages pinned to lines. A marker past the last line is shown after it. */
+    markers?: CodeMarker[];
+    className?: string;
+};
+
+const SEVERITY_ORDER: CodeMarkerSeverity[] = ['error', 'warning', 'info'];
+
+const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX; className: string }> = {
+    error: { word: 'Error', Icon: CircleX, className: 'border-destructive bg-destructive/10' },
+    warning: { word: 'Warning', Icon: TriangleAlert, className: 'border-warning bg-warning/15' },
+    info: { word: 'Note', Icon: Info, className: 'border-info bg-info/10' },
+};
+
+/** A marker's message, with its severity as an icon and, for screen readers, in words. */
+function MarkerNote({ marker, className }: { marker: CodeMarker; className?: string }) {
+    const { word, Icon, className: severityClass } = SEVERITY[marker.severity];
+
+    return (
+        <div className={cn('flex items-start gap-1.5 rounded-sm border-l-2 px-2 py-1 font-sans text-foreground', severityClass, className)}>
+            <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+            <span>
+                <span className="sr-only">{word}:</span> {marker.message}
+            </span>
+        </div>
+    );
+}
+
+/** A marker's message in a row of its own, under the line it is about. */
+function MarkerRow({ marker, wrap }: { marker: CodeMarker; wrap: boolean }) {
+    return (
+        <tr data-marker={marker.severity}>
+            <td />
+            <td className={cn('py-1 pr-4', wrap ? 'whitespace-normal' : 'whitespace-nowrap')}>
+                <MarkerNote marker={marker} />
+            </td>
+        </tr>
+    );
+}
+
+/**
+ * Read-only code with line numbers, coloured for its language: a Copy button that says how it
+ * went, an optional wrap toggle, highlighted lines, a line to scroll to, and messages pinned to
+ * lines.
+ */
+export function CodeView({
+    code,
+    label,
+    language,
+    copyable = true,
+    wrapToggle = false,
+    defaultWrap = false,
+    highlightLines,
+    scrollToLine,
+    markers,
+    className,
+}: CodeViewProps) {
+    const labelId = useId();
+    const lines = useMemo(() => codeLines(code, language), [code, language]);
+    const [wrap, setWrap] = useState(defaultWrap);
+    const { state, copy } = useCopy(code);
+    const rowsByLine = useRef(new Map<number, HTMLTableRowElement>());
+    const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
+    const markersByLine = useMemo(() => {
+        const byLine = new Map<number, CodeMarker[]>();
+
+        for (const marker of markers ?? []) {
+            const line = Math.min(Math.max(1, marker.line), lines.length);
+            byLine.set(line, [...(byLine.get(line) ?? []), marker]);
+        }
+
+        return byLine;
+    }, [markers, lines.length]);
+
+    useEffect(() => {
+        if (scrollToLine !== undefined) {
+            rowsByLine.current.get(scrollToLine)?.scrollIntoView({ block: 'center' });
+        }
+    }, [scrollToLine, lines]);
+
+    const status = state === 'copied' ? 'Copied to the clipboard.' : state === 'failed' ? "Couldn't copy. Select the code and copy it instead." : '';
+
+    return (
+        <div className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
+            <div className="flex items-center gap-2 border-b px-3 py-1">
+                <span id={labelId} className="min-w-0 truncate font-medium">
+                    {label}
+                </span>
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {wrapToggle && (
+                        <Toggle size="sm" pressed={wrap} onPressedChange={setWrap}>
+                            <WrapText aria-hidden />
+                            Wrap lines
+                        </Toggle>
+                    )}
+                    {copyable && (
+                        <Button variant="ghost" size="sm" onClick={() => void copy()}>
+                            {state === 'copied' ? <Check aria-hidden /> : <Copy aria-hidden />}
+                            {state === 'copied' ? 'Copied' : 'Copy'}
+                        </Button>
+                    )}
+                </div>
+                <span role="status" className="sr-only">
+                    {status}
+                </span>
+            </div>
+            <div role="region" aria-labelledby={labelId} tabIndex={0} className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                {lines.length === 0 ? (
+                    <div className="px-3 py-2">
+                        <p className="text-code-line-number">No lines.</p>
+                        {(markers ?? []).map((marker, index) => (
+                            <MarkerNote key={index} marker={marker} className="mt-1" />
+                        ))}
+                    </div>
+                ) : (
+                    <table aria-labelledby={labelId} data-wrap={String(wrap)} className="w-full border-collapse font-mono text-xs leading-5 [tab-size:4]">
+                        <thead className="sr-only">
+                            <tr>
+                                <th scope="col">Line</th>
+                                <th scope="col">Code</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {lines.map((tokens, index) => {
+                                const number = index + 1;
+                                const isHighlighted = highlighted.has(number);
+                                const isCurrent = number === scrollToLine;
+                                const lineMarkers = markersByLine.get(number) ?? [];
+                                const severity = SEVERITY_ORDER.find((level) => lineMarkers.some((marker) => marker.severity === level));
+
+                                return (
+                                    <Fragment key={number}>
+                                        <tr
+                                            ref={(row) => {
+                                                if (row) {
+                                                    rowsByLine.current.set(number, row);
+                                                } else {
+                                                    rowsByLine.current.delete(number);
+                                                }
+                                            }}
+                                            data-line={number}
+                                            data-highlighted={isHighlighted || undefined}
+                                            data-severity={severity}
+                                            aria-current={isCurrent ? 'location' : undefined}
+                                            className={cn((isHighlighted || isCurrent) && 'bg-code-highlight', isCurrent && 'shadow-[inset_3px_0_0] shadow-code-key')}
+                                        >
+                                            <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
+                                            <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
+                                                <CodeTokens tokens={tokens} />
+                                                {isHighlighted && <span className="sr-only"> (highlighted)</span>}
+                                            </td>
+                                        </tr>
+                                        {lineMarkers.map((marker, markerIndex) => (
+                                            <MarkerRow key={markerIndex} marker={marker} wrap={wrap} />
+                                        ))}
+                                    </Fragment>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                )}
+            </div>
+        </div>
+    );
+}
