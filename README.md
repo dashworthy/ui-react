@@ -318,6 +318,81 @@ A dependency wait on another run is `waiting`, a branch cancelled because anothe
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id.
 
+### Handoff relay
+
+```tsx
+import { HandoffRelay } from '@dashworthy/ui-react/handoff';
+
+<HandoffRelay relay={relay} onSelect={(selection) => openDetail(selection)} />;
+```
+
+A run as a relay: a column for each step, in order, and between two steps a card for each handoff
+the first gave, saying where it came from and went to, when, what it said and what it passed on.
+What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind
+last. A lost item, one that was meant to pass on and did not, is struck through and says why. In a
+box narrower than 42rem the steps stack, each above the handoffs it gave; in a wider one they sit
+side by side, and a relay wider than its box scrolls sideways in its own region.
+
+A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a stage visit each,
+and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
+activity, and its cost and tokens when it has them. Each handoff names the step that gave it
+(`from`) and the step it went to (`to`) by id, with its `text`, `at` and `items`, each item
+`{ label, kind?, lost?, reason? }`. Pass the run's `id`, so that a switch to another run is drawn
+afresh rather than as news.
+
+| Prop | |
+| --- | --- |
+| `relay` | The `RunRelay`. |
+| `onSelect` | Called with `{ type: 'step', step }` or `{ type: 'handoff', handoff }` when a card is clicked, or on Enter or Space on its title. Without it, cards are not selectable. |
+| `selectedId` | The id of the selected step or handoff, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. Keep step and handoff ids apart. |
+| `onAnswer` | Shows Approve and Reject in a needs-person step's dialog. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `formatCost` | How a cost is written; US dollars by default. |
+| `label` | The relay's accessible name; `Handoffs` by default. |
+
+- **Where a handoff sits.** Right after the step that gave it, wherever it went, so the relay
+  reads from left to right; one from outside the relay sits right before the step it went to, and
+  one that names no step of the relay sits at the end. Its card names both ends it knows.
+- **Items.** A card shows the first five items of each kind and the rest on request. A bar over
+  the relay counts its steps, its handoffs, the items passed on and those lost.
+- **Handoffs arriving.** When a handoff arrives, its card and the arrow into its gap light up for a
+  moment, and a screen reader hears who handed what to whom. Handoffs already there when the relay
+  first draws do not light, nor do those of another run: one with another `id` or, without ids,
+  one that shares no step with the relay before.
+- **Keyboard.** Tab reaches the relay's region (to scroll it), each card's title when cards are
+  selectable, and their buttons. On a title, the arrow keys move to the next or previous card in
+  reading order, Home and End go to the first and last, and Enter or Space selects.
+
+Map a workflow's transitions onto it: a stage visit is a step, and a transition is a handoff from
+the visit it left to the visit it entered, its values as facts and the files it saved as files:
+
+```ts
+import type { RunRelay } from '@dashworthy/ui-react/handoff';
+
+const relay: RunRelay = {
+  id: 'run-81',
+  steps: [
+    { id: 'draft/1', name: 'Draft', caption: 'stage', status: 'done',
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:05:38Z' },
+    // Live: no end yet, so its time runs to now.
+    { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'running', start: '2026-12-22T14:05:38Z' },
+  ],
+  handoffs: [
+    { id: 'transition-12', from: 'draft/1', to: 'edit/1', text: 'A first draft, ready to edit',
+      at: '2026-12-22T14:05:38Z',
+      items: [
+        { label: 'notes/release-4.2.md', kind: 'file' },
+        { label: 'sections: 6', kind: 'fact' },
+        { label: 'commit 1a2b3c4', kind: 'source' },
+      ] },
+  ],
+};
+```
+
+Leave `lost` out if your runs hand on everything they record: nothing is then struck through.
+
 ## Develop
 
 ```bash
