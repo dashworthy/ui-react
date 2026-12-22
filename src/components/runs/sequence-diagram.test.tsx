@@ -202,6 +202,7 @@ describe('SequenceDiagram messages', () => {
         expect(part('deploy', 'cross')).toBeInTheDocument();
         expect(part('deploy', 'arrowhead')).toBeNull();
         expect(part('deploy', 'line')).toHaveClass('border-destructive');
+        expect(part('deploy', 'cross')).toHaveClass('text-destructive');
         expect(within(row('deploy')).getByText('Failed')).toBeInTheDocument();
         expect(part('deploy', 'detail')).toHaveTextContent('deploy.sh: command not found');
         expect(part('build-deploy', 'cross')).toBeNull();
@@ -211,6 +212,7 @@ describe('SequenceDiagram messages', () => {
         render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
 
         expect(part('review-ask', 'line')).toHaveClass('border-warning');
+        expect(part('review-ask', 'arrowhead')).toHaveClass('text-warning');
         expect(within(row('review-ask')).getByText('Needs you')).toBeInTheDocument();
         expect(part('publish-wait', 'line')).not.toHaveClass('border-warning');
         expect(within(row('publish-wait')).getByText('Waiting')).toBeInTheDocument();
@@ -229,6 +231,7 @@ describe('SequenceDiagram messages', () => {
         expect(part('a', 'message')!.style.gridColumn).toBe('3 / 4');
         expect(part('a', 'loop')).toBeInTheDocument();
         expect(part('a', 'arrowhead')).toHaveAttribute('data-direction', 'left');
+        expect(part('a', 'arrowhead')).toHaveClass('text-foreground/60');
         expect(part('a', 'label')).toHaveTextContent('Rewrite');
     });
 

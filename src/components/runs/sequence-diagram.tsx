@@ -133,7 +133,7 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
 }
 
 /** A small filled triangle pointing along the line, at the receiver's end. */
-function Arrowhead({ direction }: { direction: 'left' | 'right' }) {
+function Arrowhead({ direction, className }: { direction: 'left' | 'right'; className?: string }) {
     return (
         <svg
             data-part="arrowhead"
@@ -142,6 +142,7 @@ function Arrowhead({ direction }: { direction: 'left' | 'right' }) {
             className={cn(
                 'absolute top-1/2 size-2 -translate-y-1/2 fill-current',
                 direction === 'right' ? '-right-0.5' : '-left-0.5 rotate-180',
+                className,
             )}
         >
             <path d="M0 0 L8 4 L0 8 Z" />
@@ -150,12 +151,12 @@ function Arrowhead({ direction }: { direction: 'left' | 'right' }) {
 }
 
 /** Where a failed message would have arrived: a cross in place of its arrowhead. */
-function Cross({ side }: { side: 'left' | 'right' }) {
+function Cross({ side, className }: { side: 'left' | 'right'; className?: string }) {
     return (
         <XIcon
             data-part="cross"
             strokeWidth={3}
-            className={cn('absolute top-1/2 size-3.5 -translate-y-1/2', side === 'right' ? '-right-1.5' : '-left-1.5')}
+            className={cn('absolute top-1/2 size-3.5 -translate-y-1/2', side === 'right' ? '-right-1.5' : '-left-1.5', className)}
         />
     );
 }
@@ -355,7 +356,8 @@ function MessageRow({
         />
     );
     const end = self || from > to ? 'left' : 'right';
-    const head = failed ? <Cross side={end} /> : <Arrowhead direction={end} />;
+    /* The head takes the line's colour: the class sets both its border and its text colour, the head's fill. */
+    const head = failed ? <Cross side={end} className={LINES[status]} /> : <Arrowhead direction={end} className={LINES[status]} />;
     const metaRow = meta ? (
         <div data-part="meta" className={cn('flex min-w-0 items-center gap-2 pt-0.5', self ? 'pl-2' : 'justify-center px-2')}>
             {status !== 'done' || message.detail ? (
@@ -445,7 +447,7 @@ function MessageRow({
                     <div data-part="drawing" aria-hidden="true" className="ml-[50%] flex min-h-7 items-start gap-1.5">
                         <span data-part="loop" className={cn('relative mt-1 h-5 w-7 shrink-0 rounded-r-md border-y-2 border-r-2', kind === 'reply' ? 'border-dashed' : 'border-solid', LINES[status])}>
                             <span data-part="track" className="absolute inset-x-0 bottom-0 h-0">
-                                {failed ? <Cross side="left" /> : <Arrowhead direction="left" />}
+                                {failed ? <Cross side="left" className={LINES[status]} /> : <Arrowhead direction="left" className={LINES[status]} />}
                             </span>
                         </span>
                         <span data-part="label" title={message.label} className="max-w-36 truncate bg-background px-1 text-xs leading-5">
