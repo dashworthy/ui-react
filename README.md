@@ -25,8 +25,9 @@ The repository is private, so git on the installing machine needs read access to
 HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
 `dist/` through the package's `prepare` script, then records the commit in your lock file.
 
-React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
-headless entry imports only React.
+React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
+entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
+entry imports only React.
 
 ## Theme
 
