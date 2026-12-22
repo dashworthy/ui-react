@@ -1,0 +1,87 @@
+/*
+ * The docs' article styles: Tailwind Typography, tuned to the docs tokens in
+ * theme.css. Import it after the theme:
+ *
+ *   @import 'tailwindcss';
+ *   @import '@dashworthy/ui-react/theme.css';
+ *   @import '@dashworthy/ui-react/docs.css';
+ *
+ * Then give an article `prose docs-prose`. The docs components mark
+ * themselves `not-prose`, and turn the styles back on for content they hold,
+ * such as a step's code block.
+ */
+
+@plugin '@tailwindcss/typography';
+
+.docs-prose {
+    --tw-prose-body: var(--docs-body);
+    --tw-prose-headings: var(--docs-ink);
+    --tw-prose-lead: var(--docs-body);
+    --tw-prose-links: var(--docs-accent);
+    --tw-prose-bold: var(--docs-ink);
+    --tw-prose-counters: #8898aa;
+    --tw-prose-bullets: #c1c9d2;
+    --tw-prose-hr: var(--docs-line);
+    --tw-prose-quotes: var(--docs-ink);
+    --tw-prose-quote-borders: var(--docs-accent);
+    --tw-prose-captions: #8898aa;
+    --tw-prose-code: var(--docs-ink);
+    --tw-prose-th-borders: var(--docs-line);
+    --tw-prose-td-borders: #eef2f7;
+}
+
+.docs-prose :where(h2) {
+    @apply mt-12 mb-4 scroll-mt-24 font-docs-heading text-[26px] font-medium tracking-[-0.025em];
+}
+
+.docs-prose :where(h3) {
+    @apply mt-8 mb-3 scroll-mt-24 font-docs-heading text-lg font-medium tracking-[-0.015em];
+}
+
+.docs-prose :where(a) {
+    @apply font-medium no-underline hover:underline;
+}
+
+.docs-prose :where(:not(pre) > code) {
+    @apply rounded-[2px] bg-[#f1f2f4] px-[2px] py-[1px] font-mono text-[0.9em] font-normal text-docs-ink;
+}
+
+.docs-prose :where(td code, th code) {
+    @apply bg-transparent p-0;
+}
+
+.docs-prose :where(a code) {
+    color: inherit;
+}
+
+.docs-prose :where(:not(pre) > code)::before,
+.docs-prose :where(:not(pre) > code)::after {
+    content: none;
+}
+
+.docs-prose :where(blockquote) {
+    @apply border-l-2 bg-white py-1 pr-4 font-normal not-italic;
+}
+
+.docs-prose :where(blockquote p)::before,
+.docs-prose :where(blockquote p)::after {
+    content: none;
+}
+
+/* A table scrolls sideways inside its own frame: wrap it in div.table-wrap. */
+.docs-prose .table-wrap {
+    @apply my-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
+}
+
+.docs-prose .table-wrap table {
+    @apply my-0 text-sm;
+}
+
+.docs-prose .table-wrap th {
+    @apply bg-docs-surface px-4 py-2.5;
+}
+
+.docs-prose .table-wrap td {
+    @apply px-4 py-2.5 align-top;
+    overflow-wrap: anywhere;
+}

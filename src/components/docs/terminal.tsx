@@ -1,0 +1,446 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
+
+import { cn } from '../../lib/utils';
+
+/*
+ * The pieces of a terminal, shared by the docs' shell blocks and terminal
+ * figures and by an animated terminal on a landing page: the dark window with
+ * its three dots and title, the line kinds with their prefixes and colours,
+ * the prompt box with numbered choices, and the typed reveal.
+ */
+
+/** The lead-in of a command's output, as on the home terminal; later lines indent to match. */
+export const OUTPUT_LEAD = '  ⎿  ';
+const OUTPUT_INDENT = '     ';
+
+/** u: the user, c: a command, o: output, a: the agent, s: a stop, y: the person, q: a question */
+export type LineKind = 'u' | 'c' | 'o' | 'a' | 's' | 'y' | 'q';
+
+export const lineStyle: Record<
+    LineKind,
+    { line: string; mark: string; prefix: string }
+> = {
+    u: {
+        line: 'mt-1.5 text-slate-100',
+        mark: 'text-slate-500',
+        prefix: '> ',
+    },
+    c: { line: 'text-slate-200', mark: 'text-sky-300', prefix: '$ ' },
+    o: {
+        line: 'pl-0.5 text-zinc-500',
+        mark: 'text-zinc-700',
+        prefix: OUTPUT_LEAD,
+    },
+    a: { line: 'text-zinc-200', mark: 'text-green-400', prefix: '⏺ ' },
+    s: { line: 'text-amber-300', mark: 'text-amber-400', prefix: '⏺ ' },
+    y: { line: 'text-amber-200', mark: 'text-amber-400', prefix: 'you $ ' },
+    q: {
+        line: 'my-1 rounded-[10px] border border-white/10 px-3.5 py-3 text-zinc-100',
+        mark: 'text-sky-400',
+        prefix: '',
+    },
+};
+
+/** A choice in a prompt box: sky with ❯ when chosen, dim when another was. */
+export const choiceClass = (on: boolean, off: boolean) =>
+    on ? 'text-sky-400' : off ? 'text-zinc-700' : 'text-zinc-300';
+
+export const choiceText = (on: boolean, n: number, label: string) =>
+    (on ? '❯ ' : '  ') + (n + 1) + '. ' + label;
+
+/**
+ * The window: a dark box with three dots and a centred title. A docs block
+ * puts its tabs after the dots and its Copy button at the right.
+ */
+export function TerminalWindow({
+    title,
+    label,
+    tabs,
+    actions,
+    className,
+    children,
+}: {
+    title?: string | null;
+    label: string;
+    tabs?: ReactNode;
+    actions?: ReactNode;
+    /** Classes added to the window, such as square bottom corners where a panel joins it. */
+    className?: string;
+    children: ReactNode;
+}) {
+    return (
+        <section
+            aria-label={label}
+            className={cn(
+                'overflow-hidden rounded-[3px] bg-[#0e0f13] shadow-[inset_0_1px_0_rgba(255,255,255,.06)]',
+                className,
+            )}
+        >
+            <div
+                className={cn(
+                    'relative flex items-center gap-2 border-b border-white/[.06] bg-[#141519] px-3.5',
+                    tabs || actions ? 'py-1.5' : 'py-3',
+                )}
+            >
+                <span className="size-3 flex-none rounded-full bg-[#ff5f57]" />
+                <span className="size-3 flex-none rounded-full bg-[#febc2e]" />
+                <span className="size-3 flex-none rounded-full bg-[#28c840]" />
+                {title && (
+                    <span className="pointer-events-none absolute inset-x-0 text-center text-xs text-zinc-400">
+                        {title}
+                    </span>
+                )}
+                {tabs && <div className="relative ml-2 min-w-0">{tabs}</div>}
+                {actions && (
+                    <div className="relative ml-auto flex-none">{actions}</div>
+                )}
+            </div>
+            {children}
+        </section>
+    );
+}
+
+/**
+ * The terminal palette, as hex, for code that is coloured outside Tailwind
+ * (Shiki's theme in lib/highlight.ts). TERMINAL_TOKEN_CLASSES below uses the same
+ * values as Tailwind classes, which must be written out in full.
+ */
+export const TERMINAL_PALETTE = {
+    plain: '#e2e8f0',
+    muted: '#94a3b8',
+    comment: '#64748b',
+    sky: '#38bdf8',
+    violet: '#a78bfa',
+    pink: '#f472b6',
+    amber: '#fbbf24',
+    green: '#86efac',
+    indigo: '#818cf8',
+    background: '#0b1324',
+} as const;
+
+/** The colours of a terminal's tokens, shared by the docs' shell blocks and terminal figures. */
+export const TERMINAL_TOKEN_CLASSES = {
+    prompt: 'text-slate-500 select-none',
+    lead: 'text-zinc-600 select-none',
+    name: 'font-semibold text-white',
+    subcommand: 'text-[#38bdf8]',
+    run: 'text-[#fbbf24]',
+    flag: 'text-[#a78bfa]',
+    key: 'text-[#f472b6]',
+    value: 'text-white',
+    string: 'text-[#86efac]',
+    comment: 'italic text-slate-500',
+    keyword: 'text-[#a78bfa]',
+    plain: 'text-slate-200',
+    output: 'text-[#cbd5e1]',
+    punct: 'text-slate-500',
+    stage: 'text-[#38bdf8]',
+    number: 'text-white',
+    good: 'text-[#86efac]',
+    wait: 'text-[#fbbf24]',
+    bad: 'text-[#fb7185]',
+} as const;
+
+export type TokenColour = keyof typeof TERMINAL_TOKEN_CLASSES;
+
+export interface Token {
+    readonly text: string;
+    readonly colour: TokenColour | null;
+}
+
+/** Tokens painted in their colours. */
+export function paint(tokens: readonly Token[]): ReactNode[] {
+    return tokens.map((token, n) => (
+        <span
+            key={n}
+            className={token.colour ? TERMINAL_TOKEN_CLASSES[token.colour] : undefined}
+        >
+            {token.text}
+        </span>
+    ));
+}
+
+// The parts of an output line that get a colour of their own, in order of precedence.
+const OUTPUT_PART = new RegExp(
+    [
+        String.raw`(?<run>\br-\d{1,9}\b)`,
+        String.raw`(?<key>\b[A-Za-z][\w.-]*)=(?<value>\S+)`,
+        String.raw`(?<stage>(?<=\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) )[A-Za-z][\w-]*|(?<=· )[A-Za-z][\w-]*(?= \((?:agent|command|group)\b))`,
+        String.raw`(?<good>✓|\b(?:passed|approved|done|no problems)\b)`,
+        String.raw`(?<wait>\b(?:waits|waiting|[Ss]topped)\b)`,
+        String.raw`(?<bad>\b(?:failed|timeout|lost)\b)`,
+        String.raw`(?<number>\b\d+(?:\.\d+)?(?:ms|s|m|h|d)?\b)`,
+    ].join('|'),
+    'g',
+);
+
+// A JSON string, number or literal, or a piece of punctuation.
+const JSON_PART =
+    /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}[\],:])/g;
+
+/** JSON as tokens: keys pink, strings green, numbers and literals white, punctuation muted. */
+export function jsonTokens(text: string): Token[] {
+    const tokens: Token[] = [];
+    let at = 0;
+
+    for (const match of text.matchAll(JSON_PART)) {
+        const start = match.index ?? 0;
+
+        if (start > at) {
+            tokens.push({ text: text.slice(at, start), colour: 'output' });
+        }
+
+        const [, string, colon, number, literal] = match;
+
+        if (string !== undefined) {
+            tokens.push({ text: string, colour: colon ? 'key' : 'string' });
+
+            if (colon) {
+                tokens.push({ text: colon, colour: 'punct' });
+            }
+        } else {
+            tokens.push({
+                text: match[0],
+                colour:
+                    number !== undefined || literal !== undefined
+                        ? 'value'
+                        : 'punct',
+            });
+        }
+
+        at = start + match[0].length;
+    }
+
+    if (at < text.length) {
+        tokens.push({ text: text.slice(at), colour: 'output' });
+    }
+
+    return tokens;
+}
+
+/** Whether a line is a JSON object or array. */
+function isJsonLine(text: string): boolean {
+    if (!/^\s*[[{]/.test(text)) {
+        return false;
+    }
+
+    try {
+        JSON.parse(text);
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** An output line as tokens: error lines (`loom: …`, `error`, `FAIL`) rose; a JSON line as JSON; run ids, names, values and status words coloured. */
+export function outputTokens(text: string): Token[] {
+    if (/^(loom: |error\b|FAIL\b)/i.test(text)) {
+        return [{ text, colour: 'bad' }];
+    }
+
+    if (isJsonLine(text)) {
+        return jsonTokens(text);
+    }
+
+    const tokens: Token[] = [];
+    let at = 0;
+
+    for (const match of text.matchAll(OUTPUT_PART)) {
+        const start = match.index ?? 0;
+        const groups = match.groups ?? {};
+
+        if (start > at) {
+            tokens.push({ text: text.slice(at, start), colour: 'output' });
+        }
+
+        if (groups.key !== undefined) {
+            tokens.push(
+                { text: groups.key, colour: 'key' },
+                { text: '=', colour: 'output' },
+                { text: groups.value ?? '', colour: 'value' },
+            );
+        } else {
+            const colour = (
+                ['run', 'stage', 'good', 'wait', 'bad', 'number'] as const
+            ).find((name) => groups[name] !== undefined);
+            tokens.push({ text: match[0], colour: colour ?? 'output' });
+        }
+
+        at = start + match[0].length;
+    }
+
+    if (at < text.length) {
+        tokens.push({ text: text.slice(at), colour: 'output' });
+    }
+
+    return tokens;
+}
+
+/** One output line: the ⎿ lead-in on the first, an indent on the rest, and its text coloured. */
+export function OutputLine({ text, first }: { text: string; first: boolean }) {
+    return (
+        <span className="flex min-h-[1lh]">
+            <span
+                className={cn('flex-none whitespace-pre', TERMINAL_TOKEN_CLASSES.lead)}
+            >
+                {first ? OUTPUT_LEAD : OUTPUT_INDENT}
+            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                {paint(outputTokens(text))}
+            </span>
+        </span>
+    );
+}
+
+/* ------------------------------------------------------------ animation */
+
+/** How far a terminal's reveal has got: the steps before `step` are shown, and `chars` of it are typed. */
+export type Reveal = { readonly step: number; readonly chars: number };
+
+const TYPE_MS = 30;
+const TYPE_CAP_MS = 1000;
+const LINE_MS = 120;
+const MAX_ANIMATED_LINES = 20;
+
+/** Whether a terminal of these steps animates: a few lines, at least one typed. */
+export function isAnimated(steps: readonly number[]): boolean {
+    return steps.length <= MAX_ANIMATED_LINES && steps.some((n) => n > 0);
+}
+
+/**
+ * Reveals a terminal's steps once it is 40% in view, once per page load:
+ * a typed step (its length in characters) types at about 30ms a character,
+ * a command taking at most a second, and every other step (0) appears 120ms
+ * after the one before. The server, a reader who prefers reduced motion and
+ * a terminal that does not animate all show every step at once; the hidden
+ * steps keep their space, so nothing moves.
+ */
+export function useReveal(
+    ref: RefObject<HTMLElement | null>,
+    steps: readonly number[],
+): Reveal {
+    const done = { step: steps.length, chars: 0 };
+    const [reveal, setReveal] = useState<Reveal>(done);
+    const key = steps.join(',');
+
+    useEffect(() => {
+        const element = ref.current;
+        const counts = key === '' ? [] : key.split(',').map(Number);
+
+        if (
+            element === null ||
+            !isAnimated(counts) ||
+            typeof IntersectionObserver === 'undefined' ||
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+            return;
+        }
+
+        let timer: number | undefined;
+        setReveal({ step: 0, chars: 0 });
+
+        const run = (step: number, chars: number) => {
+            setReveal({ step, chars });
+
+            if (step >= counts.length) {
+                return;
+            }
+
+            const length = counts[step];
+
+            if (length > 0 && chars < length) {
+                const pace = Math.min(TYPE_MS, TYPE_CAP_MS / length);
+                timer = window.setTimeout(() => run(step, chars + 1), pace);
+            } else {
+                timer = window.setTimeout(() => run(step + 1, 0), LINE_MS);
+            }
+        };
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    observer.disconnect();
+                    run(0, 0);
+                }
+            },
+            { threshold: 0.4 },
+        );
+        observer.observe(element);
+
+        return () => {
+            observer.disconnect();
+            window.clearTimeout(timer);
+        };
+    }, [ref, key]);
+
+    return reveal;
+}
+
+/** Whether step `n` shows: 'shown', 'typing' (partly typed) or 'hidden'. */
+export function stateOf(
+    reveal: Reveal,
+    n: number,
+): 'shown' | 'typing' | 'hidden' {
+    if (n < reveal.step) {
+        return 'shown';
+    }
+
+    return n === reveal.step ? 'typing' : 'hidden';
+}
+
+/** The caret drawn while a line types: it takes no space, so nothing moves. */
+export function Caret() {
+    return (
+        <span className="relative" aria-hidden="true">
+            <span className="absolute top-[0.2em] left-0 h-[1.1em] w-[0.6em] bg-slate-300" />
+        </span>
+    );
+}
+
+/**
+ * Tokens with the first `chars` characters shown and the rest kept, invisible,
+ * in their place; with the caret after the shown part.
+ */
+export function typed(tokens: readonly Token[], chars: number): ReactNode[] {
+    const out: ReactNode[] = [];
+    let left = chars;
+    let hasCaret = false;
+
+    tokens.forEach((token, n) => {
+        const className = token.colour
+            ? TERMINAL_TOKEN_CLASSES[token.colour]
+            : undefined;
+        const shown = token.text.slice(0, Math.max(0, left));
+        const rest = token.text.slice(shown.length);
+        left -= token.text.length;
+
+        if (shown !== '') {
+            out.push(
+                <span key={`s${n}`} className={className}>
+                    {shown}
+                </span>,
+            );
+        }
+
+        if (rest !== '') {
+            if (!hasCaret) {
+                out.push(<Caret key="caret" />);
+                hasCaret = true;
+            }
+
+            out.push(
+                <span key={`r${n}`} className={cn(className, 'invisible')}>
+                    {rest}
+                </span>,
+            );
+        }
+    });
+
+    if (!hasCaret) {
+        out.push(<Caret key="caret" />);
+    }
+
+    return out;
+}

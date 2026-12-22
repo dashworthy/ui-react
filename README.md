@@ -10,6 +10,7 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -164,6 +165,63 @@ to its value type) to have `field` autocomplete and `value` checked per field.
 In the source repository, the `building-visualization-queries` skill
 (`packages/dashworthy/ui-react/skills/`, not part of the npm package) is the full guide, with the
 operator reference.
+
+## Docs
+
+`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
+as JSX and uses these components for the parts that are more than text: code blocks, field
+tables, diagrams, the sidebar, search and the "On this page" list. Each component has stories
+under **Docs** in Storybook.
+
+### Colours
+
+The docs components are drawn light, in their own colours from the theme. Set any of them in your
+own stylesheet's `:root` to restyle every component, such as the accent for a site's brand:
+
+| Token | Default | Used for |
+| --- | --- | --- |
+| `--docs-ink` | `#0a2540` | Headings and strong text |
+| `--docs-body` | `#425466` | Body text |
+| `--docs-accent` | `#4f46e5` | Links, markers, focus outlines and the current item |
+| `--docs-surface` | `#f6f9fc` | Figure and panel backgrounds |
+| `--docs-page` | `#fbfbfa` | The page behind the article |
+| `--docs-line` | `#e3e8ee` | Borders and rules |
+| `--docs-terminal`, `--docs-terminal-bar` | `#0b1324`, `#111b2e` | Code and terminal backgrounds |
+| `--docs-font-heading` | the theme's sans font | Headings drawn by the components |
+
+Each is a Tailwind colour too (`text-docs-ink`, `border-docs-line`, …) for a site's own pages.
+In dark mode the components keep these light colours.
+
+### Links
+
+The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
+component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
+and navigating loads the page.
+
+```tsx
+import { DocsRouterProvider } from '@dashworthy/ui-react/docs';
+import type { DocsLinkProps } from '@dashworthy/ui-react/docs';
+import { Link, useNavigate } from 'react-router';
+
+const RouterLink = ({ href, ...props }: DocsLinkProps) => <Link to={href} {...props} />;
+
+function Docs({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+
+  return (
+    <DocsRouterProvider Link={RouterLink} navigate={(href) => navigate(href)}>
+      {children}
+    </DocsRouterProvider>
+  );
+}
+```
+
+### Kept choices
+
+A reader's choices, such as a code block's tab or a tutorial's finished steps, are kept in
+`localStorage` with `useStored(key)`, and every component that reads a key follows a write to it,
+in this tab and in others. On the server and before hydration a choice reads `null`, so a
+prerendered page first shows the defaults.
 
 ## Develop
 
