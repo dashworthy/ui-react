@@ -103,7 +103,10 @@ export const KeyboardWalk: Story = {
     play: async ({ canvasElement, args }) => {
         const block = (id: string) => canvasElement.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!;
 
-        block('plan').focus();
+        await userEvent.tab();
+
+        await expect(block('plan')).toHaveFocus();
+
         await userEvent.keyboard('{ArrowDown}{ArrowRight}');
 
         await expect(block('fix')).toHaveFocus();
