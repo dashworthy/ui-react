@@ -1,8 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { runsToNow, spanMs, spanOf, toMs } from './time';
 import type { RunStatus } from './types';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
+
+const machineTimeZone = process.env.TZ;
+
+/*
+ | Node reads process.env.TZ afresh whenever it is set, so a test can put the
+ | machine in a zone of its own choosing rather than whatever the runner has.
+ */
+function setMachineTimeZone(zone: string | undefined): void {
+    if (zone === undefined) {
+        delete process.env.TZ;
+    } else {
+        process.env.TZ = zone;
+    }
+}
+
+afterEach(() => setMachineTimeZone(machineTimeZone));
 
 describe('toMs', () => {
     it.each([
@@ -18,11 +34,14 @@ describe('toMs', () => {
     /*
      | As the grid reads database moments: one with no offset is UTC, whether
      | written with a T or a space, so a Laravel timestamp is not shifted by
-     | the viewer's zone.
+     | the viewer's zone. The machine is put in a zone that is not UTC, or a
+     | runner in UTC could not tell.
      */
     it.each(['2026-12-22T14:00:00', '2026-12-22 14:00:00', '2026-12-22 14:00'])(
         'reads %s, which names no offset, as UTC',
         (moment) => {
+            setMachineTimeZone('Asia/Kolkata');
+
             expect(toMs(moment)).toBe(T0);
         },
     );
