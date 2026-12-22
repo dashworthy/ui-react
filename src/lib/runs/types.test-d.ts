@@ -1,5 +1,15 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { RunHandoff, RunMoment, RunNode, RunPart, RunStatus, RunSteer, TimeSlice, TimeSliceKind } from './types';
+import type {
+    RunHandoff,
+    RunMoment,
+    RunNode,
+    RunPart,
+    RunRelay,
+    RunStatus,
+    RunSteer,
+    TimeSlice,
+    TimeSliceKind,
+} from './types';
 
 describe('run types', () => {
     it('names the seven statuses every view shares', () => {
@@ -33,6 +43,10 @@ describe('run types', () => {
 
     it('lets a slice say since when it has been growing', () => {
         expectTypeOf<TimeSlice['growingSince']>().toEqualTypeOf<RunMoment | null | undefined>();
+    });
+
+    it('lets a relay say which run it is, so another run is drawn afresh', () => {
+        expectTypeOf<RunRelay['id']>().toEqualTypeOf<string | undefined>();
     });
 
     it('steers with a stop, a retry or a message', () => {

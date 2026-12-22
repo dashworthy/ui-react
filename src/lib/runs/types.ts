@@ -160,6 +160,12 @@ export type RunLane = {
  * each from one step's id to a later step's.
  */
 export type RunRelay = {
+    /**
+     * The run's id. A relay with another id is another run: it is drawn
+     * afresh, and its handoffs are history, not news. Without one, a relay
+     * that shares no step with the last is another run.
+     */
+    id?: string;
     steps: readonly RunPart[];
     handoffs: readonly RunHandoff[];
 };
