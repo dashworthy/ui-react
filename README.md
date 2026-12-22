@@ -6,10 +6,11 @@ filter and sort payloads for the visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
-| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, …), `Toolbar`, `ConfirmToView`, the adapter, `useVisualizationData` |
+| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -138,6 +139,80 @@ for these characters:
 
 `\` prints the next character as written. Any other character, including PHP characters not in
 this list (such as `T`, `e`, `U`), is printed as written.
+
+## Asking why
+
+`ReasonDialog` (from the main entry) asks for a reason before it confirms an action: a save, a
+publish, a roll back or an archive. The reason is required and trimmed before it is checked or
+sent. Confirm sends it, and so does Ctrl+Enter (Cmd+Enter on a Mac); Enter alone starts a new line.
+
+```tsx
+import { Button, ReasonDialog } from '@dashworthy/ui-react';
+
+<ReasonDialog
+  trigger={<Button variant="outline">Archive</Button>}
+  title="Archive the review flow"
+  description="Its runs and versions are kept."
+  confirmLabel="Archive"
+  variant="destructive"
+  maxLength={255}
+  error={errors.reason}
+  onConfirm={(reason) => archive({ reason })} // a Promise
+/>;
+```
+
+- `onConfirm(reason)` returns a Promise. While it is pending, the dialog says it is working, both
+  buttons are disabled, and it can be neither sent again nor closed. When the promise settles, the
+  dialog closes and focus goes back to what opened it. When it rejects, the dialog stays open with
+  the reason as typed and shows the rejection's message (an `Error`'s message or a string; anything
+  else reads "That didn't work. Try again.").
+- `error` shows the host's message beside the reason, such as Inertia's `errors.reason`.
+- `minLength` (at least 1) and `maxLength` count the trimmed reason; `maxLength` also shows a
+  counter.
+- It keeps its own open state from a `trigger` or `defaultOpen`, or takes `open` and
+  `onOpenChange`. Controlled with no trigger, it gives focus back to the element that had it as the
+  dialog opened; `onCloseAutoFocus` lets the host move focus elsewhere instead.
+- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words.
+
+## Version history
+
+`VersionHistory` (from `@dashworthy/ui-react/versions`) lists the saved versions of something
+kept in numbered versions, such as a worker, a prompt or a flow, newest first. Each version shows
+its number, who saved it, when (how long ago, and the date and time in the adapter's `timezone`),
+why, and, when given, how many runs used it.
+
+```tsx
+import { VersionHistory } from '@dashworthy/ui-react/versions';
+
+<VersionHistory
+  versions={flow.versions} // { number, author, savedAt, reason, runCount? }[]
+  published={flow.published_version} // a number, or null when none is published
+  pointerLog={flow.pointer_moves} // { kind, from, to, by, at, reason }[]
+  onView={(version) => router.visit(show(flow, version.number))}
+  onCompare={(older, newer) => router.visit(compare(flow, older.number, newer.number))}
+  onPublish={(version, reason) => publish(flow, version.number, reason)} // a Promise
+  onRollback={(version, reason) => rollBack(flow, version.number, reason)}
+  reasonError={errors.reason}
+/>;
+```
+
+- `savedAt` and a move's `at` take an ISO 8601 string (with no offset it is UTC, as Laravel stores
+  it), epoch milliseconds or a `Date`. A time it cannot read is left out.
+- Leave `published` out for something with no published pointer (a worker or a prompt): no version
+  is marked, and there is no publish or roll back. With it, the published version is marked
+  Published and the versions newer than it Draft; with `null`, every version is a draft.
+- Each action shows only when its callback is given. Publish is offered on a draft and roll back
+  on a version older than the published one; the published version offers neither. Both open a
+  `ReasonDialog`; a rejected promise's message shows in it. After a publish or roll back, focus
+  goes to the version's row.
+- Compare: tick two versions and choose Compare; `onCompare` gets the older one first.
+- There is no delete: a version a run used is kept.
+- `pointerLog` adds a Publishing history of each publish and roll back, newest first.
+- `hasMore` and `onLoadMore` add Load more versions; while its promise is pending the list is busy,
+  and focus then goes to the first version loaded.
+- `heading` and `headingLevel` set the list's heading (`Versions`, level 2); the publishing
+  history's heading is one level below. Relative times are read again each minute; `now` fixes the
+  time they count from.
 
 ## Headless hooks
 
