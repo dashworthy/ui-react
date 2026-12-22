@@ -1,0 +1,201 @@
+import { ChevronDown, CircleX, TriangleAlert } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { countProblems, groupProblems, problemsSummary } from '../../lib/problems/problems';
+import type { Problem, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
+import { cn } from '../../lib/utils';
+import { Badge } from '../badge';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
+
+export type ProblemsListProps = {
+    /** In the order to show them; groups follow the order each element first appears in. */
+    problems: readonly Problem[];
+    /**
+     * Called with a problem's element and the problem when it is clicked, or on Enter or Space,
+     * so the host can select that node or edge, or focus that field. Without it, problems are text.
+     */
+    onSelect?: (target: ProblemTarget, problem: Problem) => void;
+    /** With no problems: `message` (the default) says No problems; `hidden` shows nothing. */
+    empty?: 'message' | 'hidden';
+    /** Whether the heading folds the list. On by default; the count stays in view either way. */
+    collapsible?: boolean;
+    /** Whether the list starts open, when the host does not hold `open`. Open by default. */
+    defaultOpen?: boolean;
+    /** The list's open state, when the host holds it. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    /** The heading's level, to fit the page's outline. 2 by default. */
+    headingLevel?: 2 | 3 | 4 | 5 | 6;
+    /** The name of the group of problems about the whole rather than one element. `General` by default. */
+    wholeLabel?: string;
+    className?: string;
+};
+
+// Badges, not coloured text: the theme's warning is too light to read as text on a light card.
+const SEVERITY: Record<ProblemSeverity, { word: string; Icon: typeof CircleX; variant: 'destructive' | 'warning' }> = {
+    error: { word: 'Error', Icon: CircleX, variant: 'destructive' },
+    warning: { word: 'Warning', Icon: TriangleAlert, variant: 'warning' },
+};
+
+const targetName = (target: ProblemTarget) => (target.kind ? `${target.kind} ${target.label}` : target.label);
+
+/**
+ * Announces `summary` once each time it changes after the first draw, and on the first draw only
+ * when there are problems: an unchanged count is never read out again, however often the list draws.
+ */
+function useAnnouncement(summary: string, total: number) {
+    const [announcement, setAnnouncement] = useState('');
+    const last = useRef<string | null>(null);
+
+    useEffect(() => {
+        const first = last.current === null;
+
+        if (last.current === summary) return;
+        last.current = summary;
+        if (!first || total > 0) setAnnouncement(summary);
+    }, [summary, total]);
+
+    return announcement;
+}
+
+/**
+ * Why something cannot be saved: each problem with its severity in words, grouped by the element it
+ * is about, under a heading that counts them. With `onSelect`, a problem about an element is a
+ * button that takes the host to it.
+ */
+export function ProblemsList({
+    problems,
+    onSelect,
+    empty = 'message',
+    collapsible = true,
+    defaultOpen = true,
+    open,
+    onOpenChange,
+    headingLevel = 2,
+    wholeLabel = 'General',
+    className,
+}: ProblemsListProps) {
+    const headingId = useId();
+    const counts = countProblems(problems);
+    const summary = problemsSummary(counts);
+    const announcement = useAnnouncement(summary, counts.total);
+    const [localOpen, setLocalOpen] = useState(defaultOpen);
+    const isOpen = open ?? localOpen;
+    const Heading = `h${headingLevel}` as const;
+    const hasProblems = counts.total > 0;
+    const folds = collapsible && hasProblems;
+
+    const setOpen = (next: boolean) => {
+        if (open === undefined) setLocalOpen(next);
+        onOpenChange?.(next);
+    };
+
+    const list = hasProblems && (
+        <ul className="divide-y divide-border">
+            {groupProblems(problems).map((group) => (
+                <ProblemGroupItem
+                    key={group.key}
+                    target={group.target}
+                    problems={group.problems}
+                    wholeLabel={wholeLabel}
+                    onSelect={onSelect}
+                />
+            ))}
+        </ul>
+    );
+
+    return (
+        <div data-slot="problems-list" className={cn('text-sm', className)}>
+            {(hasProblems || empty === 'message') && (
+                <section aria-labelledby={headingId} className="rounded-lg border bg-card text-card-foreground">
+                    <Collapsible open={folds ? isOpen : true} onOpenChange={setOpen}>
+                        <Heading id={headingId} className="text-sm font-semibold">
+                            {folds ? (
+                                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                                    {summary}
+                                    <ChevronDown
+                                        aria-hidden="true"
+                                        className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', isOpen && 'rotate-180')}
+                                    />
+                                </CollapsibleTrigger>
+                            ) : (
+                                <span className="block px-3 py-2">{summary}</span>
+                            )}
+                        </Heading>
+                        {list && <CollapsibleContent className="border-t">{list}</CollapsibleContent>}
+                    </Collapsible>
+                </section>
+            )}
+            <p role="status" aria-live="polite" className="sr-only">
+                {announcement}
+            </p>
+        </div>
+    );
+}
+
+function ProblemGroupItem({
+    target,
+    problems,
+    wholeLabel,
+    onSelect,
+}: {
+    target?: ProblemTarget;
+    problems: Problem[];
+    wholeLabel: string;
+    onSelect?: ProblemsListProps['onSelect'];
+}) {
+    const labelId = useId();
+
+    return (
+        <li className="px-3 py-2">
+            <p id={labelId} className="mb-1 text-xs font-medium text-muted-foreground">
+                {target ? (
+                    <>
+                        {target.kind && <span className="uppercase tracking-wide">{target.kind} </span>}
+                        <span className="text-foreground">{target.label}</span>
+                    </>
+                ) : (
+                    wholeLabel
+                )}
+            </p>
+            <ul aria-labelledby={labelId} className="space-y-1">
+                {problems.map((problem, index) => (
+                    <li key={problem.id ?? index}>
+                        {target && onSelect ? (
+                            <button
+                                type="button"
+                                onClick={() => onSelect(target, problem)}
+                                className="w-full rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            >
+                                <ProblemText problem={problem} where={targetName(target)} />
+                            </button>
+                        ) : (
+                            <div className="px-1.5 py-1">
+                                <ProblemText problem={problem} />
+                            </div>
+                        )}
+                    </li>
+                ))}
+            </ul>
+        </li>
+    );
+}
+
+/** A problem's severity in words, its field and message, and its line; `where` names its element to a screen reader. */
+function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
+    const { word, Icon, variant } = SEVERITY[problem.severity];
+
+    return (
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <Badge variant={variant} className="self-center">
+                <Icon aria-hidden="true" />
+                {word}
+            </Badge>
+            {where && <span className="sr-only"> {where}: </span>}
+            <span className="min-w-0 break-words">
+                {problem.field && <span className="font-medium">{`${problem.field}: `}</span>}
+                {problem.message}
+            </span>
+            {problem.line !== undefined && <span className="text-xs text-muted-foreground">line {problem.line}</span>}
+        </span>
+    );
+}

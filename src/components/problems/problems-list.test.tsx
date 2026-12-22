@@ -1,0 +1,213 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { Problem, ProblemTarget } from '../../lib/problems/types';
+import { ProblemsList } from './problems-list';
+
+const review: ProblemTarget = { id: 'stages.0', kind: 'Stage', label: 'review' };
+const route: ProblemTarget = { id: 'stages.0.routes.0', kind: 'Route', label: 'review → ship' };
+const name: ProblemTarget = { id: 'name', label: 'Name' };
+
+const problems: Problem[] = [
+    { id: 'a', severity: 'error', message: 'No stage is named ship.', target: route, field: 'To' },
+    { id: 'b', severity: 'warning', message: 'The flow has no description.' },
+    { id: 'c', severity: 'error', message: 'No route reaches review from start.', target: review, line: 14 },
+    { id: 'd', severity: 'error', message: 'Uses {{plan.summary}}, which no earlier stage records.', target: review, field: 'Prompt' },
+];
+
+const user = () => userEvent.setup({ delay: null });
+
+describe('ProblemsList', () => {
+    it('is a region named by its heading, which counts the problems and their kinds', () => {
+        render(<ProblemsList problems={problems} />);
+
+        expect(screen.getByRole('region', { name: '4 problems: 3 errors, 1 warning' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 2, name: '4 problems: 3 errors, 1 warning' })).toBeInTheDocument();
+    });
+
+    it('takes the heading level the host gives', () => {
+        render(<ProblemsList problems={problems.slice(0, 1)} headingLevel={3} />);
+
+        expect(screen.getByRole('heading', { level: 3, name: '1 problem' })).toBeInTheDocument();
+    });
+
+    it('lists the problems by the element each is about, in the order each first appears', () => {
+        render(<ProblemsList problems={problems} wholeLabel="Whole flow" />);
+
+        const groups = screen.getAllByRole('list', { name: /./ });
+
+        expect(groups.map((group) => group.getAttribute('aria-label') ?? group.textContent)).toHaveLength(3);
+        expect(screen.getByRole('list', { name: 'Route review → ship' })).toBeInTheDocument();
+        expect(screen.getByRole('list', { name: 'Whole flow' })).toBeInTheDocument();
+
+        const stage = screen.getByRole('list', { name: 'Stage review' });
+        const items = within(stage).getAllByRole('listitem');
+
+        expect(items.map((item) => item.textContent)).toEqual([
+            'ErrorNo route reaches review from start.line 14',
+            'ErrorPrompt: Uses {{plan.summary}}, which no earlier stage records.',
+        ]);
+    });
+
+    it('names a group about the whole General unless the host names it', () => {
+        render(<ProblemsList problems={[problems[1]]} />);
+
+        expect(screen.getByRole('list', { name: 'General' })).toBeInTheDocument();
+    });
+
+    it('says each problem’s severity in words, not colour alone', () => {
+        render(<ProblemsList problems={problems} />);
+
+        expect(screen.getAllByText('Error')).toHaveLength(3);
+        expect(screen.getAllByText('Warning')).toHaveLength(1);
+    });
+
+    it('makes each problem with an element a button that gives the host the element and the problem', async () => {
+        const onSelect = vi.fn();
+        render(<ProblemsList problems={problems} onSelect={onSelect} />);
+
+        await user().click(screen.getByRole('button', { name: 'Error Route review → ship: To: No stage is named ship.' }));
+
+        expect(onSelect).toHaveBeenCalledOnce();
+        expect(onSelect).toHaveBeenCalledWith(route, problems[0]);
+    });
+
+    it('reaches and selects a problem from the keyboard', async () => {
+        const onSelect = vi.fn();
+        render(<ProblemsList problems={problems} onSelect={onSelect} collapsible={false} />);
+
+        await user().tab();
+        expect(screen.getByRole('button', { name: /Route review → ship/ })).toHaveFocus();
+
+        await user().tab();
+        await user().keyboard('{Enter}');
+
+        expect(onSelect).toHaveBeenCalledOnce();
+        expect(onSelect).toHaveBeenCalledWith(review, problems[2]);
+    });
+
+    it('leaves a problem about the whole as text, as there is nothing to select', () => {
+        render(<ProblemsList problems={problems} onSelect={vi.fn()} collapsible={false} />);
+
+        expect(screen.getAllByRole('button')).toHaveLength(3);
+        expect(screen.queryByRole('button', { name: /no description/ })).not.toBeInTheDocument();
+        expect(screen.getByText('The flow has no description.')).toBeInTheDocument();
+    });
+
+    it('lists problems as text, not buttons, when the host takes no selection', () => {
+        render(<ProblemsList problems={problems} collapsible={false} />);
+
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('folds the list from its heading, keeping the count in view, and opens it again', async () => {
+        render(<ProblemsList problems={problems} />);
+        const toggle = screen.getByRole('button', { name: '4 problems: 3 errors, 1 warning' });
+
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+        await user().click(toggle);
+
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: '4 problems: 3 errors, 1 warning' })).toBeInTheDocument();
+
+        await user().click(toggle);
+
+        expect(screen.getAllByRole('listitem')).not.toHaveLength(0);
+    });
+
+    it('starts folded when the host asks, and follows the host when it holds the state', async () => {
+        const onOpenChange = vi.fn();
+        const { rerender } = render(<ProblemsList problems={problems} defaultOpen={false} />);
+
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+        rerender(<ProblemsList problems={problems} open={false} onOpenChange={onOpenChange} />);
+        await user().click(screen.getByRole('button', { name: /4 problems/ }));
+
+        expect(onOpenChange).toHaveBeenCalledOnce();
+        expect(onOpenChange).toHaveBeenCalledWith(true);
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+        rerender(<ProblemsList problems={problems} open onOpenChange={onOpenChange} />);
+
+        expect(screen.getAllByRole('list').length).toBeGreaterThan(0);
+    });
+
+    it('says No problems when there are none, with nothing to fold', () => {
+        render(<ProblemsList problems={[]} />);
+
+        expect(screen.getByRole('heading', { name: 'No problems' })).toBeInTheDocument();
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    });
+
+    it('shows nothing when there are none and the host asks for that', () => {
+        render(<ProblemsList problems={[]} empty="hidden" />);
+
+        expect(screen.queryByRole('region')).not.toBeInTheDocument();
+        expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+    });
+
+    it('keys problems with no id by their place', () => {
+        render(<ProblemsList problems={[{ severity: 'error', message: 'One.' }, { severity: 'error', message: 'Two.' }]} />);
+
+        expect(within(screen.getByRole('list', { name: 'General' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['ErrorOne.', 'ErrorTwo.']);
+    });
+
+    it('shows a target with no kind by its label alone', () => {
+        render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
+
+        expect(screen.getByRole('list', { name: 'Name' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Error Name: The name is required.' })).toBeInTheDocument();
+    });
+
+    describe('announcing the count', () => {
+        const status = () => screen.getByRole('status');
+
+        it('announces the count once the list appears with problems', () => {
+            render(<ProblemsList problems={problems} />);
+
+            expect(status()).toHaveAttribute('aria-live', 'polite');
+            expect(status()).toHaveTextContent('4 problems: 3 errors, 1 warning');
+        });
+
+        it('announces nothing when the list first shows none', () => {
+            render(<ProblemsList problems={[]} />);
+
+            expect(status()).toHaveTextContent(/^$/);
+        });
+
+        it('announces a change of count once, and nothing when only the render repeats', () => {
+            const { rerender } = render(<ProblemsList problems={problems} />);
+            const changes: MutationRecord[] = [];
+            const observer = new MutationObserver((records) => changes.push(...records));
+            observer.observe(status(), { childList: true, characterData: true, subtree: true });
+
+            rerender(<ProblemsList problems={[...problems]} />);
+            act(() => void observer.takeRecords().forEach((record) => changes.push(record)));
+
+            expect(changes).toEqual([]);
+
+            rerender(<ProblemsList problems={problems.slice(0, 2)} />);
+
+            expect(status()).toHaveTextContent('2 problems: 1 error, 1 warning');
+
+            rerender(<ProblemsList problems={[]} empty="hidden" />);
+
+            expect(status()).toHaveTextContent('No problems');
+            observer.disconnect();
+        });
+
+        it('keeps the same live region when the list hides itself, so the change to none is heard', () => {
+            const { rerender } = render(<ProblemsList problems={problems} empty="hidden" />);
+            const region = status();
+
+            rerender(<ProblemsList problems={[]} empty="hidden" />);
+
+            expect(status()).toBe(region);
+            expect(region).toHaveTextContent('No problems');
+        });
+    });
+});
