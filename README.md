@@ -321,6 +321,94 @@ A dependency wait on another run is `waiting`, a branch cancelled because anothe
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id.
 
+### Timeline
+
+```tsx
+import { Timeline } from '@dashworthy/ui-react/timeline';
+
+<Timeline rows={rows} timeZone={adapter.timezone} onSelect={(bar) => openVisit(bar.id)} />;
+```
+
+A Gantt of a run: a panel of rows beside a time axis with a header of two rows. A row is a stage
+of the run, in order, with the rows nested under it after it (a group's stages, a parallel
+stage's branches or a fan-out's items). Its bars are the stage's visits, and a gate's wait or a
+command's run on it, each drawn from its start to its end in its status's colour and icon. Bars
+that overlap on a row (a branch's visit and the command run inside it) stack into lanes, and the
+row grows to hold them. A live bar grows into now, where a line is drawn. The timeline is
+read-only: no dragging, resizing or editing.
+
+A row is a `TimelineRow`: `id`, `name`, `bars` (each a `RunPart`, the fields of a `RunNode`
+without `children`) and `children` (rows). Bar ids are unique across the timeline.
+
+| Prop | |
+| --- | --- |
+| `rows` | The `TimelineRow`s, in order. |
+| `onSelect` | Called with a bar and its row when the bar is clicked, or on Enter or Space. Without it, bars are not selectable. |
+| `selectedId` | The selected bar's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `defaultCollapsed` | Ids of the rows that start collapsed. |
+| `timeZone` | The zone the axis and a bar's times are shown in; pass the adapter's `timezone`. |
+| `label` | The grid's accessible name; `Timeline` by default. |
+
+- **Axis.** The axis fits the whole run, from its first start to its last end (or now) with a
+  little room either side, at least ten seconds. Its ticks are as close as their labels allow:
+  every second up to every week, on the zone's own minutes, hours and days, grouped in the
+  header's top row by the minute, hour, day or month. Times carry their date when the run spans
+  more than a day.
+- **Zoom.** Zoom in and Zoom out halve and double the time each pixel shows, up to about 400px a
+  second, keeping the moment in the middle of the view in the middle; the axis then scrolls
+  sideways in its own box, under the row panel. Fit shows the whole run again.
+- **Collapsing.** A row with rows under it has a button that collapses it. Collapsed, the button
+  counts the rows inside and shows the most urgent status among their bars. Collapsing never
+  rescales the axis.
+- **Tooltips.** A bar's tooltip, on hover or focus, gives its name, status, start, end, length,
+  and why it failed or what it asks. A bar's accessible name holds the same times, and its
+  description the reason, so nothing is only in the tooltip.
+- **Keyboard.** The grid is one tab stop, the WAI-ARIA treegrid pattern. On a row, Down and Up
+  move through the rows shown, Home and End go to the first and last, Right expands a row or goes
+  to its first bar, Left collapses it or goes to its parent, and Enter or Space toggles it. On a
+  bar, Right and Left move along the row's bars in time order (Left from the first goes back to
+  the row), Home and End go to the row's first and last, Down and Up go to the bar nearest in time
+  on the row below or above (or to that row, when it has none), and Enter or Space selects.
+
+Build the rows from what your app records: a row per stage of the run's flow, a bar per visit
+from when it was entered to when it was left, a gate's wait from when it began waiting to when
+it was answered, and a command's run from when it started to its result:
+
+```ts
+import type { TimelineRow } from '@dashworthy/ui-react/timeline';
+
+const rows: TimelineRow[] = [
+  // A stage visited twice: two bars on its one row.
+  { id: 'edit', name: 'Edit', bars: [
+    { id: 'edit/1', name: 'Edit', status: 'done', visit: 1,
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:02:10Z' },
+    { id: 'edit/2', name: 'Edit', status: 'done', visit: 2,
+      start: '2026-12-22T14:04:00Z', end: '2026-12-22T14:05:30Z' },
+  ] },
+  // A parallel stage: its branches are rows under it, a branch's command run a bar beside its visit.
+  { id: 'verify', name: 'Verify',
+    bars: [{ id: 'verify/1', name: 'Verify', status: 'failed',
+      start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z' }],
+    children: [
+      { id: 'links', name: 'Links', bars: [
+        { id: 'links/1', name: 'Links', status: 'failed',
+          start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z' },
+        { id: 'check-links/1', name: 'check-links', caption: 'command', status: 'failed',
+          start: '2026-12-22T14:02:11Z', end: '2026-12-22T14:03:33Z', reason: 'Exit code 1.' },
+      ] },
+    ] },
+  // A gate waiting on a person: no end yet, so its bar grows into now.
+  { id: 'sign-off', name: 'Sign-off', bars: [
+    { id: 'sign-off/1/gate', name: 'Waiting for an approval', caption: 'gate',
+      status: 'needs-person', start: '2026-12-22T14:05:40Z' },
+  ] },
+];
+```
+
+A bar not started, or with no start, is left out; one that ended without an end time is drawn as
+a mark at its start. With nothing started, the timeline says so.
+
 ## Develop
 
 ```bash
