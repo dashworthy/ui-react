@@ -230,6 +230,17 @@ text: write those cells as plain strings. Any other default, such as `<code>24h<
 under the field. The filter reads each row's text from the page, so a row needs no text of its
 own. A row opens another table of the page in place when you give it `nested`: define that
 table's rows once, and use them for both.
+### Glossary terms
+
+Put `TermCards` around the article, with the glossary and the address of its page. In the
+article, `<Term name="gate">gates</Term>` is a bold link to the glossary, and hovering or focusing
+it opens the word's card. A word the glossary does not have is bold only.
+
+```tsx
+<TermCards terms={glossary} glossary="/docs/getting-started#words-youll-see">
+  <article className="prose docs-prose">{page}</article>
+</TermCards>
+```
 
 ## Develop
 
