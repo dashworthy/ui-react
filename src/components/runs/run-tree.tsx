@@ -49,7 +49,11 @@ export type RunTreeProps = {
     onSteer?: (node: RunNode, steer: RunSteer) => void;
     /** The ids of the nodes whose branches start folded. */
     defaultFolded?: readonly string[];
-    /** The IANA zone a time's start and end are given in; the viewer's own by default. */
+    /**
+     * The IANA zone the start and end in a time's tooltip are shown in; the
+     * viewer's own by default. It changes only how they are written: a
+     * moment with no offset is read as UTC whatever this is.
+     */
     timeZone?: string;
     /** How a cost is written; US dollars to the cent by default. */
     formatCost?: (amount: number) => string;

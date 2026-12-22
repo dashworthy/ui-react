@@ -258,7 +258,7 @@ scrolls sideways in its own box.
 | `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
 | `defaultFolded` | Ids of the nodes whose branches start folded. |
-| `timeZone` | The zone the start and end in a time's tooltip are given in; pass the adapter's `timezone`. |
+| `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
 | `formatCost` | How a cost is written; US dollars by default. |
 | `label` | The tree's accessible name; the run's name by default. |
 
