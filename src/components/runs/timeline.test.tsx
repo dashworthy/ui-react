@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunPart, TimelineRow } from '../../lib/runs/types';
@@ -395,9 +395,7 @@ describe('Timeline zoom', () => {
     const contentWidth = () =>
         style(document.querySelector<HTMLElement>('[data-slot="timeline-content"]')!, 'width') - ROW_PANEL_PX;
 
-    it('zooms in and out by twice at a time, and fits the run again', async () => {
-        const user = userEvent.setup();
-
+    it('zooms in and out by twice at a time, and fits the run again', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} timeZone="UTC" />);
 
         const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
@@ -408,57 +406,96 @@ describe('Timeline zoom', () => {
         expect(zoomOut).toBeDisabled();
         expect(fit).toBeDisabled();
 
-        await user.click(zoomIn);
-        await user.click(zoomIn);
+        fireEvent.click(zoomIn);
+        fireEvent.click(zoomIn);
 
         expect(contentWidth()).toBe(4 * TRACK_FALLBACK_PX);
         expect(style(bar('Collect'), 'width')).toBeCloseTo(4 * px(72_000), 6);
         expect(labels('tick').slice(0, 2)).toEqual([':00', ':30']);
 
-        await user.click(zoomOut);
+        fireEvent.click(zoomOut);
 
         expect(contentWidth()).toBe(2 * TRACK_FALLBACK_PX);
 
-        await user.click(fit);
+        fireEvent.click(fit);
 
         expect(contentWidth()).toBe(TRACK_FALLBACK_PX);
         expect(zoomOut).toBeDisabled();
     });
 
-    it('stops zooming in at about 400px a second', async () => {
-        const user = userEvent.setup();
-
+    it('stops zooming in at about 400px a second', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 
         const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
 
         for (let count = 0; count < 8; count += 1) {
-            await user.click(zoomIn);
+            fireEvent.click(zoomIn);
         }
 
         expect(zoomIn).toBeDisabled();
         expect(contentWidth()).toBe(256 * TRACK_FALLBACK_PX);
     });
 
-    it('keeps the moment at the middle of the view in the middle as it zooms, and fits from the start', async () => {
-        const user = userEvent.setup();
+    /*
+     | A run of days zoomed in is far wider than the view. However wide, the
+     | axis is no more than a million pixels, and only the ticks near the
+     | part in view are drawn, so the far end has its ticks as the start does.
+     */
+    it('stops zooming in before the axis is a million pixels wide', () => {
+        render(<Timeline rows={releaseDaysTimeline(T0)} now={T0} />);
 
+        const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
+
+        for (let count = 0; count < 10; count += 1) {
+            fireEvent.click(zoomIn);
+        }
+
+        expect(zoomIn).toBeDisabled();
+        expect(contentWidth()).toBe(1_024 * TRACK_FALLBACK_PX);
+    });
+
+    it('draws only the ticks and grid lines near the part of the axis in view', () => {
+        render(<Timeline rows={releaseDaysTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
+
+        for (let count = 0; count < 10; count += 1) {
+            fireEvent.click(zoomIn);
+        }
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+        const ticks = () => [...document.querySelectorAll<HTMLElement>('[data-part="tick"]')].map((tick) => style(tick, 'left'));
+
+        scroller.scrollLeft = contentWidth() - TRACK_FALLBACK_PX;
+        fireEvent.scroll(scroller);
+
+        expect(ticks().length).toBeLessThan(100);
+        expect(Math.max(...ticks())).toBeGreaterThan(contentWidth() - 200);
+        expect(document.querySelectorAll('[data-part="gridline"]')).toHaveLength(ticks().length);
+
+        scroller.scrollLeft = 0;
+        fireEvent.scroll(scroller);
+
+        expect(Math.min(...ticks())).toBeLessThan(200);
+    });
+
+    it('keeps the moment at the middle of the view in the middle as it zooms, and fits from the start', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 
         const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
 
-        await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
         scroller.scrollLeft = 200;
-        await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
 
         // The middle was 200 + 360 = 560px in at 1440px wide; at 2880px it is 1120px in.
         expect(scroller.scrollLeft).toBeCloseTo(1_120 - TRACK_FALLBACK_PX / 2, 6);
 
-        await user.click(screen.getByRole('button', { name: 'Zoom out' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
 
         expect(scroller.scrollLeft).toBeCloseTo(200, 6);
 
-        await user.click(screen.getByRole('button', { name: 'Fit the whole run' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Fit the whole run' }));
 
         expect(scroller.scrollLeft).toBe(0);
     });
@@ -496,6 +533,47 @@ describe('Timeline zoom', () => {
         act(() => resize());
 
         expect(contentWidth()).toBe(500);
+
+        vi.unstubAllGlobals();
+    });
+
+    it('still draws the ticks in view after the grid’s box grows while zoomed in', () => {
+        let resize: () => void = () => {};
+        let width = ROW_PANEL_PX + 400;
+
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(callback: () => void) {
+                    resize = callback;
+                }
+
+                observe(): void {}
+
+                disconnect(): void {}
+            },
+        );
+
+        render(<Timeline rows={releaseDaysTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        for (let count = 0; count < 10; count += 1) {
+            fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        }
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+
+        scroller.scrollLeft = 200_000;
+        fireEvent.scroll(scroller);
+
+        width = ROW_PANEL_PX + 1_000;
+        act(() => resize());
+
+        const inView = [...document.querySelectorAll<HTMLElement>('[data-part="tick"]')]
+            .map((tick) => style(tick, 'left'))
+            .filter((left) => left >= 200_000 && left <= 201_000);
+
+        expect(inView.length).toBeGreaterThan(0);
 
         vi.unstubAllGlobals();
     });

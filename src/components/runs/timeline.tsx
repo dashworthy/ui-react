@@ -68,6 +68,9 @@ export const TRACK_FALLBACK_PX = 720;
 /** Zooming in stops at about 400px a second. */
 export const MAX_PX_PER_MS = 0.4;
 
+/** Zooming in also stops before the axis is a million pixels wide, as a run of days would pass what a browser lays out. */
+export const MAX_CONTENT_PX = 1_000_000;
+
 /** The narrowest a bar is drawn, so that a moment's bar can still be seen and clicked. */
 const MIN_BAR_PX = 4;
 /** A lane of a row: a bar and the gap under it. */
@@ -191,6 +194,11 @@ function BarTooltip({ drawn, moment }: { drawn: DrawnBar; moment: MomentWriter }
 const rowKey = (id: string) => `row:${id}`;
 const barKey = (id: string) => `bar:${id}`;
 
+/** How far to scroll an axis so that the share of it at centre is in the middle of the view. */
+function scrollFor(centre: number, contentWidth: number, trackWidth: number): number {
+    return Math.max(0, centre * contentWidth - trackWidth / 2);
+}
+
 /**
  * A run over time, as a Gantt: a panel of rows beside a time axis with a
  * header of two rows, a row per stage (a group's stages and a parallel
@@ -241,6 +249,8 @@ export function Timeline({
     const [activeKey, setActiveKey] = useState<string | null>(null);
     const [zoom, setZoom] = useState(1);
     const [trackWidth, setTrackWidth] = useState(TRACK_FALLBACK_PX);
+    /** Which view's width of the axis is scrolled to: ticks are drawn only for it and its neighbours. */
+    const [scrolledTo, setScrolledTo] = useState(0);
     const scroller = useRef<HTMLDivElement>(null);
     /** Where the view's middle was, as a share of the axis, before a zoom: kept in the middle after it. */
     const pendingCentre = useRef<number | null>(null);
@@ -256,9 +266,11 @@ export function Timeline({
         }
 
         const measure = () => {
-            const width = element.clientWidth - ROW_PANEL_PX;
+            const measured = element.clientWidth - ROW_PANEL_PX;
+            const width = measured > 0 ? measured : TRACK_FALLBACK_PX;
 
-            setTrackWidth(width > 0 ? width : TRACK_FALLBACK_PX);
+            setTrackWidth(width);
+            setScrolledTo(Math.floor(element.scrollLeft / width));
         };
 
         measure();
@@ -277,7 +289,7 @@ export function Timeline({
         const centre = pendingCentre.current;
 
         if (element && centre !== null) {
-            element.scrollLeft = Math.max(0, centre * contentWidth - trackWidth / 2);
+            element.scrollLeft = scrollFor(centre, contentWidth, trackWidth);
             pendingCentre.current = null;
         }
     }, [zoom, contentWidth, trackWidth]);
@@ -294,8 +306,17 @@ export function Timeline({
     const pxPerMs = contentWidth / length;
     const x = (ms: number) => (ms - range.start) * pxPerMs;
     const step = chooseTickStep(pxPerMs);
-    const ticks = minorTicks(range.start, range.end, step, timeZone);
-    const cells = majorCells(range.start, range.end, step, timeZone);
+    /*
+     | The ticks and header cells near the view: from a view's width before
+     | it to two after, so a scroll of up to a view's width needs no redraw
+     | before the next scroll event.
+     */
+    const near = {
+        start: Math.max(range.start, range.start + ((scrolledTo - 1) * trackWidth) / pxPerMs),
+        end: Math.min(range.end, range.start + ((scrolledTo + 2) * trackWidth) / pxPerMs),
+    };
+    const ticks = minorTicks(near.start, near.end, step, timeZone);
+    const cells = majorCells(near.start, near.end, step, timeZone);
     const wallDay = (ms: number) => Math.floor((ms + zoneOffset(ms, timeZone)) / DAY);
     const dated = wallDay(range.start) !== wallDay(range.end);
     const moment: MomentWriter = (ms) => {
@@ -303,17 +324,22 @@ export function Timeline({
 
         return dated ? `${formatWallDate(ms + zoneOffset(ms, timeZone))}, ${time}` : time;
     };
-    const canZoomIn = pxPerMs * 2 <= MAX_PX_PER_MS;
+    const canZoomIn = pxPerMs * 2 <= MAX_PX_PER_MS && contentWidth * 2 <= MAX_CONTENT_PX;
+    const onScroll = () => {
+        const next = Math.floor(scroller.current!.scrollLeft / trackWidth);
+
+        if (next !== scrolledTo) {
+            setScrolledTo(next);
+        }
+    };
 
     const zoomTo = (next: number) => {
         const element = scroller.current!;
+        const centre = next === 1 ? 0 : (element.scrollLeft + trackWidth / 2) / contentWidth;
 
-        pendingCentre.current = next === 1 ? 0 : (element.scrollLeft + trackWidth / 2) / contentWidth;
-
-        if (next === 1) {
-            element.scrollLeft = 0;
-        }
-
+        pendingCentre.current = centre;
+        // Set with the zoom, so that the ticks of where the view lands come in the same render.
+        setScrolledTo(Math.floor(scrollFor(centre, next * trackWidth, trackWidth) / trackWidth));
         setZoom(next);
     };
 
@@ -536,6 +562,7 @@ export function Timeline({
                 <div
                     ref={scroller}
                     data-slot="timeline-scroller"
+                    onScroll={onScroll}
                     className="relative min-h-0 flex-1 overflow-auto rounded-md border"
                 >
                     <div
