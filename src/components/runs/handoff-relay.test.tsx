@@ -435,6 +435,7 @@ describe('HandoffRelay selection', () => {
         rerender(<HandoffRelay relay={relay()} now={NOW} selectedId="h2" />);
 
         expect(handoffCard('Handoff from Draft to Edit')).toHaveAttribute('data-selected', 'true');
+        expect(handoffCard('Handoff from Draft to Edit').closest('li')).toHaveAttribute('aria-current', 'true');
         expect(stepCard('Draft').closest('li')).not.toHaveAttribute('aria-current');
     });
 

@@ -246,16 +246,17 @@ export function HandoffRelay({
                 <ul className="flex w-full flex-col gap-2">
                     {handoffs.map((handoff, index) => {
                         const key = keys[index];
+                        const selected = isSelected(`handoff:${key}`, handoff.id);
 
                         return (
-                            <li key={`${key}#${index}`}>
+                            <li key={`${key}#${index}`} aria-current={selected ? 'true' : undefined}>
                                 <HandoffCard
                                     handoff={handoff}
                                     fromName={nameOf(handoff.from)}
                                     toName={nameOf(handoff.to)}
                                     timeZone={timeZone}
                                     select={selector(`handoff:${key}`, { type: 'handoff', handoff })}
-                                    selected={isSelected(`handoff:${key}`, handoff.id)}
+                                    selected={selected}
                                     lit={arrivals.includes(key)}
                                 />
                             </li>
