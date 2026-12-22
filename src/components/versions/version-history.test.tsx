@@ -1,0 +1,299 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { UiAdapterProvider } from '../../adapter';
+import { renderWithAdapter, testAdapter } from '../../test-support';
+import { TooltipProvider } from '../tooltip';
+import { VersionHistory } from './version-history';
+import type { PointerMove, VersionHistoryProps, VersionItem } from './version-history';
+
+const NOW = new Date(Date.UTC(2026, 11, 22, 15, 0, 0));
+
+const v1: VersionItem = { number: 1, author: 'Ann', savedAt: '2026-12-20T10:00:00Z', reason: 'First draft', runCount: 4 };
+const v2: VersionItem = { number: 2, author: 'Bo', savedAt: '2026-12-21 09:30:00', reason: 'Adds the review gate', runCount: 1 };
+const v3: VersionItem = { number: 3, author: 'Ann', savedAt: '2026-12-22T14:03:07.000000Z', reason: "Fixes the gate's question", runCount: 0 };
+const versions = [v1, v2, v3];
+
+function renderHistory(props: Partial<VersionHistoryProps> = {}, timezone = 'UTC') {
+    const user = userEvent.setup({ delay: null });
+    const adapter = testAdapter({ timezone });
+    const view = renderWithAdapter(<VersionHistory versions={versions} now={NOW} {...props} />, adapter);
+    const rerender = (next: Partial<VersionHistoryProps>) =>
+        view.rerender(
+            <UiAdapterProvider adapter={adapter}>
+                <TooltipProvider>
+                    <VersionHistory versions={versions} now={NOW} {...props} {...next} />
+                </TooltipProvider>
+            </UiAdapterProvider>,
+        );
+
+    return { user, rerender };
+}
+
+/** The list item for version `number`. */
+const item = (number: number) =>
+    screen.getAllByRole('listitem').find((li) => within(li).queryByText(`Version ${number}`)) as HTMLElement;
+
+describe('VersionHistory', () => {
+    it('lists the versions newest first under its heading, each with who saved it, when, why and its runs', () => {
+        renderHistory({}, 'America/New_York');
+
+        const section = screen.getByRole('region', { name: 'Versions' });
+        expect(within(section).getByRole('heading', { level: 2, name: 'Versions' })).toBeInTheDocument();
+
+        const list = within(section).getByRole('list', { name: 'Versions' });
+        const items = within(list).getAllByRole('listitem');
+        expect(items.map((li) => within(li).getByText(/^Version \d$/).textContent)).toEqual([
+            'Version 3',
+            'Version 2',
+            'Version 1',
+        ]);
+
+        expect(items[0]).toHaveTextContent('Saved by Ann');
+        expect(items[0]).toHaveTextContent('56 minutes ago');
+        // In the adapter's timezone, shown without hovering.
+        expect(items[0]).toHaveTextContent('Dec 22, 2026, 9:03 AM');
+        expect(items[0].querySelector('time')).toHaveAttribute('datetime', '2026-12-22T14:03:07.000Z');
+        expect(items[0]).toHaveTextContent("Fixes the gate's question");
+        expect(items[0]).toHaveTextContent('No runs');
+
+        // A moment with no offset is UTC, as Laravel stores it.
+        expect(items[1]).toHaveTextContent('yesterday');
+        expect(items[1]).toHaveTextContent('Dec 21, 2026, 4:30 AM');
+        expect(items[1]).toHaveTextContent('1 run');
+        expect(items[2]).toHaveTextContent('4 runs');
+    });
+
+    it('shows only what the data holds', () => {
+        renderHistory({
+            versions: [{ number: 1, author: 'Ann', savedAt: 'not a time', reason: '   ' }],
+            onPublish: vi.fn(),
+            onRollback: vi.fn(),
+        });
+
+        const only = item(1);
+        expect(only).toHaveTextContent(/^Version 1Saved by Ann$/);
+        expect(only.querySelector('time')).toBeNull();
+        expect(within(only).queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('has no published pointer, badges or publish actions when the host gives none, as for a worker', () => {
+        renderHistory({ onPublish: vi.fn(), onRollback: vi.fn() });
+
+        expect(screen.queryByText('Published')).not.toBeInTheDocument();
+        expect(screen.queryByText('Draft')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /publish|roll back/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Publishing history' })).not.toBeInTheDocument();
+    });
+
+    it('marks the published version, and the versions newer than it as drafts', () => {
+        renderHistory({ published: 2 });
+
+        expect(within(item(2)).getByText('Published')).toBeInTheDocument();
+        expect(within(item(3)).getByText('Draft')).toBeInTheDocument();
+        expect(within(item(1)).queryByText(/Published|Draft/)).not.toBeInTheDocument();
+    });
+
+    it('offers to publish any version when none is published, and to roll back none', () => {
+        renderHistory({ published: null, onPublish: vi.fn(), onRollback: vi.fn() });
+
+        expect(screen.getAllByText('Draft')).toHaveLength(3);
+        for (const number of [1, 2, 3]) {
+            expect(screen.getByRole('button', { name: `Publish version ${number}` })).toBeInTheDocument();
+        }
+        expect(screen.queryByRole('button', { name: /roll back/i })).not.toBeInTheDocument();
+    });
+
+    it('offers publish on newer versions and roll back on older ones, and neither on the published one', () => {
+        renderHistory({ published: 2, onPublish: vi.fn(), onRollback: vi.fn() });
+
+        expect(within(item(3)).getByRole('button', { name: 'Publish version 3' })).toBeInTheDocument();
+        expect(within(item(1)).getByRole('button', { name: 'Roll back to version 1' })).toBeInTheDocument();
+        expect(within(item(2)).queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('offers an action only when the host passes its callback', async () => {
+        const onView = vi.fn();
+        const { user, rerender } = renderHistory({ published: 2 });
+
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+        rerender({ onView });
+        await user.click(screen.getByRole('button', { name: 'View version 3' }));
+        expect(onView).toHaveBeenCalledWith(v3);
+    });
+
+    it('publishes a newer version with a reason, then moves focus to its row', async () => {
+        const onPublish = vi.fn(() => Promise.resolve());
+        const { user } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        const dialog = screen.getByRole('dialog', { name: 'Publish version 3' });
+        expect(dialog).toHaveAccessibleDescription('Version 3 replaces version 2 as the published version.');
+
+        await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        await user.click(within(dialog).getByRole('button', { name: 'Publish version 3' }));
+
+        expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now');
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(item(3)).toHaveFocus();
+    });
+
+    it('says a first publish makes the version the published one', async () => {
+        const { user } = renderHistory({ published: null, onPublish: vi.fn() });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 1' }));
+
+        expect(screen.getByRole('dialog')).toHaveAccessibleDescription('Version 1 becomes the published version.');
+    });
+
+    it('rolls back to an older version with a reason, through a destructive confirm', async () => {
+        const onRollback = vi.fn();
+        const { user } = renderHistory({ published: 2, onRollback });
+
+        await user.click(screen.getByRole('button', { name: 'Roll back to version 1' }));
+        const dialog = screen.getByRole('dialog', { name: 'Roll back to version 1' });
+        expect(dialog).toHaveAccessibleDescription('Version 1 replaces version 2 as the published version.');
+
+        const confirm = within(dialog).getByRole('button', { name: 'Roll back to version 1' });
+        expect(confirm).toHaveClass('bg-destructive');
+
+        await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Version 2 broke the gate');
+        await user.click(confirm);
+
+        expect(onRollback).toHaveBeenCalledWith(v1, 'Version 2 broke the gate');
+    });
+
+    it('keeps the dialog open with the refusal when a publish fails, and gives focus back to the button on cancel', async () => {
+        const onPublish = vi.fn(() => Promise.reject(new Error('Version 3 is already published.')));
+        const { user } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Ready');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Version 3 is already published.');
+
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.getByRole('button', { name: 'Publish version 3' })).toHaveFocus();
+    });
+
+    it("shows the host's message about the reason in the dialog", async () => {
+        const { user } = renderHistory({ published: 2, onPublish: vi.fn(), reasonError: 'The reason is too long.' });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveAccessibleDescription('The reason is too long.');
+    });
+
+    it('passes its reason limits to the dialog', async () => {
+        const onPublish = vi.fn();
+        const { user } = renderHistory({ published: 2, onPublish, reasonMinLength: 10, reasonMaxLength: 20 });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Ready');
+        await user.keyboard('{Control>}{Enter}{/Control}');
+
+        expect(onPublish).not.toHaveBeenCalled();
+        expect(screen.getByText('5 of 20 characters')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('Give a reason of at least 10 characters.');
+    });
+
+    it('compares two versions picked by keyboard, older first, and picks no third', async () => {
+        const onCompare = vi.fn();
+        const { user } = renderHistory({ onCompare });
+
+        const compare = screen.getByRole('button', { name: 'Compare' });
+        expect(compare).toBeDisabled();
+        expect(compare).toHaveAccessibleDescription('Pick two versions to compare.');
+
+        within(item(3)).getByRole('checkbox', { name: 'Compare version 3' }).focus();
+        await user.keyboard(' ');
+        await user.click(within(item(1)).getByRole('checkbox', { name: 'Compare version 1' }));
+
+        expect(within(item(2)).getByRole('checkbox', { name: 'Compare version 2' })).toBeDisabled();
+        expect(compare).toBeEnabled();
+        expect(compare).toHaveAccessibleDescription('Version 1 and version 3 picked.');
+
+        await user.click(compare);
+        expect(onCompare).toHaveBeenCalledWith(v1, v3);
+
+        await user.click(within(item(3)).getByRole('checkbox', { name: 'Compare version 3' }));
+        expect(compare).toBeDisabled();
+        expect(compare).toHaveAccessibleDescription('Version 1 picked. Pick one more to compare.');
+        expect(within(item(2)).getByRole('checkbox', { name: 'Compare version 2' })).toBeEnabled();
+    });
+
+    it('lists the moves of the published pointer, newest first', () => {
+        const log: PointerMove[] = [
+            { kind: 'publish', from: null, to: 1, by: 'Ann', at: '2026-12-20T10:05:00Z', reason: 'Ready for the team' },
+            { kind: 'publish', from: 1, to: 3, by: 'Ann', at: '2026-12-22T14:10:00Z', reason: 'The new gate' },
+            { kind: 'rollback', from: 3, to: 2, by: 'Bo', at: '2026-12-22T14:40:00Z', reason: 'Version 3 broke the gate' },
+        ];
+
+        renderHistory({ published: 2, pointerLog: log });
+
+        const section = screen.getByRole('region', { name: 'Publishing history' });
+        expect(within(section).getByRole('heading', { level: 3 })).toBeInTheDocument();
+
+        const moves = within(within(section).getByRole('list')).getAllByRole('listitem');
+        expect(moves).toHaveLength(3);
+        expect(moves[0]).toHaveTextContent('Rolled back to version 2 (was version 3)');
+        expect(moves[0]).toHaveTextContent('by Bo');
+        expect(moves[0]).toHaveTextContent('20 minutes ago');
+        expect(moves[0]).toHaveTextContent('Dec 22, 2026, 2:40 PM');
+        expect(moves[0]).toHaveTextContent('Version 3 broke the gate');
+        expect(moves[1]).toHaveTextContent('Published version 3 (was version 1)');
+        expect(moves[2]).toHaveTextContent(/^Published version 1by Ann/);
+    });
+
+    it('says when no version has been published yet', () => {
+        renderHistory({ published: null, pointerLog: [] });
+
+        expect(within(screen.getByRole('region', { name: 'Publishing history' })).getByText('No version has been published.')).toBeInTheDocument();
+    });
+
+    it('says when there are no versions', () => {
+        renderHistory({ versions: [] });
+
+        expect(screen.getByText('No versions yet.')).toBeInTheDocument();
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    });
+
+    it('loads more versions, shows it is loading, and moves focus to the first one loaded', async () => {
+        let finish!: () => void;
+        const onLoadMore = vi.fn(() => new Promise<void>((done) => (finish = done)));
+        const { user, rerender } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        const more = screen.getByRole('button', { name: 'Load more versions' });
+        await user.click(more);
+
+        expect(onLoadMore).toHaveBeenCalledTimes(1);
+        expect(more).toBeDisabled();
+        expect(screen.getByRole('list', { name: 'Versions' })).toHaveAttribute('aria-busy', 'true');
+
+        rerender({ versions: [v3, v2, v1], hasMore: false, onLoadMore });
+        await act(async () => finish());
+
+        expect(screen.queryByRole('button', { name: 'Load more versions' })).not.toBeInTheDocument();
+        await waitFor(() => expect(item(1)).toHaveFocus());
+    });
+
+    it('loads more with a host that answers at once', async () => {
+        const onLoadMore = vi.fn();
+        const { user } = renderHistory({ versions: [v3], hasMore: true, onLoadMore });
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+
+        expect(onLoadMore).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: 'Load more versions' })).toBeEnabled();
+    });
+
+    it('takes its heading and its level', () => {
+        renderHistory({ heading: 'Prompt versions', headingLevel: 3, published: null, pointerLog: [] });
+
+        expect(screen.getByRole('heading', { level: 3, name: 'Prompt versions' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 4, name: 'Publishing history' })).toBeInTheDocument();
+    });
+});

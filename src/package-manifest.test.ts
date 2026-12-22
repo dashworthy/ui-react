@@ -26,6 +26,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the versions entry to its built files', () => {
+        expect(manifest.exports['./versions']).toEqual({
+            types: './dist/versions.d.ts',
+            import: './dist/versions.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -43,6 +50,7 @@ describe('package manifest', () => {
             .map((target) => target.import.replace(/^\.\/dist\/(.+)\.js$/, 'src/$1.ts'));
 
         expect(built).toContain('src/headless.ts');
+        expect(built).toContain('src/versions.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });
