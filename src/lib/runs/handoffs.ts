@@ -43,8 +43,9 @@ export type ConnectorLights = {
  * along the tree from each one's giver, through every card between them.
  * Between siblings the light runs along their parent's bus and does not
  * climb to the parent's card. A handoff from outside the tree, or from no
- * one named, lights the drop into its card alone. Where two arrivals cross
- * the same bus, the later one's stretch is lit.
+ * one named, lights the drop into its card alone, and one a node gave
+ * itself lights its card alone. Where two arrivals cross the same bus, the
+ * later one's stretch is lit.
  */
 export function lightHandoffs(root: RunNode, receivers: readonly string[]): ConnectorLights {
     const nodes = new Map<string, RunNode>();
@@ -69,7 +70,12 @@ export function lightHandoffs(root: RunNode, receivers: readonly string[]): Conn
         cards.add(receiver);
 
         const giver = node.handoff?.from;
-        const path = giver && giver !== receiver ? pathBetween(root, giver, receiver) : null;
+
+        if (giver === receiver) {
+            continue;
+        }
+
+        const path = giver ? pathBetween(root, giver, receiver) : null;
 
         if (path === null) {
             if (parents.has(receiver)) {
