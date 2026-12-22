@@ -10,6 +10,7 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems and problems into line markers |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -180,6 +181,64 @@ This repository's
 `skills/`, not part of the installed package) is the full guide: field names for grids, charts,
 metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
+
+## Problems
+
+`ProblemsList` (from `@dashworthy/ui-react/problems`) shows why something cannot be saved: each
+problem with its severity in words, grouped by the element it is about, under a heading that counts
+them.
+
+```tsx
+import { ProblemsList, problemsFromErrors } from '@dashworthy/ui-react/problems';
+
+const problems = problemsFromErrors(form.errors, (path) => locate(flow, path));
+
+<ProblemsList problems={problems} onSelect={(target) => select(target.id)} wholeLabel="Whole flow" />;
+```
+
+A `Problem` is `{ severity, message }`, with what else you have:
+
+| Field | Type | |
+| --- | --- | --- |
+| `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. |
+| `message` | `string` | |
+| `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `id` are listed together. Leave it out for a problem about the whole. |
+| `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
+| `line` | `number?` | Its line in the document's text, from 1. |
+| `path` | `string?` | The error bag's path it came from. |
+| `id` | `string?` | A key unique among the problems. |
+
+- **From an error bag.** `problemsFromErrors(errors, resolve)` takes a flat bag of dotted paths
+  to messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and
+  gives a problem per message, in the bag's order. Your `resolve(path)` answers
+  `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
+  that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
+  otherwise.
+- **Order.** Groups follow the order each element first appears in `problems`, and problems keep
+  their order within a group, so sort them as you want them shown. Problems about the whole form
+  one group, named by `wholeLabel` (`General` by default).
+- **Selecting.** With `onSelect(target, problem)`, a problem about an element is a button, named
+  with the element (`Error Route review → ship: To: No stage is named ship.`), that you answer by
+  selecting the node or edge or focusing the field. Without it, problems are text. A problem
+  about the whole is always text.
+- **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
+  problem with a line, its field before its message, for a text view's markers.
+- **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
+  and `onOpenChange` to hold it yourself), and the count stays in view.
+- **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
+  shows.
+- **Announcing.** A polite live region reads the count out when the list first shows problems and
+  each time the count changes, and never again for a draw that leaves it the same. It stays in the
+  page with `empty="hidden"`, so going to none is heard.
+
+| Prop | |
+| --- | --- |
+| `problems` | The problems, in the order to show them. |
+| `onSelect` | Called with a problem's target and the problem on click, Enter or Space. |
+| `empty` | `message` (default) or `hidden`. |
+| `collapsible`, `defaultOpen`, `open`, `onOpenChange` | Folding, as above. |
+| `headingLevel` | 2 (default) to 6, to fit your page's outline. |
+| `wholeLabel` | The name of the group about the whole. |
 
 ## Develop
 
