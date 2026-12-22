@@ -258,7 +258,7 @@ export function VersionHistory({
                                 {(onView !== undefined || canPublish || canRollback) && (
                                     <div className="flex flex-wrap gap-2 pt-1">
                                         {onView !== undefined && (
-                                            <Button size="sm" variant="ghost" onClick={() => onView(version)}>
+                                            <Button size="sm" variant="outline" onClick={() => onView(version)}>
                                                 View<span className="sr-only"> version {version.number}</span>
                                             </Button>
                                         )}
