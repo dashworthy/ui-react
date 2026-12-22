@@ -516,16 +516,24 @@ export function RunLanes({
     const overlay = useRef<HTMLDivElement>(null);
     const tracks = useRef(new Map<string, HTMLElement>());
     const [geometry, setGeometry] = useState<Geometry>({ width: 0, tracks: new Map() });
-    const trackRef = useCallback(
-        (id: string) => (element: HTMLElement | null) => {
-            if (element) {
-                tracks.current.set(id, element);
-            } else {
-                tracks.current.delete(id);
-            }
-        },
-        [],
-    );
+    /* One ref per lane, kept across renders, so a live view's tick does not let go of and take back every track. */
+    const trackRefs = useRef(new Map<string, (element: HTMLElement | null) => void>());
+    const trackRef = (id: string) => {
+        let ref = trackRefs.current.get(id);
+
+        if (!ref) {
+            ref = (element: HTMLElement | null) => {
+                if (element) {
+                    tracks.current.set(id, element);
+                } else {
+                    tracks.current.delete(id);
+                }
+            };
+            trackRefs.current.set(id, ref);
+        }
+
+        return ref;
+    };
 
     useLayoutEffect(() => {
         const measure = () => {
