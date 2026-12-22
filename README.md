@@ -264,7 +264,8 @@ scrolls sideways in its own box.
 
 - **Summary.** A bar over the tree counts the run's steps (the nodes under the root) and those
   running, needing a person and failed, each status counted once per branch: a parallel stage that
-  failed because a branch's command failed is one failure.
+  failed because a branch's command failed is one failure. A screen reader hears a count change;
+  the run's cost and tokens, at the bar's end, change too often to be read out.
 - **Folding.** A card with children has a fold button that counts what it holds. Folded, the
   button takes the colour of the most urgent status it hides.
 - **Reasons.** A failed card's status opens why it failed, and a needs-person card's opens what

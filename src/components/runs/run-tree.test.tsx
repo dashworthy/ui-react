@@ -516,7 +516,6 @@ describe('RunTree summary', () => {
     it('counts the steps, and those running, needing a person and failed', () => {
         const { container } = render(<RunTree run={releaseRun(T0)} now={T0} />);
 
-        expect(summary(container)).toHaveAttribute('role', 'status');
         expect(count(container, 'total')).toHaveTextContent(/^17 steps$/);
         expect(count(container, 'running')).toHaveTextContent(/^0 running$/);
         expect(count(container, 'needs-person')).toHaveTextContent(/^1 needs you$/);
@@ -552,6 +551,26 @@ describe('RunTree summary', () => {
         );
 
         expect(count(single, 'total')).toHaveTextContent(/^1 step$/);
+    });
+
+    /*
+     | The counts are a polite live region, so a change in one is announced.
+     | The cost and tokens change with nearly every message, so they sit
+     | outside it rather than have the whole bar read out again each time.
+     */
+    it('announces the counts, and keeps the cost and tokens out of what it announces', () => {
+        const { container } = render(<RunTree run={researchRun(T0)} now={T0} />);
+        const live = container.querySelector<HTMLElement>(
+            '[data-slot="run-tree-summary"][role="status"], [data-slot="run-tree-summary"] [role="status"]',
+        )!;
+
+        expect(count(container, 'usage')).toBeInTheDocument();
+        expect(live).not.toContainElement(count(container, 'usage'));
+        expect(live).not.toHaveTextContent(/tokens|\$/);
+        ['total', 'running', 'needs-person', 'failed'].forEach((name) =>
+            expect(live).toContainElement(count(container, name)),
+        );
+        expect(live).toHaveAttribute('aria-live', 'polite');
     });
 
     it('totals the run’s cost and tokens only when it has them', () => {

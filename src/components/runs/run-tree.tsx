@@ -333,8 +333,9 @@ const COUNTED: { status: RunStatus; text: (count: number) => string }[] = [
 /**
  * The bar over the tree: how many steps the run has (every node under the
  * root), how many are running, need a person and have failed, and the run's
- * cost and tokens when it has them. A polite live region, so a change in a
- * count is announced.
+ * cost and tokens when it has them. The counts are a polite live region, so
+ * a change in one is announced; the cost and tokens, which change with
+ * nearly every message, sit outside it.
  */
 function Summary({ run, formatCost }: { run: RunNode; formatCost: (amount: number) => string }) {
     const counts = countStatuses(run);
@@ -345,26 +346,28 @@ function Summary({ run, formatCost }: { run: RunNode; formatCost: (amount: numbe
     ].filter((part): part is string => part !== null);
 
     return (
-        <div role="status" data-slot="run-tree-summary" className="flex flex-wrap items-center gap-2 text-sm">
-            <span data-count="total" className="mr-1 font-medium">
-                {counts.total} {counts.total === 1 ? 'step' : 'steps'}
-            </span>
-            {COUNTED.map(({ status, text }) => {
-                const count = counts[status];
-                const Icon = statusIcon(status);
+        <div data-slot="run-tree-summary" className="flex flex-wrap items-center gap-2 text-sm">
+            <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2">
+                <span data-count="total" className="mr-1 font-medium">
+                    {counts.total} {counts.total === 1 ? 'step' : 'steps'}
+                </span>
+                {COUNTED.map(({ status, text }) => {
+                    const count = counts[status];
+                    const Icon = statusIcon(status);
 
-                return (
-                    <Badge
-                        key={status}
-                        data-count={status}
-                        variant={count > 0 ? statusBadgeVariant(status) : 'outline'}
-                        className={cn(count === 0 && 'text-muted-foreground')}
-                    >
-                        <Icon aria-hidden="true" />
-                        {text(count)}
-                    </Badge>
-                );
-            })}
+                    return (
+                        <Badge
+                            key={status}
+                            data-count={status}
+                            variant={count > 0 ? statusBadgeVariant(status) : 'outline'}
+                            className={cn(count === 0 && 'text-muted-foreground')}
+                        >
+                            <Icon aria-hidden="true" />
+                            {text(count)}
+                        </Badge>
+                    );
+                })}
+            </div>
             {usage.length > 0 ? (
                 <span data-count="usage" className="ml-auto text-xs tabular-nums text-muted-foreground">
                     {usage.join(' · ')}
