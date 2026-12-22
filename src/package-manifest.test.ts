@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import type { Options } from 'tsup';
+import { describe, expect, it, vi } from 'vitest';
+import tsupConfig from '../tsup.config';
+
+// defineConfig returns its argument; loading the real tsup (esbuild) fails under jsdom.
+vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 
 interface Manifest {
     exports: Record<string, unknown>;
@@ -29,5 +34,15 @@ describe('package manifest', () => {
         ];
 
         expect(names.filter((name) => name.startsWith('@dashworthy/'))).toEqual([]);
+    });
+
+    it('builds every exported module from a tsup entry', () => {
+        const entries = (tsupConfig as Options).entry as string[];
+        const built = Object.values(manifest.exports)
+            .filter((target): target is { import: string } => typeof target === 'object' && target !== null)
+            .map((target) => target.import.replace(/^\.\/dist\/(.+)\.js$/, 'src/$1.ts'));
+
+        expect(built).toContain('src/headless.ts');
+        expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

@@ -24,7 +24,24 @@ describe('public API surface', () => {
     expect(typeof api.createSort).toBe('function');
   });
 
-  it('no longer exports the scaffold placeholder', () => {
-    expect('LIBRARY_NAME' in api).toBe(false);
+  it('exports exactly the public values', () => {
+    expect(Object.keys(api).sort()).toEqual([
+      'FILTER_OPERATORS',
+      'FILTER_SET_OPERATORS',
+      'FilterOperator',
+      'FilterSetOperator',
+      'SORT_OPERATORS',
+      'SortOperator',
+      'createFilter',
+      'createFilterSet',
+      'createSort',
+      'serializeFilter',
+      'serializeFilterSet',
+      'serializeFilterSets',
+      'serializeSorts',
+      'useFilterSetBuilder',
+      'useFilterSetManager',
+      'useSortManager',
+    ]);
   });
 });

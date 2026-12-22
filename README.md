@@ -18,7 +18,8 @@ filter and sort payloads for the visualizations API.
 npm install @dashworthy/ui-react
 ```
 
-React 19 and Tailwind CSS 4 are peer dependencies. The headless entry needs only React.
+React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
+headless entry imports only React.
 
 ## Theme
 
@@ -86,8 +87,12 @@ const body = { ...filters.toPayload(), ...sorts.toPayload() };
 ```
 
 A filter set must hold at least one filter before you send it: the API rejects an empty
-`filters` array. `skills/building-visualization-queries/SKILL.md` is the full guide, with typed
-fields and the operator reference.
+`filters` array. Pass a fields interface as the hooks' type argument (each schema `field` mapped
+to its value type) to have `field` autocomplete and `value` checked per field.
+
+In the source repository, the `building-visualization-queries` skill
+(`packages/dashworthy/ui-react/skills/`, not part of the npm package) is the full guide, with the
+operator reference.
 
 ## Develop
 
