@@ -1,12 +1,44 @@
 import { isLive } from './status';
 import type { RunMoment, RunPart } from './types';
 
-/** A date and time that names no offset: UTC, as the grid reads a database moment. */
-const NO_OFFSET = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+/*
+ | A date and time as a database or ISO writes it: a T or a space between the
+ | two, seconds and a fraction maybe, and an offset maybe, as Z, ±HH, ±HHMM or
+ | ±HH:MM. One that names no offset is UTC, as the grid reads a database
+ | moment.
+ */
+const MOMENT =
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+
+/**
+ * The ISO form of a moment `MOMENT` matches: a T, a fraction of at most three
+ * digits and an offset of hours and minutes, which every browser reads alike.
+ */
+function isoOf(match: RegExpExecArray): string {
+    const [, date, time, seconds, fraction, offset] = match;
+    const secondsPart = seconds === undefined ? '' : `:${seconds}`;
+    const fractionPart =
+        seconds === undefined || fraction === undefined
+            ? ''
+            : `.${fraction.slice(0, 3).padEnd(3, '0')}`;
+
+    return `${date}T${time}${secondsPart}${fractionPart}${isoOffset(offset)}`;
+}
+
+function isoOffset(offset: string | undefined): string {
+    if (offset === undefined || offset.toUpperCase() === 'Z') {
+        return 'Z';
+    }
+
+    const digits = offset.slice(1).replace(':', '');
+
+    return `${offset[0]}${digits.slice(0, 2)}:${digits.slice(2) || '00'}`;
+}
 
 /**
  * Milliseconds since the epoch of a moment, or null when it is missing or
- * cannot be read. A string with no offset is UTC.
+ * cannot be read. A string with no offset is UTC, and one with a space for
+ * its T or an hour-only offset is read as its ISO form.
  */
 export function toMs(moment: RunMoment | null | undefined): number | null {
     if (moment === null || moment === undefined) {
@@ -24,8 +56,8 @@ export function toMs(moment: RunMoment | null | undefined): number | null {
     }
 
     const text = moment.trim();
-    const local = NO_OFFSET.exec(text);
-    const ms = Date.parse(local ? `${local[1]}T${local[2]}Z` : text);
+    const match = MOMENT.exec(text);
+    const ms = Date.parse(match ? isoOf(match) : text);
 
     return Number.isNaN(ms) ? null : ms;
 }

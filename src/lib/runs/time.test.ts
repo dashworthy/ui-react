@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runsToNow, spanMs, spanOf, toMs } from './time';
 import type { RunStatus } from './types';
 
@@ -45,6 +45,35 @@ describe('toMs', () => {
             expect(toMs(moment)).toBe(T0);
         },
     );
+
+    /*
+     | Databases write a moment with an offset as `2026-12-22 14:03:07+00`:
+     | a space, an hour-only offset, maybe microseconds. Only the ISO form,
+     | with a T and an offset of hours and minutes, is read alike by every
+     | browser, so that is all the browser's own parser is handed.
+     */
+    it.each([
+        ['2026-12-22 14:00:00+00', T0],
+        ['2026-12-22T14:00:00+00', T0],
+        ['2026-12-22 09:00:00-05', T0],
+        ['2026-12-22 19:30:00+0530', T0],
+        ['2026-12-22 19:30:00+05:30', T0],
+        ['2026-12-22 14:00:00Z', T0],
+        ['2026-12-22 14:00:00.250Z', T0 + 250],
+        ['2026-12-22 14:00:00.250123+00', T0 + 250],
+        ['2026-12-22 14:00+00', T0],
+    ])('reads %s, which has an offset, in the form every browser reads', (moment, expected) => {
+        const parse = vi.spyOn(Date, 'parse');
+
+        try {
+            expect(toMs(moment)).toBe(expected);
+            parse.mock.calls.forEach(([text]) =>
+                expect(text).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{3})?)?(?:Z|[+-]\d{2}:\d{2})$/),
+            );
+        } finally {
+            parse.mockRestore();
+        }
+    });
 
     it.each([
         ['null', null],
