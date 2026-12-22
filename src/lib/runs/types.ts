@@ -1,0 +1,238 @@
+/**
+ * The data every run view takes: ./run-tree, ./branch-graph, ./crew, ./fleet,
+ * ./handoff, ./lanes, ./inbox, ./sequence, ./time-split and the ./timeline
+ * Gantt. The shapes are generic, not any one app's: an app maps its own
+ * records onto them, and a view shows only what the data holds.
+ *
+ * Every shape is a plain object type (no classes, no enums), so the copy one
+ * entry re-exports and the copy another re-exports are the same type to
+ * TypeScript, and data built for one view can be passed to another.
+ */
+
+/**
+ * Where a piece of a run stands.
+ *
+ * - `not-started`: queued, or not reached yet.
+ * - `running`: doing its work now.
+ * - `needs-person`: waiting for a person to answer (a gate, an approval).
+ * - `waiting`: waiting on something else: another run, a dependency, a slower branch.
+ * - `done`: finished as it should.
+ * - `failed`: finished in failure.
+ * - `stopped`: cancelled before it finished.
+ */
+export type RunStatus =
+    | 'not-started'
+    | 'running'
+    | 'needs-person'
+    | 'waiting'
+    | 'done'
+    | 'failed'
+    | 'stopped';
+
+/**
+ * A moment: an ISO 8601 string, milliseconds since the epoch, or a Date. A
+ * string with no offset (`2026-12-22 14:03:07`) is UTC, as the grid reads
+ * database moments.
+ */
+export type RunMoment = string | number | Date;
+
+/** How full a worker's context window is, in tokens. */
+export type RunContext = {
+    used: number;
+    limit: number;
+};
+
+/** What a handed-on item is. */
+export type RunHandoffItemKind = 'file' | 'source' | 'fact' | 'decision' | 'note';
+
+/** One thing a handoff passed on. A lost item was meant to pass on and did not, for `reason`. */
+export type RunHandoffItem = {
+    label: string;
+    kind?: RunHandoffItemKind;
+    lost?: boolean;
+    reason?: string | null;
+};
+
+/**
+ * Work handed from one piece of a run to another. On a part, `handoff` is the
+ * last one it was given: `from` names the part that gave it, by id, in the
+ * same data. A view lights a handoff when one it has not seen arrives, and
+ * tells handoffs apart by `id`, or by `from`, `at` and `text` without one.
+ */
+export type RunHandoff = {
+    id?: string;
+    /** The id of the part that gave it. */
+    from?: string | null;
+    /** The id of the part it was given to; on a part's own `handoff`, that part. */
+    to?: string | null;
+    /** What it said. */
+    text?: string | null;
+    at?: RunMoment | null;
+    /** What it passed on, for ./handoff's cards. */
+    items?: readonly RunHandoffItem[];
+};
+
+/** One of a part's latest steps (an event, a tool call), oldest first, for a card that unfolds them. */
+export type RunStep = {
+    id?: string;
+    label: string;
+    at?: RunMoment | null;
+    status?: RunStatus;
+};
+
+/**
+ * A piece of a run with a status and a time: a node in a tree, a block in a
+ * lane, a bar in a timeline, a step in a relay. Only `id`, `name` and
+ * `status` are required; a view leaves out what a part does not carry.
+ */
+export type RunPart = {
+    /** Unique among the parts a view is given. */
+    id: string;
+    name: string;
+    status: RunStatus;
+    /** A word or two under the name: what the part is (`group`, `command`), or the model a worker runs. */
+    caption?: string | null;
+    start?: RunMoment | null;
+    /** Left out while the part is live: its time then runs to now. */
+    end?: RunMoment | null;
+    /** The stage's visit, from 1; a badge shows from the second visit. */
+    visit?: number | null;
+    /** The visit's attempt, from 1; a badge shows from the second attempt. */
+    attempt?: number | null;
+    /** One line on what it is doing now, or its latest event. */
+    activity?: string | null;
+    /** Why it failed, or what it asks a person; a failed or needs-person part opens it in a dialog. */
+    reason?: string | null;
+    /** The last handoff it was given. */
+    handoff?: RunHandoff | null;
+    /** What its own work cost, in the app's currency; a view formats it. */
+    cost?: number | null;
+    /** The tokens its own work used. */
+    tokens?: number | null;
+    context?: RunContext | null;
+    /** The names of the tools it used. */
+    tools?: readonly string[];
+    /** Its latest steps, oldest first. */
+    steps?: readonly RunStep[];
+};
+
+/**
+ * A part of a run that holds parts: the run itself at the root, a group
+ * holding its inner stages, a parallel stage holding its branches or items, a
+ * branch holding its commands. Children are in order.
+ */
+export type RunNode = RunPart & {
+    children?: readonly RunNode[];
+    /**
+     * Its children run at the same time (a parallel stage's branches), not
+     * one after another (a group's stages). ./branch-graph forks lanes here.
+     */
+    parallel?: boolean;
+};
+
+/** A person's answer to a part that needs one. */
+export type RunAnswer = 'approve' | 'reject';
+
+/** A way to steer a part: stop it, start it again, or send it a message. */
+export type RunSteer =
+    | { type: 'stop' }
+    | { type: 'retry' }
+    | { type: 'message'; text: string };
+
+/* ./lanes ------------------------------------------------------------------ */
+
+/**
+ * A lane: one worker (or run) with its blocks over time. A block's
+ * `handoff.from` names the block, in any lane, that handed it work; the view
+ * draws that handoff between the two lanes.
+ */
+export type RunLane = {
+    id: string;
+    name: string;
+    caption?: string | null;
+    blocks: readonly RunPart[];
+};
+
+/* ./handoff ---------------------------------------------------------------- */
+
+/**
+ * A relay: its steps in order, a column each, and the handoffs between them,
+ * each from one step's id to a later step's.
+ */
+export type RunRelay = {
+    steps: readonly RunPart[];
+    handoffs: readonly RunHandoff[];
+};
+
+/* ./sequence --------------------------------------------------------------- */
+
+/** Who takes part in a sequence: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
+export type SequenceParticipantKind = 'person' | 'worker' | 'tool' | 'external';
+
+/** A column of a sequence diagram, with its lifeline. */
+export type SequenceParticipant = {
+    id: string;
+    name: string;
+    kind: SequenceParticipantKind;
+    caption?: string | null;
+    description?: string | null;
+};
+
+/** A box drawn round adjacent messages: sent at the same time, repeated, or tried again. */
+export type SequenceFrame = {
+    id: string;
+    kind: 'parallel' | 'loop' | 'retry';
+    label?: string | null;
+};
+
+/**
+ * A row of a sequence diagram: a call from one participant to another (or to
+ * itself), or a reply to a call. `status` defaults to done: a failed message
+ * is crossed, a needs-person one is amber, and a running call has no reply yet.
+ */
+export type SequenceMessage = {
+    id: string;
+    from: string;
+    to: string;
+    label: string;
+    at?: RunMoment | null;
+    kind?: 'call' | 'reply';
+    /** The call this replies to. */
+    replyTo?: string | null;
+    status?: RunStatus;
+    /** The frames round it, outermost first. */
+    frames?: readonly SequenceFrame[];
+    detail?: string | null;
+};
+
+export type RunSequence = {
+    participants: readonly SequenceParticipant[];
+    messages: readonly SequenceMessage[];
+};
+
+/* ./time-split ------------------------------------------------------------- */
+
+/**
+ * A share of a run's time, counted once however many branches overlapped in
+ * it. `status` colours it as that status is coloured; without one, slices
+ * take the chart colours in order.
+ */
+export type TimeSlice = {
+    id: string;
+    name: string;
+    ms: number;
+    status?: RunStatus;
+};
+
+/* ./timeline --------------------------------------------------------------- */
+
+/**
+ * A row of the Gantt: its bars (a stage's visits, a gate's wait, a command's
+ * run) and the rows nested under it (a group's stages, a fan-out's items).
+ */
+export type TimelineRow = {
+    id: string;
+    name: string;
+    bars: readonly RunPart[];
+    children?: readonly TimelineRow[];
+};
