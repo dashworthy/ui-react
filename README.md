@@ -99,6 +99,18 @@ life, so a copy kept from an earlier render still reloads the page the grid show
 - A grid given only a `schemaUrl` has the handle from its first render. Before its schema
   arrives, and while a page grid waits for its saved views, `refetch()` settles without a request.
 
+`refetch()` keeps the selection, so a host that deletes selected rows drops them from it:
+
+```tsx
+await remove(selected);
+grid.current?.deselect(selected); // the other selected rows stay selected
+await grid.current?.refetch();
+```
+
+`deselect(rows)` drops the rows from the selection, matched by the schema's row key, including
+rows selected on another page, so they are no longer counted or acted on as selected. Rows that
+are not selected are ignored. Before a `schemaUrl` grid's schema arrives, it does nothing.
+
 ### Cells
 
 | Column type | Cell |

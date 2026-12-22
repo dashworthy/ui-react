@@ -1,5 +1,5 @@
 import type { RowSelectionState } from '@tanstack/react-table';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { GridRow } from './types';
 
 /**
@@ -37,6 +37,30 @@ function retainedRowsOf<Row extends GridRow>(
 }
 
 /**
+ * The selection without the given rows, matched by their key. Answers the
+ * same object when none of them is selected, so deselecting rows that are not
+ * selected changes nothing.
+ */
+function withoutRows(
+    rowSelection: RowSelectionState,
+    rows: readonly GridRow[],
+    keyField: string,
+): RowSelectionState {
+    let next: RowSelectionState | null = null;
+
+    for (const row of rows) {
+        const id = String(row[keyField]);
+
+        if (Object.hasOwn(next ?? rowSelection, id)) {
+            next ??= { ...rowSelection };
+            delete next[id];
+        }
+    }
+
+    return next ?? rowSelection;
+}
+
+/**
  * Row selection that survives paging: the grid only holds the current page's
  * rows, so each selected row's object is kept when it is seen, and a row
  * selected on an earlier page is answered from that store until deselected.
@@ -45,6 +69,10 @@ function retainedRowsOf<Row extends GridRow>(
  * A row must keep its identity while it is unchanged (as a response's rows
  * do): the store is updated during render whenever a selected row is a new
  * object, so rows rebuilt on every render would never settle.
+ *
+ * `deselect(rows)` drops rows from the selection by their key, wherever they
+ * were selected, so a host that deleted them stops seeing them as selected.
+ * It is one function while the key field stays.
  */
 export function useRetainedSelection<Row extends GridRow>(
     rows: Row[],
@@ -74,5 +102,13 @@ export function useRetainedSelection<Row extends GridRow>(
         [rowSelection, rows, keyField, retained],
     );
 
-    return { rowSelection, setRowSelection, selectedRows };
+    const deselect = useCallback(
+        (gone: readonly GridRow[]) =>
+            setRowSelection((selection) =>
+                withoutRows(selection, gone, keyField),
+            ),
+        [keyField],
+    );
+
+    return { rowSelection, setRowSelection, selectedRows, deselect };
 }

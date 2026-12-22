@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -302,3 +302,126 @@ describe('ManagedDataGrid refetch', () => {
         expect(await screen.findByText('Jul 1, 2026, 2:30 PM')).toBeInTheDocument();
     });
 });
+
+const bo = { column_id: 2, column_name: 'Bo', column_created_at: null };
+
+/** Calls the handle's deselect with the given rows. */
+function deselect(
+    ref: React.RefObject<ManagedDataGridHandle | null>,
+    rows: GridRow[],
+) {
+    expect(ref.current?.deselect).toBeTypeOf('function');
+
+    act(() => ref.current!.deselect(rows));
+}
+
+/** The "Select row" checkbox in the table row that shows the name. */
+function rowCheckbox(name: string) {
+    const row = screen.getByText(name).closest('tr');
+
+    expect(row).not.toBeNull();
+
+    return within(row!).getByRole('checkbox', { name: 'Select row' });
+}
+
+describe('ManagedDataGrid deselect', () => {
+    it('drops the rows it is given from the selection, matched by the row key', async () => {
+        const grid = renderGrid({
+            selectable: true,
+            answer: () => page([ada, bo]),
+        });
+
+        await screen.findByText('Ada');
+        await userEvent.click(rowCheckbox('Ada'));
+        await userEvent.click(rowCheckbox('Bo'));
+        expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+        deselect(grid.ref, [{ ...ada, column_name: 'Ada (as the host kept her)' }]);
+
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        expect(rowCheckbox('Ada')).not.toBeChecked();
+        expect(rowCheckbox('Bo')).toBeChecked();
+    });
+
+    it('drops a row selected on an earlier page, and since deleted, from the selection', async () => {
+        const grid = renderGrid({
+            selectable: true,
+            answer: (body) =>
+                page([body.page === 1 ? ada : bo], {
+                    current_page: body.page,
+                    last_page: 2,
+                    total: 51,
+                }),
+        });
+
+        await screen.findByText('Ada');
+        await userEvent.click(rowCheckbox('Ada'));
+        await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+        await screen.findByText('Bo');
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        // Ada is deleted: the host drops her and reloads.
+        grid.answerWith(() => page([bo]));
+
+        deselect(grid.ref, [ada]);
+        await refetch(grid.ref);
+
+        expect(screen.queryByText(/selected$/)).not.toBeInTheDocument();
+    });
+
+    it('ignores rows that are not selected', async () => {
+        const grid = renderGrid({
+            selectable: true,
+            answer: () => page([ada, bo]),
+        });
+
+        await screen.findByText('Ada');
+        await userEvent.click(rowCheckbox('Ada'));
+
+        deselect(grid.ref, [bo, { ...bo, column_id: 99 }]);
+
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        expect(rowCheckbox('Ada')).toBeChecked();
+    });
+
+    it('keeps one handle, which deselects from the selection the grid holds now', async () => {
+        const grid = renderGrid({
+            selectable: true,
+            answer: () => page([ada, bo]),
+        });
+
+        await screen.findByText('Ada');
+        const handle = grid.ref.current;
+        await userEvent.click(rowCheckbox('Ada'));
+        await userEvent.click(rowCheckbox('Bo'));
+
+        act(() => handle!.deselect([bo]));
+
+        expect(grid.ref.current).toBe(handle);
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        expect(rowCheckbox('Ada')).toBeChecked();
+    });
+
+    it('deselects in a grid that fetched its own schema', async () => {
+        const grid = renderGrid({
+            schemaUrlOnly: true,
+            selectable: true,
+            answer: () => page([ada, bo]),
+        });
+
+        await screen.findByText('Ada');
+        await userEvent.click(rowCheckbox('Ada'));
+
+        deselect(grid.ref, [ada]);
+
+        expect(screen.queryByText(/selected$/)).not.toBeInTheDocument();
+    });
+
+    it('does nothing before its schema arrives', async () => {
+        const grid = renderGrid({ schemaUrlOnly: true, schemaPending: true });
+
+        deselect(grid.ref, [ada]);
+
+        expect(grid.dataBodies()).toEqual([]);
+    });
+});
+
