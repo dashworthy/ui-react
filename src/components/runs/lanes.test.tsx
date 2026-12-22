@@ -435,7 +435,7 @@ describe('RunLanes selection and keyboard', () => {
         expect(onSelect).toHaveBeenCalledWith(lanes[1].blocks[0], lanes[1]);
         expect(blockOf('draft')).toHaveAttribute('aria-current', 'true');
 
-        blockOf('plan').focus();
+        act(() => blockOf('plan').focus());
         await userEvent.keyboard('{Enter}');
 
         expect(onSelect).toHaveBeenLastCalledWith(lanes[0].blocks[0], lanes[0]);
@@ -484,7 +484,7 @@ describe('RunLanes selection and keyboard', () => {
     it('moves along a lane with Left and Right, and to its ends with Home and End', async () => {
         render(<RunLanes lanes={crewLanes(T0)} now={T0} />);
 
-        blockOf('draft').focus();
+        act(() => blockOf('draft').focus());
         await userEvent.keyboard('{ArrowRight}');
 
         expect(blockOf('fix')).toHaveFocus();
@@ -513,12 +513,12 @@ describe('RunLanes selection and keyboard', () => {
 
         render(<RunLanes lanes={lanes} now={T0} />);
 
-        blockOf('plan').focus();
+        act(() => blockOf('plan').focus());
         await userEvent.keyboard('{ArrowDown}');
 
         expect(blockOf('draft')).toHaveFocus();
 
-        blockOf('fix').focus();
+        act(() => blockOf('fix').focus());
         await userEvent.keyboard('{ArrowDown}');
 
         expect(blockOf('recheck')).toHaveFocus();
