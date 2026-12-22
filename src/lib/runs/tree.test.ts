@@ -1,0 +1,256 @@
+import { describe, expect, it } from 'vitest';
+import {
+    countStatuses,
+    findNode,
+    flattenRun,
+    pathBetween,
+    rollUpSpan,
+    rollUpTotals,
+    runsLive,
+} from './tree';
+import type { RunNode, RunStatus } from './types';
+
+const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
+const at = (seconds: number) => T0 + seconds * 1_000;
+
+const node = (
+    id: string,
+    status: RunStatus,
+    extra: Partial<RunNode> = {},
+): RunNode => ({ id, name: id, status, ...extra });
+
+/*
+ | run
+ | ├─ plan                (done, 0s to 60s)
+ | ├─ build  (group)      (running, from 60s)
+ | │  ├─ write            (done, 60s to 100s)
+ | │  └─ check            (running, from 100s)
+ | └─ ship                (not started)
+ */
+const run = node('run', 'running', {
+    start: at(0),
+    children: [
+        node('plan', 'done', { start: at(0), end: at(60) }),
+        node('build', 'running', {
+            start: at(60),
+            children: [
+                node('write', 'done', { start: at(60), end: at(100) }),
+                node('check', 'running', { start: at(100) }),
+            ],
+        }),
+        node('ship', 'not-started'),
+    ],
+});
+
+describe('flattenRun and findNode', () => {
+    it('lists the nodes depth first, the root first', () => {
+        expect(flattenRun(run).map((n) => n.id)).toEqual([
+            'run',
+            'plan',
+            'build',
+            'write',
+            'check',
+            'ship',
+        ]);
+    });
+
+    it('finds a node by id anywhere in the tree', () => {
+        expect(findNode(run, 'check')?.status).toBe('running');
+        expect(findNode(run, 'run')).toBe(run);
+        expect(findNode(run, 'nowhere')).toBeNull();
+    });
+});
+
+describe('rollUpSpan', () => {
+    /*
+     | A branch's whole time is the wall-clock span from its first start to
+     | its last end, not a sum: parallel branches overlap, and a sum would
+     | count the same minute twice.
+     */
+    it('spans a finished subtree from its first start to its last end', () => {
+        const parallel = node('tests', 'done', {
+            parallel: true,
+            children: [
+                node('unit', 'done', { start: at(10), end: at(70) }),
+                node('lint', 'done', { start: at(12), end: at(30) }),
+                node('types', 'done', { start: at(11), end: at(95) }),
+            ],
+        });
+
+        expect(rollUpSpan(parallel, at(500))).toEqual({ start: at(10), end: at(95), live: false });
+    });
+
+    it('runs a subtree to now while any node in it is live', () => {
+        expect(rollUpSpan(run, at(130))).toEqual({ start: at(0), end: at(130), live: true });
+        expect(rollUpSpan(findNode(run, 'build')!, at(130))).toEqual({
+            start: at(60),
+            end: at(130),
+            live: true,
+        });
+    });
+
+    it('counts the node’s own times as well as its children’s', () => {
+        const group = node('group', 'done', {
+            start: at(5),
+            end: at(200),
+            children: [node('inner', 'done', { start: at(10), end: at(20) })],
+        });
+
+        expect(rollUpSpan(group, at(500))).toEqual({ start: at(5), end: at(200), live: false });
+    });
+
+    it('leaves out nodes not started', () => {
+        const waiting = node('stage', 'done', {
+            children: [
+                node('first', 'done', { start: at(1), end: at(2) }),
+                node('second', 'not-started', { start: at(50) }),
+            ],
+        });
+
+        expect(rollUpSpan(waiting, at(500))).toEqual({ start: at(1), end: at(2), live: false });
+    });
+
+    it('has no span when nothing in the subtree has started', () => {
+        expect(rollUpSpan(node('empty', 'not-started', { children: [node('a', 'not-started')] }), at(9))).toBeNull();
+    });
+
+    it('keeps the last known end when an ended node does not say when it ended', () => {
+        const partly = node('stage', 'failed', {
+            children: [
+                node('a', 'done', { start: at(1), end: at(4) }),
+                node('b', 'failed', { start: at(2) }),
+            ],
+        });
+
+        expect(rollUpSpan(partly, at(500))).toEqual({ start: at(1), end: at(4), live: false });
+    });
+
+    it('has an unknown end when no node in the subtree has one', () => {
+        expect(rollUpSpan(node('a', 'stopped', { start: at(3) }), at(500))).toEqual({
+            start: at(3),
+            end: null,
+            live: false,
+        });
+    });
+});
+
+describe('rollUpTotals', () => {
+    it('sums cost and tokens over the node and everything under it', () => {
+        const crew = node('lead', 'running', {
+            cost: 0.5,
+            tokens: 1_000,
+            children: [
+                node('a', 'done', { cost: 0.25, tokens: 500 }),
+                node('b', 'running', { children: [node('c', 'done', { cost: 1, tokens: 2_500 })] }),
+            ],
+        });
+
+        expect(rollUpTotals(crew)).toEqual({ cost: 1.75, tokens: 4_000 });
+        expect(rollUpTotals(findNode(crew, 'b')!)).toEqual({ cost: 1, tokens: 2_500 });
+    });
+
+    /*
+     | Loom's events carry no cost or tokens, so a tree mapped from them has
+     | none, and a view must show none rather than $0.00.
+     */
+    it('has no total of what no node carries', () => {
+        expect(rollUpTotals(run)).toEqual({ cost: null, tokens: null });
+        expect(rollUpTotals(node('a', 'done', { cost: 0 }))).toEqual({ cost: 0, tokens: null });
+    });
+});
+
+describe('countStatuses', () => {
+    it('counts the nodes under the root, not the root itself', () => {
+        const counts = countStatuses(run);
+
+        expect(counts.total).toBe(5);
+        expect(counts.done).toBe(2);
+        expect(counts['not-started']).toBe(1);
+    });
+
+    /*
+     | A group runs because its inner stage runs: that is one thing running,
+     | not two. A node counts under its status unless a node under it has
+     | the same status, which is counted instead.
+     */
+    it('counts a status once on each branch, at the deepest node that has it', () => {
+        expect(countStatuses(run).running).toBe(1);
+    });
+
+    it('still counts a parent whose status no child shares', () => {
+        const gated = node('run', 'needs-person', {
+            children: [
+                node('review', 'needs-person', {
+                    children: [node('inner', 'not-started')],
+                }),
+                node('tests', 'failed', {
+                    parallel: true,
+                    children: [
+                        node('unit', 'failed'),
+                        node('lint', 'failed'),
+                        node('types', 'stopped'),
+                    ],
+                }),
+            ],
+        });
+
+        const counts = countStatuses(gated);
+
+        expect(counts['needs-person']).toBe(1);
+        expect(counts.failed).toBe(2);
+        expect(counts.stopped).toBe(1);
+        expect(counts.total).toBe(6);
+    });
+
+    it('counts nothing for a run with no nodes yet', () => {
+        expect(countStatuses(node('run', 'not-started'))).toEqual({
+            total: 0,
+            'not-started': 0,
+            running: 0,
+            'needs-person': 0,
+            waiting: 0,
+            done: 0,
+            failed: 0,
+            stopped: 0,
+        });
+    });
+});
+
+describe('runsLive', () => {
+    it('is true while any started node runs to now', () => {
+        expect(runsLive(run)).toBe(true);
+    });
+
+    it('is false when every node has ended, or the live ones have not started', () => {
+        expect(runsLive(node('a', 'done', { start: at(0), end: at(1) }))).toBe(false);
+        expect(runsLive(node('a', 'running'))).toBe(false);
+        expect(runsLive(node('a', 'waiting', { start: at(0), end: at(4) }))).toBe(false);
+    });
+});
+
+describe('pathBetween', () => {
+    it('goes between siblings through their parent', () => {
+        expect(pathBetween(run, 'plan', 'ship')).toEqual(['plan', 'run', 'ship']);
+    });
+
+    it('goes down from a node to one under it', () => {
+        expect(pathBetween(run, 'run', 'check')).toEqual(['run', 'build', 'check']);
+    });
+
+    it('goes up from a node to one over it', () => {
+        expect(pathBetween(run, 'write', 'run')).toEqual(['write', 'build', 'run']);
+    });
+
+    it('goes between cousins through their nearest shared ancestor', () => {
+        expect(pathBetween(run, 'check', 'plan')).toEqual(['check', 'build', 'run', 'plan']);
+    });
+
+    it('is the node alone from a node to itself', () => {
+        expect(pathBetween(run, 'ship', 'ship')).toEqual(['ship']);
+    });
+
+    it('has no path to a node not in the tree', () => {
+        expect(pathBetween(run, 'plan', 'nowhere')).toBeNull();
+        expect(pathBetween(run, 'nowhere', 'plan')).toBeNull();
+    });
+});
