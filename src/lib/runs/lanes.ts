@@ -161,22 +161,28 @@ export function formatAxisTime(ms: number, step: number, timeZone?: string): str
     return axisFormatter(kind, timeZone).format(ms).replace(/ /g, ' ');
 }
 
+/** A stretch of time in epoch milliseconds, for moving between lanes. */
+export type TimeRange = { start: number; end: number };
+
 /**
- * The id of the block nearest to the moment `at`: the one that spans it, or
- * else the one nearest in time, the earlier on a tie. Up and Down move
- * between lanes by it.
+ * The id of the block nearest to `range`: the one sharing the most time with
+ * it, or, with none sharing any, the one whose middle is nearest its middle;
+ * the earlier on a tie. Up and Down move between lanes by it.
  */
-export function nearestBlock(
-    blocks: readonly { id: string; start: number; end: number }[],
-    at: number,
-): string | undefined {
-    let nearest: { id: string; distance: number } | undefined;
+export function nearestBlock(blocks: readonly (TimeRange & { id: string })[], range: TimeRange): string | undefined {
+    const middle = (stretch: TimeRange) => (stretch.start + stretch.end) / 2;
+    let nearest: { id: string; shared: number; distance: number } | undefined;
 
     for (const block of blocks) {
-        const distance = at < block.start ? block.start - at : at > block.end ? at - block.end : 0;
+        const shared = Math.max(0, Math.min(block.end, range.end) - Math.max(block.start, range.start));
+        const distance = Math.abs(middle(block) - middle(range));
+        const closer =
+            nearest === undefined ||
+            shared > nearest.shared ||
+            (shared === nearest.shared && shared === 0 && distance < nearest.distance);
 
-        if (nearest === undefined || distance < nearest.distance) {
-            nearest = { id: block.id, distance };
+        if (closer) {
+            nearest = { id: block.id, shared, distance };
         }
     }
 

@@ -211,16 +211,23 @@ describe('nearestBlock', () => {
         { id: 'c', start: 50, end: 60 },
     ];
 
-    it('takes the block that spans the moment', () => {
-        expect(nearestBlock(blocks, 25)).toBe('b');
+    /*
+     | Up and Down land on the block in the next lane that shares the most
+     | time with the one left, and with none sharing any, on the one whose
+     | middle is nearest; the earlier on a tie.
+     */
+    it('takes the block that shares the most time with the span', () => {
+        expect(nearestBlock(blocks, { start: 22, end: 28 })).toBe('b');
+        expect(nearestBlock(blocks, { start: 8, end: 30 })).toBe('b');
+        expect(nearestBlock(blocks, { start: 5, end: 25 })).toBe('a');
     });
 
-    it('takes the block nearest in time when none spans it, the earlier on a tie', () => {
-        expect(nearestBlock(blocks, 42)).toBe('c');
-        expect(nearestBlock(blocks, 15)).toBe('a');
+    it('takes the block whose middle is nearest when none shares any time, the earlier on a tie', () => {
+        expect(nearestBlock(blocks, { start: 40, end: 44 })).toBe('c');
+        expect(nearestBlock(blocks, { start: 15, end: 15 })).toBe('a');
     });
 
     it('has none for no blocks', () => {
-        expect(nearestBlock([], 5)).toBeUndefined();
+        expect(nearestBlock([], { start: 5, end: 5 })).toBeUndefined();
     });
 });
