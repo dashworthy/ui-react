@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, formatAxisTime, lanesLive, lanesWindow, nearestBlock, placeSpan } from './lanes';
+import { axisTicks, formatAxisTime, handoffPath, lanesLive, lanesWindow, nearestBlock, placeSpan } from './lanes';
 import type { RunLane, RunPart, RunStatus } from './types';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -229,5 +229,31 @@ describe('nearestBlock', () => {
 
     it('has none for no blocks', () => {
         expect(nearestBlock([], { start: 5, end: 5 })).toBeUndefined();
+    });
+});
+
+describe('handoffPath', () => {
+    /** Every y the path names, control points included. */
+    const ys = (path: string) =>
+        [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((match) => Number(match[2]));
+
+    /*
+     | A handoff along one lane bridges the two blocks inside the lane's own
+     | track, above the blocks: it never rises out of the track into the lane
+     | above, or into the axis over the first lane.
+     */
+    it('keeps a handoff along one lane inside the lane’s track', () => {
+        const path = handoffPath({ x: 100, top: 50, height: 44 }, { x: 100, top: 50, height: 44 }, true);
+
+        expect(Math.min(...ys(path))).toBeGreaterThanOrEqual(50);
+        expect(Math.max(...ys(path))).toBeLessThanOrEqual(50 + 6);
+        expect(path.startsWith('M 94 56')).toBe(true);
+        expect(path.endsWith('106 56')).toBe(true);
+    });
+
+    it('runs a handoff between lanes from the middle of the giver’s lane to the middle of the receiver’s', () => {
+        const path = handoffPath({ x: 100, top: 0, height: 40 }, { x: 300, top: 80, height: 40 }, false);
+
+        expect(path).toBe('M 100 20 C 200 20, 200 100, 300 100');
     });
 });

@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from '
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { formatClockTime, formatDuration } from '../../lib/runs/format';
 import { HANDOFF_LIGHT_MS, useHandoffArrivals } from '../../lib/runs/handoffs';
-import { axisTicks, formatAxisTime, lanesLive, lanesWindow, nearestBlock, placeSpan } from '../../lib/runs/lanes';
+import { axisTicks, formatAxisTime, handoffPath, lanesLive, lanesWindow, nearestBlock, placeSpan } from '../../lib/runs/lanes';
 import type { LanesWindow, SpanPlace } from '../../lib/runs/lanes';
 import { statusAccentClass, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { spanMs, spanOf } from '../../lib/runs/time';
@@ -192,25 +192,6 @@ function sameGeometry(a: Geometry, b: Geometry): boolean {
             return other !== undefined && other.top === track.top && other.height === track.height;
         })
     );
-}
-
-/** The path of a handoff from the end of the block that gave it to the start of the block given it. */
-function handoffPath(
-    from: { x: number; top: number; height: number },
-    to: { x: number; top: number; height: number },
-    sameLane: boolean,
-): string {
-    if (sameLane) {
-        const top = to.top + 2;
-
-        return `M ${from.x - 6} ${top} C ${from.x - 6} ${top - 10}, ${to.x + 6} ${top - 10}, ${to.x + 6} ${top}`;
-    }
-
-    const y1 = from.top + from.height / 2;
-    const y2 = to.top + to.height / 2;
-    const dx = Math.max(16, Math.abs(to.x - from.x) / 2);
-
-    return `M ${from.x} ${y1} C ${from.x + dx} ${y1}, ${to.x - dx} ${y2}, ${to.x} ${y2}`;
 }
 
 /**

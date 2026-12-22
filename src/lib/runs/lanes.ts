@@ -188,3 +188,35 @@ export function nearestBlock(blocks: readonly (TimeRange & { id: string })[], ra
 
     return nearest?.id;
 }
+
+/** How far a lane's blocks sit below the top of its track, in pixels: the room a handoff along the lane bridges in. */
+const BLOCK_INSET = 6;
+
+/**
+ * The path of a handoff from the end of the block that gave it to the start
+ * of the block given it, in pixels inside the lanes' body. Between lanes it
+ * curves from the middle of the giver's lane to the middle of the
+ * receiver's. Along one lane it bridges the two blocks in the room above
+ * them, inside the lane's own track, so it never rises into the lane above
+ * or the axis.
+ */
+export function handoffPath(
+    from: { x: number; top: number; height: number },
+    to: { x: number; top: number; height: number },
+    sameLane: boolean,
+): string {
+    if (sameLane) {
+        const base = to.top + BLOCK_INSET;
+        const crest = to.top + 2;
+        const left = Math.min(from.x, to.x) - BLOCK_INSET;
+        const right = Math.max(from.x, to.x) + BLOCK_INSET;
+
+        return `M ${left} ${base} Q ${left} ${crest}, ${left + 4} ${crest} L ${right - 4} ${crest} Q ${right} ${crest}, ${right} ${base}`;
+    }
+
+    const y1 = from.top + from.height / 2;
+    const y2 = to.top + to.height / 2;
+    const dx = Math.max(16, Math.abs(to.x - from.x) / 2);
+
+    return `M ${from.x} ${y1} C ${from.x + dx} ${y1}, ${to.x - dx} ${y2}, ${to.x} ${y2}`;
+}
