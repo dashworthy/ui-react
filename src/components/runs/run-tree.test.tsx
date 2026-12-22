@@ -1,7 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { releaseRun, researchRun } from './run-fixtures';
 import { RunTree } from './run-tree';
@@ -1119,6 +1119,78 @@ describe('RunTree handoff lights', () => {
 
         expect(lit(container)).toEqual([]);
         expect(announcer).toHaveTextContent(/^$/);
+    });
+
+    /*
+     | The lit stretch of a bus is measured from where its children's drops
+     | meet it. jsdom lays nothing out, so each card's place along its row
+     | is given here: a drop meets the bus 120px into its card.
+     */
+    describe('measuring the lit stretch of a bus', () => {
+        const left = new Map<string, number>();
+        let resized: (() => void)[] = [];
+
+        beforeEach(() => {
+            left.clear();
+            resized = [];
+            vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+                if (this.dataset.part === 'drop') {
+                    return 120;
+                }
+
+                return left.get(this.dataset.nodeId ?? '') ?? 0;
+            });
+            vi.stubGlobal(
+                'ResizeObserver',
+                class {
+                    constructor(callback: () => void) {
+                        resized.push(() => callback());
+                    }
+
+                    observe(): void {}
+
+                    unobserve(): void {}
+
+                    disconnect(): void {}
+                },
+            );
+        });
+
+        afterEach(() => {
+            vi.restoreAllMocks();
+            vi.unstubAllGlobals();
+        });
+
+        const litBus = (name: string) =>
+            item(name).querySelector<HTMLElement>(':scope > [role="group"] > [data-part="bus-lit"]')!;
+
+        it('measures the stretch in a branch unfolded while it is lit', async () => {
+            const user = userEvent.setup();
+
+            left.set('write', 0).set('check', 300);
+
+            const { rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['build']} />);
+
+            rerender(<RunTree run={run({ check: { from: 'write' } })} now={T0} defaultFolded={['build']} />);
+            await user.click(screen.getByRole('button', { name: /^Unfold build,/ }));
+
+            expect(litBus('build')).not.toHaveClass('hidden');
+            expect(litBus('build')).toHaveStyle({ left: '120px', width: '300px' });
+        });
+
+        it('measures the stretch again when the cards under it move', () => {
+            left.set('write', 0).set('check', 300);
+
+            const { rerender } = render(<RunTree run={run()} now={T0} />);
+
+            rerender(<RunTree run={run({ check: { from: 'write' } })} now={T0} />);
+            expect(litBus('build')).toHaveStyle({ left: '120px', width: '300px' });
+
+            left.set('check', 520);
+            act(() => resized.forEach((resize) => resize()));
+
+            expect(litBus('build')).toHaveStyle({ left: '120px', width: '520px' });
+        });
     });
 
     it('tells a screen reader who handed what to whom', () => {

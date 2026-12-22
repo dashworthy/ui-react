@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, RefObject } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
@@ -140,34 +140,51 @@ function Connectors({
 
 /**
  * The lit stretch of a parent's bus, measured from where its children's
- * drops meet the bus. The parent's stub meets it over the first child.
+ * drops meet the bus. The parent's stub meets it over the first child. It
+ * measures from its own place in the list, so a branch unfolded while lit
+ * shows it at once, and again whenever the list or a card in it changes
+ * size, as a fold elsewhere moves the drops.
  */
-function LitBus({ span, list }: { span: BusSpan; list: RefObject<HTMLUListElement | null> }) {
+function LitBus({ span }: { span: BusSpan }) {
+    const self = useRef<HTMLSpanElement>(null);
     const [box, setBox] = useState<{ left: number; width: number } | null>(null);
 
     useLayoutEffect(() => {
-        const element = list.current;
+        const list = self.current?.parentElement;
 
-        if (!element) {
+        if (!list) {
             return;
         }
 
-        const items = [...element.children].filter(
-            (child): child is HTMLElement => child.getAttribute('role') === 'treeitem',
-        );
-        const x = (point: BusPoint) => {
-            const child = items[point === 'center' ? 0 : point];
-            const drop = child?.querySelector<HTMLElement>(':scope > [data-part="drop"]');
+        const measure = () => {
+            const items = [...list.children].filter(
+                (child): child is HTMLElement => child.getAttribute('role') === 'treeitem',
+            );
+            const x = (point: BusPoint) => {
+                const child = items[point === 'center' ? 0 : point];
+                const drop = child?.querySelector<HTMLElement>(':scope > [data-part="drop"]');
 
-            return child ? child.offsetLeft + (drop?.offsetLeft ?? 0) : 0;
+                return child ? child.offsetLeft + (drop?.offsetLeft ?? 0) : 0;
+            };
+            const [from, to] = [x(span.from), x(span.to)];
+            const next = { left: Math.min(from, to), width: Math.abs(from - to) };
+
+            setBox((current) =>
+                current?.left === next.left && current.width === next.width ? current : next,
+            );
         };
-        const [from, to] = [x(span.from), x(span.to)];
+        const observer = new ResizeObserver(measure);
 
-        setBox({ left: Math.min(from, to), width: Math.abs(from - to) });
-    }, [span.from, span.to, list]);
+        measure();
+        observer.observe(list);
+        [...list.children].forEach((child) => observer.observe(child));
+
+        return () => observer.disconnect();
+    }, [span.from, span.to]);
 
     return (
         <span
+            ref={self}
             aria-hidden="true"
             data-part="bus-lit"
             data-from={span.from}
@@ -223,7 +240,6 @@ type BranchProps = {
 function Branch({ node, level, position, siblings }: BranchProps) {
     const tree = useTree();
     const idBase = useId();
-    const list = useRef<HTMLUListElement>(null);
     const { register } = tree;
     const ref = useCallback((element: HTMLElement | null) => register(node.id, element), [register, node.id]);
     const { focusItem } = tree;
@@ -308,8 +324,8 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                             tree.lights.stubs.has(node.id) && LIT_LINE,
                         )}
                     />
-                    <ul ref={list} role="group" className="relative flex items-start">
-                        {bus ? <LitBus span={bus} list={list} /> : null}
+                    <ul role="group" className="relative flex items-start">
+                        {bus ? <LitBus span={bus} /> : null}
                         {children.map((child, index) => (
                             <Branch
                                 key={child.id}
