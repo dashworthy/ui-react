@@ -6,3 +6,4 @@ export * from './lib/docs/spec-lines';
 export * from './lib/docs/use-scroll-in';
 export * from './components/docs/callout';
 export * from './components/docs/steps';
+export * from './components/docs/field-table';

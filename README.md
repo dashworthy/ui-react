@@ -223,6 +223,14 @@ A reader's choices, such as a code block's tab or a tutorial's finished steps, a
 in this tab and in others. On the server and before hydration a choice reads `null`, so a
 prerendered page first shows the defaults.
 
+### Field tables
+
+`FieldTable` reads a Required column of `yes` or `no`, and a Default column of `none` or `—`, as
+text: write those cells as plain strings. Any other default, such as `<code>24h</code>`, shows
+under the field. The filter reads each row's text from the page, so a row needs no text of its
+own. A row opens another table of the page in place when you give it `nested`: define that
+table's rows once, and use them for both.
+
 ## Develop
 
 ```bash
