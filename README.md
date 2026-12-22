@@ -185,8 +185,8 @@ operator reference.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree` is the first; `./branch-graph`, `./crew`, `./fleet`, `./handoff`,
-`./lanes`, `./inbox`, `./sequence`, `./time-split` and the `./timeline` Gantt follow, each its own
+one app's. `./run-tree` and `./sequence` are built; `./branch-graph`, `./crew`, `./fleet`,
+`./handoff`, `./lanes`, `./inbox`, `./time-split` and the `./timeline` Gantt follow, each its own
 entry taking the same shapes. A view shows only what its data holds, and shows answer and steering
 buttons only when the app passes their callbacks.
 
@@ -277,6 +277,69 @@ scrolls sideways in its own box.
   cards shown, Right unfolds a branch or goes into it, Left folds it or goes to the parent, Home
   and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
   gives focus back to the card's status.
+
+### Sequence
+
+```tsx
+import { SequenceDiagram } from '@dashworthy/ui-react/sequence';
+
+<SequenceDiagram sequence={sequence} label="Release notes for 4.2" />;
+```
+
+A sequence diagram: a column for each participant, with its lifeline, and a row for each message
+between them, in time order. A call is a solid arrow and a reply a dashed one; a failed message is
+crossed where it would have arrived, and one waiting on a person is amber. A frame boxes the
+messages sent in parallel (`par`), repeated (`loop`) or tried again (`retry`). Each row gives its
+time into the sequence, with the time of day on hover; a live message shows how long it has gone
+on, ticking each second, and its status, and any message shows its `detail`. A wide diagram
+scrolls sideways in its own box, each column at least 10rem.
+
+It takes a `RunSequence`: `participants` and `messages`.
+
+| `SequenceParticipant` | |
+| --- | --- |
+| `id`, `name` | |
+| `kind` | `person`, `worker` (a stage, an agent), `tool` (a command) or `external` (another run). Each has its own icon. |
+| `caption` | A word or two under the name. |
+| `description` | Given on hover and to a screen reader. |
+
+| `SequenceMessage` | |
+| --- | --- |
+| `id`, `label` | |
+| `from`, `to` | Participants' ids; the same id twice for a message a participant sends itself, drawn as a loop. |
+| `kind` | `call` (the default) or `reply`. |
+| `replyTo` | The call a reply answers: a screen reader hears how long after its call it came. |
+| `at` | When it was sent. Rows are drawn in this order; one with no `at` stays after the message before it. |
+| `status` | `done` by default. `failed` is crossed, `needs-person` amber, and a live status ticks. |
+| `frames` | The frames round it, outermost first: `{ id, kind: 'parallel' \| 'loop' \| 'retry', label? }`. Adjacent messages that share a frame's `id` are boxed together. |
+| `detail` | One line more: a command's output, a transition's reason. |
+
+| Prop | |
+| --- | --- |
+| `sequence` | The `RunSequence`. |
+| `onSelect` | Called with a message when its row is clicked, or on Enter or Space. Without it, rows are not selectable. |
+| `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
+| `onAnswer` | Shows Approve and Reject on a message waiting on a person. |
+| `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. |
+| `label` | The diagram's accessible name; `Sequence` by default. |
+
+- **Participants left out.** A message that names an id no participant has still gets its two
+  ends: a dashed column, named by the id, at the end.
+- **Screen readers.** The rows are an ordered list of the messages in words, such as "Verify to
+  check-links, call: npm run links. 2:07:51 PM, 6m 38s in. Failed: exit code 1. In parallel: Verify
+  branches." The arrows, lifelines and frames are hidden from it. A legend under the diagram keys
+  the lines for a sighted reader.
+- **Keyboard.** Without `onSelect`, Tab reaches the diagram, and the arrow keys scroll it. With
+  `onSelect`, the rows are a list box and one Tab stop: Down and Up move through the rows, Home and
+  End go to the first and last, Enter or Space selects, and Tab goes on to the rows' buttons.
+
+To map a run: a transition is a call from one stage to the next, labelled with its route; a
+command run is a call to its command, answered by a reply with its result; a gate is a
+`needs-person` call to the person, answered once they answer; a wait on another run is a
+`waiting` call to that run; a parallel stage's messages share a `parallel` frame, and a loop back's
+visits a `loop` frame.
 
 ### Mapping your runs
 
