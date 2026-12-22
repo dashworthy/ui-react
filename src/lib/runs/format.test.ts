@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import {
+    contextLevel,
+    contextShare,
+    formatClockTime,
+    formatCost,
+    formatDuration,
+    formatTokens,
+} from './format';
+
+describe('formatDuration', () => {
+    it.each([
+        [0, '0s'],
+        [1, '<1s'],
+        [999, '<1s'],
+        [1_000, '1s'],
+        [59_999, '59s'],
+        [60_000, '1m 00s'],
+        [65_000, '1m 05s'],
+        [3_599_999, '59m 59s'],
+        [3_600_000, '1h 00m'],
+        [3_720_000, '1h 02m'],
+        [86_399_999, '23h 59m'],
+        [86_400_000, '1d 0h'],
+        [273_600_000, '3d 4h'],
+    ])('writes %d ms as %s', (ms, text) => {
+        expect(formatDuration(ms)).toBe(text);
+    });
+
+    /*
+     | A ticking clock only goes up: 59.9 seconds is still 59s, never a
+     | rounded 1m 00s that would then read 1m 00s again a moment later.
+     */
+    it('rounds down, so a ticking clock never runs ahead', () => {
+        expect(formatDuration(59_900)).toBe('59s');
+        expect(formatDuration(3_599_500)).toBe('59m 59s');
+    });
+
+    it.each([
+        ['a negative length', -5_000],
+        ['NaN', Number.NaN],
+    ])('writes %s as 0s', (_case, ms) => {
+        expect(formatDuration(ms)).toBe('0s');
+    });
+});
+
+describe('formatClockTime', () => {
+    const moment = Date.UTC(2026, 11, 22, 19, 3, 7);
+
+    it('writes the time of day in the zone given, with seconds', () => {
+        expect(formatClockTime(moment, 'UTC')).toBe('7:03:07 PM');
+        expect(formatClockTime(moment, 'America/New_York')).toBe('2:03:07 PM');
+    });
+
+    it('falls back to UTC for a zone it does not know', () => {
+        expect(formatClockTime(moment, 'Nowhere/Special')).toBe('7:03:07 PM');
+    });
+});
+
+describe('formatTokens', () => {
+    it.each([
+        [0, '0'],
+        [950, '950'],
+        [1_000, '1k'],
+        [1_250, '1.2k'],
+        [9_960, '9.9k'],
+        [12_345, '12k'],
+        [999_600, '999k'],
+        [1_000_000, '1M'],
+        [1_550_000, '1.5M'],
+        [23_000_000, '23M'],
+    ])('writes %d tokens as %s', (tokens, text) => {
+        expect(formatTokens(tokens)).toBe(text);
+    });
+});
+
+describe('formatCost', () => {
+    it.each([
+        [0, '$0.00'],
+        [0.004, '<$0.01'],
+        [0.005, '$0.01'],
+        [0.42, '$0.42'],
+        [1234.5, '$1,234.50'],
+    ])('writes %d as %s', (amount, text) => {
+        expect(formatCost(amount)).toBe(text);
+    });
+});
+
+describe('context', () => {
+    it('measures how full the window is, from 0 to 1', () => {
+        expect(contextShare({ used: 50_000, limit: 200_000 })).toBe(0.25);
+        expect(contextShare({ used: 250_000, limit: 200_000 })).toBe(1);
+        expect(contextShare({ used: -1, limit: 200_000 })).toBe(0);
+        expect(contextShare({ used: 10, limit: 0 })).toBe(1);
+    });
+
+    /*
+     | A window past four fifths full is getting tight, and past 95% it is
+     | about to run out.
+     */
+    it.each([
+        [0, 'ok'],
+        [159_999, 'ok'],
+        [160_000, 'high'],
+        [189_999, 'high'],
+        [190_000, 'full'],
+        [300_000, 'full'],
+    ] as const)('calls %d of 200k tokens %s', (used, level) => {
+        expect(contextLevel({ used, limit: 200_000 })).toBe(level);
+    });
+});

@@ -1,0 +1,75 @@
+import { isLive } from './status';
+import type { RunMoment, RunPart } from './types';
+
+/** A date and time that names no offset: UTC, as the grid reads a database moment. */
+const NO_OFFSET = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
+/**
+ * Milliseconds since the epoch of a moment, or null when it is missing or
+ * cannot be read. A string with no offset is UTC.
+ */
+export function toMs(moment: RunMoment | null | undefined): number | null {
+    if (moment === null || moment === undefined) {
+        return null;
+    }
+
+    if (typeof moment === 'number') {
+        return Number.isFinite(moment) ? moment : null;
+    }
+
+    if (moment instanceof Date) {
+        const ms = moment.getTime();
+
+        return Number.isNaN(ms) ? null : ms;
+    }
+
+    const text = moment.trim();
+    const local = NO_OFFSET.exec(text);
+    const ms = Date.parse(local ? `${local[1]}T${local[2]}Z` : text);
+
+    return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * When a part ran, in epoch milliseconds. `end` is null when an ended part
+ * does not say when it ended; `live` when its time runs up to now.
+ */
+export type RunSpan = {
+    start: number;
+    end: number | null;
+    live: boolean;
+};
+
+/**
+ * When `part` ran, as of `now`: from its start to its end, or, while it is
+ * live with no end, to now. Null for a part not started or with no start.
+ * The end is never before the start, as a viewer's clock may lag the
+ * server's.
+ */
+export function spanOf(
+    part: Pick<RunPart, 'status' | 'start' | 'end'>,
+    now: number,
+): RunSpan | null {
+    const start = toMs(part.start);
+
+    if (start === null || part.status === 'not-started') {
+        return null;
+    }
+
+    const end = toMs(part.end);
+
+    if (end !== null) {
+        return { start, end: Math.max(end, start), live: false };
+    }
+
+    if (isLive(part.status)) {
+        return { start, end: Math.max(now, start), live: true };
+    }
+
+    return { start, end: null, live: false };
+}
+
+/** How long a span lasted, or null for no span or one whose end is unknown. */
+export function spanMs(span: RunSpan | null): number | null {
+    return span === null || span.end === null ? null : span.end - span.start;
+}
