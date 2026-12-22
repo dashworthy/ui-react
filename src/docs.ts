@@ -15,3 +15,5 @@ export * from './components/docs/docs-sidebar';
 export * from './components/docs/docs-search';
 export * from './components/docs/version-select';
 export * from './components/docs/shell-code';
+export * from './components/docs/code-block';
+export * from './components/docs/highlighted-code';

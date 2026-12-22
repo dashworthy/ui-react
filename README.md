@@ -267,6 +267,14 @@ const loom: ShellCli = {
 <ShellCliProvider cli={loom}>{page}</ShellCliProvider>
 ```
 
+### Code blocks
+
+`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal; any
+other is coloured by Shiki, which loads in the browser the first time a block needs it, with one
+grammar per language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP, Python and shell.
+Other languages show plain. A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and
+shows on every block with that tab.
+
 ## Develop
 
 ```bash
