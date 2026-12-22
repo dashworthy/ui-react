@@ -1,0 +1,62 @@
+/** How bad a problem is: an error stops a save, a warning does not. */
+export type ProblemSeverity = 'error' | 'warning';
+
+/**
+ * The element a problem is about, as the host names it: a node, an edge, a field of a form.
+ * Problems with the same `id` are listed together.
+ */
+export type ProblemTarget = {
+    /** Unique among the targets; what `onSelect` gives back so the host can select or focus it. */
+    id: string;
+    /** What the element is, shown before its label: `Stage`, `Route`, `Field`. */
+    kind?: string;
+    /** The element's own name: `review`, `review → ship`. */
+    label: string;
+};
+
+/** One thing wrong. */
+export type Problem = {
+    /** A key unique among the problems; the list uses the problem's place when there is none. */
+    id?: string;
+    severity: ProblemSeverity;
+    message: string;
+    /** The element it is about. Leave it out for a problem about the whole (the flow, the document). */
+    target?: ProblemTarget;
+    /** Which of the element's fields, shown before the message: `To`, `Prompt`. */
+    field?: string;
+    /** The error bag's path it came from, such as `stages.2.routes.0.to`. */
+    path?: string;
+    /** Its line in the document's text, from 1, for a text view's line markers. */
+    line?: number;
+};
+
+/** Where a resolver puts an error bag's path. */
+export type ProblemLocation = Pick<Problem, 'target' | 'field' | 'line'> & {
+    /** `error` when left out, as an error bag holds errors. */
+    severity?: ProblemSeverity;
+};
+
+/** An error bag as Inertia hands it to a page: each dotted path to its message, or its messages. */
+export type ProblemErrorBag = Record<string, string | readonly string[] | undefined>;
+
+/** A text view's marker on a line: the shape `problemLineMarkers` gives. */
+export type ProblemLineMarker = {
+    line: number;
+    severity: ProblemSeverity;
+    message: string;
+};
+
+/** The problems about one element, or about the whole when `target` is undefined. */
+export type ProblemGroup = {
+    /** Stable while the element has problems: `target:<id>`, or `whole`. */
+    key: string;
+    target?: ProblemTarget;
+    problems: Problem[];
+};
+
+/** How many problems, and how many of each severity. */
+export type ProblemCounts = {
+    total: number;
+    errors: number;
+    warnings: number;
+};
