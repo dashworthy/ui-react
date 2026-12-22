@@ -324,6 +324,28 @@ describe('RunTree cards', () => {
         expect(card('lead').querySelector('[data-part="usage"]')).toHaveAttribute('title', 'Whole branch');
     });
 
+    /*
+     | A cost or count that is not a finite number is not shown, on a leaf as
+     | on a branch's total: no $NaN, no Infinity tokens.
+     */
+    it('shows no cost or tokens that are not finite numbers, on a leaf as on a branch', () => {
+        render(
+            <RunTree
+                run={node('lead', 'running', {
+                    children: [
+                        node('nan', 'done', { cost: Number.NaN, tokens: Number.NaN }),
+                        node('infinite', 'done', { cost: Number.POSITIVE_INFINITY, tokens: 2_500 }),
+                    ],
+                })}
+                now={T0}
+            />,
+        );
+
+        expect(card('nan').querySelector('[data-part="usage"]')).toBeNull();
+        expect(card('infinite').querySelector('[data-part="usage"]')).toHaveTextContent(/^2\.5k tokens$/);
+        expect(card('lead').querySelector('[data-part="usage"]')).toHaveTextContent(/^2\.5k tokens$/);
+    });
+
     it('shows how full the context window is, tinted as it fills', () => {
         render(
             <RunTree

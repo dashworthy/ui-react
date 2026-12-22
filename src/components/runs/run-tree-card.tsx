@@ -99,9 +99,8 @@ export function RunTreeCard({
     const whole = (node.children?.length ?? 0) > 0;
     const span = whole ? rollUpSpan(node, now) : spanOf(node, now);
     const ms = spanMs(span);
-    const totals = whole
-        ? rollUpTotals(node)
-        : { cost: node.cost ?? null, tokens: node.tokens ?? null };
+    /* A leaf's totals are its own, with a cost or count that is not a finite number left out. */
+    const totals = rollUpTotals(node);
     const usage = [
         totals.cost !== null ? formatCost(totals.cost) : null,
         totals.tokens !== null ? `${formatTokens(totals.tokens)} tokens` : null,
