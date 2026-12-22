@@ -5,7 +5,7 @@ import { MetricWidget } from './metric-widget';
 import { WidgetErrorBoundary } from './widget-error-boundary';
 import type { DashboardWidget } from '../../lib/widgets/types';
 import { Alert, AlertDescription, AlertTitle } from '../../index';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 type Props = {
     widget: DashboardWidget;

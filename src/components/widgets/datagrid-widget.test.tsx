@@ -6,7 +6,7 @@ import type { GridSchema } from '@dashworthy/ui-react/grid';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 import { DataGridWidget } from './datagrid-widget';
 
 

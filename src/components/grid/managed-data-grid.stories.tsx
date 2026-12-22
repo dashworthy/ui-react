@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { FilterOperator, FilterSetOperator, SortOperator } from '@dashworthy/visualizations-react';
+import { FilterOperator, FilterSetOperator, SortOperator } from '../../headless';
 import { fn } from 'storybook/test';
 
 import type { RequestOutcome } from '../../adapter';

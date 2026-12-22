@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { ChartWidget } from './chart-widget';
 import { DataGridWidget } from './datagrid-widget';
 import { MetricWidget } from './metric-widget';

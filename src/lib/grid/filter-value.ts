@@ -1,4 +1,4 @@
-import { FilterOperator } from '@dashworthy/visualizations-react';
+import { FilterOperator } from '../../headless';
 import type { ColumnFilterValue, GridColumnSchema } from './types';
 
 /** Parse a raw input string into the value type the operator expects (array for `in`/`notIn`). */

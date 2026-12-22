@@ -9,7 +9,7 @@ import {
     pruneColumnFilters,
 } from '../../grid';
 import type { GridSchema } from '../../grid';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 type Props = {
     widget: DashboardWidget;

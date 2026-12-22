@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FilterOperator } from '@dashworthy/visualizations-react';
+import { FilterOperator } from '../../headless';
 import { parseValue, toRaw } from './filter-value';
 import type { GridColumnSchema } from './types';
 

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { tableStateOf, viewStateOf } from './datagrid-views';
 import type { DatagridView, GridViewState } from './datagrid-views';
 import type { GridSchema } from './types';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 type Options = {
     schema: GridSchema;

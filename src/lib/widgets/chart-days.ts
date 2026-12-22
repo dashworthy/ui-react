@@ -5,7 +5,7 @@ import {
     parseRelativeDays,
     splitFilterSets,
 } from '../grid/saved-state';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 /** The days a chart's date axis spans; a missing bound is taken from the data. */
 export type DayRange = { from: string | null; to: string | null };

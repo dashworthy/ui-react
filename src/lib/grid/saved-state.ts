@@ -9,11 +9,11 @@ import type {
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 import type {
     FilterSetPayload,
     SortPayload,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 
 /**
  * Saved grid state, shared by page grids' saved views and dashboard

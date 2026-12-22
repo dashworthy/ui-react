@@ -14,8 +14,8 @@ import { FilterValueInput } from './filter-value-input';
 import {
     FilterSetOperator,
     useFilterSetBuilder,
-} from '@dashworthy/visualizations-react';
-import type { FilterOperator } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterOperator } from '../../headless';
 
 type FilterSetEditorProps = {
     column: GridColumnSchema;

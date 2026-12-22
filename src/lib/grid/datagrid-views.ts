@@ -7,11 +7,11 @@ import type {
     GridSchema,
 } from './types';
 import type { Route } from '../../adapter';
-import { SortOperator } from '@dashworthy/visualizations-react';
+import { SortOperator } from '../../headless';
 import type {
     FilterSetPayload,
     SortPayload,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 
 /**
  * A saved view of one grid, as the grid's views routes answer it. Each state

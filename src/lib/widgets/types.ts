@@ -5,7 +5,7 @@ import type {
 import type {
     FilterSetPayload,
     SortPayload,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 
 export type MetricSchema = {
     visualization_key: string;

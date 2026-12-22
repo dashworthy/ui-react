@@ -1,8 +1,8 @@
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { describe, expect, it } from 'vitest';
 import {
     addCondition,

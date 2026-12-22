@@ -1,4 +1,3 @@
-import { resolve } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
@@ -13,12 +12,6 @@ export default defineConfig({
         tailwindcss(),
     ],
     resolve: {
-        alias: {
-            '@dashworthy/visualizations-react': resolve(
-                import.meta.dirname,
-                '../../visualizations-react/src/index.ts',
-            ),
-        },
         dedupe: [
             'react',
             'react-dom',

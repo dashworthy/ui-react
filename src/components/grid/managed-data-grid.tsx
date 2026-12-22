@@ -5,7 +5,7 @@ import {
 } from '@tanstack/react-table';
 import type { ColumnDef, ColumnPinningState } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, SlidersHorizontal } from 'lucide-react';
-import { SortOperator } from '@dashworthy/visualizations-react';
+import { SortOperator } from '../../headless';
 import { useEffect, useMemo, useState } from 'react';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';

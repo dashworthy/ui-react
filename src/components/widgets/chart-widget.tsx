@@ -55,7 +55,7 @@ import {
     ChartTooltipContent,
 } from '../../index';
 import { Alert, AlertDescription, AlertTitle } from '../../index';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 type WidgetProps = {
     widget: DashboardWidget;

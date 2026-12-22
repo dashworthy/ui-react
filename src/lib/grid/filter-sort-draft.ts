@@ -1,8 +1,8 @@
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { FLOATING_OPERATORS, isFloatingField } from './filter-set-ownership';
 import { OPERATORS_BY_TYPE } from './filter-operators';
 import { parseValue, toRaw } from './filter-value';

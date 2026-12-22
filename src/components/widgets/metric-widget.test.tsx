@@ -6,8 +6,8 @@ import type * as MetricData from '../../lib/widgets/use-metric-data';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { MetricWidget } from './metric-widget';
 
 // vi.fn() wrappers (rather than inline arrow mocks) so tests can assert on

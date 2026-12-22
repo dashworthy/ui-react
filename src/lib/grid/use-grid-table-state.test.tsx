@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 import { withColumnFilter, withFloatingValue } from './filter-set-ownership';
 import type { GridSchema } from './types';
 import { useGridTableState } from './use-grid-table-state';

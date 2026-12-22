@@ -7,8 +7,8 @@ import type * as VisualizationSchema from '@dashworthy/ui-react';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { ChartBody, ChartWidget } from './chart-widget';
 
 // jsdom's getBoundingClientRect always returns zero-sized rects, so

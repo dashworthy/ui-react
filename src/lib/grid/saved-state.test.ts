@@ -21,7 +21,7 @@ import {
     FilterOperator,
     FilterSetOperator,
     SortOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 
 const columnSet = {
     filters: [

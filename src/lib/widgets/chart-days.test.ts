@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+} from '../../headless';
+import type { FilterSetPayload } from '../../headless';
 import { dayRangeFromFilterSets, fillMissingDays, todayIn } from './chart-days';
 
 const LABEL = 'label_Date';

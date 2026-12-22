@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { WidgetFrame } from './widget-frame';
 import type { DashboardWidget } from '../../lib/widgets/types';
 import { useMetricData } from '../../lib/widgets/use-metric-data';
-import type { FilterSetPayload } from '@dashworthy/visualizations-react';
+import type { FilterSetPayload } from '../../headless';
 
 type Props = {
     widget: DashboardWidget;

@@ -23,8 +23,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 import { FilterValueInput } from './filter-value-input';
 import { DateRangeFilter } from './floating-filter-sidebar';
-import { FilterSetOperator, SortOperator, useSortManager } from '@dashworthy/visualizations-react';
-import type { FilterOperator, FilterSetPayload, SortPayload } from '@dashworthy/visualizations-react';
+import { FilterSetOperator, SortOperator, useSortManager } from '../../headless';
+import type { FilterOperator, FilterSetPayload, SortPayload } from '../../headless';
 
 export type FilterSortValue = { filterSets: FilterSetPayload[]; sorts: SortPayload[] };
 

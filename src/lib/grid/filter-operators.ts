@@ -1,4 +1,4 @@
-import { FilterOperator } from '@dashworthy/visualizations-react';
+import { FilterOperator } from '../../headless';
 import type { ColumnType } from './types';
 
 /** Operators offered per column type. Types absent here are treated as non-filterable. */

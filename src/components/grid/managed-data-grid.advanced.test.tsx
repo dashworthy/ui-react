@@ -4,7 +4,7 @@ import {
     FilterOperator,
     FilterSetOperator,
     SortOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 import { describe, expect, it } from 'vitest';
 import type { GridRequestBody, GridSchema } from '../../lib/grid/types';
 import { renderWithAdapter, testAdapter } from '../../test-support';

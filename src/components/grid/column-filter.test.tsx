@@ -5,7 +5,7 @@ import type { GridColumnSchema } from '../../lib/grid/types';
 import {
     FilterOperator,
     FilterSetOperator,
-} from '@dashworthy/visualizations-react';
+} from '../../headless';
 import { ColumnFilter } from './column-filter';
 
 const textColumn: GridColumnSchema = {
