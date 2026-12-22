@@ -32,6 +32,10 @@
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
     },
+    "./timeline": {
+      "types": "./dist/timeline.d.ts",
+      "import": "./dist/timeline.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [

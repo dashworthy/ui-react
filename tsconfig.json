@@ -22,7 +22,8 @@
       "@dashworthy/ui-react/grid": ["./src/grid.ts"],
       "@dashworthy/ui-react/widgets": ["./src/widgets.ts"],
       "@dashworthy/ui-react/headless": ["./src/headless.ts"],
-      "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"]
+      "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"],
+      "@dashworthy/ui-react/timeline": ["./src/timeline.ts"]
     }
   },
   "include": ["src"]
