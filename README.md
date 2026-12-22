@@ -15,15 +15,39 @@ filter and sort payloads for the visualizations API.
 ## Install
 
 The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
-so `npm publish` refuses it. Install it from this repository's `0.x` branch:
+so `npm publish` refuses it. Install it from this repository by branch (`#0.x`) or by tag, and in
+no other way:
 
 ```bash
 npm install github:dashworthy/ui-react#0.x
 ```
 
+Commit your app's lock file. It pins the exact commit npm installed, so install from it with
+`npm ci` everywhere else, CI included.
+
+This repository uses SHA-256 object ids, and npm's git code expects 40-character SHA-1 ids. Do not
+install `#pull/<n>` (it fails with `fatal: mismatched algorithms: client sha1; server sha256`), a
+branch that is or will be deleted, or a commit hash (`#<64 hex characters>`, which npm only partly
+handles).
+
+`npm update` resolves `#0.x` again and moves your lock file to the branch's newest commit. `0.x`
+can change and is not a protected branch, and npm runs the package's `prepare` script on your
+machine when it installs it. So read ui-react's new commits on `0.x` before you update.
+
 The repository is private, so git on the installing machine needs read access to it (an SSH key or
 HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
 `dist/` through the package's `prepare` script, then records the commit in your lock file.
+
+- **CI.** Your app's CI needs a deploy key or a token that can read this repository. The
+  `GITHUB_TOKEN` of another repository cannot. Give it to git through git's own configuration
+  (an SSH agent, a credential helper or a `url.<base>.insteadOf` rule). Never put a token in the
+  dependency's URL: npm writes that URL into your lock file.
+- **Install scripts.** With `npm install --ignore-scripts` or `ignore-scripts=true` in `.npmrc`,
+  npm does not run `prepare`, so the package installs with no `dist/` and its entries do not
+  resolve.
+- **First install.** To build the package, npm also downloads its dev dependencies (TypeScript,
+  tsup, Storybook, Vitest and others), so the first install takes longer than a registry install.
+  They are not added to your app's dependencies.
 
 React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
@@ -167,9 +191,12 @@ this list (such as `T`, `e`, `U`), is printed as written.
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the
 [`dashworthy/visualizations`](https://github.com/dashworthy/visualizations) data endpoints accept.
-It renders nothing and sends nothing: you own the UI, and you send the body with
-`useVisualizationData` from the main entry, which posts through the adapter. The grid and widgets
+It renders nothing and sends nothing: you own the UI, and you send the body. The grid and widgets
 use the same hooks and operators; reach for the hooks only when they do not fit.
+
+To send the body, `useVisualizationData` posts it through the adapter. No headless entry has it:
+it is in the main entry, `@dashworthy/ui-react`, so importing it brings in the UI library and its
+dependencies, and it needs a `UiAdapterProvider` above it (it throws without one).
 
 - `useFilterSetBuilder`: build one filter set (filters and an `and`/`or` operator).
 - `useFilterSetManager`: hold a list of filter sets.
