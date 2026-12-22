@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { chipSeverity, formatDateCell } from './cell-format';
+
+describe('chipSeverity', () => {
+    it("takes a mapped value's severity", () => {
+        expect(chipSeverity('owner', { severity: { owner: 'danger' } })).toBe(
+            'danger',
+        );
+    });
+
+    it('takes the default severity for an unmapped value', () => {
+        expect(
+            chipSeverity('member', {
+                severity: { owner: 'danger' },
+                default_severity: 'info',
+            }),
+        ).toBe('info');
+    });
+
+    it('is secondary with no severities', () => {
+        expect(chipSeverity('member', {})).toBe('secondary');
+    });
+
+    it('treats an unknown severity as absent', () => {
+        expect(chipSeverity('owner', { severity: { owner: 'loud' } })).toBe(
+            'secondary',
+        );
+    });
+
+    it('looks a number up by its text', () => {
+        expect(chipSeverity(2, { severity: { 2: 'success' } })).toBe('success');
+    });
+});
+
+describe('formatDateCell', () => {
+    it('shows a UTC timestamp in London summer time', () => {
+        expect(
+            formatDateCell('2026-07-01 13:30:00', 'datetime', {
+                timeZone: 'Europe/London',
+            }),
+        ).toBe('Jul 1, 2026, 2:30 PM');
+    });
+
+    it("keeps a value's own offset", () => {
+        expect(
+            formatDateCell('2026-07-01T13:30:00+02:00', 'datetime', {
+                timeZone: 'UTC',
+            }),
+        ).toBe('Jul 1, 2026, 11:30 AM');
+    });
+
+    it('reads a Z timestamp with microseconds as UTC', () => {
+        expect(
+            formatDateCell('2026-07-01T13:30:00.000000Z', 'datetime', {
+                timeZone: 'Europe/London',
+            }),
+        ).toBe('Jul 1, 2026, 2:30 PM');
+    });
+
+    it("shows a date column's timestamp as its day in the zone", () => {
+        expect(
+            formatDateCell('2026-03-02 02:00:00', 'date', {
+                timeZone: 'America/New_York',
+            }),
+        ).toBe('Mar 1, 2026');
+    });
+
+    it('keeps a calendar date on its day', () => {
+        expect(
+            formatDateCell('2026-03-01', 'date', {
+                timeZone: 'America/New_York',
+            }),
+        ).toBe('Mar 1, 2026');
+    });
+
+    it('keeps a clock time at its time', () => {
+        expect(
+            formatDateCell('14:30:00', 'time', { timeZone: 'Asia/Tokyo' }),
+        ).toBe('2:30 PM');
+    });
+
+    it("shows a clock time's seconds when they are not zero", () => {
+        expect(formatDateCell('14:30:15', 'time')).toBe('2:30:15 PM');
+    });
+
+    it('formats with a day-first PHP format', () => {
+        expect(
+            formatDateCell('2026-07-01 13:05:00', 'datetime', {
+                timeZone: 'UTC',
+                format: 'd/m/Y H:i',
+            }),
+        ).toBe('01/07/2026 13:05');
+    });
+
+    it('prints an escaped letter as written', () => {
+        expect(
+            formatDateCell('2026-03-01', 'date', { format: 'jS \\o\\f F' }),
+        ).toBe('1st of March');
+    });
+
+    it("reads PHP's day, month, year and time characters", () => {
+        expect(
+            formatDateCell('2026-03-02 09:05:07', 'datetime', {
+                format: 'D l N w | M n m F | Y y | g G h H i s a A',
+            }),
+        ).toBe('Mon Monday 1 1 | Mar 3 03 March | 2026 26 | 9 9 09 09 05 07 am AM');
+    });
+
+    it('gives each day its ordinal suffix', () => {
+        const days = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 31];
+
+        expect(
+            days.map((day) =>
+                formatDateCell(`2026-01-${String(day).padStart(2, '0')}`, 'date', {
+                    format: 'jS',
+                }),
+            ),
+        ).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '31st']);
+    });
+
+    it('fills the day characters of a clock time with today in the zone', () => {
+        expect(
+            formatDateCell('14:30:00', 'time', {
+                timeZone: 'Asia/Tokyo',
+                format: 'Y-m-d H:i',
+                now: new Date('2026-07-01T23:30:00Z'),
+            }),
+        ).toBe('2026-07-02 14:30');
+    });
+
+    it('shows an unreadable value as written', () => {
+        expect(formatDateCell('soon', 'datetime')).toBe('soon');
+    });
+
+    it('shows an impossible date as written', () => {
+        expect(formatDateCell('2026-02-30', 'date')).toBe('2026-02-30');
+    });
+
+    it('shows a number as written', () => {
+        expect(formatDateCell(1751376600, 'datetime')).toBe('1751376600');
+    });
+
+    it('falls back to UTC for a timezone it does not know', () => {
+        expect(
+            formatDateCell('2026-07-01 13:30:00', 'datetime', {
+                timeZone: 'Not/A_Zone',
+            }),
+        ).toBe('Jul 1, 2026, 1:30 PM');
+    });
+
+    it('uses the default for a format that is not text', () => {
+        expect(formatDateCell('2026-03-01', 'date', { format: 5 })).toBe(
+            'Mar 1, 2026',
+        );
+    });
+});

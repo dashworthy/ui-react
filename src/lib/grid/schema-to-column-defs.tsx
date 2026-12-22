@@ -1,30 +1,76 @@
 import type { ColumnDef } from '@tanstack/react-table';
+import { Badge } from '../../components/badge';
+import type { BadgeVariant } from '../../components/badge';
+import { chipSeverity, formatDateCell } from './cell-format';
+import type { Severity } from './cell-format';
 import type { GridColumnSchema, GridRow, GridSchema } from './types';
 
-/** Render a cell value by column type. Booleans show Yes/No; null shows an em dash. */
+/** The Badge variant each chip severity is drawn with (colours from the theme). */
+const SEVERITY_VARIANT: Record<Severity, BadgeVariant> = {
+    success: 'success',
+    info: 'info',
+    warning: 'warning',
+    danger: 'destructive',
+    primary: 'default',
+    secondary: 'secondary',
+    contrast: 'contrast',
+};
+
+/** How a grid's cells are shown. */
+export type ColumnDefOptions = {
+    /** The IANA zone date and time cells are shown in (the adapter's `timezone`); UTC when absent. */
+    timeZone?: string;
+};
+
+/**
+ * Render a cell value by column type. Booleans show Yes/No; a chip is a badge
+ * in its value's severity; a date, datetime or time is formatted in
+ * `timeZone` (see `formatDateCell`); null shows an em dash.
+ */
 function renderCell(
     value: unknown,
-    type: GridColumnSchema['type'],
+    column: GridColumnSchema,
+    { timeZone }: ColumnDefOptions,
 ): React.ReactNode {
     if (value === null || value === undefined) {
         return '—';
     }
 
-    if (type === 'boolean') {
+    if (column.type === 'boolean') {
         return value ? 'Yes' : 'No';
+    }
+
+    if (column.type === 'chip') {
+        const severity = chipSeverity(value, column.meta);
+
+        return (
+            <Badge variant={SEVERITY_VARIANT[severity]} data-severity={severity}>
+                {String(value)}
+            </Badge>
+        );
+    }
+
+    if (column.type === 'date' || column.type === 'datetime' || column.type === 'time') {
+        return formatDateCell(value, column.type, {
+            timeZone,
+            format: column.meta.format,
+        });
     }
 
     return String(value);
 }
 
-export function schemaToColumnDefs(schema: GridSchema): ColumnDef<GridRow>[] {
+export function schemaToColumnDefs(
+    schema: GridSchema,
+    options: ColumnDefOptions = {},
+): ColumnDef<GridRow>[] {
     return schema.columns.map((column): ColumnDef<GridRow> => ({
         id: column.field,
         accessorKey: column.field,
         header: column.header,
         enableSorting: column.is_sortable,
         enableHiding: !column.is_row_key,
-        cell: ({ getValue }) => renderCell(getValue(), column.type),
+        cell: ({ getValue }) => renderCell(getValue(), column, options),
         // Filtering is server-side (manualFiltering), so this predicate never runs.
         // Its purpose is to stop TanStack from inferring a built-in filterFn whose
         // `autoRemove` would strip our ColumnFilterValue object — notably a number

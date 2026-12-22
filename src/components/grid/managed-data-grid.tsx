@@ -15,6 +15,7 @@ import {
     useState,
 } from 'react';
 import type { Ref } from 'react';
+import { useUiAdapter } from '../../adapter';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';
 import { bindGridToolbarItems } from '../../lib/grid/bind-grid-toolbar-items';
@@ -310,9 +311,15 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     const { rowSelection, setRowSelection, selectedRows } =
         useRetainedSelection(rows as Row[], keyField);
 
+    // Date and time cells are shown in the host's timezone.
+    const { timezone } = useUiAdapter();
     const columns = useMemo<ColumnDef<GridRow>[]>(() => {
+        const columnDefs = schemaToColumnDefs(activeSchema, {
+            timeZone: timezone,
+        });
+
         if (!isSelectable) {
-            return schemaToColumnDefs(activeSchema);
+            return columnDefs;
         }
 
         const selectColumn: ColumnDef<GridRow> = {
@@ -341,8 +348,8 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
             ),
         };
 
-        return [selectColumn, ...schemaToColumnDefs(activeSchema)];
-    }, [activeSchema, isSelectable]);
+        return [selectColumn, ...columnDefs];
+    }, [activeSchema, isSelectable, timezone]);
 
     const table = useReactTable<GridRow>({
         data: rows,

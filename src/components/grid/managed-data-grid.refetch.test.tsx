@@ -237,4 +237,14 @@ describe('ManagedDataGrid refetch', () => {
 
         expect(grid.dataBodies()).toEqual([]);
     });
+
+    it("shows datetime cells in the adapter's timezone", async () => {
+        renderGrid({
+            timezone: 'Europe/London',
+            answer: () =>
+                page([{ ...ada, column_created_at: '2026-07-01 13:30:00' }]),
+        });
+
+        expect(await screen.findByText('Jul 1, 2026, 2:30 PM')).toBeInTheDocument();
+    });
 });

@@ -1,6 +1,8 @@
+import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { rowKeyField, schemaToColumnDefs } from './schema-to-column-defs';
-import type { GridSchema } from './types';
+import type { GridColumnSchema, GridSchema } from './types';
 
 const schema: GridSchema = {
     visualization_key: 'grids.users',
@@ -123,4 +125,65 @@ describe('schemaToColumnDefs', () => {
         };
         expect(rowKeyField(noRowKeySchema)).toBe('column_id');
     });
+
+    it('renders a chip cell as a badge in its severity', () => {
+        const badge = renderChip('owner', { severity: { owner: 'danger' } });
+
+        expect(badge).toHaveAttribute('data-slot', 'badge');
+        expect(badge).toHaveAttribute('data-severity', 'danger');
+        expect(badge).toHaveTextContent('owner');
+    });
+
+    it('gives each severity its own style', () => {
+        const severities = ['success', 'info', 'warning', 'danger', 'primary', 'secondary', 'contrast'];
+        const styles = severities.map(
+            (severity) =>
+                renderChip(severity, { severity: { [severity]: severity } })?.className,
+        );
+
+        expect(new Set(styles).size).toBe(severities.length);
+    });
+
+    it('formats a datetime cell in the given timezone', () => {
+        const cell = renderCellOf('datetime', '2026-07-01 13:30:00', {}, {
+            timeZone: 'Europe/London',
+        });
+
+        expect(cell).toHaveTextContent('Jul 1, 2026, 2:30 PM');
+    });
+
+    it("formats a date cell with its column's PHP format", () => {
+        const cell = renderCellOf('date', '2026-03-01', { format: 'd/m/Y' });
+
+        expect(cell).toHaveTextContent('01/03/2026');
+    });
 });
+
+/** A one-column schema of `type` with `meta`. */
+function schemaOf(
+    type: GridColumnSchema['type'],
+    meta: Record<string, unknown> = {},
+): GridSchema {
+    return {
+        ...schema,
+        columns: [{ ...schema.columns[1], field: 'column_value', type, meta }],
+    };
+}
+
+/** Renders the cell a column of `type` and `meta` shows for `value`. */
+function renderCellOf(
+    type: GridColumnSchema['type'],
+    value: unknown,
+    meta: Record<string, unknown> = {},
+    options?: Parameters<typeof schemaToColumnDefs>[1],
+) {
+    const [def] = schemaToColumnDefs(schemaOf(type, meta), options);
+    const cell = def.cell as (ctx: { getValue: () => unknown }) => ReactNode;
+
+    return render(<>{cell({ getValue: () => value })}</>).container;
+}
+
+/** The element a chip cell renders for `value`. */
+function renderChip(value: unknown, meta: Record<string, unknown>) {
+    return renderCellOf('chip', value, meta).firstElementChild;
+}
