@@ -1,0 +1,238 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DiffView } from './diff-view';
+
+const V6 = ['name: review', 'stages:', '  - name: plan', '    model: opus', '  - name: build', '    run: npm test', ''].join('\n');
+const V7 = ['name: review', 'stages:', '  - name: plan', '    model: sonnet', '  - name: build', '    run: npm test', '    retries: 2', ''].join('\n');
+
+/** Twenty numbered lines with `line 10` changed, so long unchanged runs sit either side. */
+const LONG_OLD = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n');
+const LONG_NEW = LONG_OLD.replace('line 10', 'line ten');
+
+/** The body rows of the diff table, as their cells' text joined with `|`. */
+function rows(): string[] {
+    return within(screen.getByRole('table'))
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) =>
+            within(row)
+                .getAllByRole('cell')
+                .map((cell) => cell.textContent)
+                .join('|'),
+        );
+}
+
+/** Makes the next ResizeObserver report this width for whatever it observes. */
+function reportWidth(width: number) {
+    const original = globalThis.ResizeObserver;
+
+    globalThis.ResizeObserver = class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+
+        observe(target: Element) {
+            this.callback([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+        }
+
+        unobserve() {}
+
+        disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    return () => {
+        globalThis.ResizeObserver = original;
+    };
+}
+
+let restore: (() => void) | undefined;
+
+afterEach(() => {
+    restore?.();
+    restore = undefined;
+});
+
+describe('DiffView', () => {
+    it('says there are no changes for identical texts, and draws no table', () => {
+        render(<DiffView oldText={V6} newText={V6} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('No changes.')).toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    });
+
+    it('says when only the line endings differ', () => {
+        render(<DiffView oldText={'a\r\nb\r\n'} newText={'a\nb\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('No changes. Only the line endings differ: v6 uses CRLF and v7 uses LF.')).toBeInTheDocument();
+    });
+
+    it('notes differing line endings beside real changes', () => {
+        render(<DiffView oldText={'a\r\nb\r\n'} newText={'a\nc\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('The line endings differ: v6 uses CRLF and v7 uses LF.')).toBeInTheDocument();
+    });
+
+    it('shows each line once, unified, with both line numbers, a + or − and the change in words', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" label="flow.yaml" />);
+
+        expect(screen.getByRole('table', { name: 'Changes to flow.yaml from v6 to v7' })).toBeInTheDocument();
+        expect(rows()).toEqual([
+            '1|1||name: review',
+            '2|2||stages:',
+            '3|3||  - name: plan',
+            '4||−removed|    model: opus',
+            '|4|+added|    model: sonnet',
+            '5|5||  - name: build',
+            '6|6||    run: npm test',
+            '|7|+added|    retries: 2',
+        ]);
+        expect(screen.getAllByText('added')[0]).toHaveClass('sr-only');
+    });
+
+    it('sums up the lines added and removed, in words for a screen reader', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('+2 −1')).toHaveAttribute('aria-hidden', 'true');
+        expect(screen.getByText('2 added, 1 removed')).toHaveClass('sr-only');
+    });
+
+    it('marks the changed words of a changed line', () => {
+        const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        expect([...container.querySelectorAll('del')].map((node) => node.textContent)).toEqual(['opus']);
+        expect([...container.querySelectorAll('ins')].map((node) => node.textContent)).toEqual(['sonnet']);
+    });
+
+    it('colours YAML when asked', () => {
+        const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" language="yaml" />);
+
+        expect(container.querySelector('ins .text-code-string, ins.bg-diff-added-word .text-code-string')?.textContent).toBe('sonnet');
+        expect([...container.querySelectorAll('.text-code-key')].map((node) => node.textContent)).toContain('retries');
+    });
+
+    it('folds long unchanged runs, keeping three lines of context, and shows a fold when asked', async () => {
+        render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" />);
+
+        expect(rows()).toEqual([
+            'Show 6 unchanged lines',
+            '7|7||line 7',
+            '8|8||line 8',
+            '9|9||line 9',
+            '10||−removed|line 10',
+            '|10|+added|line ten',
+            '11|11||line 11',
+            '12|12||line 12',
+            '13|13||line 13',
+            'Show 7 unchanged lines',
+        ]);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 6 unchanged lines' }));
+
+        expect(rows().slice(0, 7)).toEqual(['1|1||line 1', '2|2||line 2', '3|3||line 3', '4|4||line 4', '5|5||line 5', '6|6||line 6', '7|7||line 7']);
+        expect(screen.getByRole('button', { name: 'Show 7 unchanged lines' })).toBeInTheDocument();
+    });
+
+    it('takes the lines of context as a choice', () => {
+        render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" context={1} />);
+
+        expect(rows()).toEqual(['Show 8 unchanged lines', '9|9||line 9', '10||−removed|line 10', '|10|+added|line ten', '11|11||line 11', 'Show 9 unchanged lines']);
+    });
+
+    it('folds again when the texts change', async () => {
+        const { rerender } = render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 6 unchanged lines' }));
+        rerender(<DiffView oldText={LONG_OLD} newText={LONG_NEW.replace('line 20', 'line twenty')} oldLabel="v1" newLabel="v3" />);
+
+        expect(screen.getByRole('button', { name: 'Show 6 unchanged lines' })).toBeInTheDocument();
+    });
+
+    it('lays the sides out side by side, each change beside its partner', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" defaultMode="split" />);
+
+        expect(rows()).toEqual([
+            '1||name: review|1||name: review',
+            '2||stages:|2||stages:',
+            '3||  - name: plan|3||  - name: plan',
+            '4|−removed|    model: opus|4|+added|    model: sonnet',
+            '5||  - name: build|5||  - name: build',
+            '6||    run: npm test|6||    run: npm test',
+            '|||7|+added|    retries: 2',
+        ]);
+    });
+
+    it('switches between unified and side by side', async () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        const unified = screen.getByRole('radio', { name: 'Unified' });
+        const split = screen.getByRole('radio', { name: 'Side by side' });
+        expect(unified).toHaveAttribute('aria-checked', 'true');
+
+        await userEvent.click(split);
+
+        expect(split).toHaveAttribute('aria-checked', 'true');
+        expect(rows()[3]).toBe('4|−removed|    model: opus|4|+added|    model: sonnet');
+    });
+
+    it('takes its mode from the host when the host holds it', async () => {
+        const onModeChange = vi.fn();
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" mode="unified" onModeChange={onModeChange} />);
+
+        await userEvent.click(screen.getByRole('radio', { name: 'Side by side' }));
+
+        expect(onModeChange).toHaveBeenCalledWith('split');
+        expect(screen.getByRole('radio', { name: 'Unified' })).toHaveAttribute('aria-checked', 'true');
+    });
+
+    it('falls back to unified when it is narrow, and says why side by side is off', () => {
+        restore = reportWidth(480);
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" defaultMode="split" />);
+
+        expect(rows()[3]).toBe('4||−removed|    model: opus');
+        expect(screen.getByRole('radio', { name: 'Side by side' })).toBeDisabled();
+        expect(screen.getByText('Side by side needs a wider view.')).toHaveClass('sr-only');
+    });
+
+    it('stays side by side when it is wide', () => {
+        restore = reportWidth(1200);
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" defaultMode="split" />);
+
+        expect(rows()[3]).toBe('4|−removed|    model: opus|4|+added|    model: sonnet');
+    });
+
+    it('notes a last line without a final newline', () => {
+        render(<DiffView oldText={'a\nb'} newText={'a\nb\n'} oldLabel="v1" newLabel="v2" />);
+
+        expect(rows()).toEqual(['1|1||a', '2||−removed|b No newline at end of file', '|2|+added|b']);
+    });
+
+    it('shows every line added when the old side is empty', () => {
+        render(<DiffView oldText="" newText={'one\ntwo\n'} oldLabel="none" newLabel="v1" />);
+
+        expect(rows()).toEqual(['|1|+added|one', '|2|+added|two']);
+    });
+
+    it('lets keyboard users scroll the diff', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByRole('region', { name: 'Changes from v6 to v7' })).toHaveAttribute('tabindex', '0');
+    });
+
+    it('stops watching its width when it goes', () => {
+        const disconnect = vi.fn();
+        const original = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = class {
+            observe() {}
+            unobserve() {}
+            disconnect = disconnect;
+        } as unknown as typeof ResizeObserver;
+
+        try {
+            const { unmount } = render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+            act(() => unmount());
+
+            expect(disconnect).toHaveBeenCalled();
+        } finally {
+            globalThis.ResizeObserver = original;
+        }
+    });
+});
