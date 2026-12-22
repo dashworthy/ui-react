@@ -14,9 +14,16 @@ filter and sort payloads for the visualizations API.
 
 ## Install
 
+The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
+so `npm publish` refuses it. Install it from this repository's `0.x` branch:
+
 ```bash
-npm install @dashworthy/ui-react
+npm install github:dashworthy/ui-react#0.x
 ```
+
+The repository is private, so git on the installing machine needs read access to it (an SSH key or
+HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
+`dist/` through the package's `prepare` script, then records the commit in your lock file.
 
 React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
 headless entry imports only React.
@@ -54,8 +61,10 @@ const adapter: UiAdapter = {
 <UiAdapterProvider adapter={adapter}>{children}</UiAdapterProvider>;
 ```
 
-A `route` is `{ url, method }`, the shape Wayfinder route functions return. In this repository
-the Inertia implementation is `resources/js/lib/inertia-ui-adapter.tsx`.
+A `route` is `{ url, method }`, the shape Wayfinder route functions return. For an Inertia
+implementation, see
+[`resources/js/lib/inertia-ui-adapter.tsx`](https://github.com/dashworthy/skeleton/blob/master/resources/js/lib/inertia-ui-adapter.tsx)
+in dashworthy/skeleton.
 
 Primitives that use tooltips also need a `TooltipProvider` above them.
 
@@ -161,17 +170,26 @@ A filter set must hold at least one filter before you send it: the API rejects a
 `filters` array. Pass a fields interface as the hooks' type argument (each schema `field` mapped
 to its value type) to have `field` autocomplete and `value` checked per field.
 
-In the source repository, the `building-visualization-queries` skill
-(`packages/dashworthy/ui-react/skills/`, not part of the npm package) is the full guide, with the
-operator reference.
+This repository's
+[`building-visualization-queries`](skills/building-visualization-queries/SKILL.md) skill (in
+`skills/`, not part of the installed package) is the full guide, with the operator reference.
 
 ## Develop
 
 ```bash
-npm install
+git clone git@github.com:dashworthy/ui-react.git
+cd ui-react
+npm ci              # installs from the lock file, then builds dist/ (the prepare script)
 npm run storybook   # http://127.0.0.1:6006
 npm test            # typecheck, tests (every story renders), build, Storybook build
 ```
 
 Stories live next to their components (`*.stories.tsx`). Storybook supplies a fake adapter
 (`.storybook/fake-adapter.ts`); a story sets its server's answers under `parameters.adapter`.
+
+GitHub Actions runs `npm ci` and `npm test` on Node 22, on Ubuntu and Windows, for every pull
+request and every push to `0.x`.
+
+## License
+
+MIT. See [LICENSE.md](LICENSE.md).
