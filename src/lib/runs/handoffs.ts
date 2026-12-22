@@ -18,7 +18,8 @@ export function handoffKey(handoff: RunHandoff): string {
 /**
  * Where a lit stretch of a parent's bus starts and ends: one of its
  * children, by index, or `center`, where the stub from the parent's own
- * card meets the bus.
+ * card meets the bus (over the first child in ./run-tree, whose parents sit
+ * at the left of their branch).
  */
 export type BusPoint = number | 'center';
 

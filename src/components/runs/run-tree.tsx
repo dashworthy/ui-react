@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
@@ -55,7 +55,8 @@ export type RunTreeProps = {
 
 type TreeContext = {
     now: number;
-    names: ReadonlyMap<string, string>;
+    /** Every node of the run, by id. */
+    nodes: ReadonlyMap<string, RunNode>;
     folded: ReadonlySet<string>;
     toggleFold: (id: string) => void;
     /** Selects a node; undefined when the app passes no onSelect. */
@@ -77,10 +78,14 @@ function useTree(): TreeContext {
     return useContext(RunTreeContext)!;
 }
 
-/** The lines into a child: its half of the bus on each side it has a sibling, and the drop to its card. */
 /** A lit connector: solid, in the info colour, pulsing where motion is welcome. */
 const LIT_LINE = 'border-solid border-info motion-safe:animate-pulse';
 
+/**
+ * The lines into a child: the bus on each side it has a sibling, and the
+ * drop to its card. Cards are 15rem wide and sit at the left of their
+ * branch, so every line meets a card at its middle, 7.5rem in.
+ */
 function Connectors({
     position,
     siblings,
@@ -98,14 +103,14 @@ function Connectors({
                 <span
                     aria-hidden="true"
                     data-part="bus-left"
-                    className="absolute top-0 left-0 w-1/2 border-t border-muted-foreground/40"
+                    className="absolute top-0 left-0 w-[7.5rem] border-t border-muted-foreground/40"
                 />
             ) : null}
             {position < siblings ? (
                 <span
                     aria-hidden="true"
                     data-part="bus-right"
-                    className="absolute top-0 right-0 w-1/2 border-t border-muted-foreground/40"
+                    className="absolute top-0 left-[7.5rem] right-0 border-t border-muted-foreground/40"
                 />
             ) : null}
             <span
@@ -113,7 +118,7 @@ function Connectors({
                 data-part="drop"
                 data-lit={lit || undefined}
                 className={cn(
-                    'absolute top-0 left-1/2 h-6 border-l border-muted-foreground/40',
+                    'absolute top-0 left-[7.5rem] h-6 border-l border-muted-foreground/40',
                     muted && 'border-dashed',
                     lit && LIT_LINE,
                 )}
@@ -124,7 +129,7 @@ function Connectors({
 
 /**
  * The lit stretch of a parent's bus, measured from where its children's
- * drops and its own stub meet the bus.
+ * drops meet the bus. The parent's stub meets it over the first child.
  */
 function LitBus({ span, list }: { span: BusSpan; list: RefObject<HTMLUListElement | null> }) {
     const [box, setBox] = useState<{ left: number; width: number } | null>(null);
@@ -140,13 +145,10 @@ function LitBus({ span, list }: { span: BusSpan; list: RefObject<HTMLUListElemen
             (child): child is HTMLElement => child.getAttribute('role') === 'treeitem',
         );
         const x = (point: BusPoint) => {
-            if (point === 'center') {
-                return element.clientWidth / 2;
-            }
+            const child = items[point === 'center' ? 0 : point];
+            const drop = child?.querySelector<HTMLElement>(':scope > [data-part="drop"]');
 
-            const child = items[point];
-
-            return child ? child.offsetLeft + child.offsetWidth / 2 : 0;
+            return child ? child.offsetLeft + (drop?.offsetLeft ?? 0) : 0;
         };
         const [from, to] = [x(span.from), x(span.to)];
 
@@ -211,10 +213,12 @@ function Branch({ node, level, position, siblings }: BranchProps) {
     const tree = useTree();
     const idBase = useId();
     const list = useRef<HTMLUListElement>(null);
+    const { register } = tree;
+    const ref = useCallback((element: HTMLElement | null) => register(node.id, element), [register, node.id]);
     const children = node.children ?? [];
     const bus = tree.lights.buses.get(node.id);
     const open = children.length > 0 && !tree.folded.has(node.id);
-    const giver = node.handoff?.from ? (tree.names.get(node.handoff.from) ?? null) : null;
+    const giver = node.handoff?.from ? (tree.nodes.get(node.handoff.from)?.name ?? null) : null;
     const selected = tree.select !== undefined && tree.selectedId === node.id;
     const select = tree.select;
     /** A click on the card selects it; one on its buttons, or in a dialog it opened, does not. */
@@ -230,7 +234,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
 
     return (
         <li
-            ref={(element) => tree.register(node.id, element)}
+            ref={ref}
             role="treeitem"
             tabIndex={0}
             data-node-id={node.id}
@@ -242,8 +246,8 @@ function Branch({ node, level, position, siblings }: BranchProps) {
             aria-label={`${node.name}, ${statusLabel(node.status)}`}
             aria-describedby={['caption', 'visit', 'time', 'details'].map((part) => `${idBase}-${part}`).join(' ')}
             className={cn(
-                'relative flex flex-col items-center outline-none',
-                level > 1 && 'px-2 pt-6',
+                'relative flex flex-col items-start outline-none',
+                level > 1 && 'pt-6 pr-4',
                 children.length > 0 && !open && 'pb-3',
                 '[&:focus-visible>[data-slot=run-tree-card]]:ring-[3px] [&:focus-visible>[data-slot=run-tree-card]]:ring-ring/50',
             )}
@@ -282,7 +286,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                         data-part="stub"
                         data-lit={tree.lights.stubs.has(node.id) || undefined}
                         className={cn(
-                            'h-6 border-l border-muted-foreground/40',
+                            'ml-[7.5rem] h-6 border-l border-muted-foreground/40',
                             tree.lights.stubs.has(node.id) && LIT_LINE,
                         )}
                     />
@@ -393,14 +397,14 @@ export function RunTree({
     className,
 }: RunTreeProps) {
     const now = useNow(runsLive(run), clock);
-    const names = useMemo(() => new Map(flattenRun(run).map((node) => [node.id, node.name])), [run]);
+    const nodes = useMemo(() => new Map(flattenRun(run).map((node) => [node.id, node])), [run]);
     const arrivals = useHandoffArrivals(run);
     const lights = useMemo(() => lightHandoffs(run, arrivals), [run, arrivals]);
     const announcement = arrivals
-        .map((id) => flattenRun(run).find((node) => node.id === id))
+        .map((id) => nodes.get(id))
         .filter((node): node is RunNode => node !== undefined)
         .map((node) => {
-            const giver = node.handoff?.from ? names.get(node.handoff.from) : undefined;
+            const giver = node.handoff?.from ? nodes.get(node.handoff.from)?.name : undefined;
             const text = node.handoff?.text ? `: ${node.handoff.text}` : '';
 
             return `Handoff ${giver ? `from ${giver} ` : ''}to ${node.name}${text}.`;
@@ -409,6 +413,13 @@ export function RunTree({
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(defaultFolded));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const items = useRef(new Map<string, HTMLElement>());
+    const register = useCallback((id: string, element: HTMLElement | null) => {
+        if (element) {
+            items.current.set(id, element);
+        } else if (items.current.get(id)?.isConnected === false) {
+            items.current.delete(id);
+        }
+    }, []);
     const toggleFold = (id: string) =>
         setFolded((current) => {
             const next = new Set(current);
@@ -427,19 +438,13 @@ export function RunTree({
         : undefined;
     const context: TreeContext = {
         now,
-        names,
+        nodes,
         folded,
         toggleFold,
         select,
         selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
         lights,
-        register: (id, element) => {
-            if (element) {
-                items.current.set(id, element);
-            } else if (items.current.get(id)?.isConnected === false) {
-                items.current.delete(id);
-            }
-        },
+        register,
         onAnswer,
         onSteer,
         timeZone,
@@ -520,12 +525,12 @@ export function RunTree({
                         role="tree"
                         aria-label={label ?? run.name}
                         onKeyDown={onKeyDown}
-                        className="flex w-max min-w-full justify-center p-1"
+                        className="flex w-max min-w-full justify-start p-1"
                     >
                         <Branch node={run} level={1} position={1} siblings={1} />
                     </ul>
                     {(run.children?.length ?? 0) === 0 ? (
-                        <p className="mt-3 text-center text-sm text-muted-foreground">No steps yet.</p>
+                        <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p>
                     ) : null}
                 </div>
                 <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">

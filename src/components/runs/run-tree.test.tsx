@@ -85,6 +85,26 @@ describe('RunTree layout', () => {
         expect(card('Collect')).toHaveClass('w-60', 'shrink-0');
     });
 
+    /*
+     | A run reads left to right in order, so each card sits over its first
+     | child rather than centred over the row: the root and the first stage
+     | are in view at the scroll's start however wide the run. jsdom does no
+     | layout, so this pins the classes that do it: every connector meets a
+     | card at its middle, 7.5rem into its 15rem.
+     */
+    it('starts each branch under the left of its parent, connectors at the cards’ middles', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(screen.getByRole('tree')).toHaveClass('justify-start');
+        expect(screen.getByRole('tree')).not.toHaveClass('justify-center');
+        expect(item('Release notes for 4.2')).toHaveClass('items-start');
+        expect(item('Draft')).toHaveClass('items-start', 'pr-4', 'pt-6');
+        expect(item('Draft').querySelector(':scope > [data-part="stub"]')).toHaveClass('ml-[7.5rem]');
+        expect(item('Draft').querySelector(':scope > [data-part="drop"]')).toHaveClass('left-[7.5rem]');
+        expect(item('Draft').querySelector(':scope > [data-part="bus-left"]')).toHaveClass('left-0', 'w-[7.5rem]');
+        expect(item('Draft').querySelector(':scope > [data-part="bus-right"]')).toHaveClass('left-[7.5rem]', 'right-0');
+    });
+
     it('says when a run has no steps yet', () => {
         render(<RunTree run={node('run', 'not-started', { name: 'Empty run' })} now={T0} />);
 
