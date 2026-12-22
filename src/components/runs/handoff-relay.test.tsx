@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { formatClockTime } from '../../lib/runs/format';
@@ -147,6 +147,21 @@ describe('HandoffRelay layout', () => {
         expect(text.className).toContain('[overflow-wrap:anywhere]');
     });
 
+    /* A card's face keeps each step's name to a line; the full names are in its words and its tooltip. */
+    it('keeps the names on a handoff’s face to a line each, the full names in its tooltip', () => {
+        render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        const face = handoffCard('Handoff from Collect to Draft').querySelector<HTMLElement>(
+            '[data-part="heading"] [aria-hidden="true"]',
+        )!;
+
+        expect(face).toHaveAttribute('title', 'Collect → Draft');
+        expect([...face.querySelectorAll('[data-part="end"]')].map((end) => end.className)).toEqual([
+            expect.stringContaining('truncate'),
+            expect.stringContaining('truncate'),
+        ]);
+    });
+
     it('counts the steps, the handoffs, the items passed on and those lost', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
@@ -176,6 +191,48 @@ describe('HandoffRelay layout', () => {
 
         expect(region).toHaveAttribute('tabindex', '0');
         expect(region.className).toContain('overflow-x-auto');
+        // Positioned, so the screen-reader text in its cards (absolutely placed) scrolls with them and cannot widen the page.
+        expect(region.className).toMatch(/(^| )relative( |$)/);
+    });
+
+    /*
+     | A relay wider than its region fades out at the side there is more on,
+     | so a person sees there is more to scroll to, on a screen whose
+     | scrollbars hide too.
+     */
+    it('fades out at each side there is more to scroll to', () => {
+        const sizes = { scrollWidth: 2_000, clientWidth: 800 };
+        const spies = (['scrollWidth', 'clientWidth'] as const).map((key) =>
+            vi.spyOn(HTMLElement.prototype, key, 'get').mockImplementation(function (this: HTMLElement) {
+                return this.getAttribute('role') === 'region' ? sizes[key] : 0;
+            }),
+        );
+
+        try {
+            render(<HandoffRelay relay={relay()} now={NOW} />);
+
+            const region = screen.getByRole('region', { name: 'Handoffs' });
+            const fades = () =>
+                [...document.querySelectorAll<HTMLElement>('[data-part="more"]')].map((fade) => fade.dataset.side);
+
+            expect(fades()).toEqual(['right']);
+
+            region.scrollLeft = 600;
+            fireEvent.scroll(region);
+            expect(fades()).toEqual(['left', 'right']);
+
+            region.scrollLeft = 1_200;
+            fireEvent.scroll(region);
+            expect(fades()).toEqual(['left']);
+        } finally {
+            spies.forEach((spy) => spy.mockRestore());
+        }
+    });
+
+    it('shows no fade when the relay fits', () => {
+        render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        expect(document.querySelector('[data-part="more"]')).toBeNull();
     });
 });
 

@@ -1,5 +1,5 @@
 import { ArrowRightIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import { formatCost as formatDollars } from '../../lib/runs/format';
 import { countRelay, placeHandoffs, relayHandoffKey, useRelayArrivals } from '../../lib/runs/relay';
@@ -78,6 +78,65 @@ function Summary({ relay }: { relay: RunRelay }) {
     );
 }
 
+/** The sides of a scrolling box there is more on, out of view. */
+type Edges = { left: boolean; right: boolean };
+
+/**
+ * Which sides of `box` there is more on: measured when it mounts, when it
+ * scrolls, when it or its content changes size, and whenever `content`
+ * changes. A pixel of slack keeps a rounding error from showing a fade.
+ */
+function useScrollEdges(content: unknown): { ref: (element: HTMLDivElement | null) => void; edges: Edges } {
+    const [box, setBox] = useState<HTMLDivElement | null>(null);
+    const [edges, setEdges] = useState<Edges>({ left: false, right: false });
+    const measure = useCallback(() => {
+        if (!box) {
+            return;
+        }
+
+        const left = box.scrollLeft > 1;
+        const right = box.scrollWidth - box.clientWidth - box.scrollLeft > 1;
+
+        setEdges((current) => (current.left === left && current.right === right ? current : { left, right }));
+    }, [box]);
+
+    useLayoutEffect(measure, [measure, content]);
+
+    useEffect(() => {
+        if (!box) {
+            return;
+        }
+
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(box);
+        [...box.children].forEach((child) => observer.observe(child));
+        box.addEventListener('scroll', measure, { passive: true });
+
+        return () => {
+            observer.disconnect();
+            box.removeEventListener('scroll', measure);
+        };
+    }, [box, measure]);
+
+    return { ref: setBox, edges };
+}
+
+/** A fade at one side of the relay's region, where there is more to scroll to. */
+function MoreFade({ side }: { side: 'left' | 'right' }) {
+    return (
+        <span
+            aria-hidden="true"
+            data-part="more"
+            data-side={side}
+            className={cn(
+                'pointer-events-none absolute inset-y-0 w-10 from-background to-transparent',
+                side === 'left' ? 'left-0 bg-gradient-to-r' : 'right-0 bg-gradient-to-l',
+            )}
+        />
+    );
+}
+
 /** The arrow from one step to the next, through the gap that holds the handoffs between them. */
 function Arrow({ lit }: { lit: boolean }) {
     return (
@@ -116,6 +175,7 @@ export function HandoffRelay({
     className,
 }: HandoffRelayProps) {
     const now = useNow(relay.steps.some(runsToNow), clock);
+    const scroller = useScrollEdges(relay);
     const arrivals = useRelayArrivals(relay);
     const [ownSelected, setOwnSelected] = useState<string | null>(null);
     const gaps = placeHandoffs(relay);
@@ -180,7 +240,7 @@ export function HandoffRelay({
             <li
                 key={`gap-${position}`}
                 data-part="gap"
-                className="flex flex-col items-center gap-2 px-2 py-1 @2xl:w-64 @2xl:shrink-0 @2xl:pt-9"
+                className="flex flex-col items-center gap-2 px-2 pt-1 pb-3 @2xl:w-64 @2xl:shrink-0 @2xl:pt-9 @2xl:pb-0"
             >
                 <Arrow lit={keys.some((key) => arrivals.includes(key))} />
                 <ul className="flex w-full flex-col gap-2">
@@ -209,54 +269,59 @@ export function HandoffRelay({
     return (
         <div data-slot="handoff-relay" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
             {relay.steps.length > 0 ? <Summary relay={relay} /> : null}
-            <div
-                role="region"
-                aria-label={label}
-                tabIndex={0}
-                className="overflow-x-auto rounded-md pb-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-                <ol
+            <div className="relative min-w-0">
+                <div
+                    ref={scroller.ref}
+                    role="region"
                     aria-label={label}
-                    onKeyDown={onKeyDown}
-                    className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
+                    tabIndex={0}
+                    className="relative overflow-x-auto rounded-md pb-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
-                    {gap(gaps[0], 0)}
-                    {relay.steps.map((step, index) => {
-                        const key = `step:${step.id}`;
-                        const selected = isSelected(key, step.id);
+                    <ol
+                        aria-label={label}
+                        onKeyDown={onKeyDown}
+                        className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
+                    >
+                        {gap(gaps[0], 0)}
+                        {relay.steps.map((step, index) => {
+                            const key = `step:${step.id}`;
+                            const selected = isSelected(key, step.id);
 
-                        return [
-                            <li
-                                key={key}
-                                data-part="step"
-                                aria-current={selected ? 'true' : undefined}
-                                className="flex @2xl:w-60 @2xl:shrink-0"
-                            >
-                                <RelayStepCard
-                                    step={step}
-                                    position={index + 1}
-                                    count={relay.steps.length}
-                                    now={now}
-                                    timeZone={timeZone}
-                                    formatCost={formatCost}
-                                    select={selector(key, { type: 'step', step })}
-                                    selected={selected}
-                                    status={
-                                        opensReason(step, { onAnswer, onSteer }) ? (
-                                            <ReasonStatus node={step} onAnswer={onAnswer} onSteer={onSteer} />
-                                        ) : (
-                                            <RunStatusBadge status={step.status} />
-                                        )
-                                    }
+                            return [
+                                <li
+                                    key={key}
+                                    data-part="step"
+                                    aria-current={selected ? 'true' : undefined}
+                                    className="flex @2xl:w-60 @2xl:shrink-0"
                                 >
-                                    <SteerButtons node={step} onSteer={onSteer} />
-                                </RelayStepCard>
-                            </li>,
-                            gap(gaps[index + 1], index + 1),
-                        ];
-                    })}
-                </ol>
-                {relay.steps.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
+                                    <RelayStepCard
+                                        step={step}
+                                        position={index + 1}
+                                        count={relay.steps.length}
+                                        now={now}
+                                        timeZone={timeZone}
+                                        formatCost={formatCost}
+                                        select={selector(key, { type: 'step', step })}
+                                        selected={selected}
+                                        status={
+                                            opensReason(step, { onAnswer, onSteer }) ? (
+                                                <ReasonStatus node={step} onAnswer={onAnswer} onSteer={onSteer} />
+                                            ) : (
+                                                <RunStatusBadge status={step.status} />
+                                            )
+                                        }
+                                    >
+                                        <SteerButtons node={step} onSteer={onSteer} />
+                                    </RelayStepCard>
+                                </li>,
+                                gap(gaps[index + 1], index + 1),
+                            ];
+                        })}
+                    </ol>
+                    {relay.steps.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
+                </div>
+                {scroller.edges.left ? <MoreFade side="left" /> : null}
+                {scroller.edges.right ? <MoreFade side="right" /> : null}
             </div>
             <p data-slot="handoff-relay-announcer" aria-live="polite" className="sr-only">
                 {announcement}

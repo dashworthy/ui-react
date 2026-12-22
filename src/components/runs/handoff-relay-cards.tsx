@@ -307,12 +307,24 @@ export function HandoffCard({ handoff, fromName, toName, timeZone, select, selec
         >
             <div className="flex items-start justify-between gap-2">
                 <Title select={select} selected={selected} className="min-w-0 flex-1">
-                    <span aria-hidden="true" className="flex min-w-0 flex-wrap items-center gap-1 font-medium">
+                    <span
+                        aria-hidden="true"
+                        title={fromName || toName ? [fromName, toName].filter(Boolean).join(' → ') : undefined}
+                        className="flex min-w-0 items-center gap-1 font-medium"
+                    >
                         {fromName || toName ? (
                             <>
-                                {fromName ? <span className="[overflow-wrap:anywhere]">{fromName}</span> : null}
+                                {fromName ? (
+                                    <span data-part="end" className="min-w-0 truncate">
+                                        {fromName}
+                                    </span>
+                                ) : null}
                                 <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                {toName ? <span className="[overflow-wrap:anywhere]">{toName}</span> : null}
+                                {toName ? (
+                                    <span data-part="end" className="min-w-0 truncate">
+                                        {toName}
+                                    </span>
+                                ) : null}
                             </>
                         ) : (
                             'Handoff'
