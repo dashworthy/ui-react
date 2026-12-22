@@ -9,3 +9,4 @@ export * from './components/docs/steps';
 export * from './components/docs/field-table';
 export * from './components/docs/command-filter';
 export * from './components/docs/term-cards';
+export * from './components/docs/tutorial';

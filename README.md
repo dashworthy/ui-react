@@ -241,6 +241,11 @@ it opens the word's card. A word the glossary does not have is bold only.
   <article className="prose docs-prose">{page}</article>
 </TermCards>
 ```
+### Tutorials
+
+A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
+heads each step with `StepHeading`, which has a "Mark as done" button. Read the steps done with
+`useProgress(key)` for the "On this page" rail.
 
 ## Develop
 
