@@ -26,6 +26,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the problems entry to its built files', () => {
+        expect(manifest.exports['./problems']).toEqual({
+            types: './dist/problems.d.ts',
+            import: './dist/problems.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),

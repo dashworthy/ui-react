@@ -28,6 +28,10 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./problems": {
+      "types": "./dist/problems.d.ts",
+      "import": "./dist/problems.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [
