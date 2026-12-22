@@ -45,31 +45,34 @@ export const HostError: Story = {
 
 export const EmptyReason: Story = {
     play: async () => {
-        const dialog = within(document.body).getByRole('dialog');
+        // The dialog opens into a portal, which a browser mounts after the story renders.
+        const dialog = within(await within(document.body).findByRole('dialog'));
 
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
-        await expect(within(dialog).getByRole('alert')).toHaveTextContent('Give a reason.');
+        await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
+        await expect(dialog.getByRole('alert')).toHaveTextContent('Give a reason.');
     },
 };
 
 export const Working: Story = {
     args: { onConfirm: fn(() => new Promise<void>(() => {})) },
     play: async () => {
-        const dialog = within(document.body).getByRole('dialog');
+        // The dialog opens into a portal, which a browser mounts after the story renders.
+        const dialog = within(await within(document.body).findByRole('dialog'));
 
-        await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
-        await expect(within(dialog).getByRole('button', { name: 'Publish version 5' })).toBeDisabled();
+        await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
+        await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
+        await expect(dialog.getByRole('button', { name: 'Publish version 5' })).toBeDisabled();
     },
 };
 
 export const Refused: Story = {
     args: { onConfirm: fn(() => Promise.reject(new Error('Someone published version 6 first. Reload to see it.'))) },
     play: async () => {
-        const dialog = within(document.body).getByRole('dialog');
+        // The dialog opens into a portal, which a browser mounts after the story renders.
+        const dialog = within(await within(document.body).findByRole('dialog'));
 
-        await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
-        await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('Someone published version 6 first.'));
+        await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
+        await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
+        await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Someone published version 6 first.'));
     },
 };

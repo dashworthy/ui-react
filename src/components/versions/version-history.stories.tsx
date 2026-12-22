@@ -97,7 +97,7 @@ export const PublishRefused: Story = {
     },
     play: async ({ canvasElement }) => {
         await userEvent.click(within(canvasElement).getByRole('button', { name: 'Publish version 5' }));
-        const dialog = within(document.body).getByRole('dialog');
+        const dialog = await within(document.body).findByRole('dialog');
 
         await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Ready for the team');
         await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
