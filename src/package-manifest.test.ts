@@ -33,6 +33,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the sequence entry to its built files', () => {
+        expect(manifest.exports['./sequence']).toEqual({
+            types: './dist/sequence.d.ts',
+            import: './dist/sequence.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -51,6 +58,7 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built).toContain('src/run-tree.ts');
+        expect(built).toContain('src/sequence.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

@@ -32,6 +32,10 @@
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
     },
+    "./sequence": {
+      "types": "./dist/sequence.d.ts",
+      "import": "./dist/sequence.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [
