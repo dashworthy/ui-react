@@ -125,6 +125,21 @@ describe('rollUpSpan', () => {
         expect(rollUpSpan(partly, at(500))).toEqual({ start: at(1), end: at(4), live: false });
     });
 
+    /*
+     | A node that started after the last known end ran at least until it
+     | started, so the subtree's time does not end before it.
+     */
+    it('does not end before the latest start in the subtree', () => {
+        const partly = node('stage', 'failed', {
+            children: [
+                node('a', 'done', { start: at(1), end: at(4) }),
+                node('b', 'failed', { start: at(600) }),
+            ],
+        });
+
+        expect(rollUpSpan(partly, at(999))).toEqual({ start: at(1), end: at(600), live: false });
+    });
+
     it('has an unknown end when no node in the subtree has one', () => {
         expect(rollUpSpan(node('a', 'stopped', { start: at(3) }), at(500))).toEqual({
             start: at(3),
