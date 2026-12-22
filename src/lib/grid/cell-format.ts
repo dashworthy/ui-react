@@ -351,6 +351,28 @@ function formatPhp(format: string, parts: DateParts): string {
     return text;
 }
 
+/**
+ * Milliseconds since the epoch of `value`, read as a cell reads it: a moment
+ * with its offset, or none as UTC, or a calendar day at its midnight in UTC.
+ * Epoch milliseconds and a `Date` are taken as they are. Null for anything
+ * else, a clock time included, as it names no day.
+ */
+export function momentMs(value: unknown): number | null {
+    if (value instanceof Date || typeof value === 'number') {
+        const ms = value instanceof Date ? value.getTime() : value;
+
+        return Number.isFinite(ms) ? ms : null;
+    }
+
+    const read = readDateValue(value);
+
+    if (read?.kind === 'moment') {
+        return read.epochMs;
+    }
+
+    return read?.kind === 'day' ? utcMs(read.year, read.month - 1, read.day) : null;
+}
+
 export type DateColumnType = 'date' | 'datetime' | 'time';
 
 export type DateCellOptions = {
