@@ -146,6 +146,7 @@ describe('ReasonDialog', () => {
         expect(screen.getByRole('status')).toHaveTextContent('Working…');
         expect(screen.getByRole('dialog')).toHaveAttribute('aria-busy', 'true');
 
+        reason().focus();
         await user.keyboard('{Control>}{Enter}{/Control}');
         await user.keyboard('{Escape}');
         expect(onConfirm).toHaveBeenCalledTimes(1);

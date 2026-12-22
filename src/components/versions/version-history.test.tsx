@@ -248,6 +248,21 @@ describe('VersionHistory', () => {
         expect(moves[2]).toHaveTextContent(/^Published version 1by Ann/);
     });
 
+    it('puts a move whose time it cannot read last, with no time, and leaves out a blank reason', () => {
+        renderHistory({
+            published: 2,
+            pointerLog: [
+                { kind: 'publish', from: 1, to: 2, by: 'Bo', at: 'whenever', reason: 'Ready' },
+                { kind: 'publish', from: null, to: 1, by: 'Ann', at: '2026-12-20T10:05:00Z', reason: '  ' },
+            ],
+        });
+
+        const moves = within(within(screen.getByRole('region', { name: 'Publishing history' })).getByRole('list')).getAllByRole('listitem');
+        expect(moves[0]).toHaveTextContent(/^Published version 1by Ann · 2 days ago · Dec 20, 2026, 10:05 AM$/);
+        expect(moves[1]).toHaveTextContent(/^Published version 2 \(was version 1\)by BoReady$/);
+        expect(moves[1].querySelector('time')).toBeNull();
+    });
+
     it('says when no version has been published yet', () => {
         renderHistory({ published: null, pointerLog: [] });
 
