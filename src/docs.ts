@@ -26,3 +26,5 @@ export * from './components/docs/folder-tree';
 export * from './lib/docs/tree-spec';
 export * from './components/docs/lanes';
 export * from './lib/docs/lanes-spec';
+export * from './components/docs/terminal-figure';
+export * from './lib/docs/terminal-spec';

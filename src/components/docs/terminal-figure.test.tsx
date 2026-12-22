@@ -1,0 +1,102 @@
+import { render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { parseTerminal } from '../../lib/docs/terminal-spec';
+import { TerminalFigure } from './terminal-figure';
+
+const gate = [
+    'caption: fig. 2 — the run stops at the gate',
+    '--- agent — my-app',
+    '> Run the factory on "Add a --version flag"',
+    '$ loom next r-0001',
+    '⏺ planner › wrote a plan in PLAN.md',
+    '$ loom advance r-0001 --to build --reason "plan written" --handoff-file plan.md',
+    '⎿ r-0001 waits at the gate plan-ok on plan',
+    '! Stopped at gate plan-ok.',
+    '? Build to this plan?',
+    '1. Approve',
+    '2. Reject, back to plan',
+].join('\n');
+
+describe('TerminalFigure', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('draws each window, named by its title, in a figure with its caption', () => {
+        render(<TerminalFigure source={'caption: fig. 2 — two windows\n--- agent — my-app\n$ loom next r-0001\n--- you\nyou $ loom status'} />);
+
+        const figure = screen.getByRole('figure', { name: 'A terminal' });
+
+        expect(within(figure).getByText('[ fig. 2 — two windows ]')).toBeInTheDocument();
+        expect(within(figure).getByRole('region', { name: 'agent — my-app' })).toHaveTextContent('$ loom next r-0001');
+        expect(within(figure).getByRole('region', { name: 'you' })).toHaveTextContent('you $ loom status');
+    });
+
+    it('draws each line with the prefix and colours of its kind', () => {
+        render(<TerminalFigure source={gate} />);
+
+        const line = (text: string) => screen.getByText(text).parentElement as HTMLElement;
+
+        expect(line('Run the factory on "Add a --version flag"')).toHaveTextContent(/^> Run/);
+        expect(line('Run the factory on "Add a --version flag"')).toHaveClass('text-slate-100');
+        expect(line('loom next r-0001')).toHaveTextContent(/^\$ loom next/);
+        expect(line('loom next r-0001').firstElementChild).toHaveClass('text-sky-300');
+        expect(line('planner › wrote a plan in PLAN.md').firstElementChild).toHaveClass('text-green-400');
+        expect(line('Stopped at gate plan-ok.')).toHaveClass('text-amber-300');
+    });
+
+    it('draws output with its lead-in and colours', () => {
+        render(<TerminalFigure source={gate} />);
+
+        const output = screen.getByText('r-0001').closest('.flex') as HTMLElement;
+
+        expect(output).toHaveTextContent('⎿ r-0001 waits at the gate plan-ok on plan');
+        expect(screen.getByText('r-0001')).toHaveClass('text-[#fbbf24]');
+    });
+
+    it('draws a question as a prompt box, the chosen choice marked', () => {
+        render(<TerminalFigure source={gate.replace('1. Approve\n2.', '1. Approve\n❯ 2.')} />);
+
+        const question = screen.getByText('Build to this plan?');
+
+        expect(question).toHaveClass('rounded-[10px]');
+        expect(within(question).getByText(/1\. Approve$/)).toHaveClass('text-zinc-300');
+        expect(within(question).getByText('❯ 2. Reject, back to plan')).toHaveClass('text-sky-400');
+    });
+
+    it('takes a spec the host read itself', () => {
+        render(<TerminalFigure spec={parseTerminal('$ loom next r-0001')!} />);
+
+        expect(screen.getByRole('region', { name: 'terminal' })).toHaveTextContent('loom next r-0001');
+    });
+
+    it('shows a source with no lines as plain text', () => {
+        const source = 'caption: fig. 2 — the run stops at the gate';
+        const { container } = render(<TerminalFigure source={source} />);
+
+        expect(screen.queryByRole('figure')).toBeNull();
+        expect(container.querySelector('pre')?.textContent).toBe(source);
+    });
+
+    it('shows every line at once where it cannot play', () => {
+        const { container } = render(<TerminalFigure source={gate} />);
+
+        expect(container.querySelector('.invisible')).toBeNull();
+    });
+
+    it('hides the lines until it plays, keeping their space, where it can play', () => {
+        vi.stubGlobal(
+            'IntersectionObserver',
+            class {
+                observe() {}
+                disconnect() {}
+            },
+        );
+
+        render(<TerminalFigure source={gate} />);
+
+        expect(screen.getByText('Stopped at gate plan-ok.').parentElement).toHaveClass('invisible');
+        expect(screen.getByText('Build to this plan?')).toHaveClass('invisible');
+    });
+});
