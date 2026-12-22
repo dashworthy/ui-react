@@ -110,12 +110,14 @@ export function lightHandoffs(root: RunNode, receivers: readonly string[]): Conn
  * The ids of the nodes handed work since the tree last changed, held for
  * `holdMs`. The handoffs a tree holds when first drawn are history, not
  * news, and the same handoff in fresh data (see `handoffKey`) is not new.
- * A later arrival takes the light from an earlier one.
+ * A root with another id is another run: it is drawn afresh, its handoffs
+ * are history too, and the light of the run before goes out. A later
+ * arrival takes the light from an earlier one.
  */
 export function useHandoffArrivals(root: RunNode, holdMs: number = HANDOFF_LIGHT_MS): readonly string[] {
-    const seen = useRef<ReadonlyMap<string, string> | null>(null);
+    const seen = useRef<{ run: string; keys: ReadonlyMap<string, string> } | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    const [arrived, setArrived] = useState<readonly string[]>([]);
+    const [arrived, setArrived] = useState<{ run: string; ids: readonly string[] }>({ run: root.id, ids: [] });
 
     useEffect(() => {
         const keys = new Map(
@@ -125,24 +127,33 @@ export function useHandoffArrivals(root: RunNode, holdMs: number = HANDOFF_LIGHT
         );
         const before = seen.current;
 
-        seen.current = keys;
+        seen.current = { run: root.id, keys };
 
         if (before === null) {
             return;
         }
 
-        const fresh = [...keys].filter(([id, key]) => before.get(id) !== key).map(([id]) => id);
+        if (before.run !== root.id) {
+            clearTimeout(timer.current);
+            setArrived({ run: root.id, ids: [] });
+
+            return;
+        }
+
+        const fresh = [...keys].filter(([id, key]) => before.keys.get(id) !== key).map(([id]) => id);
 
         if (fresh.length === 0) {
             return;
         }
 
-        setArrived(fresh);
+        setArrived({ run: root.id, ids: fresh });
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => setArrived([]), holdMs);
+        timer.current = setTimeout(() => setArrived({ run: root.id, ids: [] }), holdMs);
     }, [root, holdMs]);
 
     useEffect(() => () => clearTimeout(timer.current), []);
 
-    return arrived;
+    return arrived.run === root.id ? arrived.ids : NONE;
 }
+
+const NONE: readonly string[] = [];

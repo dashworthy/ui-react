@@ -210,6 +210,27 @@ describe('useHandoffArrivals', () => {
         expect(result.current).toEqual([]);
     });
 
+    /*
+     | An app that shows one run at a time swaps in another (or a placeholder
+     | for the run still loading). The handoffs the new run holds are its
+     | history, and a light from the run before belongs to that run.
+     */
+    it('takes another run’s handoffs as history, and drops the light of the one before', () => {
+        const other = (handoffs: Record<string, RunHandoff> = {}): RunNode => ({ ...tree(handoffs), id: 'other' });
+        const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
+            initialProps: { run: tree() },
+        });
+
+        rerender({ run: tree({ ship: { from: 'plan' } }) });
+        expect(result.current).toEqual(['ship']);
+
+        rerender({ run: other({ ship: { from: 'build' }, check: { from: 'write' } }) });
+        expect(result.current).toEqual([]);
+
+        rerender({ run: other({ ship: { from: 'build' }, check: { from: 'write' }, plan: { text: 'Again' } }) });
+        expect(result.current).toEqual(['plan']);
+    });
+
     it('keeps the light when data with no new handoff comes in meanwhile', () => {
         const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
             initialProps: { run: tree() },

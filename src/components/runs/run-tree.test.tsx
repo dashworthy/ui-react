@@ -900,6 +900,20 @@ describe('RunTree handoff lights', () => {
         );
     });
 
+    /*
+     | A page that swaps one run for another, or a placeholder for the run
+     | once it loads, draws the new run's handoffs as history too.
+     */
+    it('lights and announces nothing for the handoffs of a run swapped in', () => {
+        const { container, rerender } = render(<RunTree run={run()} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={{ ...run({ check: { from: 'write', text: 'Two files' } }), id: 'run-2' }} now={T0} />);
+
+        expect(lit(container)).toEqual([]);
+        expect(announcer).toHaveTextContent(/^$/);
+    });
+
     it('tells a screen reader who handed what to whom', () => {
         const { container, rerender } = render(<RunTree run={run()} now={T0} />);
         const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
