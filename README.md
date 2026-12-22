@@ -246,6 +246,10 @@ it opens the word's card. A word the glossary does not have is bold only.
 A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
 heads each step with `StepHeading`, which has a "Mark as done" button. Read the steps done with
 `useProgress(key)` for the "On this page" rail.
+### Sidebar
+
+`DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
+of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
 
 ## Develop
 

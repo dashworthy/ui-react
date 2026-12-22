@@ -11,3 +11,4 @@ export * from './components/docs/command-filter';
 export * from './components/docs/term-cards';
 export * from './components/docs/tutorial';
 export * from './components/docs/on-this-page';
+export * from './components/docs/docs-sidebar';
