@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
@@ -77,6 +77,14 @@ type TreeContext = {
     register: (id: string, element: HTMLElement | null) => ItemCleanup;
     /** Moves focus to a card's tree item. */
     focusItem: (id: string | undefined) => void;
+    /**
+     * The card that is the tree's one Tab stop: the card last focused, or
+     * at first the selected one or the run, or the nearest card shown over
+     * it once it is folded away. Only its own buttons are in the Tab order.
+     */
+    tabStop: string;
+    /** Makes a card the tree's Tab stop, as it or one of its buttons takes focus. */
+    takeTabStop: (id: string) => void;
     onAnswer?: RunTreeProps['onAnswer'];
     onSteer?: RunTreeProps['onSteer'];
     timeZone?: string;
@@ -200,7 +208,7 @@ function LitBus({ span }: { span: BusSpan }) {
  * what the branch holds, and, folded, takes the colour of the most urgent
  * status it hides, so a gate or a failure inside still shows.
  */
-function FoldButton({ node, open }: { node: RunNode; open: boolean }) {
+function FoldButton({ node, open, tabIndex }: { node: RunNode; open: boolean; tabIndex: number }) {
     const { toggleFold } = useTree();
     const hidden = flattenRun(node).slice(1);
     const urgent: RunStatus = mostUrgent(hidden.map((part) => part.status)) ?? 'done';
@@ -217,6 +225,7 @@ function FoldButton({ node, open }: { node: RunNode; open: boolean }) {
             aria-expanded={open}
             aria-label={label}
             title={label}
+            tabIndex={tabIndex}
             onClick={() => toggleFold(node.id)}
             className={cn(
                 badgeVariants({ variant: open ? 'outline' : statusBadgeVariant(urgent) }),
@@ -244,6 +253,14 @@ function Branch({ node, level, position, siblings }: BranchProps) {
     const ref = useCallback((element: HTMLElement | null) => register(node.id, element), [register, node.id]);
     const { focusItem } = tree;
     const handBackFocus = useCallback(() => focusItem(node.id), [focusItem, node.id]);
+    const tabStop = tree.tabStop === node.id;
+    const buttonTabIndex = tabStop ? 0 : -1;
+    /** The card, or one of its own buttons, taking focus makes it the Tab stop; a card under it does not. */
+    const onFocus = (event: FocusEvent<HTMLLIElement>) => {
+        if ((event.target as Element).closest('[role="treeitem"]') === event.currentTarget) {
+            tree.takeTabStop(node.id);
+        }
+    };
     const children = node.children ?? [];
     const bus = tree.lights.buses.get(node.id);
     const open = children.length > 0 && !tree.folded.has(node.id);
@@ -265,7 +282,8 @@ function Branch({ node, level, position, siblings }: BranchProps) {
         <li
             ref={ref}
             role="treeitem"
-            tabIndex={0}
+            tabIndex={buttonTabIndex}
+            onFocus={onFocus}
             data-node-id={node.id}
             aria-selected={tree.selectable ? selected : undefined}
             aria-level={level}
@@ -306,12 +324,18 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                             onAnswer={tree.onAnswer}
                             onSteer={tree.onSteer}
                             handBackFocus={handBackFocus}
+                            tabIndex={buttonTabIndex}
                         />
                     ) : undefined
                 }
             >
-                <SteerButtons node={node} onSteer={tree.onSteer} handBackFocus={handBackFocus} />
-                {children.length > 0 ? <FoldButton node={node} open={open} /> : null}
+                <SteerButtons
+                    node={node}
+                    onSteer={tree.onSteer}
+                    handBackFocus={handBackFocus}
+                    tabIndex={buttonTabIndex}
+                />
+                {children.length > 0 ? <FoldButton node={node} open={open} tabIndex={buttonTabIndex} /> : null}
             </RunTreeCard>
             {open ? (
                 <>
@@ -435,6 +459,10 @@ export function RunTree({
 }: RunTreeProps) {
     const now = useNow(runsLive(run), clock);
     const nodes = useMemo(() => new Map(flattenRun(run).map((node) => [node.id, node])), [run]);
+    const parents = useMemo(
+        () => new Map(flattenRun(run).flatMap((node) => (node.children ?? []).map((child) => [child.id, node.id] as const))),
+        [run],
+    );
     const arrivals = useHandoffArrivals(run);
     const lights = useMemo(() => lightHandoffs(run, arrivals), [run, arrivals]);
     const announcement = arrivals
@@ -450,6 +478,7 @@ export function RunTree({
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(defaultFolded));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const { register, focus } = useTreeItems();
+    const [focusedId, setFocusedId] = useState<string | null>(null);
     const toggleFold = (id: string) =>
         setFolded((current) => {
             const next = new Set(current);
@@ -466,6 +495,14 @@ export function RunTree({
               onSelect(node);
           }
         : undefined;
+    const appSelectedId = selectedId !== undefined ? selectedId : ownSelectedId;
+    const shown = new Set(shownNodes(run, folded).map(({ node }) => node.id));
+    let tabStop: string | undefined = focusedId ?? appSelectedId ?? run.id;
+
+    while (tabStop !== undefined && !shown.has(tabStop)) {
+        tabStop = parents.get(tabStop);
+    }
+
     const context: TreeContext = {
         now,
         nodes,
@@ -473,10 +510,12 @@ export function RunTree({
         toggleFold,
         select,
         selectable: select !== undefined || selectedId !== undefined,
-        selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
+        selectedId: appSelectedId,
         lights,
         register,
         focusItem: focus,
+        tabStop: tabStop ?? run.id,
+        takeTabStop: setFocusedId,
         onAnswer,
         onSteer,
         timeZone,

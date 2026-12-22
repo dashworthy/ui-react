@@ -74,7 +74,8 @@ export function ReasonStatus({
     onAnswer,
     onSteer,
     handBackFocus,
-}: { node: RunNode; handBackFocus?: () => void } & RunCallbacks) {
+    tabIndex,
+}: { node: RunNode; handBackFocus?: () => void; tabIndex?: number } & RunCallbacks) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const content = useRef<HTMLDivElement>(null);
@@ -94,6 +95,7 @@ export function ReasonStatus({
                 <button
                     ref={trigger}
                     type="button"
+                    tabIndex={tabIndex}
                     data-part="reason"
                     aria-label={failed ? `${label}: see why` : `${label}: see what is asked`}
                     className="cursor-pointer rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -148,11 +150,13 @@ function SteerButton({
     steer,
     onSteer,
     handBackFocus,
+    tabIndex,
 }: {
     node: RunNode;
     steer: 'stop' | 'retry';
     onSteer: NonNullable<RunCallbacks['onSteer']>;
     handBackFocus?: () => void;
+    tabIndex?: number;
 }) {
     const button = useRef<HTMLButtonElement>(null);
     const Icon = steer === 'stop' ? SquareIcon : RotateCcwIcon;
@@ -163,6 +167,7 @@ function SteerButton({
     return (
         <Button
             ref={button}
+            tabIndex={tabIndex}
             size="sm"
             variant="outline"
             aria-label={`${text} ${node.name}`}
@@ -183,10 +188,12 @@ export function SteerButtons({
     node,
     onSteer,
     handBackFocus,
+    tabIndex,
 }: {
     node: RunNode;
     onSteer?: RunCallbacks['onSteer'];
     handBackFocus?: () => void;
+    tabIndex?: number;
 }) {
     if (!onSteer) {
         return null;
@@ -202,9 +209,23 @@ export function SteerButtons({
     return (
         <div data-part="steer" className="mt-2 flex gap-1">
             {live ? (
-                <SteerButton key="stop" node={node} steer="stop" onSteer={onSteer} handBackFocus={handBackFocus} />
+                <SteerButton
+                    key="stop"
+                    node={node}
+                    steer="stop"
+                    onSteer={onSteer}
+                    handBackFocus={handBackFocus}
+                    tabIndex={tabIndex}
+                />
             ) : (
-                <SteerButton key="retry" node={node} steer="retry" onSteer={onSteer} handBackFocus={handBackFocus} />
+                <SteerButton
+                    key="retry"
+                    node={node}
+                    steer="retry"
+                    onSteer={onSteer}
+                    handBackFocus={handBackFocus}
+                    tabIndex={tabIndex}
+                />
             )}
         </div>
     );

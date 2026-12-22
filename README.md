@@ -273,11 +273,13 @@ scrolls sideways in its own box.
 - **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
   for a moment, and a screen reader hears who handed what to whom. Handoffs already there when the
   tree first draws do not light.
-- **Keyboard.** Tab reaches each card and its buttons. On a card, Down and Up move through the
-  cards shown, Right unfolds a branch or goes into it, Left folds it or goes to the parent, Home
-  and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
-  gives focus back to the card's status. When an answer, Stop or Retry moves a card on, so the
-  button pressed goes, focus goes back to the card.
+- **Keyboard.** The tree is one Tab stop, as the WAI-ARIA tree pattern has it: Tab lands on the
+  card last focused (at first the selected card, or the run), Tab again reaches that card's own
+  buttons and then leaves the tree, and Shift+Tab comes back to the same card. On a card, Down
+  and Up move through the cards shown, Right unfolds a branch or goes into it, Left folds it or
+  goes to the parent, Home and End go to the first and last card, and Enter or Space selects.
+  Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
+  moves a card on, so the button pressed goes, focus goes back to the card.
 
 ### Mapping your runs
 

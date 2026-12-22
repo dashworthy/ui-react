@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1017,14 +1017,25 @@ describe('RunTree keyboard', () => {
     });
 
     /*
-     | As the Agent Tree page has it, Tab moves through the cards and their
-     | buttons in turn; a key pressed on a button is the button's, not the
-     | tree's.
+     | As the WAI-ARIA tree pattern has it, the tree is one Tab stop: the
+     | card last focused, or at first the selected card or the run. Tab from
+     | that card reaches its own buttons, then leaves the tree; Shift+Tab
+     | comes back to the same card. A key pressed on a button is the
+     | button's, not the tree's.
      */
-    it('tabs through each card and its buttons, and leaves a button’s keys to it', async () => {
+    it('is one Tab stop, the card last focused, whose own buttons Tab reaches before leaving', async () => {
         const user = userEvent.setup();
 
-        render(<RunTree run={releaseRun(T0)} now={T0} />);
+        render(
+            <>
+                <RunTree run={releaseRun(T0)} now={T0} />
+                <button type="button">After the tree</button>
+            </>,
+        );
+
+        expect(screen.getAllByRole('treeitem').filter((treeitem) => treeitem.tabIndex === 0)).toEqual([
+            item('Release notes for 4.2'),
+        ]);
 
         await user.tab();
         expect(item('Release notes for 4.2')).toHaveFocus();
@@ -1036,7 +1047,56 @@ describe('RunTree keyboard', () => {
         expect(screen.getByRole('button', { name: 'Fold Release notes for 4.2, 17 inside' })).toHaveFocus();
 
         await user.tab();
-        expect(item('Collect')).toHaveFocus();
+        expect(screen.getByRole('button', { name: 'After the tree' })).toHaveFocus();
+
+        await user.tab({ shift: true });
+        await user.tab({ shift: true });
+        expect(item('Release notes for 4.2')).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}{ArrowDown}');
+        expect(item('Draft')).toHaveFocus();
+
+        await user.tab();
+        expect(screen.getByRole('button', { name: 'Fold Draft, 2 inside' })).toHaveFocus();
+
+        await user.tab();
+        expect(screen.getByRole('button', { name: 'After the tree' })).toHaveFocus();
+
+        await user.tab({ shift: true });
+        await user.tab({ shift: true });
+        expect(item('Draft')).toHaveFocus();
+        expect(screen.getAllByRole('treeitem').filter((treeitem) => treeitem.tabIndex === 0)).toEqual([item('Draft')]);
+    });
+
+    it('starts the Tab stop on the selected card', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} selectedId="draft" />);
+
+        await user.tab();
+        expect(item('Draft')).toHaveFocus();
+    });
+
+    it('moves the Tab stop to the branch’s card when the card holding it is folded away', async () => {
+        const user = userEvent.setup();
+
+        render(
+            <>
+                <RunTree run={releaseRun(T0)} now={T0} />
+                <button type="button">After the tree</button>
+            </>,
+        );
+
+        act(() => item('Outline').focus());
+        act(() => screen.getByRole('button', { name: 'After the tree' }).focus());
+
+        // A pointer that folds the branch without taking focus, as an app's own control might.
+        fireEvent.click(screen.getByRole('button', { name: 'Fold Draft, 2 inside' }));
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'false');
+
+        await user.tab({ shift: true });
+        await user.tab({ shift: true });
+        expect(item('Draft')).toHaveFocus();
     });
 });
 
