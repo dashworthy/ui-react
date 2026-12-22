@@ -331,7 +331,8 @@ the first gave, saying where it came from and went to, when, what it said and wh
 What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind
 last. A lost item, one that was meant to pass on and did not, is struck through and says why. In a
 box narrower than 42rem the steps stack, each above the handoffs it gave; in a wider one they sit
-side by side, and a relay wider than its box scrolls sideways in its own region.
+side by side, and a relay wider than its box scrolls sideways in its own region, fading out at
+each side there is more on.
 
 A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a stage visit each,
 and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
