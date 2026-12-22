@@ -253,7 +253,7 @@ scrolls sideways in its own box.
 | --- | --- |
 | `run` | The root `RunNode`. |
 | `onSelect` | Called with a node when its card is clicked, or on Enter or Space. Without it, cards are not selectable. |
-| `selectedId` | The selected node's id, when the app holds the selection (`null` for none). |
+| `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. |
 | `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |

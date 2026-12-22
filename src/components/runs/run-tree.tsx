@@ -23,7 +23,8 @@ export type RunTreeProps = {
     onSelect?: (node: RunNode) => void;
     /**
      * The selected node's id, for an app that holds the selection (null for
-     * none). Without it, the tree remembers the last card selected.
+     * none), marked with or without `onSelect`. Without it, the tree
+     * remembers the last card selected.
      */
     selectedId?: string | null;
     /** The tree's accessible name; the run's name by default. */
@@ -61,6 +62,8 @@ type TreeContext = {
     toggleFold: (id: string) => void;
     /** Selects a node; undefined when the app passes no onSelect. */
     select?: (node: RunNode) => void;
+    /** True when the tree shows a selection: the app takes one, or names one. */
+    selectable: boolean;
     selectedId: string | null;
     /** The connectors lit for the handoffs that just arrived. */
     lights: ConnectorLights;
@@ -219,7 +222,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
     const bus = tree.lights.buses.get(node.id);
     const open = children.length > 0 && !tree.folded.has(node.id);
     const giver = node.handoff?.from ? (tree.nodes.get(node.handoff.from)?.name ?? null) : null;
-    const selected = tree.select !== undefined && tree.selectedId === node.id;
+    const selected = tree.selectable && tree.selectedId === node.id;
     const select = tree.select;
     /** A click on the card selects it; one on its buttons, or in a dialog it opened, does not. */
     const onClick = select
@@ -238,7 +241,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
             role="treeitem"
             tabIndex={0}
             data-node-id={node.id}
-            aria-selected={select ? selected : undefined}
+            aria-selected={tree.selectable ? selected : undefined}
             aria-level={level}
             aria-posinset={position}
             aria-setsize={siblings}
@@ -445,6 +448,7 @@ export function RunTree({
         folded,
         toggleFold,
         select,
+        selectable: select !== undefined || selectedId !== undefined,
         selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
         lights,
         register,

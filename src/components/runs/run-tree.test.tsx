@@ -805,6 +805,27 @@ describe('RunTree selection', () => {
         expect(item('Collect')).toHaveAttribute('aria-selected', 'false');
     });
 
+    /*
+     | An app may show which card is selected while choosing the selection
+     | itself, from a list beside the tree or the address, and take no
+     | clicks: the card it names is still marked.
+     */
+    it('marks the card the app says is selected even when it passes no onSelect', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} selectedId="collect" />);
+
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+        expect(card('Collect')).toHaveClass('ring-2', 'ring-primary');
+        expect(item('Draft')).toHaveAttribute('aria-selected', 'false');
+
+        await user.click(within(card('Draft')).getByText('group'));
+
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+        expect(item('Draft')).toHaveAttribute('aria-selected', 'false');
+        expect(card('Draft')).not.toHaveClass('cursor-pointer');
+    });
+
     it('offers no selection when the app passes no onSelect', async () => {
         const user = userEvent.setup();
 
