@@ -228,8 +228,15 @@ export type TimeSliceKind = 'needs-person' | 'waiting-on-run' | 'commands' | 'wo
 export type TimeSlice = {
     id: string;
     name: string;
+    /** The time counted so far: up to `growingSince` for a slice still growing. */
     ms: number;
     kind?: TimeSliceKind;
+    /**
+     * For a slice still growing, such as a person's turn not yet taken, the
+     * moment it has been growing since: the view adds the time from then to
+     * now as its clock ticks.
+     */
+    growingSince?: RunMoment | null;
 };
 
 /* ./timeline --------------------------------------------------------------- */

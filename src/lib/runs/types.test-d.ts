@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { RunHandoff, RunNode, RunPart, RunStatus, RunSteer, TimeSlice, TimeSliceKind } from './types';
+import type { RunHandoff, RunMoment, RunNode, RunPart, RunStatus, RunSteer, TimeSlice, TimeSliceKind } from './types';
 
 describe('run types', () => {
     it('names the seven statuses every view shares', () => {
@@ -29,6 +29,10 @@ describe('run types', () => {
     it('says what a slice of time was spent on in time-split’s own kinds, not a status', () => {
         expectTypeOf<TimeSliceKind>().toEqualTypeOf<'needs-person' | 'waiting-on-run' | 'commands' | 'working'>();
         expectTypeOf<TimeSlice['kind']>().toEqualTypeOf<TimeSliceKind | undefined>();
+    });
+
+    it('lets a slice say since when it has been growing', () => {
+        expectTypeOf<TimeSlice['growingSince']>().toEqualTypeOf<RunMoment | null | undefined>();
     });
 
     it('steers with a stop, a retry or a message', () => {
