@@ -812,3 +812,83 @@ describe('RunTree keyboard', () => {
         expect(item('Collect')).toHaveFocus();
     });
 });
+
+describe('RunTree handoff lights', () => {
+    const run = (handoffs: Partial<Record<string, RunNode['handoff']>> = {}) =>
+        node('run', 'running', {
+            handoff: handoffs.run,
+            children: [
+                node('plan', 'done', { handoff: handoffs.plan }),
+                node('build', 'running', {
+                    handoff: handoffs.build,
+                    children: [
+                        node('write', 'done', { handoff: handoffs.write }),
+                        node('check', 'running', { handoff: handoffs.check }),
+                    ],
+                }),
+                node('ship', 'not-started', { handoff: handoffs.ship }),
+            ],
+        });
+    const lit = (container: HTMLElement) =>
+        [...container.querySelectorAll('[data-lit]')].map(
+            (element) =>
+                `${element.closest('[role="treeitem"]')?.getAttribute('data-node-id')}:${element.getAttribute('data-part') ?? element.getAttribute('data-slot')}`,
+        );
+
+    /*
+     | Handoffs already there when the tree first draws are history: nothing
+     | lights until a new one arrives.
+     */
+    it('lights nothing for the handoffs there at first', () => {
+        const { container } = render(<RunTree run={run({ ship: { from: 'plan', text: 'Ready' } })} now={T0} />);
+
+        expect(lit(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+    });
+
+    it('lights a new handoff along the connectors from its giver, then lets it fade', () => {
+        vi.useFakeTimers();
+
+        const { container, rerender } = render(<RunTree run={run()} now={T0} />);
+
+        rerender(<RunTree run={run({ ship: { from: 'plan', text: 'Ready' } })} now={T0} />);
+
+        expect(lit(container).sort()).toEqual(['plan:drop', 'ship:drop', 'ship:run-tree-card']);
+        expect(card('ship')).toHaveClass('ring-2', 'ring-info');
+        expect(item('ship').querySelector(':scope > [data-part="drop"]')).toHaveClass('border-info', 'border-solid');
+
+        const bus = item('run').querySelector(':scope > [role="group"] > [data-part="bus-lit"]')!;
+
+        expect(bus).toHaveAttribute('data-from', '0');
+        expect(bus).toHaveAttribute('data-to', '2');
+
+        act(() => vi.advanceTimersByTime(2_400));
+
+        expect(lit(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+    });
+
+    it('lights the stub from a parent that hands work down', () => {
+        const { container, rerender } = render(<RunTree run={run()} now={T0} />);
+
+        rerender(<RunTree run={run({ check: { from: 'build' } })} now={T0} />);
+
+        expect(lit(container).sort()).toEqual(['build:stub', 'check:drop', 'check:run-tree-card']);
+        expect(item('build').querySelector(':scope > [role="group"] > [data-part="bus-lit"]')).toHaveAttribute(
+            'data-from',
+            'center',
+        );
+    });
+
+    it('tells a screen reader who handed what to whom', () => {
+        const { container, rerender } = render(<RunTree run={run()} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        expect(announcer).toHaveAttribute('aria-live', 'polite');
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(<RunTree run={run({ check: { from: 'write', text: 'Two files' }, ship: { text: 'Go' } })} now={T0} />);
+
+        expect(announcer).toHaveTextContent('Handoff from write to check: Two files. Handoff to ship: Go.');
+    });
+});

@@ -70,6 +70,8 @@ export type RunTreeCardProps = {
     timeZone?: string;
     /** The status, drawn by the tree: a badge, or a button opening the reason. */
     status?: ReactNode;
+    /** Lit for a while when it has just been handed work. */
+    lit?: boolean;
     onClick?: (event: MouseEvent<HTMLDivElement>) => void;
     className?: string;
     children?: ReactNode;
@@ -89,6 +91,7 @@ export function RunTreeCard({
     formatCost,
     timeZone,
     status,
+    lit = false,
     onClick,
     className,
     children,
@@ -116,12 +119,14 @@ export function RunTreeCard({
         <div
             data-slot="run-tree-card"
             data-status={node.status}
+            data-lit={lit || undefined}
             onClick={onClick}
             className={cn(
                 'relative w-60 shrink-0 rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground shadow-xs transition-[box-shadow,border-color]',
                 statusAccentClass(node.status),
                 isMuted(node) && 'border-dashed bg-muted/40 shadow-none',
                 className,
+                lit && 'ring-2 ring-info',
             )}
         >
             <div className="flex items-start gap-2">

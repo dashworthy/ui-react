@@ -1,7 +1,9 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { createContext, useContext, useId, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, RefObject } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
+import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
+import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
 import { mostUrgent, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { countStatuses, flattenRun, rollUpTotals, runsLive } from '../../lib/runs/tree';
 import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../lib/runs/types';
@@ -59,6 +61,8 @@ type TreeContext = {
     /** Selects a node; undefined when the app passes no onSelect. */
     select?: (node: RunNode) => void;
     selectedId: string | null;
+    /** The connectors lit for the handoffs that just arrived. */
+    lights: ConnectorLights;
     /** Keeps each card's tree item, by node id, for the keyboard to move focus to. */
     register: (id: string, element: HTMLElement | null) => void;
     onAnswer?: RunTreeProps['onAnswer'];
@@ -74,7 +78,20 @@ function useTree(): TreeContext {
 }
 
 /** The lines into a child: its half of the bus on each side it has a sibling, and the drop to its card. */
-function Connectors({ position, siblings, muted }: { position: number; siblings: number; muted: boolean }) {
+/** A lit connector: solid, in the info colour, pulsing where motion is welcome. */
+const LIT_LINE = 'border-solid border-info motion-safe:animate-pulse';
+
+function Connectors({
+    position,
+    siblings,
+    muted,
+    lit,
+}: {
+    position: number;
+    siblings: number;
+    muted: boolean;
+    lit: boolean;
+}) {
     return (
         <>
             {position > 1 ? (
@@ -94,12 +111,57 @@ function Connectors({ position, siblings, muted }: { position: number; siblings:
             <span
                 aria-hidden="true"
                 data-part="drop"
+                data-lit={lit || undefined}
                 className={cn(
                     'absolute top-0 left-1/2 h-6 border-l border-muted-foreground/40',
                     muted && 'border-dashed',
+                    lit && LIT_LINE,
                 )}
             />
         </>
+    );
+}
+
+/**
+ * The lit stretch of a parent's bus, measured from where its children's
+ * drops and its own stub meet the bus.
+ */
+function LitBus({ span, list }: { span: BusSpan; list: RefObject<HTMLUListElement | null> }) {
+    const [box, setBox] = useState<{ left: number; width: number } | null>(null);
+
+    useLayoutEffect(() => {
+        const element = list.current;
+
+        if (!element) {
+            return;
+        }
+
+        const items = [...element.children].filter(
+            (child): child is HTMLElement => child.getAttribute('role') === 'treeitem',
+        );
+        const x = (point: BusPoint) => {
+            if (point === 'center') {
+                return element.clientWidth / 2;
+            }
+
+            const child = items[point];
+
+            return child ? child.offsetLeft + child.offsetWidth / 2 : 0;
+        };
+        const [from, to] = [x(span.from), x(span.to)];
+
+        setBox({ left: Math.min(from, to), width: Math.abs(from - to) });
+    }, [span.from, span.to, list]);
+
+    return (
+        <span
+            aria-hidden="true"
+            data-part="bus-lit"
+            data-from={span.from}
+            data-to={span.to}
+            className={cn('pointer-events-none absolute top-0 border-t-2', LIT_LINE, box === null && 'hidden')}
+            style={box ? { left: box.left, width: box.width, marginTop: -0.5 } : undefined}
+        />
     );
 }
 
@@ -148,7 +210,9 @@ type BranchProps = {
 function Branch({ node, level, position, siblings }: BranchProps) {
     const tree = useTree();
     const idBase = useId();
+    const list = useRef<HTMLUListElement>(null);
     const children = node.children ?? [];
+    const bus = tree.lights.buses.get(node.id);
     const open = children.length > 0 && !tree.folded.has(node.id);
     const giver = node.handoff?.from ? (tree.names.get(node.handoff.from) ?? null) : null;
     const selected = tree.select !== undefined && tree.selectedId === node.id;
@@ -184,7 +248,14 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 '[&:focus-visible>[data-slot=run-tree-card]]:ring-[3px] [&:focus-visible>[data-slot=run-tree-card]]:ring-ring/50',
             )}
         >
-            {level > 1 ? <Connectors position={position} siblings={siblings} muted={isMuted(node)} /> : null}
+            {level > 1 ? (
+                <Connectors
+                    position={position}
+                    siblings={siblings}
+                    muted={isMuted(node)}
+                    lit={tree.lights.drops.has(node.id)}
+                />
+            ) : null}
             <RunTreeCard
                 node={node}
                 now={tree.now}
@@ -193,6 +264,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 formatCost={tree.formatCost}
                 timeZone={tree.timeZone}
                 onClick={onClick}
+                lit={tree.lights.cards.has(node.id)}
                 className={cn(select && 'cursor-pointer', selected && 'ring-2 ring-primary')}
                 status={
                     opensReason(node, tree) ? (
@@ -205,8 +277,17 @@ function Branch({ node, level, position, siblings }: BranchProps) {
             </RunTreeCard>
             {open ? (
                 <>
-                    <span aria-hidden="true" data-part="stub" className="h-6 border-l border-muted-foreground/40" />
-                    <ul role="group" className="relative flex items-start">
+                    <span
+                        aria-hidden="true"
+                        data-part="stub"
+                        data-lit={tree.lights.stubs.has(node.id) || undefined}
+                        className={cn(
+                            'h-6 border-l border-muted-foreground/40',
+                            tree.lights.stubs.has(node.id) && LIT_LINE,
+                        )}
+                    />
+                    <ul ref={list} role="group" className="relative flex items-start">
+                        {bus ? <LitBus span={bus} list={list} /> : null}
                         {children.map((child, index) => (
                             <Branch
                                 key={child.id}
@@ -313,6 +394,18 @@ export function RunTree({
 }: RunTreeProps) {
     const now = useNow(runsLive(run), clock);
     const names = useMemo(() => new Map(flattenRun(run).map((node) => [node.id, node.name])), [run]);
+    const arrivals = useHandoffArrivals(run);
+    const lights = useMemo(() => lightHandoffs(run, arrivals), [run, arrivals]);
+    const announcement = arrivals
+        .map((id) => flattenRun(run).find((node) => node.id === id))
+        .filter((node): node is RunNode => node !== undefined)
+        .map((node) => {
+            const giver = node.handoff?.from ? names.get(node.handoff.from) : undefined;
+            const text = node.handoff?.text ? `: ${node.handoff.text}` : '';
+
+            return `Handoff ${giver ? `from ${giver} ` : ''}to ${node.name}${text}.`;
+        })
+        .join(' ');
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(defaultFolded));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const items = useRef(new Map<string, HTMLElement>());
@@ -339,6 +432,7 @@ export function RunTree({
         toggleFold,
         select,
         selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
+        lights,
         register: (id, element) => {
             if (element) {
                 items.current.set(id, element);
@@ -434,6 +528,9 @@ export function RunTree({
                         <p className="mt-3 text-center text-sm text-muted-foreground">No steps yet.</p>
                     ) : null}
                 </div>
+                <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">
+                    {announcement}
+                </p>
             </div>
         </RunTreeContext.Provider>
     );
