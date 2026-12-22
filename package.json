@@ -32,6 +32,10 @@
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
     },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "import": "./dist/handoff.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [

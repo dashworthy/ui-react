@@ -33,6 +33,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the handoff entry to its built files', () => {
+        expect(manifest.exports['./handoff']).toEqual({
+            types: './dist/handoff.d.ts',
+            import: './dist/handoff.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -51,6 +58,7 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built).toContain('src/run-tree.ts');
+        expect(built).toContain('src/handoff.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });
