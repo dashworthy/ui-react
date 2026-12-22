@@ -1,7 +1,8 @@
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
-import { releaseRun } from './run-fixtures';
+import { releaseRun, researchRun } from './run-fixtures';
 import { RunTree } from './run-tree';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -344,5 +345,132 @@ describe('RunTree cards', () => {
             /\b(?:bg|text|border|ring|from|to|via|fill|stroke)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d/;
 
         expect(container.innerHTML).not.toMatch(palette);
+    });
+});
+
+describe('RunTree folding', () => {
+    it('folds and unfolds a branch from its button, which counts what it hides', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(screen.getByRole('button', { name: 'Fold Release notes for 4.2, 17 inside' })).toBeInTheDocument();
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'true');
+
+        await user.click(screen.getByRole('button', { name: 'Fold Draft, 2 inside' }));
+
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByRole('treeitem', { name: /^Outline,/ })).not.toBeInTheDocument();
+        expect(item('Draft').querySelector('[role="group"]')).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Unfold Draft, 2 inside' }));
+
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'true');
+        expect(item('Outline')).toBeInTheDocument();
+    });
+
+    it('gives a leaf no fold button', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(card('Collect').querySelector('[data-part="fold"]')).toBeNull();
+    });
+
+    /*
+     | A folded branch still shows when something in it needs attention: its
+     | button takes the colour of the most urgent status it hides, and says it.
+     */
+    it('colours a folded branch by the most urgent status it hides', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        await user.click(screen.getAllByRole('button', { name: 'Fold Verify, 4 inside' })[0]);
+
+        const unfold = screen.getByRole('button', { name: 'Unfold Verify, 4 inside, most urgent: Failed' });
+
+        expect(unfold).toHaveAttribute('data-status', 'failed');
+        expect(unfold).toHaveClass('bg-destructive');
+        expect(unfold).toHaveTextContent('4');
+    });
+
+    it('names no most urgent status for a folded branch that has only finished', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        await user.click(screen.getByRole('button', { name: 'Fold Draft, 2 inside' }));
+
+        expect(screen.getByRole('button', { name: 'Unfold Draft, 2 inside' })).toHaveClass('bg-success');
+    });
+
+    it('starts with the branches given folded', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} defaultFolded={['verify-1', 'draft']} />);
+
+        expect(screen.getAllByRole('treeitem', { name: /^Links,/ })).toHaveLength(1);
+        expect(screen.queryByRole('treeitem', { name: /^Outline,/ })).not.toBeInTheDocument();
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'false');
+    });
+});
+
+describe('RunTree summary', () => {
+    const summary = (container: HTMLElement) =>
+        container.querySelector<HTMLElement>('[data-slot="run-tree-summary"]')!;
+    const count = (container: HTMLElement, name: string) =>
+        summary(container).querySelector<HTMLElement>(`[data-count="${name}"]`)!;
+
+    /*
+     | The bar counts the run's steps (every node under the root) and, of
+     | them, those running, needing a person and failed: a parallel stage
+     | failed because its branch's command failed is one failure.
+     */
+    it('counts the steps, and those running, needing a person and failed', () => {
+        const { container } = render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(summary(container)).toHaveAttribute('role', 'status');
+        expect(count(container, 'total')).toHaveTextContent(/^17 steps$/);
+        expect(count(container, 'running')).toHaveTextContent(/^0 running$/);
+        expect(count(container, 'needs-person')).toHaveTextContent(/^1 needs you$/);
+        expect(count(container, 'failed')).toHaveTextContent(/^1 failed$/);
+    });
+
+    it('colours a count by its status, and mutes a count of none', () => {
+        const { container } = render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(count(container, 'needs-person')).toHaveClass('bg-warning');
+        expect(count(container, 'failed')).toHaveClass('bg-destructive');
+        expect(count(container, 'running')).not.toHaveClass('bg-info');
+        expect(count(container, 'running')).toHaveClass('text-muted-foreground');
+    });
+
+    it('writes one step, and several people’s turns, in good English', () => {
+        const { container } = render(
+            <RunTree
+                run={node('run', 'running', {
+                    children: [
+                        node('a', 'needs-person', { children: [node('b', 'needs-person'), node('c', 'needs-person')] }),
+                    ],
+                })}
+                now={T0}
+            />,
+        );
+
+        expect(count(container, 'total')).toHaveTextContent(/^3 steps$/);
+        expect(count(container, 'needs-person')).toHaveTextContent(/^2 need you$/);
+
+        const { container: single } = render(
+            <RunTree run={node('run', 'running', { children: [node('a', 'running')] })} now={T0} />,
+        );
+
+        expect(count(single, 'total')).toHaveTextContent(/^1 step$/);
+    });
+
+    it('totals the run’s cost and tokens only when it has them', () => {
+        const { container } = render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        expect(count(container, 'usage')).toBeNull();
+
+        const { container: research } = render(<RunTree run={researchRun(T0)} now={T0} />);
+
+        expect(count(research, 'usage')).toHaveTextContent(/^\$0\.69 · 109k tokens$/);
     });
 });
