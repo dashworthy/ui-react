@@ -1,0 +1,686 @@
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from '../../lib/runs/types';
+import { SequenceDiagram } from './sequence-diagram';
+import { emptySequence, failedSequence, releaseSequence, waitingSequence } from './sequence-fixtures';
+
+const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
+const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
+
+const worker = (id: string, extra: Partial<SequenceParticipant> = {}): SequenceParticipant => ({
+    id,
+    name: id.charAt(0).toUpperCase() + id.slice(1),
+    kind: 'worker',
+    ...extra,
+});
+
+const message = (id: string, from: string, to: string, extra: Partial<SequenceMessage> = {}): SequenceMessage => ({
+    id,
+    from,
+    to,
+    label: id,
+    ...extra,
+});
+
+/** A sequence of three workers, edit, verify and publish, with the messages given. */
+const three = (...messages: SequenceMessage[]): RunSequence => ({
+    participants: [worker('edit'), worker('verify'), worker('publish')],
+    messages,
+});
+
+/** The row of the message `id`. */
+const row = (id: string) => document.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+
+/** The part named `part` of the row of the message `id`. */
+const part = (id: string, name: string) => row(id).querySelector<HTMLElement>(`[data-part="${name}"]`);
+
+/** The ids of the messages' rows, in the order drawn. */
+const rowIds = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-message-id]')].map((element) => element.dataset.messageId);
+
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+describe('SequenceDiagram columns', () => {
+    it('heads a column for each participant, in the order given, with its name and caption', () => {
+        render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+
+        const heads = within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem');
+
+        expect(heads.map((head) => head.dataset.participantId)).toEqual([
+            'you',
+            'collect',
+            'draft',
+            'edit',
+            'verify',
+            'check-spelling',
+            'check-links',
+            'check-style',
+            'sign-off',
+        ]);
+        expect(heads[0]).toHaveTextContent('You');
+        expect(heads[0]).toHaveTextContent('reviewer');
+        expect(heads[1]).toHaveTextContent('Collect');
+    });
+
+    it('tells a screen reader what each participant is', () => {
+        render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
+
+        const heads = within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem');
+
+        expect(heads[0]).toHaveTextContent('You, a person, reviewer');
+        expect(heads[1]).toHaveTextContent('Plan, a worker, stage');
+        expect(heads[4]).toHaveTextContent('Docs build, outside the run, another run');
+    });
+
+    it('gives a participant’s description to a screen reader and on hover', () => {
+        render(
+            <SequenceDiagram
+                sequence={{ participants: [worker('edit', { description: 'Edits the draft.' })], messages: [] }}
+            />,
+        );
+
+        const head = within(screen.getByRole('list', { name: 'Participants' })).getByRole('listitem');
+
+        expect(head).toHaveTextContent('Edit, a worker: Edits the draft.');
+        expect(head.querySelector('[title]')).toHaveAttribute('title', 'Edit\nEdits the draft.');
+    });
+
+    /*
+     | A message naming someone left out of the participants still has its
+     | two ends: a column of its own, named by the id, drawn dashed.
+     */
+    it('adds a dashed column for an id a message names that no participant has', () => {
+        render(<SequenceDiagram sequence={{ participants: [worker('edit')], messages: [message('a', 'edit', 'docs-build')] }} />);
+
+        const heads = within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem');
+
+        expect(heads.map((head) => head.dataset.participantId)).toEqual(['edit', 'docs-build']);
+        expect(heads[1]).toHaveAttribute('data-implicit', 'true');
+        expect(heads[1]).toHaveTextContent('docs-build');
+    });
+
+    it('draws a lifeline down every row under each participant', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'))} />);
+
+        const lifelines = row('a').querySelectorAll<HTMLElement>('[data-part="lifeline"]');
+
+        expect([...lifelines].map((line) => line.style.gridColumn)).toEqual(['2', '3', '4']);
+        expect(lifelines[0].querySelector('span')).toHaveClass('border-dashed');
+    });
+
+    /*
+     | Every column is at least 10rem, past a 4.5rem gutter of times, so a
+     | diagram of many participants scrolls sideways in its own box.
+     */
+    it('keeps each column at least 10rem wide and scrolls a wide diagram sideways', () => {
+        const { container } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+        const scroller = container.querySelector<HTMLElement>('[data-slot="sequence-scroller"]')!;
+        const canvas = scroller.firstElementChild as HTMLElement;
+
+        expect(scroller).toHaveClass('overflow-x-auto');
+        expect(canvas.style.minWidth).toBe('94.5rem');
+        expect(row('collect-draft').style.gridTemplateColumns).toBe('4.5rem repeat(9, minmax(10rem, 1fr))');
+    });
+});
+
+describe('SequenceDiagram messages', () => {
+    it('draws a row for each message, in time order', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('c', 'verify', 'publish', { at: at(30) }),
+                    message('a', 'edit', 'verify', { at: at(10) }),
+                    message('b', 'verify', 'edit', { at: at(20), kind: 'reply' }),
+                )}
+            />,
+        );
+
+        expect(rowIds()).toEqual(['a', 'b', 'c']);
+        expect(within(screen.getByRole('list', { name: 'Messages' })).getAllByRole('listitem')).toHaveLength(3);
+    });
+
+    /*
+     | The arrow runs from the middle of the sender's column to the middle of
+     | the receiver's: across the columns it spans, less half a column at
+     | each end.
+     */
+    it('runs each arrow between its sender’s and its receiver’s lifelines', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'publish'), message('b', 'verify', 'edit'))} />);
+
+        expect(part('a', 'message')!.style.gridColumn).toBe('2 / 5');
+        expect(part('a', 'track')!.style.marginLeft).toBe('16.6667%');
+        expect(part('a', 'track')!.style.marginRight).toBe('16.6667%');
+        expect(part('b', 'message')!.style.gridColumn).toBe('2 / 4');
+        expect(part('b', 'track')!.style.marginLeft).toBe('25%');
+    });
+
+    it('points each arrow at its receiver', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'), message('b', 'publish', 'edit'))} />);
+
+        expect(part('a', 'arrowhead')).toHaveAttribute('data-direction', 'right');
+        expect(part('b', 'arrowhead')).toHaveAttribute('data-direction', 'left');
+    });
+
+    it('draws a call solid and a reply dashed', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('a', 'edit', 'verify', { kind: 'call' }),
+                    message('b', 'verify', 'edit', { kind: 'reply', replyTo: 'a' }),
+                    message('c', 'verify', 'publish'),
+                )}
+            />,
+        );
+
+        expect(row('a')).toHaveAttribute('data-kind', 'call');
+        expect(part('a', 'line')).toHaveClass('border-solid');
+        expect(row('b')).toHaveAttribute('data-kind', 'reply');
+        expect(part('b', 'line')).toHaveClass('border-dashed');
+        expect(row('c')).toHaveAttribute('data-kind', 'call');
+    });
+
+    it('labels each arrow, cut short in its row and given in full on hover', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { label: 'Run every check on the draft' }))} />);
+
+        const label = part('a', 'label')!;
+
+        expect(label).toHaveTextContent('Run every check on the draft');
+        expect(label).toHaveClass('truncate');
+        expect(label).toHaveAttribute('title', 'Run every check on the draft');
+    });
+
+    /*
+     | A failed message is crossed where it would have arrived, in the
+     | destructive colour, and badged Failed with its detail beside.
+     */
+    it('crosses a failed message at its receiver’s end', () => {
+        render(<SequenceDiagram sequence={failedSequence(T0)} now={T0} />);
+
+        expect(part('deploy', 'cross')).toBeInTheDocument();
+        expect(part('deploy', 'arrowhead')).toBeNull();
+        expect(part('deploy', 'line')).toHaveClass('border-destructive');
+        expect(within(row('deploy')).getByText('Failed')).toBeInTheDocument();
+        expect(part('deploy', 'detail')).toHaveTextContent('deploy.sh: command not found');
+        expect(part('build-deploy', 'cross')).toBeNull();
+    });
+
+    it('draws a message waiting on a person amber, badged Needs you', () => {
+        render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
+
+        expect(part('review-ask', 'line')).toHaveClass('border-warning');
+        expect(within(row('review-ask')).getByText('Needs you')).toBeInTheDocument();
+        expect(part('publish-wait', 'line')).not.toHaveClass('border-warning');
+        expect(within(row('publish-wait')).getByText('Waiting')).toBeInTheDocument();
+    });
+
+    it('badges no message that is done, and shows no detail it lacks', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'))} />);
+
+        expect(part('a', 'meta')).toBeNull();
+    });
+
+    it('draws a message sent to itself as a loop back to its own lifeline', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'verify', 'verify', { label: 'Rewrite' }))} />);
+
+        expect(row('a')).toHaveAttribute('data-self', 'true');
+        expect(part('a', 'message')!.style.gridColumn).toBe('3 / 4');
+        expect(part('a', 'loop')).toBeInTheDocument();
+        expect(part('a', 'arrowhead')).toHaveAttribute('data-direction', 'left');
+        expect(part('a', 'label')).toHaveTextContent('Rewrite');
+    });
+
+    it('mutes a message stopped or not started', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('a', 'edit', 'verify', { status: 'stopped' }),
+                    message('b', 'edit', 'verify', { status: 'not-started' }),
+                    message('c', 'edit', 'verify'),
+                )}
+            />,
+        );
+
+        expect(part('a', 'message')).toHaveClass('opacity-60');
+        expect(part('b', 'message')).toHaveClass('opacity-60');
+        expect(part('c', 'message')).not.toHaveClass('opacity-60');
+    });
+
+    it('says when there are no messages yet, still heading the participants', () => {
+        render(<SequenceDiagram sequence={emptySequence()} />);
+
+        expect(screen.getByText('No messages yet.')).toBeInTheDocument();
+        expect(screen.queryByRole('list', { name: 'Messages' })).toBeNull();
+        expect(within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem')).toHaveLength(2);
+    });
+
+    /*
+     | Dark mode comes from theme.css's tokens: nothing names a colour of
+     | Tailwind's own palette, which would not follow the theme.
+     */
+    it('draws only with the theme’s tokens', () => {
+        const { container } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+        const palette =
+            /\b(?:bg|text|border|ring|from|to|via|fill|stroke)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d/;
+
+        expect(container.innerHTML).not.toMatch(palette);
+    });
+});
+
+describe('SequenceDiagram times', () => {
+    it('gives each row its time into the sequence, and the time of day on hover, in the zone given', () => {
+        render(
+            <SequenceDiagram
+                timeZone="UTC"
+                sequence={three(message('a', 'edit', 'verify', { at: at(0) }), message('b', 'verify', 'publish', { at: at(65) }))}
+            />,
+        );
+
+        expect(part('a', 'time')).toHaveTextContent('0s');
+        expect(part('b', 'time')).toHaveTextContent('+1m 05s');
+        expect(part('b', 'time')).toHaveAttribute('title', '2:01:05 PM');
+        expect(part('b', 'time')).toHaveAttribute('dateTime', '2026-12-22T14:01:05.000Z');
+    });
+
+    it('leaves the time of a message that does not say when it was sent empty', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'))} />);
+
+        expect(part('a', 'time')).toBeNull();
+    });
+
+    it('ticks how long a live message has gone on each second, and stops when nothing is live', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(T0 + 5_000);
+
+        const { rerender } = render(
+            <SequenceDiagram sequence={three(message('a', 'edit', 'verify', { at: at(1), status: 'running' }))} />,
+        );
+
+        expect(part('a', 'elapsed')).toHaveTextContent('4s');
+
+        act(() => vi.advanceTimersByTime(3_000));
+
+        expect(part('a', 'elapsed')).toHaveTextContent('7s');
+
+        rerender(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { at: at(1), status: 'done' }))} />);
+
+        expect(part('a', 'elapsed')).toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('takes the app’s clock for now', () => {
+        render(
+            <SequenceDiagram
+                now={T0 + 90_000}
+                sequence={three(message('a', 'edit', 'verify', { at: at(30), status: 'waiting' }))}
+            />,
+        );
+
+        expect(part('a', 'elapsed')).toHaveTextContent('1m 00s');
+    });
+});
+
+describe('SequenceDiagram frames', () => {
+    const par: SequenceFrame = { id: 'par', kind: 'parallel', label: 'Verify branches' };
+    const loop: SequenceFrame = { id: 'loop', kind: 'loop', label: 'Until verify passes' };
+    const frame = (id: string, frameId: string) =>
+        row(id).querySelector<HTMLElement>(`[data-part="frame"][data-frame-id="${frameId}"]`);
+
+    /*
+     | A frame is drawn in pieces, one per row it holds: each piece draws the
+     | frame's sides, the first its top and its tab, the last its bottom, so
+     | together they make one box round the rows.
+     */
+    it('draws a frame round the rows that carry it, its tab on the first', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('before', 'edit', 'verify'),
+                    message('a', 'edit', 'verify', { frames: [par] }),
+                    message('b', 'verify', 'publish', { frames: [par] }),
+                    message('after', 'publish', 'edit'),
+                )}
+            />,
+        );
+
+        expect(frame('before', 'par')).toBeNull();
+        expect(frame('a', 'par')).toHaveAttribute('data-opens', 'true');
+        expect(frame('a', 'par')).toHaveClass('border-t');
+        expect(frame('a', 'par')!.querySelector('[data-part="frame-tab"]')).toHaveTextContent('par · Verify branches');
+        expect(frame('a', 'par')!.style.gridColumn).toBe('2 / 5');
+        expect(frame('b', 'par')).toHaveAttribute('data-closes', 'true');
+        expect(frame('b', 'par')).toHaveClass('border-b');
+        expect(frame('b', 'par')!.querySelector('[data-part="frame-tab"]')).toBeNull();
+        expect(frame('after', 'par')).toBeNull();
+    });
+
+    it('names a frame by its kind: par, loop or retry', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('a', 'edit', 'verify', { frames: [loop] }),
+                    message('b', 'edit', 'verify', { frames: [{ id: 'r', kind: 'retry' }] }),
+                )}
+            />,
+        );
+
+        expect(frame('a', 'loop')!.querySelector('[data-part="frame-tab"]')).toHaveTextContent('loop · Until verify passes');
+        expect(frame('b', 'r')!.querySelector('[data-part="frame-tab"]')).toHaveTextContent(/^retry$/);
+    });
+
+    /*
+     | Rows make room for the tabs of the frames that open on them, and for
+     | the bottoms of those that close, so no tab sits on a label.
+     */
+    it('makes room above a row for each frame opening on it, and below for each closing', () => {
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('a', 'edit', 'verify', { frames: [loop, par] }),
+                    message('b', 'verify', 'publish', { frames: [loop, par] }),
+                    message('c', 'publish', 'edit'),
+                )}
+            />,
+        );
+
+        expect(row('a').style.gridTemplateRows).toBe('3rem auto 0rem');
+        expect(row('b').style.gridTemplateRows).toBe('0rem auto 1rem');
+        expect(row('c').style.gridTemplateRows).toBe('0rem auto 0rem');
+        expect(frame('a', 'loop')!.style.marginTop).toBe('0rem');
+        expect(frame('a', 'par')!.style.marginTop).toBe('1.5rem');
+        expect(frame('b', 'loop')!.style.marginBottom).toBe('0rem');
+        expect(frame('b', 'par')!.style.marginBottom).toBe('0.5rem');
+    });
+
+    it('insets a frame inside another', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { frames: [loop, par] }))} />);
+
+        expect(frame('a', 'loop')).toHaveAttribute('data-depth', '0');
+        expect(frame('a', 'loop')!.style.marginLeft).toBe('0.25rem');
+        expect(frame('a', 'par')).toHaveAttribute('data-depth', '1');
+        expect(frame('a', 'par')!.style.marginLeft).toBe('0.625rem');
+    });
+
+    it('hides the frames’ drawing from a screen reader, which hears them in each message', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { frames: [par] }))} />);
+
+        expect(frame('a', 'par')).toHaveAttribute('aria-hidden', 'true');
+        expect(row('a')).toHaveTextContent('In parallel: Verify branches.');
+    });
+});
+
+describe('SequenceDiagram for a screen reader', () => {
+    /*
+     | The list of messages is the diagram's text: each row says who sent
+     | what to whom, a call or a reply, when, how it ended and the frames it
+     | is in. The arrows, lines and lifelines are hidden from it.
+     */
+    it('says each message in words, in time order', () => {
+        render(<SequenceDiagram sequence={failedSequence(T0)} now={T0} timeZone="UTC" />);
+
+        const items = within(screen.getByRole('list', { name: 'Messages' })).getAllByRole('listitem');
+
+        expect(items[1]).toHaveTextContent(
+            'npm-test to Build, reply: exit 1. 1:55:30 PM, 1m 30s in, 1m 30s after its call. Failed: 2 tests failed. In a retry: Up to 2 attempts.',
+        );
+        expect(items[5]).toHaveTextContent(
+            'Deploy to deploy.sh, call: ./deploy.sh. 1:57:04 PM, 3m 04s in. Failed: deploy.sh: command not found.',
+        );
+        expect(part('deploy', 'message')!.querySelector('[data-part="drawing"]')).toHaveAttribute('aria-hidden', 'true');
+        expect(row('deploy').querySelector('[data-part="lifeline"]')).toHaveAttribute('aria-hidden', 'true');
+        expect(part('deploy', 'time')).toHaveAttribute('aria-hidden', 'true');
+    });
+
+    it('names the diagram by the label given, or Sequence', () => {
+        const { rerender } = render(<SequenceDiagram sequence={emptySequence()} />);
+
+        expect(screen.getByRole('region', { name: 'Sequence' })).toBeInTheDocument();
+
+        rerender(<SequenceDiagram sequence={emptySequence()} label="Release notes for 4.2" />);
+
+        expect(screen.getByRole('region', { name: 'Release notes for 4.2' })).toBeInTheDocument();
+    });
+
+    it('lets a keyboard reach the diagram to scroll it when its rows are not selectable', () => {
+        render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+
+        expect(screen.getByRole('region', { name: 'Sequence' })).toHaveAttribute('tabindex', '0');
+        expect(row('collect-draft')).not.toHaveAttribute('tabindex');
+        expect(screen.queryByRole('listbox')).toBeNull();
+    });
+});
+
+describe('SequenceDiagram selection', () => {
+    const sequence = () =>
+        three(
+            message('a', 'edit', 'verify', { at: at(0) }),
+            message('b', 'verify', 'publish', { at: at(10) }),
+            message('c', 'publish', 'edit', { at: at(20) }),
+        );
+    const option = (id: string) => screen.getAllByRole('option').find((element) => element.dataset.messageId === id)!;
+
+    it('makes the rows a list box of options when the app passes onSelect', () => {
+        render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} timeZone="UTC" />);
+
+        const listbox = screen.getByRole('listbox', { name: 'Messages' });
+
+        expect(within(listbox).getAllByRole('option')).toHaveLength(3);
+        expect(option('a')).toHaveAccessibleName('Edit to Verify, call: a. 2:00:00 PM, at the start. Done.');
+        expect(option('a')).toHaveAttribute('aria-selected', 'false');
+        expect(screen.getByRole('region', { name: 'Sequence' })).not.toHaveAttribute('tabindex');
+    });
+
+    it('selects a row on click, through onSelect', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<SequenceDiagram sequence={sequence()} onSelect={onSelect} />);
+
+        await user.click(part('b', 'label')!);
+
+        expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
+        expect(option('b')).toHaveAttribute('aria-selected', 'true');
+        expect(option('a')).toHaveAttribute('aria-selected', 'false');
+    });
+
+    it('does not select a row when one of its buttons is pressed', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+        const onSteer = vi.fn();
+
+        render(
+            <SequenceDiagram
+                sequence={three(message('a', 'edit', 'verify', { status: 'running' }))}
+                onSelect={onSelect}
+                onSteer={onSteer}
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Stop a' }));
+
+        expect(onSteer).toHaveBeenCalled();
+        expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('marks the row the app says is selected', () => {
+        const { rerender } = render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId="c" />);
+
+        expect(option('c')).toHaveAttribute('aria-selected', 'true');
+
+        rerender(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId={null} />);
+
+        expect(screen.getAllByRole('option').filter((element) => element.getAttribute('aria-selected') === 'true')).toEqual([]);
+    });
+
+    it('marks the row the app says is selected even when the app passes no onSelect', () => {
+        render(<SequenceDiagram sequence={sequence()} selectedId="b" />);
+
+        expect(row('b')).toHaveAttribute('aria-current', 'true');
+        expect(row('b')).toHaveClass('bg-accent');
+        expect(row('a')).not.toHaveAttribute('aria-current');
+    });
+
+    it('offers no selection when the app passes no onSelect', async () => {
+        const user = userEvent.setup();
+
+        render(<SequenceDiagram sequence={sequence()} />);
+
+        await user.click(part('b', 'label')!);
+
+        expect(screen.queryByRole('option')).toBeNull();
+        expect(row('b')).not.toHaveAttribute('aria-current');
+    });
+
+    /*
+     | The list box is one stop on the Tab key: the selected row, or the
+     | first, takes focus, and the arrow keys, Home and End move it.
+     */
+    it('is one tab stop, moved through with the arrow keys, Home and End', async () => {
+        const user = userEvent.setup();
+
+        render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} />);
+
+        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([0, -1, -1]);
+
+        await user.tab();
+        expect(option('a')).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}');
+        expect(option('b')).toHaveFocus();
+        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
+
+        await user.keyboard('{End}');
+        expect(option('c')).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}');
+        expect(option('c')).toHaveFocus();
+
+        await user.keyboard('{Home}');
+        expect(option('a')).toHaveFocus();
+
+        await user.keyboard('{ArrowUp}');
+        expect(option('a')).toHaveFocus();
+    });
+
+    it('starts the tab stop on the row selected', () => {
+        render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId="b" />);
+
+        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
+    });
+
+    it('selects the focused row with Enter or Space', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<SequenceDiagram sequence={sequence()} onSelect={onSelect} />);
+
+        await user.tab();
+        await user.keyboard('{ArrowDown}{Enter}');
+        expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b' }));
+
+        await user.keyboard('{ArrowDown} ');
+        expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }));
+    });
+
+    it('leaves a key pressed on a row’s button to the button', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+        const onSteer = vi.fn();
+
+        render(
+            <SequenceDiagram
+                sequence={three(message('a', 'edit', 'verify', { status: 'failed' }), message('b', 'edit', 'verify'))}
+                onSelect={onSelect}
+                onSteer={onSteer}
+            />,
+        );
+
+        act(() => screen.getByRole('button', { name: 'Retry a' }).focus());
+        await user.keyboard('{ArrowDown}{Enter}');
+
+        expect(screen.getByRole('button', { name: 'Retry a' })).toHaveFocus();
+        expect(onSteer).toHaveBeenCalledTimes(1);
+        expect(onSelect).not.toHaveBeenCalled();
+    });
+});
+
+describe('SequenceDiagram answers and steering', () => {
+    it('shows no answer or steering buttons unless the app passes their callbacks', () => {
+        render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
+
+        expect(screen.queryByRole('button')).toBeNull();
+    });
+
+    it('answers a message waiting on a person through onAnswer', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(screen.getByRole('button', { name: 'Approve: Approve the plan?' }));
+        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'approve');
+
+        await user.click(screen.getByRole('button', { name: 'Reject: Approve the plan?' }));
+        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'reject');
+
+        expect(within(row('publish-wait')).queryByRole('button')).toBeNull();
+    });
+
+    it('stops a live message and retries a failed or stopped one through onSteer', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(
+            <SequenceDiagram
+                sequence={three(
+                    message('live', 'edit', 'verify', { status: 'running' }),
+                    message('broken', 'edit', 'verify', { status: 'failed' }),
+                    message('halted', 'edit', 'verify', { status: 'stopped' }),
+                    message('finished', 'edit', 'verify'),
+                )}
+                onSteer={onSteer}
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Stop live' }));
+        expect(onSteer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'live' }), { type: 'stop' });
+
+        await user.click(screen.getByRole('button', { name: 'Retry broken' }));
+        expect(onSteer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'broken' }), { type: 'retry' });
+
+        expect(screen.getByRole('button', { name: 'Retry halted' })).toBeInTheDocument();
+        expect(within(row('finished')).queryByRole('button')).toBeNull();
+    });
+
+    /*
+     | When a message moves on from live to failed, its Stop becomes a Retry
+     | in a new button, so a second press of the key that stopped it does not
+     | retry it.
+     */
+    it('keys Stop and Retry apart', () => {
+        const onSteer = vi.fn();
+        const { rerender } = render(
+            <SequenceDiagram sequence={three(message('a', 'edit', 'verify', { status: 'running' }))} onSteer={onSteer} />,
+        );
+        const stop = screen.getByRole('button', { name: 'Stop a' });
+
+        rerender(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { status: 'failed' }))} onSteer={onSteer} />);
+
+        expect(screen.getByRole('button', { name: 'Retry a' })).not.toBe(stop);
+    });
+});
+
+describe('SequenceDiagram legend', () => {
+    it('keys the lines: a call, a reply, a failure and a wait on a person', () => {
+        const { container } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+        const legend = container.querySelector('[data-slot="sequence-legend"]')!;
+
+        expect(legend).toHaveTextContent('Call');
+        expect(legend).toHaveTextContent('Reply');
+        expect(legend).toHaveTextContent('Failed');
+        expect(legend).toHaveTextContent('Needs you');
+        expect(legend).toHaveAttribute('aria-hidden', 'true');
+    });
+});
