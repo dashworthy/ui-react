@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import { createContext, useContext, useId, useMemo, useState } from 'react';
+import { createContext, useContext, useId, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 import { formatCost as formatDollars, formatTokens } from '../../lib/runs/format';
 import { mostUrgent, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { countStatuses, flattenRun, rollUpTotals, runsLive } from '../../lib/runs/tree';
@@ -13,6 +14,16 @@ import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 export type RunTreeProps = {
     /** The run: the root card, with its stages, groups, branches and commands under it. */
     run: RunNode;
+    /**
+     * Called with a card's node when the person selects it, by a click or
+     * with Enter or Space. Without it, cards are not selectable.
+     */
+    onSelect?: (node: RunNode) => void;
+    /**
+     * The selected node's id, for an app that holds the selection (null for
+     * none). Without it, the tree remembers the last card selected.
+     */
+    selectedId?: string | null;
     /** The tree's accessible name; the run's name by default. */
     label?: string;
     /**
@@ -45,6 +56,11 @@ type TreeContext = {
     names: ReadonlyMap<string, string>;
     folded: ReadonlySet<string>;
     toggleFold: (id: string) => void;
+    /** Selects a node; undefined when the app passes no onSelect. */
+    select?: (node: RunNode) => void;
+    selectedId: string | null;
+    /** Keeps each card's tree item, by node id, for the keyboard to move focus to. */
+    register: (id: string, element: HTMLElement | null) => void;
     onAnswer?: RunTreeProps['onAnswer'];
     onSteer?: RunTreeProps['onSteer'];
     timeZone?: string;
@@ -135,12 +151,26 @@ function Branch({ node, level, position, siblings }: BranchProps) {
     const children = node.children ?? [];
     const open = children.length > 0 && !tree.folded.has(node.id);
     const giver = node.handoff?.from ? (tree.names.get(node.handoff.from) ?? null) : null;
+    const selected = tree.select !== undefined && tree.selectedId === node.id;
+    const select = tree.select;
+    /** A click on the card selects it; one on its buttons, or in a dialog it opened, does not. */
+    const onClick = select
+        ? (event: MouseEvent<HTMLDivElement>) => {
+              const target = event.target as Element;
+
+              if (event.currentTarget.contains(target) && !target.closest('button, a, input, textarea, select')) {
+                  select(node);
+              }
+          }
+        : undefined;
 
     return (
         <li
+            ref={(element) => tree.register(node.id, element)}
             role="treeitem"
             tabIndex={0}
             data-node-id={node.id}
+            aria-selected={select ? selected : undefined}
             aria-level={level}
             aria-posinset={position}
             aria-setsize={siblings}
@@ -151,7 +181,7 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 'relative flex flex-col items-center outline-none',
                 level > 1 && 'px-2 pt-6',
                 children.length > 0 && !open && 'pb-3',
-                '[&:focus-visible>[data-slot=run-tree-card]]:border-ring [&:focus-visible>[data-slot=run-tree-card]]:ring-[3px] [&:focus-visible>[data-slot=run-tree-card]]:ring-ring/50',
+                '[&:focus-visible>[data-slot=run-tree-card]]:ring-[3px] [&:focus-visible>[data-slot=run-tree-card]]:ring-ring/50',
             )}
         >
             {level > 1 ? <Connectors position={position} siblings={siblings} muted={isMuted(node)} /> : null}
@@ -162,6 +192,8 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 idBase={idBase}
                 formatCost={tree.formatCost}
                 timeZone={tree.timeZone}
+                onClick={onClick}
+                className={cn(select && 'cursor-pointer', selected && 'ring-2 ring-primary')}
                 status={
                     opensReason(node, tree) ? (
                         <ReasonStatus node={node} onAnswer={tree.onAnswer} onSteer={tree.onSteer} />
@@ -189,6 +221,22 @@ function Branch({ node, level, position, siblings }: BranchProps) {
             ) : null}
         </li>
     );
+}
+
+/** The cards shown, in reading order (depth first, a folded branch's cards left out), each with its parent. */
+function shownNodes(root: RunNode, folded: ReadonlySet<string>): { node: RunNode; parent: RunNode | null }[] {
+    const shown: { node: RunNode; parent: RunNode | null }[] = [];
+    const visit = (node: RunNode, parent: RunNode | null) => {
+        shown.push({ node, parent });
+
+        if (!folded.has(node.id)) {
+            node.children?.forEach((child) => visit(child, node));
+        }
+    };
+
+    visit(root, null);
+
+    return shown;
 }
 
 const COUNTED: { status: RunStatus; text: (count: number) => string }[] = [
@@ -252,6 +300,8 @@ function Summary({ run, formatCost }: { run: RunNode; formatCost: (amount: numbe
  */
 export function RunTree({
     run,
+    onSelect,
+    selectedId,
     label,
     now: clock,
     onAnswer,
@@ -264,24 +314,107 @@ export function RunTree({
     const now = useNow(runsLive(run), clock);
     const names = useMemo(() => new Map(flattenRun(run).map((node) => [node.id, node.name])), [run]);
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(defaultFolded));
+    const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
+    const items = useRef(new Map<string, HTMLElement>());
+    const toggleFold = (id: string) =>
+        setFolded((current) => {
+            const next = new Set(current);
+
+            if (!next.delete(id)) {
+                next.add(id);
+            }
+
+            return next;
+        });
+    const select = onSelect
+        ? (node: RunNode) => {
+              setOwnSelectedId(node.id);
+              onSelect(node);
+          }
+        : undefined;
     const context: TreeContext = {
         now,
         names,
         folded,
-        toggleFold: (id) =>
-            setFolded((current) => {
-                const next = new Set(current);
-
-                if (!next.delete(id)) {
-                    next.add(id);
-                }
-
-                return next;
-            }),
+        toggleFold,
+        select,
+        selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
+        register: (id, element) => {
+            if (element) {
+                items.current.set(id, element);
+            } else if (items.current.get(id)?.isConnected === false) {
+                items.current.delete(id);
+            }
+        },
         onAnswer,
         onSteer,
         timeZone,
         formatCost,
+    };
+
+    /** The tree's keys, on a card only: a key pressed on a card's button is the button's. */
+    const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+        const target = event.target as HTMLElement;
+
+        if (target.getAttribute('role') !== 'treeitem') {
+            return;
+        }
+
+        const shown = shownNodes(run, folded);
+        const index = shown.findIndex(({ node }) => node.id === target.dataset.nodeId);
+
+        if (index === -1) {
+            return;
+        }
+
+        const { node, parent } = shown[index];
+        const hasChildren = (node.children?.length ?? 0) > 0;
+        const open = hasChildren && !folded.has(node.id);
+        const focus = (id: string | undefined) => {
+            if (id !== undefined) {
+                items.current.get(id)?.focus();
+            }
+        };
+
+        switch (event.key) {
+            case 'ArrowDown':
+                focus(shown[index + 1]?.node.id);
+                break;
+            case 'ArrowUp':
+                focus(shown[index - 1]?.node.id);
+                break;
+            case 'ArrowRight':
+                if (hasChildren && !open) {
+                    toggleFold(node.id);
+                } else if (open) {
+                    focus(node.children![0].id);
+                }
+                break;
+            case 'ArrowLeft':
+                if (open) {
+                    toggleFold(node.id);
+                } else {
+                    focus(parent?.id);
+                }
+                break;
+            case 'Home':
+                focus(shown[0].node.id);
+                break;
+            case 'End':
+                focus(shown[shown.length - 1].node.id);
+                break;
+            case 'Enter':
+            case ' ':
+                if (!select) {
+                    return;
+                }
+                select(node);
+                break;
+            default:
+                return;
+        }
+
+        event.preventDefault();
     };
 
     return (
@@ -289,7 +422,12 @@ export function RunTree({
             <div data-slot="run-tree" className={cn('flex min-w-0 flex-col gap-3', className)}>
                 <Summary run={run} formatCost={formatCost} />
                 <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
-                    <ul role="tree" aria-label={label ?? run.name} className="flex w-max min-w-full justify-center p-1">
+                    <ul
+                        role="tree"
+                        aria-label={label ?? run.name}
+                        onKeyDown={onKeyDown}
+                        className="flex w-max min-w-full justify-center p-1"
+                    >
                         <Branch node={run} level={1} position={1} siblings={1} />
                     </ul>
                     {(run.children?.length ?? 0) === 0 ? (

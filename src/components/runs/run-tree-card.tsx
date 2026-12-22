@@ -1,5 +1,5 @@
 import { CornerDownRightIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { contextLevel, contextShare, formatClockTime, formatDuration, formatTokens } from '../../lib/runs/format';
 import { RunStatusBadge, statusAccentClass } from '../../lib/runs/status';
 import { spanMs, spanOf } from '../../lib/runs/time';
@@ -70,6 +70,7 @@ export type RunTreeCardProps = {
     timeZone?: string;
     /** The status, drawn by the tree: a badge, or a button opening the reason. */
     status?: ReactNode;
+    onClick?: (event: MouseEvent<HTMLDivElement>) => void;
     className?: string;
     children?: ReactNode;
 };
@@ -88,6 +89,7 @@ export function RunTreeCard({
     formatCost,
     timeZone,
     status,
+    onClick,
     className,
     children,
 }: RunTreeCardProps) {
@@ -114,6 +116,7 @@ export function RunTreeCard({
         <div
             data-slot="run-tree-card"
             data-status={node.status}
+            onClick={onClick}
             className={cn(
                 'relative w-60 shrink-0 rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground shadow-xs transition-[box-shadow,border-color]',
                 statusAccentClass(node.status),

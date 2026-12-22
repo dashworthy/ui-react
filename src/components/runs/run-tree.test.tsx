@@ -630,3 +630,185 @@ describe('RunTree reasons, answers and steering', () => {
         expect(onSteer).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'cancelled' }), { type: 'retry' });
     });
 });
+
+describe('RunTree selection', () => {
+    it('selects a card on click, through onSelect', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} onSelect={onSelect} />);
+
+        await user.click(within(card('Collect')).getByText('Listed 23 merged changes'));
+
+        expect(onSelect).toHaveBeenCalledOnce();
+        expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'collect' }));
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+        expect(item('Collect')).toHaveFocus();
+        expect(item('Draft')).toHaveAttribute('aria-selected', 'false');
+        expect(card('Collect')).toHaveClass('ring-2', 'ring-primary');
+    });
+
+    it('does not select a card when one of its buttons is pressed', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} onSelect={onSelect} onSteer={vi.fn()} />);
+
+        await user.click(screen.getByRole('button', { name: 'Fold Draft, 2 inside' }));
+        await user.click(within(card('Sign-off')).getByRole('button', { name: 'Stop Sign-off' }));
+        await user.click(within(card('Sign-off')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        await user.click(within(screen.getByRole('dialog')).getByText(/^Publish the release notes/));
+
+        expect(onSelect).not.toHaveBeenCalled();
+    });
+
+    it('selects the focused card with Enter or Space', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} onSelect={onSelect} />);
+
+        act(() => item('Draft').focus());
+        await user.keyboard('{Enter}');
+        act(() => item('Collect').focus());
+        await user.keyboard(' ');
+
+        expect(onSelect.mock.calls.map(([selected]) => selected.id)).toEqual(['draft', 'collect']);
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('marks the card the app says is selected', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+        const { rerender } = render(
+            <RunTree run={releaseRun(T0)} now={T0} onSelect={onSelect} selectedId="collect" />,
+        );
+
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+
+        await user.click(within(card('Draft')).getByText('group'));
+
+        expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft' }));
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+
+        rerender(<RunTree run={releaseRun(T0)} now={T0} onSelect={onSelect} selectedId={null} />);
+
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'false');
+    });
+
+    it('offers no selection when the app passes no onSelect', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        await user.click(within(card('Collect')).getByText('Collect'));
+        await user.keyboard('{Enter}');
+
+        expect(item('Collect')).not.toHaveAttribute('aria-selected');
+        expect(card('Collect')).not.toHaveClass('ring-primary');
+    });
+});
+
+describe('RunTree keyboard', () => {
+    /*
+     | The tree follows the WAI-ARIA tree pattern: Down and Up move through
+     | the cards shown in reading order (depth first), Right opens a folded
+     | branch or goes to its first card, Left folds an open one or goes to
+     | the parent, Home and End go to the first and last card shown.
+     */
+    it('moves between the cards shown with the arrow keys, Home and End', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        act(() => item('Release notes for 4.2').focus());
+
+        await user.keyboard('{ArrowDown}');
+        expect(item('Collect')).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}{ArrowDown}');
+        expect(item('Outline')).toHaveFocus();
+
+        await user.keyboard('{ArrowUp}');
+        expect(item('Draft')).toHaveFocus();
+
+        await user.keyboard('{End}');
+        expect(item('Sign-off')).toHaveFocus();
+
+        await user.keyboard('{Home}');
+        expect(item('Release notes for 4.2')).toHaveFocus();
+    });
+
+    it('goes into a branch with Right and back out with Left', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        act(() => item('Draft').focus());
+
+        await user.keyboard('{ArrowRight}');
+        expect(item('Outline')).toHaveFocus();
+
+        await user.keyboard('{ArrowLeft}');
+        expect(item('Draft')).toHaveFocus();
+    });
+
+    it('folds an open branch with Left and opens it with Right, keeping focus', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        act(() => item('Draft').focus());
+
+        await user.keyboard('{ArrowLeft}');
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'false');
+        expect(item('Draft')).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}');
+        expect(screen.getAllByRole('treeitem', { name: /^Edit,/ })[0]).toHaveFocus();
+
+        await user.keyboard('{ArrowUp}{ArrowRight}');
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'true');
+        expect(item('Draft')).toHaveFocus();
+    });
+
+    it('stays put at the ends, and on a leaf asked to go in', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        act(() => item('Release notes for 4.2').focus());
+        await user.keyboard('{ArrowUp}');
+        expect(item('Release notes for 4.2')).toHaveFocus();
+
+        await user.keyboard('{End}{ArrowDown}');
+        expect(item('Sign-off')).toHaveFocus();
+
+        act(() => item('Collect').focus());
+        await user.keyboard('{ArrowRight}');
+        expect(item('Collect')).toHaveFocus();
+    });
+
+    /*
+     | As the Agent Tree page has it, Tab moves through the cards and their
+     | buttons in turn; a key pressed on a button is the button's, not the
+     | tree's.
+     */
+    it('tabs through each card and its buttons, and leaves a button’s keys to it', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        await user.tab();
+        expect(item('Release notes for 4.2')).toHaveFocus();
+
+        await user.tab();
+        expect(screen.getByRole('button', { name: 'Fold Release notes for 4.2, 17 inside' })).toHaveFocus();
+
+        await user.keyboard('{ArrowDown}');
+        expect(screen.getByRole('button', { name: 'Fold Release notes for 4.2, 17 inside' })).toHaveFocus();
+
+        await user.tab();
+        expect(item('Collect')).toHaveFocus();
+    });
+});
