@@ -32,6 +32,10 @@
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
     },
+    "./time-split": {
+      "types": "./dist/time-split.d.ts",
+      "import": "./dist/time-split.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [
