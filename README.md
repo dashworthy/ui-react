@@ -356,8 +356,9 @@ without `children`) and `children` (rows). Bar ids are unique across the timelin
   header's top row by the minute, hour, day or month. Times carry their date when the run spans
   more than a day.
 - **Zoom.** Zoom in and Zoom out halve and double the time each pixel shows, up to about 400px a
-  second, keeping the moment in the middle of the view in the middle; the axis then scrolls
-  sideways in its own box, under the row panel. Fit shows the whole run again.
+  second or an axis a million pixels wide, whichever comes first, keeping the moment in the
+  middle of the view in the middle; the axis then scrolls sideways in its own box, under the row
+  panel, and only the ticks near the part in view are drawn. Fit shows the whole run again.
 - **Collapsing.** A row with rows under it has a button that collapses it. Collapsed, the button
   counts the rows inside and shows the most urgent status among their bars. Collapsing never
   rescales the axis.
