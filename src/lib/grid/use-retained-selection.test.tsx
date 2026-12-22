@@ -117,6 +117,8 @@ describe('useRetainedSelection', () => {
         );
         const deselect = result.current.deselect;
 
+        expect(deselect).toBeTypeOf('function');
+
         rerender({ rows: page2 });
 
         expect(result.current.deselect).toBe(deselect);

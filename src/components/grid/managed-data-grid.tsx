@@ -89,8 +89,9 @@ type GridVariant = 'page' | 'embedded';
  *
  * `deselect(rows)` drops rows from the selection, matched by the schema's row
  * key, including rows selected on another page. Rows that are not selected are
- * ignored. A host calls it for the rows it deleted, so they are no longer
- * counted or acted on as selected; the other selected rows stay selected.
+ * ignored, and so are rows without the schema's row key, with no warning. A
+ * host calls it for the rows it deleted, so they are no longer counted or
+ * acted on as selected; the other selected rows stay selected.
  */
 export type ManagedDataGridHandle = {
     refetch: () => Promise<void>;

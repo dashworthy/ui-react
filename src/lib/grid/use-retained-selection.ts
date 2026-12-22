@@ -72,7 +72,8 @@ function withoutRows(
  *
  * `deselect(rows)` drops rows from the selection by their key, wherever they
  * were selected, so a host that deleted them stops seeing them as selected.
- * It is one function while the key field stays.
+ * Rows without the key field are ignored, with no warning. It is one function
+ * while the key field stays.
  */
 export function useRetainedSelection<Row extends GridRow>(
     rows: Row[],

@@ -63,8 +63,9 @@ const ada = { column_id: 1, column_name: 'Ada', column_created_at: null };
 
 /**
  * A grid whose requests go through a recording test adapter: the schema url
- * answers the schema, and the data url answers whatever `answerWith` last set
- * (one page holding Ada to begin with).
+ * answers the schema (with `schemaPending`, only once `answerSchema` is
+ * called), and the data url answers whatever `answerWith` last set (one page
+ * holding Ada to begin with).
  */
 function renderGrid({
     schemaUrlOnly = false,
@@ -80,11 +81,17 @@ function renderGrid({
     answer?: (body: GridRequestBody) => GridDataResponse;
 } = {}) {
     let answer = firstAnswer;
+    let answerSchema = () => {};
+    const pendingSchema = new Promise<{ status: 'ok'; data: GridSchema }>(
+        (resolve) => {
+            answerSchema = () => resolve({ status: 'ok', data: schema });
+        },
+    );
     const adapter = testAdapter({
         timezone,
         request: (route, body) =>
             route.url === SCHEMA_URL && schemaPending
-                ? new Promise(() => {})
+                ? pendingSchema
                 : Promise.resolve(
                       route.url === SCHEMA_URL
                           ? { status: 'ok', data: schema }
@@ -123,6 +130,7 @@ function renderGrid({
         answerWith: (next: (body: GridRequestBody) => GridDataResponse) => {
             answer = next;
         },
+        answerSchema,
     };
 }
 
@@ -416,12 +424,20 @@ describe('ManagedDataGrid deselect', () => {
         expect(screen.queryByText(/selected$/)).not.toBeInTheDocument();
     });
 
-    it('does nothing before its schema arrives', async () => {
-        const grid = renderGrid({ schemaUrlOnly: true, schemaPending: true });
+    it('does nothing before its schema arrives, and keeps nothing to do later', async () => {
+        const grid = renderGrid({
+            schemaUrlOnly: true,
+            schemaPending: true,
+            selectable: true,
+            answer: () => page([ada, bo]),
+        });
 
         deselect(grid.ref, [ada]);
+        await act(async () => grid.answerSchema());
+        await screen.findByText('Ada');
+        await userEvent.click(rowCheckbox('Ada'));
 
-        expect(grid.dataBodies()).toEqual([]);
+        expect(screen.getByText('1 selected')).toBeInTheDocument();
+        expect(rowCheckbox('Ada')).toBeChecked();
     });
 });
-
