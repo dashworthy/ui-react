@@ -281,6 +281,23 @@ shows on every block with that tab.
 mode is kept under `docs-command-mode`. The builder checks `<url>` and `<n>` values. Add checks for
 your own placeholders with `valueChecks`, such as `{ run: { test: /^r-\d+$/, want: 'a run id' } }`.
 
+### Diagrams
+
+A diagram takes its spec as text in `source`, in the small language that its parser reads, such
+as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, so a mistake
+shows on the page. A host that reads or builds a spec itself passes it as `spec`, and can call the
+parser in a test to check each diagram on its pages.
+
+```tsx
+<FlowDiagram
+  source={`caption: fig. 1 — the life of a run
+start -> build [loom start]
+build -> review [loom advance]
+review -> build [loom advance, loop]
+review -> end [the run ends]`}
+/>
+```
+
 ## Develop
 
 ```bash

@@ -19,3 +19,6 @@ export * from './components/docs/code-block';
 export * from './components/docs/highlighted-code';
 export * from './components/docs/compare';
 export * from './components/docs/command-card';
+export * from './components/docs/diagram-parts';
+export * from './components/docs/flow-diagram';
+export * from './lib/docs/flow-spec';
