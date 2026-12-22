@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     contextLevel,
     contextShare,
@@ -44,8 +44,43 @@ describe('formatDuration', () => {
     });
 });
 
+const machineTimeZone = process.env.TZ;
+
+/*
+ | Node reads process.env.TZ afresh whenever it is set, so a test can put the
+ | machine in a zone of its own choosing rather than whatever the runner has.
+ */
+function setMachineTimeZone(zone: string | undefined): void {
+    if (zone === undefined) {
+        delete process.env.TZ;
+    } else {
+        process.env.TZ = zone;
+    }
+}
+
+afterEach(() => setMachineTimeZone(machineTimeZone));
+
 describe('formatClockTime', () => {
     const moment = Date.UTC(2026, 11, 22, 19, 3, 7);
+
+    /*
+     | Without a zone it writes the viewer's own. An adapter's zone may be
+     | empty: that names no zone the browser knows, so it is UTC, as the grid
+     | shows it. Neither takes the other's place, whichever is written first.
+     | A fresh module each time, as it keeps its formatters.
+     */
+    it.each([
+        ['an empty zone first', ['', undefined]],
+        ['no zone first', [undefined, '']],
+    ])('writes no zone in the viewer’s own and an empty one in UTC, %s', async (_case, zones) => {
+        setMachineTimeZone('Asia/Kolkata');
+        vi.resetModules();
+
+        const fresh = await import('./format');
+        const written = zones.map((zone) => [zone ?? 'none', fresh.formatClockTime(moment, zone)]);
+
+        expect(Object.fromEntries(written)).toEqual({ '': '7:03:07 PM', none: '12:33:07 AM' });
+    });
 
     it('writes the time of day in the zone given, with seconds', () => {
         expect(formatClockTime(moment, 'UTC')).toBe('7:03:07 PM');

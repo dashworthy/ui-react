@@ -38,11 +38,11 @@ export function formatDuration(ms: number): string {
     return `${Math.floor(length / DAY)}d ${Math.floor((length % DAY) / HOUR)}h`;
 }
 
-const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+/** The formatters made so far, by zone; `undefined` keys the viewer's own, apart from an empty zone. */
+const clockFormatters = new Map<string | undefined, Intl.DateTimeFormat>();
 
 function clockFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
-    const key = timeZone ?? '';
-    let formatter = clockFormatters.get(key);
+    let formatter = clockFormatters.get(timeZone);
 
     if (!formatter) {
         const options: Intl.DateTimeFormatOptions = {
@@ -57,7 +57,7 @@ function clockFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
             formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
         }
 
-        clockFormatters.set(key, formatter);
+        clockFormatters.set(timeZone, formatter);
     }
 
     return formatter;
@@ -66,7 +66,8 @@ function clockFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
 /**
  * The time of day of an epoch moment, with seconds (`2:03:07 PM`), in
  * `timeZone` (pass the adapter's `timezone`), the viewer's own zone without
- * one, and UTC for a zone the browser does not know.
+ * one, and UTC for an empty zone or one the browser does not know, as the
+ * grid shows its moments.
  */
 export function formatClockTime(ms: number, timeZone?: string): string {
     // Some ICU versions put a narrow no-break space before AM or PM.
