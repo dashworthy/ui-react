@@ -59,6 +59,74 @@ the Inertia implementation is `resources/js/lib/inertia-ui-adapter.tsx`.
 
 Primitives that use tooltips also need a `TooltipProvider` above them.
 
+## Grid
+
+`ManagedDataGrid` (from `@dashworthy/ui-react/grid`) draws a dashworthy/visualizations data grid
+from its schema (`schema`, or `schemaUrl` to fetch it) and its `dataUrl`.
+
+### Reloading the rows
+
+After a write (a record added, edited or deleted), reload the grid's rows through its `ref`
+instead of remounting it. The person keeps their filters, sorts, page and selection:
+
+```tsx
+import { ManagedDataGrid } from '@dashworthy/ui-react/grid';
+import type { ManagedDataGridHandle } from '@dashworthy/ui-react/grid';
+
+const grid = useRef<ManagedDataGridHandle>(null);
+
+<ManagedDataGrid ref={grid} schema={schema} dataUrl={dataUrl} />;
+
+await save(person);
+await grid.current?.refetch(); // settles once the new rows are on screen
+```
+
+`refetch()` posts the grid's current request again: the same page, page size, sorts and filters.
+The old rows stay on screen until the new ones land.
+
+- If the page is now past the last page (its last rows were deleted), the grid moves to the last
+  page.
+- A grid given only a `schemaUrl` has the handle from its first render. Before its schema
+  arrives, and while a page grid waits for its saved views, `refetch()` settles without a request.
+
+### Cells
+
+| Column type | Cell |
+| --- | --- |
+| `boolean` | Yes or No |
+| `chip` | A badge in the value's severity: `meta.severity[value]`, else `meta.default_severity`, else `secondary` |
+| `date`, `datetime`, `time` | Formatted, in the adapter's `timezone` for moments |
+| any, when null | An em dash |
+
+Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
+`-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and
+`contrast` the foreground colour. Restyle them by overriding `--success`, `--info`, `--warning`
+and their `-foreground` tokens in your CSS.
+
+Date values are read as the database sends them:
+
+- A moment (`2026-07-01 13:30:00`, or ISO with `T`, `Z` or an offset) is UTC unless it names an
+  offset, and is shown in the adapter's `timezone`.
+- A calendar date (`2026-03-01`) and a clock time (`14:30:00`) are shown as written, with no
+  zone shift.
+- Anything else is shown as written.
+
+The defaults are `Mar 1, 2026` (date), `Mar 1, 2026, 2:30 PM` (datetime) and `2:30 PM` (time,
+with seconds when they are not zero).
+
+A column's `meta.format` (visualizations' `->displayFormat()`, a PHP `date()` format) is honoured
+for these characters:
+
+| Part | Characters |
+| --- | --- |
+| Day | `d D j l N S w` |
+| Month | `F M m n` |
+| Year | `Y y` |
+| Time | `a A g G h H i s` |
+
+`\` prints the next character as written. Any other character, including PHP characters not in
+this list (such as `T`, `e`, `U`), is printed as written.
+
 ## Headless hooks
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the

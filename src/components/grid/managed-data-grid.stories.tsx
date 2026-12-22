@@ -212,3 +212,74 @@ export const WithAdvancedFilters: Story = {
         },
     }),
 };
+
+const CELLS_DATA_URL = '/grids/people/data';
+
+const cellColumn = (
+    field: string,
+    header: string,
+    type: GridSchema['columns'][number]['type'],
+    meta: Record<string, unknown> = {},
+): GridSchema['columns'][number] => ({
+    field,
+    header,
+    type,
+    pin: 'none',
+    is_row_key: field === 'column_id',
+    is_sortable: true,
+    is_filterable: false,
+    is_hidden: false,
+    meta,
+});
+
+const cellsSchema: GridSchema = {
+    visualization_key: 'grids.people',
+    columns: [
+        cellColumn('column_id', 'Id', 'number'),
+        cellColumn('column_name', 'Name', 'text'),
+        cellColumn('column_role', 'Role', 'chip', {
+            severity: { Owner: 'danger', Admin: 'primary', Member: 'info' },
+            default_severity: 'secondary',
+        }),
+        cellColumn('column_status', 'Status', 'chip', {
+            severity: { Active: 'success', Invited: 'warning', Suspended: 'contrast' },
+        }),
+        cellColumn('column_joined_on', 'Joined', 'date'),
+        cellColumn('column_last_seen_at', 'Last seen', 'datetime'),
+        cellColumn('column_updated_at', 'Updated (d/m/Y H:i)', 'datetime', { format: 'd/m/Y H:i' }),
+        cellColumn('column_starts_at', 'Starts', 'time'),
+    ],
+    floating_filters: [],
+    default_sorts: [],
+};
+
+const people: GridRow[] = [
+    ['Ada Lovelace', 'Owner', 'Active'],
+    ['Alan Turing', 'Admin', 'Invited'],
+    ['Grace Hopper', 'Member', 'Suspended'],
+    ['Katherine Johnson', 'Guest', 'Active'],
+].map(([name, role, status], index) => ({
+    column_id: index + 1,
+    column_name: name,
+    column_role: role,
+    column_status: status,
+    column_joined_on: `2026-0${index + 1}-01`,
+    column_last_seen_at: `2026-07-0${index + 1} 13:30:00`,
+    column_updated_at: `2026-12-0${index + 1}T09:05:00Z`,
+    column_starts_at: index % 2 ? '09:00:00' : '17:45:30',
+}));
+
+/**
+ * Chip cells in each severity (Guest falls back to the column's default),
+ * and date, datetime and time cells in the adapter's timezone (London: the
+ * July timestamps, stored in UTC, show an hour later; December ones do not).
+ */
+export const CellTypes: Story = {
+    args: { schema: cellsSchema, schemaUrl: undefined, dataUrl: CELLS_DATA_URL },
+    parameters: {
+        adapter: {
+            ...adapter({ [CELLS_DATA_URL]: pageOf(people) }).adapter,
+            timezone: 'Europe/London',
+        },
+    },
+};
