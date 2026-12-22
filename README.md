@@ -276,7 +276,8 @@ scrolls sideways in its own box.
 - **Keyboard.** Tab reaches each card and its buttons. On a card, Down and Up move through the
   cards shown, Right unfolds a branch or goes into it, Left folds it or goes to the parent, Home
   and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
-  gives focus back to the card's status.
+  gives focus back to the card's status. When an answer, Stop or Retry moves a card on, so the
+  button pressed goes, focus goes back to the card.
 
 ### Mapping your runs
 

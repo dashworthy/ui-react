@@ -1,5 +1,6 @@
 import { RotateCcwIcon, SquareIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
 import type { RunAnswer, RunNode, RunSteer } from '../../lib/runs/types';
 import { Button } from '../button';
@@ -17,6 +18,30 @@ export type RunCallbacks = {
     onAnswer?: (node: RunNode, answer: RunAnswer) => void;
     onSteer?: (node: RunNode, steer: RunSteer) => void;
 };
+
+/**
+ * Calls `handBack` when the component goes while focus is in one of
+ * `parts`: an answer or a steer moves a card on, and the button pressed
+ * goes with the status it belonged to, so focus goes back to the card
+ * rather than to the page.
+ */
+function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBack: (() => void) | undefined): void {
+    const latest = useRef({ parts, handBack });
+
+    latest.current = { parts, handBack };
+
+    useLayoutEffect(
+        () => () => {
+            const active = document.activeElement;
+            const { parts: current, handBack: give } = latest.current;
+
+            if (active && current.some((part) => part.current?.contains(active))) {
+                give?.();
+            }
+        },
+        [],
+    );
+}
 
 /**
  * A failed card opens why it failed, and a card that needs a person opens
@@ -40,10 +65,22 @@ export function opensReason(node: RunNode, { onAnswer, onSteer }: RunCallbacks):
  * Approve and Reject for a card that needs a person when the app passes
  * `onAnswer`, and Retry for a failed one when it passes `onSteer`. The
  * dialog takes focus to its first answer (to Close without one), closes on
- * Escape or once answered, and gives focus back to the status.
+ * Escape or once answered, and gives focus back to the status, or, when an
+ * answer or retry has moved the card on and the status has gone, to
+ * `handBackFocus`.
  */
-export function ReasonStatus({ node, onAnswer, onSteer }: { node: RunNode } & RunCallbacks) {
+export function ReasonStatus({
+    node,
+    onAnswer,
+    onSteer,
+    handBackFocus,
+}: { node: RunNode; handBackFocus?: () => void } & RunCallbacks) {
     const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const content = useRef<HTMLDivElement>(null);
+
+    useHandBackFocus([trigger, content], handBackFocus);
+
     const failed = node.status === 'failed';
     const label = statusLabel(node.status);
     const act = (action: () => void) => {
@@ -55,6 +92,7 @@ export function ReasonStatus({ node, onAnswer, onSteer }: { node: RunNode } & Ru
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
                 <button
+                    ref={trigger}
                     type="button"
                     data-part="reason"
                     aria-label={failed ? `${label}: see why` : `${label}: see what is asked`}
@@ -63,7 +101,15 @@ export function ReasonStatus({ node, onAnswer, onSteer }: { node: RunNode } & Ru
                     <RunStatusBadge status={node.status} className="underline decoration-dotted underline-offset-2" />
                 </button>
             </DialogTrigger>
-            <DialogContent>
+            <DialogContent
+                ref={content}
+                onCloseAutoFocus={(event) => {
+                    if (!trigger.current?.isConnected) {
+                        event.preventDefault();
+                        handBackFocus?.();
+                    }
+                }}
+            >
                 <DialogHeader>
                     <DialogTitle>
                         {node.name}: {label}
@@ -93,10 +139,55 @@ export function ReasonStatus({ node, onAnswer, onSteer }: { node: RunNode } & Ru
 }
 
 /**
+ * One steering button. Stop and Retry are each their own, so a Stop that
+ * moves its card on goes, focus going back to `handBackFocus`, and a second
+ * press of the same key does not retry what was just stopped.
+ */
+function SteerButton({
+    node,
+    steer,
+    onSteer,
+    handBackFocus,
+}: {
+    node: RunNode;
+    steer: 'stop' | 'retry';
+    onSteer: NonNullable<RunCallbacks['onSteer']>;
+    handBackFocus?: () => void;
+}) {
+    const button = useRef<HTMLButtonElement>(null);
+    const Icon = steer === 'stop' ? SquareIcon : RotateCcwIcon;
+    const text = steer === 'stop' ? 'Stop' : 'Retry';
+
+    useHandBackFocus([button], handBackFocus);
+
+    return (
+        <Button
+            ref={button}
+            size="sm"
+            variant="outline"
+            aria-label={`${text} ${node.name}`}
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={() => onSteer(node, { type: steer })}
+        >
+            <Icon aria-hidden="true" className="size-3" />
+            {text}
+        </Button>
+    );
+}
+
+/**
  * A card's steering, when the app passes `onSteer`: Stop while it is live,
  * Retry once it has failed or stopped. A card done or not started has none.
  */
-export function SteerButtons({ node, onSteer }: { node: RunNode; onSteer?: RunCallbacks['onSteer'] }) {
+export function SteerButtons({
+    node,
+    onSteer,
+    handBackFocus,
+}: {
+    node: RunNode;
+    onSteer?: RunCallbacks['onSteer'];
+    handBackFocus?: () => void;
+}) {
     if (!onSteer) {
         return null;
     }
@@ -111,27 +202,9 @@ export function SteerButtons({ node, onSteer }: { node: RunNode; onSteer?: RunCa
     return (
         <div data-part="steer" className="mt-2 flex gap-1">
             {live ? (
-                <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Stop ${node.name}`}
-                    className="h-7 gap-1 px-2 text-xs"
-                    onClick={() => onSteer(node, { type: 'stop' })}
-                >
-                    <SquareIcon aria-hidden="true" className="size-3" />
-                    Stop
-                </Button>
+                <SteerButton key="stop" node={node} steer="stop" onSteer={onSteer} handBackFocus={handBackFocus} />
             ) : (
-                <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Retry ${node.name}`}
-                    className="h-7 gap-1 px-2 text-xs"
-                    onClick={() => onSteer(node, { type: 'retry' })}
-                >
-                    <RotateCcwIcon aria-hidden="true" className="size-3" />
-                    Retry
-                </Button>
+                <SteerButton key="retry" node={node} steer="retry" onSteer={onSteer} handBackFocus={handBackFocus} />
             )}
         </div>
     );

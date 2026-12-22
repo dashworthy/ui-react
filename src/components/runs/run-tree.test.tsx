@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { releaseRun, researchRun } from './run-fixtures';
@@ -737,6 +738,102 @@ describe('RunTree reasons, answers and steering', () => {
 
         expect(onSteer).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: 'build' }), { type: 'stop' });
         expect(onSteer).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: 'cancelled' }), { type: 'retry' });
+    });
+});
+
+describe('RunTree focus after answering or steering', () => {
+    /*
+     | An app that answers or steers a card moves it on: a gate answered
+     | runs again, a stopped card can be retried. The button pressed goes
+     | with the status it belonged to, so focus goes back to the card rather
+     | than to the page, and a second press of the same key does not land on
+     | the button that took the first one's place.
+     */
+    function Steered({ initial, onSteer }: { initial: RunStatus; onSteer: (steer: string) => void }) {
+        const [status, setStatus] = useState<RunStatus>(initial);
+        const run = node('run', 'running', {
+            start: at(0),
+            children: [node('gate', status, { start: at(0), end: status === 'running' ? undefined : at(5), reason: 'Ship it?' })],
+        });
+
+        return (
+            <RunTree
+                run={run}
+                now={T0}
+                onAnswer={() => setStatus('running')}
+                onSteer={(_node, steer) => {
+                    onSteer(steer.type);
+                    setStatus(steer.type === 'stop' ? 'stopped' : 'running');
+                }}
+            />
+        );
+    }
+
+    /** Lets the dialog's own timers run, as it hands focus back after it goes. */
+    const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    it('gives focus back to the card when an answer moves it on', async () => {
+        const user = userEvent.setup();
+
+        render(<Steered initial="needs-person" onSteer={vi.fn()} />);
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        await settle();
+
+        expect(item('gate')).toHaveAttribute('aria-label', 'gate, Running');
+        expect(item('gate')).toHaveFocus();
+    });
+
+    it('gives focus back to the card when a retry from its dialog moves it on', async () => {
+        const user = userEvent.setup();
+
+        render(<Steered initial="failed" onSteer={vi.fn()} />);
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Failed: see why' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Retry' }));
+        await settle();
+
+        expect(item('gate')).toHaveFocus();
+    });
+
+    it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<Steered initial="running" onSteer={onSteer} />);
+
+        act(() => within(card('gate')).getByRole('button', { name: 'Stop gate' }).focus());
+        await user.keyboard('{Enter}');
+        await settle();
+
+        expect(within(card('gate')).getByRole('button', { name: 'Retry gate' })).not.toHaveFocus();
+        expect(item('gate')).toHaveFocus();
+
+        await user.keyboard('{Enter}');
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('gives focus back to the card when its status moves on after the dialog has closed', async () => {
+        const user = userEvent.setup();
+        const tree = (status: RunStatus) => (
+            <RunTree
+                run={node('run', 'running', { children: [node('gate', status, { reason: 'Ship it?' })] })}
+                now={T0}
+            />
+        );
+        const { rerender } = render(tree('needs-person'));
+        const trigger = within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' });
+
+        await user.click(trigger);
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveFocus();
+
+        rerender(tree('running'));
+        await settle();
+
+        expect(item('gate')).toHaveFocus();
     });
 });
 

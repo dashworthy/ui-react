@@ -75,6 +75,8 @@ type TreeContext = {
     lights: ConnectorLights;
     /** Keeps each card's tree item, by node id, for the keyboard to move focus to. */
     register: (id: string, element: HTMLElement | null) => ItemCleanup;
+    /** Moves focus to a card's tree item. */
+    focusItem: (id: string | undefined) => void;
     onAnswer?: RunTreeProps['onAnswer'];
     onSteer?: RunTreeProps['onSteer'];
     timeZone?: string;
@@ -224,6 +226,8 @@ function Branch({ node, level, position, siblings }: BranchProps) {
     const list = useRef<HTMLUListElement>(null);
     const { register } = tree;
     const ref = useCallback((element: HTMLElement | null) => register(node.id, element), [register, node.id]);
+    const { focusItem } = tree;
+    const handBackFocus = useCallback(() => focusItem(node.id), [focusItem, node.id]);
     const children = node.children ?? [];
     const bus = tree.lights.buses.get(node.id);
     const open = children.length > 0 && !tree.folded.has(node.id);
@@ -281,11 +285,16 @@ function Branch({ node, level, position, siblings }: BranchProps) {
                 className={cn(select && 'cursor-pointer', selected && 'ring-2 ring-primary')}
                 status={
                     opensReason(node, tree) ? (
-                        <ReasonStatus node={node} onAnswer={tree.onAnswer} onSteer={tree.onSteer} />
+                        <ReasonStatus
+                            node={node}
+                            onAnswer={tree.onAnswer}
+                            onSteer={tree.onSteer}
+                            handBackFocus={handBackFocus}
+                        />
                     ) : undefined
                 }
             >
-                <SteerButtons node={node} onSteer={tree.onSteer} />
+                <SteerButtons node={node} onSteer={tree.onSteer} handBackFocus={handBackFocus} />
                 {children.length > 0 ? <FoldButton node={node} open={open} /> : null}
             </RunTreeCard>
             {open ? (
@@ -451,6 +460,7 @@ export function RunTree({
         selectedId: selectedId !== undefined ? selectedId : ownSelectedId,
         lights,
         register,
+        focusItem: focus,
         onAnswer,
         onSteer,
         timeZone,
