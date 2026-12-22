@@ -278,6 +278,54 @@ scrolls sideways in its own box.
   and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
   gives focus back to the card's status.
 
+### Lanes
+
+```tsx
+import { RunLanes } from '@dashworthy/ui-react/lanes';
+
+<RunLanes lanes={lanes} windowMs={30 * 60 * 1000} onSelect={(block) => openVisit(block.id)} />;
+```
+
+A live timeline of work, one lane per worker (or one per run). Each lane is a `RunLane`, with an
+`id`, a `name`, an optional `caption` and its `blocks`, each a `RunPart` placed by its `start` and
+`end`. A live block has no end yet, so it grows into now, and the window moves on with the clock
+while anything is live. A block's `handoff.from` names the block, in any lane, that handed it work;
+a line is drawn from the end of that block to the start of this one, between lanes or along one.
+
+| Prop | |
+| --- | --- |
+| `lanes` | The `RunLane`s, top to bottom. |
+| `windowMs` | How much time shows, ending at now while anything is live and at the last end otherwise. Without it, all of the lanes' time shows. |
+| `onSelect` | Called with a block and its lane when it is clicked, or on Enter or Space. Without it, blocks are not selectable. |
+| `selectedId` | The selected block's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `onAnswer` | Shows Approve and Reject in a waiting block's decision, called with the block, the answer and its lane. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `timeZone` | The zone the axis and a block's start and end are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `label` | The lanes' accessible name; `Lanes` by default. |
+
+- **The window.** A block that began before the window is cut at its start; one wholly outside it
+  is not drawn, but stays in its lane's list for a screen reader, which hears that it fell before
+  the time shown. The axis takes a round step that fits the window, from seconds to days, and
+  labels the right edge Now while anything is live.
+- **Decisions.** A block that needs a person carries its decision under it: what it asks (its
+  `reason`), with Approve and Reject only when the app passes `onAnswer`. Once one is pressed,
+  focus goes back to the block.
+- **Handoffs.** When a block is given a new handoff, its line and the block light up for a
+  moment, and a screen reader hears who handed what to whom. Handoffs already there when the lanes
+  first draw do not light. Every block also says in words who handed it work, and from which lane.
+- **Summary.** A bar over the lanes counts them and the blocks running, needing a person and
+  failed; a screen reader hears a count change, but not a live block's time as it ticks.
+- **Keyboard.** The lanes are one Tab stop. On a block, Left and Right move along its lane, Home
+  and End go to its first and last block, Up and Down go to the block in the lane above or below
+  that shares the most time with it, and Enter or Space selects. Tab goes on to a decision's
+  buttons.
+- **Motion.** Blocks slide and grow, and a live block's edge pulses, only where the person has
+  not asked for reduced motion.
+
+Mill shows a project's runs in flight this way: a lane per run, its stage visits as blocks handing
+on along the lane, a gate waiting as `needs-person` with its question as the `reason`, the last
+half hour as the window, and no `onAnswer`, as Mill does not answer gates.
+
 ### Mapping your runs
 
 Build the tree from what your app records. A stage visit is a node, from when it was entered to
