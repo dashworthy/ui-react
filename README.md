@@ -1,8 +1,8 @@
 # @dashworthy/ui-react
 
 Shared React components for dashworthy apps: the UI primitives, the managed data grid, the
-dashboard widgets, the Tailwind theme they are styled with, and the headless hooks that build
-filter and sort payloads for the visualizations API.
+dashboard widgets, the run views, the Tailwind theme they are styled with, and the headless hooks
+that build filter and sort payloads for the visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
@@ -10,6 +10,7 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -180,6 +181,141 @@ This repository's
 `skills/`, not part of the installed package) is the full guide: field names for grids, charts,
 metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
+
+## Run views
+
+The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
+one app's. `./run-tree` is the first; `./branch-graph`, `./crew`, `./fleet`, `./handoff`,
+`./lanes`, `./inbox`, `./sequence`, `./time-split` and the `./timeline` Gantt follow, each its own
+entry taking the same shapes. A view shows only what its data holds, and shows answer and steering
+buttons only when the app passes their callbacks.
+
+### The shared shape
+
+A run is a tree of `RunNode`s. Each view's entry exports the types it takes, and they are the same
+types in every entry, so data built for one view can be passed to another.
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | `string` | Unique in the tree. A stage visited twice is two nodes, two ids. |
+| `name` | `string` | |
+| `status` | `RunStatus` | See below. |
+| `caption` | `string?` | A word or two under the name: what the node is (`group`, `command`), or a worker's model. |
+| `start`, `end` | `RunMoment?` | An ISO string, epoch milliseconds or a `Date`; a string with no offset is UTC. Leave `end` out while the node is live: its time runs to now. |
+| `children` | `RunNode[]?` | In order: a group's stages, a parallel stage's branches or items, a branch's commands. |
+| `parallel` | `boolean?` | The children run at the same time rather than one after another. |
+| `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
+| `activity` | `string?` | One line on what it is doing, or its latest event. |
+| `reason` | `string?` | Why it failed, or what it asks a person. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `from` (the giver's id), `text`, `at`, and for `./handoff` the `items` passed on. |
+| `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
+| `context` | `{ used, limit }?` | Its context window, in tokens. |
+| `tools` | `string[]?` | The tools it used, by name. |
+| `steps` | `RunStep[]?` | Its latest steps, oldest first, for the views whose cards unfold them. |
+
+Only `id`, `name` and `status` are required. Leave out what your runs do not have: a run with no
+costs shows none, not `$0.00`.
+
+| `RunStatus` | Shown as | Colour |
+| --- | --- | --- |
+| `needs-person` | Needs you | `warning` |
+| `failed` | Failed | `destructive` |
+| `waiting` | Waiting (on something else: another run, a dependency) | `secondary` |
+| `running` | Running | `info` |
+| `stopped` | Stopped (cancelled) | `secondary`, dashed |
+| `not-started` | Not started | `outline`, dashed |
+| `done` | Done | `success` |
+
+The table is in order of urgency, most urgent first; where a view sums up several nodes (a folded
+branch, a fleet's card), the most urgent status shows. Colours are theme.css's status tokens, so
+they follow dark mode and your overrides. Each status has its own icon as well, so colour is never
+the only sign.
+
+`onAnswer(node, 'approve' | 'reject')` answers a node that needs a person, and
+`onSteer(node, steer)` steers one, with `{ type: 'stop' }`, `{ type: 'retry' }` or
+`{ type: 'message', text }`.
+
+### Run tree
+
+```tsx
+import { RunTree } from '@dashworthy/ui-react/run-tree';
+
+<RunTree run={run} onSelect={(node) => openVisit(node.id)} />;
+```
+
+The run is the root card, and its children sit side by side beneath it in order, joined by
+connectors, each card over the left of its branch so the run reads from left to right. A card
+shows its name, status and time (its whole branch's, first start to last end, when it has
+children), ticking each second while anything is live, and what else its node holds. A wide tree
+scrolls sideways in its own box.
+
+| Prop | |
+| --- | --- |
+| `run` | The root `RunNode`. |
+| `onSelect` | Called with a node when its card is clicked, or on Enter or Space. Without it, cards are not selectable. |
+| `selectedId` | The selected node's id, when the app holds the selection (`null` for none). |
+| `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. |
+| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `defaultFolded` | Ids of the nodes whose branches start folded. |
+| `timeZone` | The zone the start and end in a time's tooltip are given in; pass the adapter's `timezone`. |
+| `formatCost` | How a cost is written; US dollars by default. |
+| `label` | The tree's accessible name; the run's name by default. |
+
+- **Summary.** A bar over the tree counts the run's steps (the nodes under the root) and those
+  running, needing a person and failed, each status counted once per branch: a parallel stage that
+  failed because a branch's command failed is one failure.
+- **Folding.** A card with children has a fold button that counts what it holds. Folded, the
+  button takes the colour of the most urgent status it hides.
+- **Reasons.** A failed card's status opens why it failed, and a needs-person card's opens what
+  it asks, in a dialog. Approve, Reject and Retry show there only with their callbacks.
+- **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
+  for a moment, and a screen reader hears who handed what to whom. Handoffs already there when the
+  tree first draws do not light.
+- **Keyboard.** Tab reaches each card and its buttons. On a card, Down and Up move through the
+  cards shown, Right unfolds a branch or goes into it, Left folds it or goes to the parent, Home
+  and End go to the first and last card, and Enter or Space selects. Escape closes a dialog and
+  gives focus back to the card's status.
+
+### Mapping your runs
+
+Build the tree from what your app records. A stage visit is a node, from when it was entered to
+when it was left; a parallel stage holds its branches; a gate waiting on a person is
+`needs-person`, with its question as the `reason`, until it is answered:
+
+```ts
+import type { RunNode } from '@dashworthy/ui-react/run-tree';
+
+const run: RunNode = {
+  id: 'run-81',
+  name: 'Release notes for 4.2',
+  status: 'needs-person',
+  start: '2026-12-22T14:00:00Z',
+  children: [
+    // A stage visit, with the handoff the stage before it gave.
+    { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'done', visit: 1,
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:02:10Z',
+      handoff: { from: 'draft/1', text: 'A first draft, ready to edit' } },
+    // A parallel stage: its branches are its children, run at the same time.
+    { id: 'verify/1', name: 'Verify', caption: 'parallel', status: 'failed', parallel: true,
+      start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z',
+      children: [
+        { id: 'verify/1/spelling', name: 'Spelling', status: 'done',
+          start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:02:38Z' },
+        { id: 'verify/1/links', name: 'Links', status: 'failed', reason: '3 links answered 404.',
+          start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z' },
+      ] },
+    // A gate waiting on a person: no end yet, so its time runs to now.
+    { id: 'sign-off/1', name: 'Sign-off', caption: 'gate', status: 'needs-person',
+      start: '2026-12-22T14:03:40Z', reason: 'Publish the release notes for 4.2?' },
+  ],
+};
+```
+
+A dependency wait on another run is `waiting`, a branch cancelled because another failed is
+`stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
+`cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
+changes and pass the new tree; the tree keeps what is folded and selected by id.
 
 ## Develop
 
