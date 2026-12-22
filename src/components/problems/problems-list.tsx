@@ -185,8 +185,9 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
     const { word, Icon, variant } = SEVERITY[problem.severity];
 
     return (
-        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <Badge variant={variant} className="self-center">
+        // Two columns, so a long message wraps beside its badge rather than under it.
+        <span className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-0.5">
+            <Badge variant={variant}>
                 <Icon aria-hidden="true" />
                 {word}
             </Badge>
@@ -195,7 +196,7 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
                 {problem.field && <span className="font-medium">{`${problem.field}: `}</span>}
                 {problem.message}
             </span>
-            {problem.line !== undefined && <span className="text-xs text-muted-foreground">line {problem.line}</span>}
+            {problem.line !== undefined && <span className="col-start-2 text-xs text-muted-foreground">line {problem.line}</span>}
         </span>
     );
 }
