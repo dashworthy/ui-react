@@ -24,3 +24,5 @@ export * from './components/docs/flow-diagram';
 export * from './lib/docs/flow-spec';
 export * from './components/docs/folder-tree';
 export * from './lib/docs/tree-spec';
+export * from './components/docs/lanes';
+export * from './lib/docs/lanes-spec';
