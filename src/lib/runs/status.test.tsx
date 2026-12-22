@@ -17,8 +17,7 @@ describe('run statuses', () => {
     /*
      | One order for every view: a person's turn first, then a failure, then
      | a block on something else, then work under way, then the cancelled,
-     | the idle and the finished. It matches time-split's precedence (needs
-     | you, then waiting on another run, then working).
+     | the idle and the finished.
      */
     it('lists the seven statuses, most urgent first', () => {
         expect(RUN_STATUSES).toEqual([

@@ -16,8 +16,8 @@ import type { RunStatus } from './types';
 /**
  * The statuses, most urgent first: a person's turn, then a failure, then a
  * block on something else, then work under way, then the cancelled, the idle
- * and the finished. It is time-split's precedence too (needs you, waiting on
- * another run, working), so every view ranks a status the same way.
+ * and the finished, so every view ranks a status the same way. Time-split
+ * ranks what time was spent on by its own kinds (see `TIME_SLICE_KINDS`).
  */
 export const RUN_STATUSES: readonly RunStatus[] = [
     'needs-person',

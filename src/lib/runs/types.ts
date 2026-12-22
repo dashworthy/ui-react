@@ -213,15 +213,23 @@ export type RunSequence = {
 /* ./time-split ------------------------------------------------------------- */
 
 /**
+ * What a moment of a run was spent on, as time-split counts it: a person's
+ * turn, a wait on another run, commands running, or the rest of the work.
+ * Its own kinds, not statuses: where branches overlap, a moment counts in
+ * the first of these it is in (see `TIME_SLICE_KINDS`).
+ */
+export type TimeSliceKind = 'needs-person' | 'waiting-on-run' | 'commands' | 'working';
+
+/**
  * A share of a run's time, counted once however many branches overlapped in
- * it. `status` colours it as that status is coloured; without one, slices
+ * it. `kind` says what it was spent on and colours it; slices with no kind
  * take the chart colours in order.
  */
 export type TimeSlice = {
     id: string;
     name: string;
     ms: number;
-    status?: RunStatus;
+    kind?: TimeSliceKind;
 };
 
 /* ./timeline --------------------------------------------------------------- */
