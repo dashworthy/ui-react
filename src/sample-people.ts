@@ -1,8 +1,10 @@
 /**
  * Invented people for stories and tests to show as sample users. Each name
  * was made up for this list, not taken from anyone, so sample data names no
- * real person. Take a name from here rather than writing one in;
- * `src/sample-data.test.ts` checks the files that show people.
+ * real person. Take a name from here rather than writing one in:
+ * `src/sample-data.test.ts` reads every file under `src` and `.storybook` but
+ * itself, and fails on a full name that is neither on this list nor one of its
+ * UI labels.
  */
 export const SAMPLE_PEOPLE = [
     'Mira Quellbrook',
