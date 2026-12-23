@@ -500,8 +500,8 @@ describe('VersionHistory', () => {
             expect(onPublish).not.toHaveBeenCalled();
             expect(dialog).toHaveAccessibleDescription(description);
 
-            // Past the next frame and 300ms after the refusal: a new press.
-            await act(() => new Promise((done) => setTimeout(done, 400)));
+            // Past the next frame and 500ms after the refusal: a new press.
+            await act(() => new Promise((done) => setTimeout(done, 600)));
             await user.click(within(dialog).getByRole('button', { name: 'Publish version 3' }));
 
             expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now', sentFrom(now));
@@ -526,6 +526,60 @@ describe('VersionHistory', () => {
 
         expect(onPublish).not.toHaveBeenCalled();
         expect(within(dialog).getByRole('alert')).toHaveTextContent('The published version is now version 1.');
+    });
+
+    describe('a press made before the pointer refusal was readable', () => {
+        const wait = (ms: number) => act(() => new Promise((done) => setTimeout(done, ms)));
+
+        async function moved() {
+            const onPublish = vi.fn();
+            const { user, rerender } = renderHistory({ published: 2, onPublish });
+            await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+            const dialog = screen.getByRole('dialog', { name: 'Publish version 3' });
+            const reason = within(dialog).getByRole('textbox', { name: 'Reason' });
+            await user.type(reason, 'The gate asks the right question now');
+            rerender({ published: 1, onPublish });
+
+            return { onPublish, dialog, reason, confirm: within(dialog).getByRole('button', { name: 'Publish version 3' }) };
+        }
+
+        it('sends nothing on a slow double-click whose pointer moved: two single clicks 400 ms apart', async () => {
+            const { onPublish, dialog, confirm } = await moved();
+
+            fireEvent.click(confirm, { detail: 1 });
+            await wait(400);
+            fireEvent.click(confirm, { detail: 1 });
+            await act(async () => {});
+
+            expect(onPublish).not.toHaveBeenCalled();
+            expect(within(dialog).getByRole('alert')).toHaveTextContent('The published version is now version 1.');
+        });
+
+        it('sends nothing on a double-click made just after a refused Ctrl+Enter', async () => {
+            const { onPublish, reason, confirm } = await moved();
+
+            fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+            await wait(100);
+            fireEvent.click(confirm, { detail: 1 });
+            await wait(300);
+            fireEvent.click(confirm, { detail: 2 });
+            await act(async () => {});
+
+            expect(onPublish).not.toHaveBeenCalled();
+        });
+
+        it('sends nothing on a slow triple-click, 330 ms between clicks', async () => {
+            const { onPublish, confirm } = await moved();
+
+            fireEvent.click(confirm, { detail: 1 });
+            await wait(330);
+            fireEvent.click(confirm, { detail: 2 });
+            await wait(330);
+            fireEvent.click(confirm, { detail: 3 });
+            await act(async () => {});
+
+            expect(onPublish).not.toHaveBeenCalled();
+        });
     });
 
     it('draws a version number the host passed as a string as a number, in the compare hint and the dialog', async () => {
