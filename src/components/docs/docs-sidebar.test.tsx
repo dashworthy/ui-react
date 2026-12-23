@@ -360,6 +360,19 @@ describe('DocsSidebar', () => {
         expect([...textBelow(sidebar), ...iconsBelow(sidebar), ...outlinesBelow(sidebar)]).toEqual([]);
     });
 
+    it("draws each control's focus inside its edge, as a sidebar that scrolls clips what is outside it", () => {
+        render('Gates');
+
+        const controls = host.querySelectorAll('nav a, nav button');
+
+        expect(controls.length).toBeGreaterThan(0);
+
+        for (const control of controls) {
+            expect(control, control.textContent!).toHaveClass('focus-visible:-outline-offset-2');
+            expect(control, control.textContent!).not.toHaveClass('focus-visible:outline-offset-2');
+        }
+    });
+
     it('shows a plain page for every page without icons', () => {
         render('Gates');
 

@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { FOCUS_OUTLINE } from '../../lib/docs/focus';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { ProgressBar } from './tutorial';
 
@@ -140,8 +140,8 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
                                 aria-current={active === entry.id ? 'location' : undefined}
                                 aria-label={step ? `${step}. ${title}${finished ? ', done' : ''}` : undefined}
                                 className={cn(
-                                    'leading-snug focus-visible:outline-offset-2',
-                                    FOCUS_OUTLINE,
+                                    'leading-snug',
+                                    FOCUS.ring,
                                     step ? 'flex items-start gap-2' : 'block',
                                     active === entry.id
                                         ? 'font-medium text-docs-accent'
@@ -153,7 +153,7 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
                                         <span
                                             aria-hidden="true"
                                             className={cn(
-                                                'mt-px flex size-[18px] flex-none items-center justify-center rounded-full border font-mono text-[10px]',
+                                                'mt-px flex size-[18px] flex-none items-center justify-center rounded-full border-solid [border-width:1px] font-mono text-[10px]',
                                                 finished
                                                     ? 'border-docs-accent bg-docs-accent text-white'
                                                     : 'border-docs-ink/20 bg-white text-docs-ink',
