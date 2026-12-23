@@ -12,6 +12,7 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
 | `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems, problems into line markers, and hidden characters into marks |
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
@@ -633,6 +634,123 @@ A reader's choices, such as a code block's tab or a tutorial's finished steps, a
 in this tab and in others. On the server and before hydration a choice reads `null`, so a
 prerendered page first shows the defaults.
 
+## Problems
+
+`ProblemsList` (from `@dashworthy/ui-react/problems`) shows why something cannot be saved: each
+problem with its severity in words, grouped by the element it is about, under a heading that counts
+them: `2 errors`, `1 warning` (warnings alone do not stop a save), or `3 problems: 2 errors, 1
+warning`.
+
+```tsx
+import { ProblemsList, problemsFromErrors } from '@dashworthy/ui-react/problems';
+
+const problems = problemsFromErrors(form.errors, (path) => locate(flow, path));
+
+<ProblemsList problems={problems} onSelect={(target) => select(target.id)} wholeLabel="Whole flow" />;
+```
+
+A `Problem` is `{ severity, message }`, with what else you have:
+
+| Field | Type | |
+| --- | --- | --- |
+| `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. The list shows and counts any other level, or none, as an Error, which stops a save. |
+| `message` | `string` | |
+| `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `kind` and `id` are listed together, so a node and an edge can share an id. Leave it out for a problem about the whole. |
+| `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
+| `line` | `number?` | Its line in the document's text, from 1. |
+| `path` | `string?` | The error bag's path it came from. |
+| `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place, and by the id only when it is text or a number. `problemsFromErrors` gives `["<path>",<n>]`. |
+
+- **From an error bag.** `problemsFromErrors(errors, resolve)` takes a bag of dotted paths to
+  messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and gives a
+  problem per message, in the bag's order. A bag may be an object or an array. Your `resolve(path)` answers
+  `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
+  that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
+  otherwise. The walk's rules:
+  - A named error bag is walked into dotted paths: `{ createFlow: { name: '…' } }` gives
+    `createFlow.name`. So is an object in an array, with its index as a segment:
+    `{ stages: [{ name: '…' }] }` gives `stages.0.name`. Each message in an array is a problem at
+    the array's own path.
+  - A bag that is an array gives its messages about the whole, at the path `''`, which is not
+    resolved: `['The flow could not be saved.']`. Objects in it are walked as above, so a GraphQL
+    error list, `[{ message: '…' }]`, gives `0.message`.
+  - Only messages that are text, and not empty, are kept.
+  - The bag is walked 32 levels deep. The messages deeper than that are counted in one problem
+    about the whole: `3 more errors are nested too deep to show.` An array of messages at the 32nd
+    level is kept, as its messages are at its own path.
+  - A bag that gives no problem, but is or holds a value that is not a message (a number, `true` or
+    `false`, an empty string, a date, or a bag that is a string), gives one problem about the whole:
+    `The server refused this, with errors that cannot be shown.` So a refused save never says No
+    problems. A bag that is or holds only `null`, `undefined` and empty objects or arrays gives none.
+  - An object met a second time, in a cycle or shared under two keys, is walked once, under its
+    first path. JSON never shares an object, so only a bag built in code meets this.
+- **Order.** Groups follow the order each element first appears in `problems`, and problems keep
+  their order within a group, so sort them as you want them shown. Problems about the whole form
+  one group, named by `wholeLabel` (`General` by default).
+- **Data from JSON.** An entry of `problems` that is not an object, such as `null`, a hole, a
+  number or a string, is left out of the count and the rows. A kind, label, field or message that
+  is not text is not drawn.
+- **Selecting.** With `onSelect(target, problem)`, a problem about an element is a button that you
+  answer by selecting the node or edge or focusing the field. It is named, with `aria-labelledby`,
+  from the text drawn for it: its severity, the element's name above it, its field and message, and
+  its line (`Error Route review → ship: To: No stage is named ship.`). So the element's name is
+  drawn once for its group, not once in each button. Without `onSelect`, problems are text. A
+  problem about the whole is always text.
+- **Text.** Each kind, label, field and message is drawn isolated (`dir="auto"`), so a
+  right-to-left name cannot reorder the text beside it. Every character that draws as nothing in
+  them (each default-ignorable code point, such as a zero-width space, an invisible operator or a
+  variation selector, and each bidi control) shows as a mark, such as `⟨U+202E⟩`, so a name cannot
+  turn a message round or pass for another. So does each control character (C0, DEL and C1, NEL
+  included) other than tab, line feed and carriage return, which draws as a gap a screen reader
+  does not read. Spaces other than U+0020, such as a narrow no-break space, are left alone. A joiner
+  that shapes the text is left alone, unmarked:
+  - a ZWJ or ZWNJ between two letters of one joining script (Arabic, Syriac, N'Ko, Mongolian,
+    Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala,
+    Myanmar or Khmer), as in the Persian `می‌خواهم` or the Sinhala `ශ්‍රී`, but never one next to
+    Latin, Greek, Cyrillic, a digit or punctuation;
+  - a ZWJ between two emoji, as in 👩‍💻;
+  - a VS15 or VS16 right after an emoji, and a VS16 in a keycap;
+  - a Malayalam ZWJ after a virama on a Malayalam letter at the end of a word, and a ZWNJ after an
+    Arabic letter with a haraka, before another letter of the Arabic script.
+
+  A budget keeps each piece short, and its cost bounded, whatever it holds. Only the first 10,000
+  code units of a piece are read; a longer piece is cut there with `…`, and a count that stops
+  there is a lower bound, `⟨U+200B ×10,000+⟩`. A run of one character is one mark with a count,
+  `⟨U+200B ×9,000⟩`. At most 20 marks are drawn in a piece; where the next would be, one mark
+  counts the rest that is read, `⟨5 more hidden⟩`. Each piece is cut to 500 characters, ending in
+  `…`, never inside a mark or a character. `markHiddenCharacters(text)` does all this, for your
+  own text.
+- **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
+  problem with a line, its field before its message, for a text view's markers. A line counts
+  only when it is a whole number from 1, here and in the list. Each message is marked and cut as
+  the list's text is. A field or message that is a number is written as its digits, and any other
+  value that is not text counts as none; a problem with neither gives no marker.
+- **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
+  and `onOpenChange` to hold it yourself), and the count stays in view.
+- **Long lists.** The list draws the first 500 problems, counted across the groups, and a
+  `Show 500 more` button under them draws 500 more at each press. The heading still counts every
+  problem, and a note beside the button says how many are drawn: `500 of 10000 shown`. Focus stays
+  on the button, and the live region says the new note, `1000 of 10000 shown`, as the button's
+  name does not change. When the button goes, focus goes to the first new problem.
+- **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
+  shows: only the screen-reader live region is drawn, in a box that takes no space and drops your
+  `className`.
+- **Announcing.** A polite live region reads the count out each time it changes, and never again
+  for a draw that leaves it the same. Nothing is read on the first render or at hydration, so a
+  page that loads with problems is not talked over while the page itself is read. So keep the list
+  mounted, with `empty="hidden"` if you show it only after a failed save: the change from none to
+  the save's problems is then announced, and so is going back to none.
+
+| Prop | |
+| --- | --- |
+| `problems` | The problems, in the order to show them. |
+| `onSelect` | Called with a problem's target and the problem on click, Enter or Space. |
+| `empty` | `message` (default) or `hidden`. |
+| `collapsible`, `defaultOpen`, `open`, `onOpenChange` | Folding, as above. |
+| `headingLevel` | 2 (default) to 6, to fit your page's outline. |
+| `wholeLabel` | The name of the group about the whole. |
+| `className` | Classes for the list's outer box, such as its margin. Dropped while `empty="hidden"` shows nothing. |
+
 ### Field tables
 
 `FieldTable` reads a Required column and a Default column as text, in any case, so write their
@@ -647,6 +765,19 @@ cells as plain strings:
 The filter reads each row's text from the page, so a row needs no text of its own. A row opens
 another table of the page in place when you give it `nested`: define that table's rows once, and
 use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
+### Command filters
+
+`CommandFilter` lists every command of a CLI, with a text filter and a toggle for each group. A
+row whose `href` is a hash, such as `#loom-next`, links to a section of the same page, and any
+other `href` goes through the host's router. Those in-page links work inside a shadow root too,
+where a browser finds no fragment: the row scrolls to its section in the same root, and puts the
+hash in the address.
 
 ### Glossary terms
 
@@ -717,7 +848,8 @@ one copy's dialog: the copy whose button is on screen, as a copy hidden with `di
 none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
 result goes there through the router's `navigate`, which follows only web pages, so a result
 whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
-other docs components.
+other docs components. In a shadow root, the dialog opens inside that root, where the docs CSS and
+the host's `--docs-*` colours are.
 
 ### Version select
 
