@@ -1,9 +1,10 @@
-import { ChevronsDown, TriangleAlert } from 'lucide-react';
-import { Fragment } from 'react';
-import type { ReactNode } from 'react';
+import { ChevronsDown, ChevronsRight, ChevronsUp, TriangleAlert } from 'lucide-react';
+import { Fragment, useCallback, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import {
     MAX_MARKERS_PER_TEXT,
     MAX_MARKERS_PER_VIEW,
+    columnsAfter,
     firstHiddenMarker,
     fromHereOn,
     hiddenRuns,
@@ -56,13 +57,16 @@ export const LINES_PER_PAGE = 5000;
 /** A line's text: its tokens joined. */
 export const lineText = (tokens: CodeToken[]) => tokens.map((token) => token.text).join('');
 
-/** Where a line's YAML keys are, as [start, end) offsets into its text. */
+/** The tokens that name a node, where a joiner changes the name: keys, and the anchors and aliases that point at nodes. */
+const NAMES_A_NODE = new Set<CodeTokenKind>(['key', 'anchor', 'alias']);
+
+/** Where a line's YAML keys, anchors and aliases are, as [start, end) offsets into its text. */
 export function keyRanges(tokens: CodeToken[]): KeyRanges | undefined {
     let at = 0;
     let keys: [number, number][] | undefined;
 
     for (const token of tokens) {
-        if (token.kind === 'key') {
+        if (NAMES_A_NODE.has(token.kind)) {
             (keys ??= []).push([at, at + token.text.length]);
         }
 
@@ -72,11 +76,11 @@ export function keyRanges(tokens: CodeToken[]): KeyRanges | undefined {
     return keys;
 }
 
-const JOINER = /[‌‍]/;
+const JOINER = /[\u200c\u200d]/;
 
 /**
  * The marker for the first hidden character (or wide run of whitespace) in a text the view draws as
- * `lines`, for the warning. A joiner inside a YAML key counts, whatever its script.
+ * `lines`, for the warning. A joiner inside a YAML key, anchor or alias counts, whatever its script.
  */
 export function firstHiddenInCode(code: string, lines: CodeToken[][]): HiddenMarker | undefined {
     const found = firstHiddenMarker(code);
@@ -86,7 +90,7 @@ export function firstHiddenInCode(code: string, lines: CodeToken[][]): HiddenMar
     }
 
     for (const tokens of lines) {
-        if (tokens.some((token) => token.kind === 'key' && JOINER.test(token.text))) {
+        if (tokens.some((token) => NAMES_A_NODE.has(token.kind) && JOINER.test(token.text))) {
             const marker = firstHiddenMarker(lineText(tokens), keyRanges(tokens));
 
             if (marker) {
@@ -98,7 +102,7 @@ export function firstHiddenInCode(code: string, lines: CodeToken[][]): HiddenMar
     return undefined;
 }
 
-/** How many runs labels and messages draw as plain text, past their 20 markers each, and the first of them. */
+/** How many runs labels draw as plain text, past their 20 markers each, and the first of them. */
 export function textsDrawnAsText(texts: readonly string[]): { count: number; sample?: HiddenMarker } {
     let count = 0;
     let sample: HiddenMarker | undefined;
@@ -163,18 +167,124 @@ function TagsChip({ marker }: { marker: Extract<HiddenMarker, { kind: 'tags' }> 
     );
 }
 
-/** The button, in a row of its own, that draws more lines: "Show 5,000 more lines". */
-export function ShowMoreLines({ count, onShow }: { count: number; onShow: () => void }): ReactNode {
+/**
+ * The button, in a row of its own, that draws more lines or rows: "Show 5,000 more lines" after
+ * them, or "Show 5,000 earlier lines" before them. Side by side, a diff counts rows, as one row can
+ * hold two lines.
+ */
+export function ShowMoreLines({
+    count,
+    onShow,
+    noun = 'line',
+    earlier = false,
+}: {
+    count: number;
+    onShow: () => void;
+    noun?: 'line' | 'row';
+    earlier?: boolean;
+}): ReactNode {
+    const Icon = earlier ? ChevronsUp : ChevronsDown;
+
     return (
         <button
             type="button"
             onClick={onShow}
             className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-foreground"
         >
-            <ChevronsDown aria-hidden className="size-3.5" />
-            Show {count.toLocaleString('en-US')} more {count === 1 ? 'line' : 'lines'}
+            <Icon aria-hidden className="size-3.5" />
+            Show {count.toLocaleString('en-US')} {earlier ? 'earlier' : 'more'} {count === 1 ? noun : `${noun}s`}
         </button>
     );
+}
+
+/** The text the views measure one character of code by. */
+const PROBE = '0000000000';
+
+/**
+ * An invisible sample of the code's font, for useEdge to measure. It sits in the scroll region (which
+ * is `relative`), takes no room and is never read or selected.
+ */
+export function CharacterProbe({ probe }: { probe: RefObject<HTMLSpanElement | null> }): ReactNode {
+    return (
+        <span
+            ref={probe}
+            data-char-probe=""
+            aria-hidden="true"
+            className="pointer-events-none invisible absolute top-0 left-0 h-0 select-none overflow-hidden whitespace-pre font-mono text-xs"
+        >
+            {PROBE}
+        </span>
+    );
+}
+
+/**
+ * How many columns of code a scroll region shows from its left edge: its width less the cells before
+ * the code (the first `codeCell` in it), over one character of the probe. 0 while not `active` or not
+ * laid out, so no row gets a cue. Answers it and the function that measures it again, which a view
+ * calls once and on each resize (one ResizeObserver for the view), never per row.
+ */
+export function useEdge(
+    region: RefObject<HTMLElement | null>,
+    probe: RefObject<HTMLElement | null>,
+    codeCell: string,
+    active: boolean,
+): [number, () => void] {
+    const [edge, setEdge] = useState(0);
+    const measure = useCallback(() => {
+        const box = region.current;
+        const sample = probe.current;
+
+        if (!active || !box || !sample) {
+            setEdge(0);
+
+            return;
+        }
+
+        const character = sample.getBoundingClientRect().width / PROBE.length;
+        const cell = box.querySelector(codeCell);
+        const left = cell ? cell.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft : 0;
+
+        setEdge(character > 0 && box.clientWidth > left ? Math.floor((box.clientWidth - left) / character) : 0);
+    }, [region, probe, codeCell, active]);
+
+    return [edge, measure];
+}
+
+/**
+ * The cue at the right edge of a row wider than its view: it stays at the edge (`position: sticky`)
+ * while the row runs on past it, so a command pushed out of view by narrow characters is still
+ * signalled. Its title and screen-reader text say which line, and how wide it is.
+ */
+function EdgeCue({ line, columns }: { line: number; columns: number }) {
+    const words = `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
+
+    return (
+        <span data-overflow="" title={words} className={cn(CHIP, 'sticky right-0 ml-1 bg-background align-middle')}>
+            <ChevronsRight aria-hidden className="inline size-3" />
+            <span className="sr-only">{words}</span>
+        </span>
+    );
+}
+
+/** The widest column a line's drawn pieces reach: plain text to tab stops, and a marker as wide as its text. */
+function drawnColumns(drawn: Drawn[][]): number {
+    let column = 0;
+    let widest = 0;
+
+    for (const parts of drawn) {
+        for (const part of parts) {
+            if (typeof part === 'string') {
+                const after = columnsAfter(part, column);
+                column = after.column;
+                widest = Math.max(widest, after.widest);
+            } else {
+                column += markerText(part).length;
+                widest = Math.max(widest, column);
+            }
+        }
+    }
+
+    return widest;
 }
 
 /** A piece of a line as drawn: plain text, or a marker. */
@@ -185,7 +295,8 @@ type Drawn = string | HiddenMarker;
  * the whole line, so a joiner between two pieces is judged by both its neighbours). A marker is
  * drawn in the piece its run starts in. A run past the budget is drawn there as plain text, joined
  * to the text around it. Characters past the line's cap are left out, and the plain text on either
- * side of them is joined, so a long line can't turn into thousands of text nodes.
+ * side of them is joined, so a long line can't turn into thousands of text nodes; whitespace left
+ * out leaves a space, and a line separator a line break (the run's `plain`).
  */
 function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
     if (runs.length === 0) {
@@ -222,6 +333,10 @@ function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
                 }
             }
 
+            if (run.plain && run.start >= start) {
+                plain += run.plain;
+            }
+
             at = Math.min(run.end, end);
 
             if (run.end > end) {
@@ -251,11 +366,12 @@ const drawParts = (parts: Drawn[], still?: boolean) =>
 
 /**
  * Text with its hidden characters drawn as markers: for a label or a message as much as for code.
- * It draws at most MAX_MARKERS_PER_TEXT markers, and plain text past them. `still` draws a run of
- * tag characters as a plain marker, not a button, for text only a screen reader reads.
+ * It draws at most `budget` markers (MAX_MARKERS_PER_TEXT unless its view gives it less of a pool),
+ * and plain text past them. `still` draws a run of tag characters as a plain marker, not a button,
+ * for text only a screen reader reads.
  */
-export function Visible({ text, still }: { text: string; still?: boolean }): ReactNode {
-    return drawParts(cutPieces([text], hiddenRuns(text, { budget: MAX_MARKERS_PER_TEXT }))[0], still);
+export function Visible({ text, still, budget = MAX_MARKERS_PER_TEXT }: { text: string; still?: boolean; budget?: number }): ReactNode {
+    return drawParts(cutPieces([text], hiddenRuns(text, { budget: Math.min(budget, MAX_MARKERS_PER_TEXT) }))[0], still);
 }
 
 const MAX_SAMPLE = 60;
@@ -271,7 +387,16 @@ function plainSample(marker: HiddenMarker): string {
  * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
  * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
  */
-export function HiddenCharactersNotice({ first, asText }: { first: HiddenMarker | undefined; asText?: { count: number; sample?: HiddenMarker } }): ReactNode {
+export function HiddenCharactersNotice({
+    first,
+    asText,
+    messages = false,
+}: {
+    first: HiddenMarker | undefined;
+    asText?: { count: number; sample?: HiddenMarker };
+    /** Whether the view has messages, which share a pool of their own. */
+    messages?: boolean;
+}): ReactNode {
     if (!first) {
         return null;
     }
@@ -285,7 +410,9 @@ export function HiddenCharactersNotice({ first, asText }: { first: HiddenMarker 
                 {asText && asText.count > 0 && (
                     <>
                         {' '}
-                        Past the first {MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the view, or {MAX_MARKERS_PER_TEXT} in a label or a message,{' '}
+                        {messages
+                            ? `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the lines, ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} in the messages, or ${MAX_MARKERS_PER_TEXT} in a label or a message,`
+                            : `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the view, or ${MAX_MARKERS_PER_TEXT} in a label,`}{' '}
                         {asText.count.toLocaleString('en-US')} more {asText.count === 1 ? 'is' : 'are'} drawn as plain text in their place
                         {asText.sample && <>, such as {plainSample(asText.sample)}</>}.
                     </>
@@ -331,7 +458,9 @@ function pieces(tokens: CodeToken[], marks: WordSegment[] | undefined): Piece[] 
  * Draws one line's tokens in their colours. With `marks` from a word diff, the changed words sit
  * in `<del>` (removed) or `<ins>` (added) on a stronger background. The line draws at most `budget`
  * markers (its share of the view's), and its other runs as plain text. A joiner inside a YAML key
- * is always marked. With `carriageReturn`, a lone CR ends the line, and is marked at its end.
+ * is always marked. With `carriageReturn`, a lone CR ends the line, and is marked at its end. With
+ * `edge` (the columns its view shows), a line drawn wider than that ends in a cue that stays at the
+ * view's right edge, naming it as line `number`.
  */
 export function CodeTokens({
     tokens,
@@ -339,12 +468,16 @@ export function CodeTokens({
     markAs,
     budget = Infinity,
     carriageReturn = false,
+    edge = 0,
+    number = 0,
 }: {
     tokens: CodeToken[];
     marks?: WordSegment[];
     markAs?: 'added' | 'removed';
     budget?: number;
     carriageReturn?: boolean;
+    edge?: number;
+    number?: number;
 }): ReactNode {
     const line = carriageReturn ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens;
     const all = pieces(line, marks);
@@ -363,6 +496,7 @@ export function CodeTokens({
     const texts = all.map((piece) => piece.text);
     const drawn = cutPieces(texts, hiddenRuns(texts.join(''), { budget, keys: keyRanges(tokens) }));
     const drawnOf = new Map(all.map((piece, index) => [piece, drawn[index]]));
+    const columns = edge > 0 ? drawnColumns(drawn) : 0;
 
     const draw = (piece: Piece, index: number) => {
         const className = TOKEN_CLASSES[piece.kind];
@@ -381,7 +515,7 @@ export function CodeTokens({
         );
     };
 
-    return runs.map((run, index) => {
+    const drawnRuns = runs.map((run, index) => {
         if (!run[0].changed) {
             return <Fragment key={index}>{run.map(draw)}</Fragment>;
         }
@@ -397,4 +531,13 @@ export function CodeTokens({
             </Mark>
         );
     });
+
+    return columns > edge && edge > 0 ? (
+        <>
+            {drawnRuns}
+            <EdgeCue line={number} columns={columns} />
+        </>
+    ) : (
+        drawnRuns
+    );
 }

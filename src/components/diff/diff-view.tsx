@@ -6,6 +6,7 @@ import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } fr
 import type { DiffLine, FoldedRow, LineEnding, PairedRow, ShownRow, WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';
 import {
+    CharacterProbe,
     CodeTokens,
     HiddenCharactersNotice,
     LINES_PER_PAGE,
@@ -16,6 +17,7 @@ import {
     keyRanges,
     lineText,
     textsDrawnAsText,
+    useEdge,
 } from '../code/code-tokens';
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 
@@ -47,10 +49,15 @@ export const SPLIT_MIN_WIDTH = 720;
 
 const ENDING_NAMES: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'mixed line endings', none: 'no line breaks' };
 
-/** Whether the element is narrower than side by side needs, from a ResizeObserver; wide until measured. */
-function useNarrow(): [React.RefObject<HTMLDivElement | null>, boolean] {
+/**
+ * Whether the element is narrower than side by side needs, from a ResizeObserver; wide until
+ * measured. The same observer, the view's only one, tells `onResize` of each resize.
+ */
+function useNarrow(onResize: () => void): [React.RefObject<HTMLDivElement | null>, boolean] {
     const ref = useRef<HTMLDivElement | null>(null);
     const [narrow, setNarrow] = useState(false);
+    const resized = useRef(onResize);
+    resized.current = onResize;
 
     useEffect(() => {
         const element = ref.current;
@@ -65,6 +72,8 @@ function useNarrow(): [React.RefObject<HTMLDivElement | null>, boolean] {
             if (width !== undefined && width > 0) {
                 setNarrow(width < SPLIT_MIN_WIDTH);
             }
+
+            resized.current();
         });
         observer.observe(element);
 
@@ -199,7 +208,7 @@ const count = (value: number) => value.toLocaleString('en-US');
  * A line's code: its tokens, its changed words, and a note when it has no final newline. A removed
  * line is coloured as the old version reads; an unchanged or added line as the new version reads.
  */
-function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side?: 'old' | 'new' }) {
+function LineCode({ line, sides, side, edge = 0 }: { line: DiffLine; sides: Sides; side?: 'old' | 'new'; edge?: number }) {
     // Side by side, a lone CR is marked only on the side whose line it ends; in one column, once.
     const carriageReturn = line.carriageReturn !== undefined && (side === undefined || line.carriageReturn === 'both' || line.carriageReturn === side);
 
@@ -211,6 +220,8 @@ function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side?: 
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
                 budget={sides.budgets.get(line) ?? 0}
                 carriageReturn={carriageReturn}
+                edge={edge}
+                number={(line.kind === 'removed' ? line.oldNumber : line.newNumber) ?? 0}
             />
             {line.kind !== 'equal' && line.noNewline && (
                 <>
@@ -263,9 +274,14 @@ export function DiffView({
     const nameId = useId();
     const narrowNoteId = useId();
     const [ownMode, setOwnMode] = useState<DiffViewMode>(defaultMode);
-    const [rootRef, narrow] = useNarrow();
+    const region = useRef<HTMLDivElement>(null);
+    const probe = useRef<HTMLSpanElement>(null);
+    // In one column, a row wider than the region gets a cue at its right edge. Side by side wraps each line inside its half, so none needs one.
+    const [edgeOfView, measureEdge] = useEdge(region, probe, 'tr[data-kind] > td:last-child', true);
+    const [rootRef, narrow] = useNarrow(measureEdge);
     const chosen = heldMode ?? ownMode;
     const shown: DiffViewMode = narrow ? 'unified' : chosen;
+    const edge = shown === 'unified' ? edgeOfView : 0;
     const diff = useMemo(() => diffLines(oldText, newText), [oldText, newText]);
     const folded = useMemo(() => foldUnchanged(diff.lines, context), [diff, context]);
     const [expanded, setExpanded] = useState<{ for: FoldedRow[]; ids: Set<number> }>({ for: folded, ids: new Set() });
@@ -302,6 +318,11 @@ export function DiffView({
             table.current?.querySelector<HTMLElement>('tr[data-focus-target]')?.focus();
         }
     }, [focusRequest]);
+
+    // Measured once more when the rows or the layout change, as the line numbers before the code can widen.
+    useEffect(() => {
+        measureEdge();
+    }, [rows, shown, measureEdge]);
 
     const numberWidth = `calc(${String(Math.max(tokens.old.length, tokens.new.length)).length}ch + 1rem)`;
 
@@ -360,7 +381,7 @@ export function DiffView({
                 <ChangeMark line={line} />
             </td>
             <td className={CODE_CELL}>
-                <LineCode line={line} sides={sides} />
+                <LineCode line={line} sides={sides} edge={edge} />
             </td>
         </tr>
     );
@@ -459,11 +480,13 @@ export function DiffView({
                         </p>
                     )}
                     <div
+                        ref={region}
                         role="region"
                         aria-labelledby={nameId}
                         tabIndex={0}
-                        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
+                        className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
                     >
+                        <CharacterProbe probe={probe} />
                         <table
                             ref={table}
                             aria-labelledby={nameId}
@@ -531,7 +554,7 @@ export function DiffView({
                                 {cut.left > 0 && (
                                     <tr className="select-none bg-muted/50">
                                         <td colSpan={shown === 'unified' ? 4 : 6} className="px-2 py-0.5">
-                                            <ShowMoreLines count={Math.min(LINES_PER_PAGE, cut.left)} onShow={showMore} />
+                                            <ShowMoreLines count={Math.min(LINES_PER_PAGE, cut.left)} onShow={showMore} noun={shown === 'unified' ? 'line' : 'row'} />
                                         </td>
                                     </tr>
                                 )}

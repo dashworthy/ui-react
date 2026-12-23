@@ -103,6 +103,19 @@ class LineTokens {
     }
 }
 
+/** Whether a flow has just started a node: nothing yet on the line, or `[`, `{` or `,` the last token before the spaces. */
+function startsFlowNode(tokens: CodeToken[]): boolean {
+    for (let at = tokens.length - 1; at >= 0; at--) {
+        const token = tokens[at];
+
+        if (token.kind !== 'text') {
+            return token.kind === 'punctuation' && (token.text === '[' || token.text === '{' || token.text === ',');
+        }
+    }
+
+    return true;
+}
+
 const indentOf = (line: string) => line.length - line.trimStart().length;
 const isBlank = (line: string) => line.trim() === '';
 
@@ -161,6 +174,8 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     let onlyDashes = true;
     // In a flow, a colon right after a quoted key needs no space after it, as in JSON: {"a":1}.
     let jsonColon = -1;
+    // After the explicit-key indicator (`? `), the next scalar is a key, with or without a colon after it.
+    let explicitKey = false;
 
     // A document marker starts its line, after a byte order mark if there is one.
     if (depth === 0 && (at === 0 || (at === 1 && line[0] === BYTE_ORDER_MARK)) && isDocumentMarker(line)) {
@@ -186,6 +201,18 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
         if (depth === 0 && char === '-' && onlyDashes && (line[at + 1] === undefined || isSpace(line[at + 1]))) {
             out.push('punctuation', '-');
+            nodeIndent = at;
+            hasNode = true;
+            at++;
+            continue;
+        }
+
+        // The explicit-key indicator: `?`, then a space or the line's end, where a node starts (after the
+        // indent or a list dash, or in a flow after `[`, `{` or `,`).
+        if (char === '?' && (line[at + 1] === undefined || isSpace(line[at + 1])) && (depth === 0 ? onlyDashes : startsFlowNode(out.tokens))) {
+            out.push('punctuation', '?');
+            explicitKey = true;
+            onlyDashes = false;
             nodeIndent = at;
             hasNode = true;
             at++;
@@ -251,9 +278,10 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
             const colon = skipSpaces(line, end);
             const isJsonKey = depth > 0 && line[colon] === ':';
-            const isKey = isJsonKey || endsKey(line, colon, depth > 0);
+            const isKey = explicitKey || isJsonKey || endsKey(line, colon, depth > 0);
             out.push(isKey ? 'key' : 'string', line.slice(at, end));
             jsonColon = isJsonKey ? colon : -1;
+            explicitKey = false;
 
             if (isKey) {
                 nodeIndent = at;
@@ -302,8 +330,9 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         }
 
         const text = line.slice(at, stop);
-        const isKey = endsKey(line, end, depth > 0);
+        const isKey = explicitKey || endsKey(line, end, depth > 0);
         out.push(isKey ? 'key' : scalarKind(text), text);
+        explicitKey = false;
 
         if (isKey) {
             nodeIndent = at;

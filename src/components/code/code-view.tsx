@@ -1,13 +1,14 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
-import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
+import { MAX_MARKERS_PER_TEXT, MAX_MARKERS_PER_VIEW, firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
 import { Toggle } from '../toggle';
 import {
+    CharacterProbe,
     CodeTokens,
     HiddenCharactersNotice,
     LINES_PER_PAGE,
@@ -18,6 +19,7 @@ import {
     keyRanges,
     lineText,
     textsDrawnAsText,
+    useEdge,
 } from './code-tokens';
 import { useCopy } from './use-copy';
 
@@ -109,8 +111,12 @@ function placeOutside(marker: CodeMarker): string {
     return Number.isFinite(line) ? `Line ${line} (${line < 1 ? 'before the start' : 'past the end'})` : 'No line';
 }
 
-/** A marker's message, with its severity as an icon and, for screen readers, in words, after where it points when that is not its row's line. */
-function MarkerNote({ marker, place, className }: { marker: CodeMarker; place?: string; className?: string }) {
+/**
+ * A marker's message, with its severity as an icon and, for screen readers, in words, after where it
+ * points when that is not its row's line. It draws at most `budget` markers: its share of the pool
+ * all the view's messages share.
+ */
+function MarkerNote({ marker, place, className, budget }: { marker: CodeMarker; place?: string; className?: string; budget: number }) {
     const { word, Icon, className: severityClass } = SEVERITY[marker.severity];
 
     return (
@@ -118,19 +124,19 @@ function MarkerNote({ marker, place, className }: { marker: CodeMarker; place?: 
             <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             <span>
                 <span className="sr-only">{word}:</span> {place && `${place}: `}
-                <Visible text={marker.message} />
+                <Visible text={marker.message} budget={budget} />
             </span>
         </div>
     );
 }
 
 /** A marker's message in a row of its own, under the line it is about. */
-function MarkerRow({ marker, place, wrap }: { marker: CodeMarker; place?: string; wrap: boolean }) {
+function MarkerRow({ marker, place, wrap, budget }: { marker: CodeMarker; place?: string; wrap: boolean; budget: number }) {
     return (
         <tr data-marker={marker.severity} className="select-none">
             <td />
             <td className={cn('py-1 pr-4', wrap ? 'whitespace-normal' : 'whitespace-nowrap')}>
-                <MarkerNote marker={marker} place={place} />
+                <MarkerNote marker={marker} place={place} budget={budget} />
             </td>
         </tr>
     );
@@ -149,13 +155,15 @@ function MoreMessagesRow({ hidden, where }: { hidden: CodeMarker[]; where: strin
 /**
  * A line's messages as rows, errors first, at most MAX_MESSAGES_PER_LINE of them, then one row
  * that counts the rest by severity. Messages outside the code say where they point, so none reads
- * as one on the last line.
+ * as one on the last line. `budget` gives each drawn message, in drawing order, its share of the pool.
  */
-function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string, outside = false) {
+function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string, budget: () => number, outside = false) {
     const sorted = bySeverity(markers);
     const rows = sorted
         .slice(0, MAX_MESSAGES_PER_LINE)
-        .map((marker, index) => <MarkerRow key={`${key}-${index}`} marker={marker} place={outside ? placeOutside(marker) : undefined} wrap={wrap} />);
+        .map((marker, index) => (
+            <MarkerRow key={`${key}-${index}`} marker={marker} place={outside ? placeOutside(marker) : undefined} wrap={wrap} budget={budget()} />
+        ));
 
     if (sorted.length > MAX_MESSAGES_PER_LINE) {
         rows.push(<MoreMessagesRow key={`${key}-more`} hidden={sorted.slice(MAX_MESSAGES_PER_LINE)} where={where} />);
@@ -164,8 +172,11 @@ function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: st
     return rows;
 }
 
-/** The messages a view draws: at most MAX_MESSAGES_PER_LINE of each drawn line's, errors first, and of those outside the code. */
-function drawnMessages(markersByLine: Map<number, CodeMarker[]>, outside: CodeMarker[], drawnLines: number): string[] {
+/**
+ * The messages a view draws, in the order it draws them: at most MAX_MESSAGES_PER_LINE of each drawn
+ * line's (lines `from` to `to`), errors first, then of those outside the code.
+ */
+function drawnMessages(markersByLine: Map<number, CodeMarker[]>, outside: CodeMarker[], from: number, to: number): string[] {
     const out: string[] = [];
     const take = (list: CodeMarker[]) => {
         for (const marker of bySeverity(list).slice(0, MAX_MESSAGES_PER_LINE)) {
@@ -173,8 +184,10 @@ function drawnMessages(markersByLine: Map<number, CodeMarker[]>, outside: CodeMa
         }
     };
 
-    for (const [line, list] of markersByLine) {
-        if (line <= drawnLines) {
+    for (let line = from; line <= to; line++) {
+        const list = markersByLine.get(line);
+
+        if (list) {
             take(list);
         }
     }
@@ -189,7 +202,8 @@ const count = (value: number) => value.toLocaleString('en-US');
 /**
  * Read-only code with line numbers, coloured for its language: a Copy button that says how it
  * went, an optional wrap toggle, highlighted lines, a line to scroll to, and messages pinned to
- * lines. It draws the first LINES_PER_PAGE lines, and a button draws as many more each time.
+ * lines. It draws LINES_PER_PAGE lines (the first ones, or the page that holds the line to scroll
+ * to), and buttons draw as many more each time, after them or before them.
  */
 export function CodeView({
     code,
@@ -206,16 +220,21 @@ export function CodeView({
     const labelId = useId();
     const lines = useMemo(() => codeLines(code, language), [code, language]);
     const carriageReturns = useMemo(() => linesEndingInCarriageReturn(code), [code]);
-    // The lines drawn: a page of them, more for each press of the button after them, and at least up to the line to scroll to.
-    const [pages, setPages] = useState<{ for: CodeToken[][]; lines: number }>({ for: lines, lines: LINES_PER_PAGE });
-    const asked = pages.for === lines ? pages.lines : LINES_PER_PAGE;
-    const drawnCount = Math.min(lines.length, Math.max(asked, Number.isFinite(scrollToLine) ? Math.floor(scrollToLine!) : 0));
+    // The lines drawn, [start, end): the page of LINES_PER_PAGE that holds the line to scroll to (the
+    // first page without one), and another page for each press of the buttons before and after them.
+    const target = Number.isFinite(scrollToLine) && scrollToLine! >= 1 && scrollToLine! < lines.length + 1 ? Math.floor(scrollToLine!) : undefined;
+    const pageStart = target === undefined ? 0 : Math.floor((target - 1) / LINES_PER_PAGE) * LINES_PER_PAGE;
+    const [pages, setPages] = useState<{ for: CodeToken[][]; target: number | undefined; start: number; end: number } | null>(null);
+    const { start, end } =
+        pages && pages.for === lines && pages.target === target ? pages : { start: pageStart, end: Math.min(lines.length, pageStart + LINES_PER_PAGE) };
     // The view draws at most MAX_MARKERS_PER_VIEW markers over the lines it draws, in order, and plain text after them.
     const plan = useMemo(() => {
-        const drawn = lines.slice(0, drawnCount).map((tokens, index) => (carriageReturns.has(index + 1) ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens));
+        const drawn = lines
+            .slice(start, end)
+            .map((tokens, index) => (carriageReturns.has(start + index + 1) ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens));
 
         return planMarkers(drawn.map(lineText), { keys: (index) => keyRanges(drawn[index]) });
-    }, [lines, drawnCount, carriageReturns]);
+    }, [lines, start, end, carriageReturns]);
     const [wrap, setWrap] = useState(defaultWrap);
     const root = useRef<HTMLDivElement>(null);
     const { state, copy } = useCopy(code, root);
@@ -254,9 +273,15 @@ export function CodeView({
         return { markersByLine: byLine, outside: after };
     }, [markers, lines.length]);
     const messages = useMemo(
-        () => (lines.length === 0 ? bySeverity(markers ?? []).slice(0, MAX_MESSAGES_PER_LINE).map((marker) => marker.message) : drawnMessages(markersByLine, outside, drawnCount)),
-        [lines.length, markers, markersByLine, outside, drawnCount],
+        () =>
+            lines.length === 0
+                ? bySeverity(markers ?? []).slice(0, MAX_MESSAGES_PER_LINE).map((marker) => marker.message)
+                : drawnMessages(markersByLine, outside, start + 1, end),
+        [lines.length, markers, markersByLine, outside, start, end],
     );
+    // All the messages the view draws share one pool of MAX_MARKERS_PER_VIEW markers, in drawing order,
+    // apart from the lines' own: each draws at most MAX_MARKERS_PER_TEXT, and plain text past its share.
+    const messagePlan = useMemo(() => planMarkers(messages, { max: MAX_MARKERS_PER_VIEW, each: MAX_MARKERS_PER_TEXT }), [messages]);
     // The warning's first marker: in the code (a joiner in a YAML key included), then in the label and the messages.
     const first = useMemo(() => {
         const found = firstHiddenInCode(code, lines) ?? firstHiddenMarker(label);
@@ -277,15 +302,15 @@ export function CodeView({
     }, [code, lines, label, markers]);
     // What the view draws as plain text past its budgets: in the lines it draws, its label and the messages it draws.
     const asText = useMemo(() => {
-        const texts = textsDrawnAsText([label, ...messages]);
+        const inLabel = textsDrawnAsText([label]);
 
-        return { count: plan.asText + texts.count, sample: plan.sample ?? texts.sample };
-    }, [label, messages, plan]);
+        return { count: plan.asText + inLabel.count + messagePlan.asText, sample: plan.sample ?? inLabel.sample ?? messagePlan.sample };
+    }, [label, messagePlan, plan]);
     // Messages on lines not drawn yet: the note above the code counts them.
     let messagesLeft = 0;
 
     for (const [line, list] of markersByLine) {
-        messagesLeft += line > drawnCount ? list.length : 0;
+        messagesLeft += line <= start || line > end ? list.length : 0;
     }
 
     useEffect(() => {
@@ -295,9 +320,37 @@ export function CodeView({
     }, [focusRequest]);
 
     const showMore = () => {
-        setPages({ for: lines, lines: drawnCount + LINES_PER_PAGE });
-        setFocusRequest({ line: drawnCount + 1 });
+        setPages({ for: lines, target, start, end: Math.min(lines.length, end + LINES_PER_PAGE) });
+        setFocusRequest({ line: end + 1 });
     };
+    // The lines before the page take focus at the last of them, just above where the reader was.
+    const showEarlier = () => {
+        setPages({ for: lines, target, start: Math.max(0, start - LINES_PER_PAGE), end });
+        setFocusRequest({ line: start });
+    };
+
+    // How many columns of code the region shows, for the cue on a row wider than that: measured once,
+    // when the lines change, and on each resize of the region, with one ResizeObserver. Wrapped lines need none.
+    const probe = useRef<HTMLSpanElement>(null);
+    const [edge, measureEdge] = useEdge(region, probe, 'tr[data-line] > td:last-child', !wrap);
+
+    useEffect(() => {
+        const box = region.current;
+
+        if (!box) {
+            return;
+        }
+
+        measureEdge();
+        const observer = new ResizeObserver(() => measureEdge());
+        observer.observe(box);
+
+        return () => observer.disconnect();
+    }, [measureEdge]);
+
+    useEffect(() => {
+        measureEdge();
+    }, [lines, measureEdge]);
 
     // Scrolls the code's own region (never the page) to centre the line: once when scrollToLine
     // changes, or when its line first appears, and not again each time the code changes. A view
@@ -369,6 +422,30 @@ export function CodeView({
         copyButton.current?.focus();
     };
 
+    // Escape in the box closes the box only. It is caught on the window, in the capture phase, before a
+    // dialog around the view sees it: a dialog (Radix's dismissable layer) leaves an Escape whose
+    // default is prevented alone, so it stays open.
+    useEffect(() => {
+        if (byHand === 0) {
+            return;
+        }
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && event.target === byHandBox.current) {
+                event.preventDefault();
+                setByHand(0);
+                copyButton.current?.focus();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [byHand]);
+
+    // Each drawn message takes its share of the pool in the order it is drawn, the order messagePlan planned.
+    let nextMessage = 0;
+    const messageBudget = () => messagePlan.budgets[nextMessage++] ?? 0;
+
     const status =
         state === 'copied'
             ? 'Copied to the clipboard.'
@@ -400,10 +477,12 @@ export function CodeView({
                     {status}
                 </span>
             </div>
-            <HiddenCharactersNotice first={first} asText={asText} />
-            {drawnCount < lines.length && (
+            <HiddenCharactersNotice first={first} asText={asText} messages={(markers?.length ?? 0) > 0} />
+            {end - start < lines.length && (
                 <p className="border-b px-3 py-1 text-xs">
-                    Only the first {count(drawnCount)} of {count(lines.length)} lines are drawn, so the page stays quick: the button after them shows more.
+                    {start === 0
+                        ? `Only the first ${count(end)} of ${count(lines.length)} lines are drawn, so the page stays quick: the button after them shows more.`
+                        : `Only lines ${count(start + 1)} to ${count(end)} of ${count(lines.length)} are drawn, so the page stays quick: the ${end < lines.length ? 'buttons before and after them show' : 'button before them shows'} more.`}
                     {messagesLeft > 0 && (
                         <>
                             {' '}
@@ -428,7 +507,6 @@ export function CodeView({
                         rows={Math.min(8, Math.max(2, lines.length))}
                         wrap="off"
                         spellCheck={false}
-                        onKeyDown={(event) => event.key === 'Escape' && closeByHand()}
                         className="w-full resize-y rounded-sm border bg-background px-2 py-1 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-foreground"
                     />
                     <Button variant="outline" size="sm" className="self-end" onClick={closeByHand}>
@@ -441,15 +519,16 @@ export function CodeView({
                 role="region"
                 aria-labelledby={labelId}
                 tabIndex={0}
-                className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
+                className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
             >
+                <CharacterProbe probe={probe} />
                 {lines.length === 0 ? (
                     <div className="px-3 py-2">
                         <p className="text-code-line-number">No lines.</p>
                         {bySeverity(markers ?? [])
                             .slice(0, MAX_MESSAGES_PER_LINE)
                             .map((marker, index) => (
-                                <MarkerNote key={index} marker={marker} className="mt-1" />
+                                <MarkerNote key={index} marker={marker} className="mt-1" budget={messageBudget()} />
                             ))}
                         {(markers?.length ?? 0) > MAX_MESSAGES_PER_LINE && (
                             <p className="mt-1 font-sans text-code-line-number">{moreMessages(bySeverity(markers!).slice(MAX_MESSAGES_PER_LINE))}</p>
@@ -464,8 +543,15 @@ export function CodeView({
                             </tr>
                         </thead>
                         <tbody>
-                            {lines.slice(0, drawnCount).map((tokens, index) => {
-                                const number = index + 1;
+                            {start > 0 && (
+                                <tr className="select-none bg-muted/50">
+                                    <td colSpan={2} className="px-3 py-0.5">
+                                        <ShowMoreLines count={Math.min(LINES_PER_PAGE, start)} onShow={showEarlier} earlier />
+                                    </td>
+                                </tr>
+                            )}
+                            {lines.slice(start, end).map((tokens, index) => {
+                                const number = start + index + 1;
                                 const isHighlighted = highlighted.has(number);
                                 const isCurrent = number === scrollToLine;
                                 const isFocusTarget = number === focusRequest?.line;
@@ -497,22 +583,28 @@ export function CodeView({
                                         >
                                             <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
-                                                <CodeTokens tokens={tokens} budget={plan.budgets[index]} carriageReturn={carriageReturns.has(number)} />
+                                                <CodeTokens
+                                                    tokens={tokens}
+                                                    budget={plan.budgets[index]}
+                                                    carriageReturn={carriageReturns.has(number)}
+                                                    edge={edge}
+                                                    number={number}
+                                                />
                                                 {isHighlighted && <span className="sr-only select-none"> (highlighted)</span>}
                                             </td>
                                         </tr>
-                                        {markerRows(lineMarkers, wrap, `on line ${number}`, 'line')}
+                                        {markerRows(lineMarkers, wrap, `on line ${number}`, 'line', messageBudget)}
                                     </Fragment>
                                 );
                             })}
-                            {drawnCount < lines.length && (
+                            {end < lines.length && (
                                 <tr className="select-none bg-muted/50">
                                     <td colSpan={2} className="px-3 py-0.5">
-                                        <ShowMoreLines count={Math.min(LINES_PER_PAGE, lines.length - drawnCount)} onShow={showMore} />
+                                        <ShowMoreLines count={Math.min(LINES_PER_PAGE, lines.length - end)} onShow={showMore} />
                                     </td>
                                 </tr>
                             )}
-                            {markerRows(outside, wrap, 'outside the code', 'outside', true)}
+                            {markerRows(outside, wrap, 'outside the code', 'outside', messageBudget, true)}
                         </tbody>
                     </table>
                 )}

@@ -362,6 +362,39 @@ describe('tokenizeYaml', () => {
     });
 });
 
+describe('tokenizeYaml and explicit keys', () => {
+    it('reads `? ` where a node starts as the explicit-key indicator, and the scalar after it as a key', () => {
+        expect(kinds(tokenizeYaml('approval:\n  ? \u092e\u0902\u200d\u091c\u0942\u0930\u0940_\u0906\u0935\u0936\u094d\u092f\u0915\n  : true\n'))).toEqual([
+            ['key:approval', 'punctuation::'],
+            ['punctuation:?', 'key:\u092e\u0902\u200d\u091c\u0942\u0930\u0940_\u0906\u0935\u0936\u094d\u092f\u0915'],
+            ['punctuation::', 'boolean:true'],
+            [],
+        ]);
+        // After a list dash, after an anchor or a tag, quoted, at the end of a line, and in a flow after `{`, `[` or `,`.
+        expect(kinds(tokenizeYaml('- ? name\n? &a "quoted"\n? !!str tagged\n?\n'))).toEqual([
+            ['punctuation:-', 'punctuation:?', 'key:name'],
+            ['punctuation:?', 'anchor:&a', 'key:"quoted"'],
+            ['punctuation:?', 'tag:!!str', 'key:tagged'],
+            ['punctuation:?'],
+            [],
+        ]);
+        expect(kinds(tokenizeYaml('on: { ? pass : next, ? fail }\nlist: [? a : 1]\n'))).toEqual([
+            ['key:on', 'punctuation::', 'punctuation:{', 'punctuation:?', 'key:pass', 'punctuation::', 'string:next', 'punctuation:,', 'punctuation:?', 'key:fail', 'punctuation:}'],
+            ['key:list', 'punctuation::', 'punctuation:[', 'punctuation:?', 'key:a', 'punctuation::', 'number:1', 'punctuation:]'],
+            [],
+        ]);
+    });
+
+    it('leaves a `?` that is part of a scalar alone', () => {
+        expect(kinds(tokenizeYaml('?x: 1\nask: why?\nq: ? not here\n'))).toEqual([
+            ['key:?x', 'punctuation::', 'number:1'],
+            ['key:ask', 'punctuation::', 'string:why?'],
+            ['key:q', 'punctuation::', 'string:? not here'],
+            [],
+        ]);
+    });
+});
+
 describe('tokenizeYaml on any text', () => {
     // Each as written, and with a no-break space, an ideographic space, a form feed or a lone carriage return.
     it.each([

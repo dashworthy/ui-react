@@ -21,12 +21,20 @@ export const MIN_WHITESPACE_COLUMNS = 40;
 export const TAB_SIZE = 4;
 
 /**
- * A run of spaces and tabs that may be MIN_WHITESPACE_COLUMNS wide: at least 10 characters (a tab is
- * at most 4 columns), from the run's own start (so a long run is tried once, and the search stays
- * linear), with text after it on its line. Indentation counts; whitespace at the end of a line does
- * not, as nothing after it can be pushed out of view.
+ * A combining mark that draws on the blank before it and takes no column, such as U+0301. A run of
+ * whitespace takes it in, so a mark every 39 spaces can't split a wide run into narrow ones. A hidden
+ * mark, such as a variation selector, is not taken in: it is marked on its own.
  */
-const BLANKS = `(?<![ \\t])[ \\t]{${Math.ceil(MIN_WHITESPACE_COLUMNS / TAB_SIZE)},}(?=[^ \\t\\r\\n])`;
+const BLANK_MARK = '(?:(?!\\p{Default_Ignorable_Code_Point})\\p{M})';
+
+/**
+ * A run of spaces and tabs, with the marks on them, that may be MIN_WHITESPACE_COLUMNS wide: at least
+ * 10 blanks (a tab is at most 4 columns), from the run's own start (its first blank has no blank
+ * before it, marks between them aside, so a long run is tried once and the search stays linear), with
+ * text after it on its line. Indentation counts; whitespace at the end of a line does not, as nothing
+ * after it can be pushed out of view.
+ */
+const BLANKS = `[ \\t](?<![ \\t]${BLANK_MARK}*[ \\t])${BLANK_MARK}*(?:[ \\t]${BLANK_MARK}*){${Math.ceil(MIN_WHITESPACE_COLUMNS / TAB_SIZE) - 1},}(?=[^ \\t\\r\\n])(?!${BLANK_MARK})`;
 
 /** What the views draw as markers: the hidden characters, and runs of whitespace that may be wide enough. Blanks come first, as a tab is also a candidate. */
 const MARKED = new RegExp(`${BLANKS}|${CANDIDATES.source}`, 'gu');
@@ -201,9 +209,11 @@ export type TextPart = { text: string; marker?: HiddenMarker; asText?: true };
 /**
  * A run of hidden characters at [start, end) of a text. It is drawn as its marker, or as the
  * marker's plain text when `asText` (past a budget). One with no marker is past the line's cap, and
- * its characters are left out (the marker before it counts them).
+ * its characters are left out (the marker before it counts them). `plain` is drawn where a left-out
+ * run was, after its marker if it has one: a space for whitespace, and a line break for a line
+ * separator, so the words on either side stay apart.
  */
-export type HiddenRun = { start: number; end: number; marker?: HiddenMarker; asText?: true };
+export type HiddenRun = { start: number; end: number; marker?: HiddenMarker; asText?: true; plain?: string };
 
 /** The [start, end) offsets of the YAML keys in a line, in order: a joiner in a key is always marked. */
 export type KeyRanges = readonly (readonly [number, number])[];
@@ -216,6 +226,32 @@ export type HiddenRunOptions = {
 };
 
 const codeOf = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+const isMark = (code: number) => code >= 0x300 && MARK.test(String.fromCodePoint(code));
+
+/**
+ * The column after `text`, drawn from `column` as the views draw code: a tab to the next tab stop, a
+ * combining mark at no column, a line break back to column 0, and any other character at one.
+ * `widest` answers the widest column reached, past a line break too.
+ */
+export function columnsAfter(text: string, column = 0): { column: number; widest: number } {
+    let widest = column;
+
+    for (let at = 0; at < text.length; at++) {
+        const unit = text.charCodeAt(at);
+
+        if (unit === LINE_FEED || unit === CARRIAGE_RETURN) {
+            column = 0;
+        } else if (unit === TAB) {
+            column += TAB_SIZE - (column % TAB_SIZE);
+        } else if ((unit < 0xdc00 || unit > 0xdfff) && !(unit >= 0x300 && isMark(text.codePointAt(at)!))) {
+            column++;
+        }
+
+        widest = Math.max(widest, column);
+    }
+
+    return { column, widest };
+}
 const isTag = (code: number) => code >= TAGS_START && code <= TAGS_END;
 const test = (pattern: RegExp, code: number | undefined) => code !== undefined && pattern.test(String.fromCodePoint(code));
 
@@ -396,7 +432,7 @@ function* findRuns(text: string, keys?: KeyRanges): Generator<FoundRun> {
                 column = 0;
             } else if (unit === TAB) {
                 column += TAB_SIZE - (column % TAB_SIZE);
-            } else if (unit < 0xdc00 || unit > 0xdfff) {
+            } else if ((unit < 0xdc00 || unit > 0xdfff) && !(unit >= 0x300 && isMark(text.codePointAt(columnAt)!))) {
                 column++;
             }
         }
@@ -422,7 +458,8 @@ function* findRuns(text: string, keys?: KeyRanges): Generator<FoundRun> {
 
         if (code === SPACE || (code === TAB && match.length > 1)) {
             const first = columnOf(index);
-            const columns = match.includes('\t') ? columnOf(end) - first : match.length;
+            // Only spaces are a column each; tabs go to their stops, and marks take none.
+            const columns = /[^ ]/.test(match) ? columnOf(end) - first : match.length;
 
             if (columns >= MIN_WHITESPACE_COLUMNS) {
                 if (open) {
@@ -457,6 +494,9 @@ function* findRuns(text: string, keys?: KeyRanges): Generator<FoundRun> {
     }
 }
 
+/** The characters some YAML parsers read as a line break: NEL, the line separator and the paragraph separator. */
+const LINE_SEPARATORS = new Set(['U+0085', 'U+2028', 'U+2029']);
+
 /** Whether a run always gets a marker of its own, past a line's cap: tag characters, whitespace, or a lone CR at the end of a line. */
 const ownMarker = (marker: HiddenMarker) => marker.kind !== 'character' || marker.code === 'U+000D';
 
@@ -467,8 +507,9 @@ const ownMarker = (marker: HiddenMarker) => marker.kind !== 'character' || marke
  * from there on, and the rest get none. A run of tag characters (which spells text), of whitespace,
  * or a lone CR is drawn too, so what it hides can be read, up to MAX_RUNS_PER_LINE runs in all.
  * Past those, the first tag run gets a marker that spells every tag character from there on, and
- * whitespace is left out and counted, so the text after it stays in view. A drawn run is a marker
- * while the `budget` lasts, and plain text after it (`asText`). Linear in the text's length.
+ * whitespace is left out and counted, so the text after it stays in view, and drawn as one space, so
+ * the words around it stay apart. A line separator left out is drawn as a line break. A drawn run is
+ * a marker while the `budget` lasts, and plain text after it (`asText`). Linear in the text's length.
  */
 export function hiddenRuns(text: string, { budget = Infinity, keys }: HiddenRunOptions = {}): HiddenRun[] {
     const runs: HiddenRun[] = [];
@@ -496,6 +537,13 @@ export function hiddenRuns(text: string, { budget = Infinity, keys }: HiddenRunO
 
         const run: HiddenRun = { start, end };
         runs.push(run);
+
+        // Left out, whitespace still parts the words around it, and a line separator still breaks the line.
+        if (marker.kind === 'whitespace') {
+            run.plain = ' ';
+        } else if (marker.kind === 'character' && LINE_SEPARATORS.has(marker.code)) {
+            run.plain = '\n';
+        }
 
         if (marker.kind === 'tags' && drawn >= MAX_RUNS_PER_LINE) {
             if (!rest) {
@@ -541,19 +589,24 @@ export type MarkerPlan = {
 /**
  * Plans the markers of the lines a view draws, in order: each line draws its runs as markers while
  * the view's `max` lasts, and as plain text after it. So a view draws at most `max` markers, however
- * many lines it has. `weight` is how many times a line is drawn, such as twice for an unchanged line
- * side by side, and `keys` gives each line's YAML keys.
+ * many lines it has. `each` caps one text's share, such as a message's 20. `weight` is how many times
+ * a line is drawn, such as twice for an unchanged line side by side, and `keys` gives each line's YAML keys.
  */
 export function planMarkers(
     lines: readonly string[],
-    { weight = () => 1, max = MAX_MARKERS_PER_VIEW, keys }: { weight?: (index: number) => number; max?: number; keys?: (index: number) => KeyRanges | undefined } = {},
+    {
+        weight = () => 1,
+        max = MAX_MARKERS_PER_VIEW,
+        each = Infinity,
+        keys,
+    }: { weight?: (index: number) => number; max?: number; each?: number; keys?: (index: number) => KeyRanges | undefined } = {},
 ): MarkerPlan {
     const plan: MarkerPlan = { budgets: [], asText: 0 };
     let left = max;
 
     lines.forEach((text, index) => {
         const times = Math.max(1, weight(index));
-        const budget = Math.floor(left / times);
+        const budget = Math.min(each, Math.floor(left / times));
         let drawn = 0;
         plan.budgets.push(budget);
 
@@ -588,8 +641,9 @@ export function firstHiddenMarker(text: string, keys?: KeyRanges): HiddenMarker 
 
 /**
  * Splits a text into plain stretches and markers, in order. Past MAX_MARKERS_PER_LINE, the hidden
- * characters are left out of the plain stretches and counted by one marker. Past `budget`, a part
- * keeps its marker and is drawn as its plain text (`asText`).
+ * characters are left out of the plain stretches and counted by one marker (whitespace leaves a
+ * space, and a line separator a line break). Past `budget`, a part keeps its marker and is drawn as
+ * its plain text (`asText`).
  */
 export function splitHidden(text: string, options: HiddenRunOptions = {}): TextPart[] {
     const parts: TextPart[] = [];
@@ -608,6 +662,8 @@ export function splitHidden(text: string, options: HiddenRunOptions = {}): TextP
 
             parts.push(run.asText ? { text: text.slice(run.start, run.end), marker: run.marker, asText: true } : { text: text.slice(run.start, run.end), marker: run.marker });
         }
+
+        plain += run.plain ?? '';
     }
 
     plain += text.slice(last);
@@ -651,18 +707,17 @@ export function markerText(marker: HiddenMarker): string {
 }
 
 /**
- * What a run past a budget is drawn as, in plain text: what a run of tag characters spells, as
- * ⟨tags: …⟩, cut at 200 characters and then how many more (tag characters spell only ASCII, so
- * the … after the cut can't be spelled); any other run as its marker reads, such as ⟨U+200B ×3⟩.
+ * What a run past a budget is drawn as, in plain text: the whole text a run of tag characters spells,
+ * as ⟨tags: …⟩, so two payloads that differ anywhere draw differently (it is ASCII, at most half the
+ * run's length, and one text with one font, so even a long one lays out quickly); any other run as its
+ * marker reads, such as ⟨U+200B ×3⟩.
  */
 export function markerPlainText(marker: HiddenMarker): string {
     if (marker.kind !== 'tags') {
         return markerText(marker);
     }
 
-    const { spells } = marker;
-
-    return `⟨tags${marker.runs ? ` in ${counted(marker.runs)} runs` : ''}: ${spells.length > MAX_NAMED ? `${spells.slice(0, MAX_NAMED)}… and ${counted(spells.length - MAX_NAMED)} more` : spells}⟩`;
+    return `⟨tags${marker.runs ? ` in ${counted(marker.runs)} runs` : ''}: ${marker.spells}⟩`;
 }
 
 /** A marker's tooltip, which names what it stands for. */
