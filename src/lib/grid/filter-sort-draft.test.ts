@@ -247,3 +247,79 @@ describe('incompleteConditionIds', () => {
         expect(incompleteConditionIds(draft).size).toBe(1);
     });
 });
+
+describe('a committed value the text box cannot show', () => {
+    const chipSchema: Pick<GridSchema, 'columns' | 'floating_filters'> = {
+        columns: [
+            ...schema.columns,
+            {
+                field: 'column_role',
+                header: 'Role',
+                type: 'chip',
+                pin: 'none',
+                is_row_key: false,
+                is_sortable: true,
+                is_filterable: true,
+                is_hidden: false,
+                meta: {},
+            },
+        ],
+        floating_filters: schema.floating_filters,
+    };
+    const noRole: FilterSetPayload[] = [
+        {
+            filter_set_operator: FilterSetOperator.And,
+            filters: [{ field: 'column_role', value: [null], filter_operator: FilterOperator.In }],
+        },
+    ];
+    const anyRole: FilterSetPayload[] = [
+        {
+            filter_set_operator: FilterSetOperator.And,
+            filters: [{ field: 'column_role', value: [null], filter_operator: FilterOperator.NotIn }],
+        },
+    ];
+
+    it('is kept on its untouched condition, sent again as it was, and counts as complete', () => {
+        for (const sets of [noRole, anyRole]) {
+            const draft = draftOf(sets, id, chipSchema);
+
+            expect(draft[0].conditions[0]).toEqual(expect.objectContaining({ raw: '', kept: { value: [null] } }));
+            expect(incompleteConditionIds(draft)).toEqual(new Set());
+            expect(filterSetsOf(draft, chipSchema)).toEqual(sets);
+        }
+    });
+
+    it('is dropped once the condition is edited: its value, operator or field', () => {
+        const draft = draftOf(noRole, id, chipSchema);
+        const [set] = draft;
+        const [condition] = set.conditions;
+
+        expect(filterSetsOf(updateCondition(draft, set.id, condition.id, { raw: 'admin' }, chipSchema), chipSchema)).toEqual([
+            {
+                filter_set_operator: FilterSetOperator.And,
+                filters: [{ field: 'column_role', value: ['admin'], filter_operator: FilterOperator.In }],
+            },
+        ]);
+
+        const reopered = updateCondition(draft, set.id, condition.id, { operator: FilterOperator.Equals }, chipSchema);
+
+        expect(incompleteConditionIds(reopered)).toEqual(new Set([condition.id]));
+        expect(filterSetsOf(reopered, chipSchema)).toEqual([]);
+
+        const moved = updateCondition(draft, set.id, condition.id, { field: 'column_name' }, chipSchema);
+
+        expect(incompleteConditionIds(moved)).toEqual(new Set([condition.id]));
+    });
+
+    it('is not kept for a value the box shows, nor without the schema', () => {
+        const admin: FilterSetPayload[] = [
+            {
+                filter_set_operator: FilterSetOperator.And,
+                filters: [{ field: 'column_role', value: ['admin'], filter_operator: FilterOperator.In }],
+            },
+        ];
+
+        expect(draftOf(admin, id, chipSchema)[0].conditions[0]).not.toHaveProperty('kept');
+        expect(draftOf(noRole, id)[0].conditions[0]).not.toHaveProperty('kept');
+    });
+});

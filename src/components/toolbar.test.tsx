@@ -21,6 +21,20 @@ describe('Toolbar', () => {
         expect(within(end).getByText('right')).toBeInTheDocument();
     });
 
+    it('puts its lead content first in the start group, before its items and start content', () => {
+        const startItems: ToolbarItem[] = [
+            { kind: ToolbarItemKind.Button, label: 'Add', icon: <span>+</span>, run: vi.fn() },
+        ];
+        const { container } = render(
+            <Toolbar lead={<input aria-label="Find" />} startItems={startItems} start={<span>left</span>} />,
+        );
+        const start = container.querySelector('[data-slot="toolbar-start"]') as HTMLElement;
+
+        expect(start.firstElementChild).toBe(screen.getByRole('textbox', { name: 'Find' }));
+        expect(within(start).getByRole('button', { name: 'Add' })).toBeInTheDocument();
+        expect(start.lastElementChild).toBe(screen.getByText('left'));
+    });
+
     it('opens a menu on click and runs its item', async () => {
         const run = vi.fn();
         const endItems: ToolbarItem[] = [

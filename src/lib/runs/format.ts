@@ -167,6 +167,60 @@ export function resolveTimeZone(timeZone: string | undefined): string | undefine
     return timeZone === undefined ? undefined : clockFormatter('time', timeZone).resolvedOptions().timeZone;
 }
 
+/**
+ * How long ago a moment was, `ms` before now, in its largest unit: `45s ago`,
+ * `12m ago`, `3h ago`, `2d ago`; `just now` under a second, or for a moment
+ * that seems ahead, as a viewer's clock may lag the server's. Rounded down,
+ * as `formatDuration` is.
+ */
+export function formatAgo(ms: number): string {
+    if (!Number.isFinite(ms) || ms < SECOND) {
+        return 'just now';
+    }
+
+    if (ms < MINUTE) {
+        return `${Math.floor(ms / SECOND)}s ago`;
+    }
+
+    if (ms < HOUR) {
+        return `${Math.floor(ms / MINUTE)}m ago`;
+    }
+
+    if (ms < DAY) {
+        return `${Math.floor(ms / HOUR)}h ago`;
+    }
+
+    return `${Math.floor(ms / DAY)}d ago`;
+}
+
+/**
+ * A moment as a feed writes it, in `timeZone` as `formatClockTime` reads
+ * it: its time of day (`2:03:07 PM`) on the same day as `now` there, with
+ * its date in front on another day (`Dec 21, 11:00:00 PM`), and the year as
+ * well in another year (`Dec 31, 2025, 11:00:00 PM`). Its formatters are
+ * the clock times' own, kept by the zone each resolves to. Nothing when
+ * either is a number that is no moment, past what a Date holds, rather
+ * than throw.
+ */
+export function formatMoment(ms: number, now: number, timeZone?: string): string {
+    if (!isMomentMs(ms) || !isMomentMs(now)) {
+        return '';
+    }
+
+    const day = clockFormatter('day', timeZone);
+    const [momentDay, today] = [day.format(ms), day.format(now)];
+
+    if (momentDay === today) {
+        return formatClockTime(ms, timeZone);
+    }
+
+    const year = (written: string) => written.slice(written.lastIndexOf('/') + 1);
+
+    return clockFormatter(year(momentDay) === year(today) ? 'date' : 'year', timeZone)
+        .format(ms)
+        .replace(NARROW_SPACE, ' ');
+}
+
 /** One decimal place below ten of a unit, none above, rounded down: never more than were used. */
 function abbreviate(value: number, unit: string): string {
     const shown = value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value);
