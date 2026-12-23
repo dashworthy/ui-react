@@ -33,13 +33,38 @@ describe('handoffKey', () => {
         expect(handoffKey({ id: 'h1' })).not.toBe(handoffKey({ id: 'h2' }));
     });
 
-    it('tells them apart by giver, moment and text without one', () => {
+    /*
+     | A handoff whose text grows as its giver writes is the same handoff:
+     | the text is left out of the key, or each word would announce it again.
+     */
+    it('tells them apart by giver, receiver, moment and occurrence without one, never by text', () => {
         const base = { from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' };
 
-        expect(handoffKey(base)).toBe(handoffKey({ ...base, at: new Date('2026-12-22T14:00:00Z') }));
-        expect(handoffKey(base)).not.toBe(handoffKey({ ...base, text: 'Stop' }));
-        expect(handoffKey(base)).not.toBe(handoffKey({ ...base, from: 'build' }));
-        expect(handoffKey(base)).not.toBe(handoffKey({ ...base, at: '2026-12-22T14:00:01Z' }));
+        expect(handoffKey(base, 'ship')).toBe(handoffKey({ ...base, at: new Date('2026-12-22T14:00:00Z') }, 'ship'));
+        expect(handoffKey(base, 'ship')).toBe(handoffKey({ ...base, text: 'Go now, with the build' }, 'ship'));
+        expect(handoffKey(base, 'ship')).toBe(handoffKey({ ...base, text: undefined }, 'ship'));
+        expect(handoffKey(base, 'ship')).not.toBe(handoffKey({ ...base, from: 'build' }, 'ship'));
+        expect(handoffKey(base, 'ship')).not.toBe(handoffKey({ ...base, at: '2026-12-22T14:00:01Z' }, 'ship'));
+        expect(handoffKey(base, 'ship')).not.toBe(handoffKey(base, 'check'));
+        expect(handoffKey(base, 'ship', 0)).not.toBe(handoffKey(base, 'ship', 1));
+        expect(handoffKey(base, 'ship')).toBe(handoffKey(base, 'ship', 0));
+        expect(handoffKey({ ...base, to: 'ship' })).toBe(handoffKey(base, 'ship'));
+        expect(handoffKey({ ...base, to: 'ship' })).not.toBe(handoffKey({ ...base, to: 'check' }));
+    });
+
+    /*
+     | A key is built from the giver's id and the moment as text, never from
+     | the host's objects: one that cannot be written as JSON does not throw.
+     */
+    it('builds a key from a giver or an id that is not a string without throwing', () => {
+        const cyclic: Record<string, unknown> = {};
+
+        cyclic.self = cyclic;
+
+        expect(() => handoffKey({ from: cyclic, at: 1n } as unknown as RunHandoff, 'ship')).not.toThrow();
+        expect(() => handoffKey({ id: Object.create(null) } as unknown as RunHandoff, 'ship')).not.toThrow();
+        expect(handoffKey({ from: 7 } as unknown as RunHandoff, 'ship')).toBe(handoffKey({ from: '7' }, 'ship'));
+        expect(handoffKey({ id: 7 } as unknown as RunHandoff)).toBe(handoffKey({ id: '7' }));
     });
 
     /*
@@ -49,8 +74,8 @@ describe('handoffKey', () => {
     it('tells handoffs with a null id apart as it does those with none', () => {
         const base = { id: null, from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' };
 
-        expect(handoffKey(base)).toBe(handoffKey({ from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' }));
-        expect(handoffKey(base)).not.toBe(handoffKey({ ...base, text: 'Stop' }));
+        expect(handoffKey(base, 'ship')).toBe(handoffKey({ from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' }, 'ship'));
+        expect(handoffKey(base, 'ship')).not.toBe(handoffKey({ ...base, from: 'build' }, 'ship'));
     });
 });
 
@@ -329,6 +354,75 @@ describe('useHandoffArrivals', () => {
         expect(result.current).toEqual([]);
 
         rerender({ run: other({ ship: { from: 'build' }, check: { from: 'write' }, plan: { text: 'Again' } }) });
+        expect(result.current).toEqual(['plan']);
+    });
+
+    /*
+     | A giver that writes its handoff as it goes sends a longer text in each
+     | update. It is one handoff: it lights once, when it first arrives.
+     */
+    it('lights a handoff once while its text grows over 20 updates', () => {
+        const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
+            initialProps: { run: tree() },
+        });
+        const lit: (readonly string[])[] = [];
+        let text = 'Ready';
+
+        rerender({ run: tree({ ship: { from: 'plan', at: '2026-12-22T14:00:00Z', text } }) });
+        lit.push(result.current);
+
+        for (let update = 0; update < 20; update += 1) {
+            act(() => vi.advanceTimersByTime(update % 2 === 0 ? 300 : HANDOFF_LIGHT_MS + 600));
+            text += ' and more';
+            rerender({ run: tree({ ship: { from: 'plan', at: '2026-12-22T14:00:00Z', text } }) });
+            lit.push(result.current);
+        }
+
+        expect(lit.filter((ids, step) => ids.length > 0 && ids !== lit[step - 1])).toEqual([['ship']]);
+    });
+
+    /*
+     | A page often draws the run before its stages load: a root with no
+     | children. The data that fills it is the run's history, not news.
+     */
+    it('takes the first data that holds anything as history, after a run drawn empty', () => {
+        const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
+            initialProps: { run: node('run', { children: [] }) },
+        });
+
+        rerender({ run: node('run') });
+        rerender({ run: tree({ ship: { from: 'plan' }, check: { from: 'write' } }) });
+        expect(result.current).toEqual([]);
+
+        rerender({ run: tree({ ship: { from: 'plan' }, check: { from: 'write' }, plan: { from: 'run' } }) });
+        expect(result.current).toEqual(['plan']);
+    });
+
+    it('takes nothing as new when a run is drawn empty in between, as while it reloads', () => {
+        const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
+            initialProps: { run: tree({ ship: { from: 'plan' } }) },
+        });
+
+        rerender({ run: node('run', { children: [] }) });
+        rerender({ run: tree({ ship: { from: 'plan' } }) });
+        expect(result.current).toEqual([]);
+
+        rerender({ run: node('run', { children: [] }) });
+        rerender({ run: tree({ ship: { from: 'plan' }, check: { from: 'write' } }) });
+        expect(result.current).toEqual(['check']);
+    });
+
+    it('takes the first data that holds anything as history, after a switch to a run drawn empty', () => {
+        const other = (handoffs: Record<string, RunHandoff> = {}): RunNode => ({ ...tree(handoffs), id: 'other' });
+        const { result, rerender } = renderHook(({ run }) => useHandoffArrivals(run), {
+            initialProps: { run: tree({ ship: { from: 'plan' } }) },
+        });
+
+        rerender({ run: node('other', { children: [] }) });
+        rerender({ run: other({ ship: { from: 'build' }, check: { from: 'write' } }) });
+        expect(result.current).toEqual([]);
+
+        rerender({ run: other({ ship: { from: 'build' }, check: { from: 'write' }, plan: { from: 'run' } }) });
         expect(result.current).toEqual(['plan']);
     });
 

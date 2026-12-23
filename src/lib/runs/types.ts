@@ -62,7 +62,8 @@ export type RunHandoffItem = {
  * Work handed from one piece of a run to another. On a part, `handoff` is the
  * last one it was given: `from` names the part that gave it, by id, in the
  * same data. A view lights a handoff when one it has not seen arrives, and
- * tells handoffs apart by `id`, or by `from`, `at` and `text` without one.
+ * tells handoffs apart by `id`, or without one by `from`, the part it was
+ * given to and `at`, never by `text`, which may grow as the giver writes it.
  */
 export type RunHandoff = {
     /** Null, as a JSON API may send it, is no id. */
