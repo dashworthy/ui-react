@@ -7,7 +7,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | Entry | What it holds |
 | --- | --- |
 | `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
-| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
+| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
@@ -247,6 +247,67 @@ try {
 rows selected on another page, so they are no longer counted or acted on as selected. Rows that
 are not selected are ignored, and so are rows without the schema's row key. Before a `schemaUrl`
 grid's schema arrives, it does nothing.
+
+### Quick search, chips and the row menu
+
+Three optional props add a page grid's quick controls. A grid that leaves them out is unchanged.
+The labels, fields and options come from your page: the grid writes none of its own but "Clear
+search" and "Actions for".
+
+```tsx
+import { ManagedDataGrid } from '@dashworthy/ui-react/grid';
+import { FilterOperator } from '@dashworthy/ui-react/headless';
+
+<ManagedDataGrid<PersonRow>
+    schema={schema}
+    dataUrl={dataUrl}
+    views={views}
+    search={{ label: 'Search people', placeholder: 'Search name or email', fields: ['column_Name', 'column_Email'] }}
+    quickFilter={{
+        label: 'Role',
+        field: 'column_Role',
+        options: [
+            { label: 'All', filter: null },
+            { label: 'Admin', filter: { operator: FilterOperator.In, value: ['admin'] } },
+            { label: 'No role', filter: { operator: FilterOperator.In, value: [null] } },
+        ],
+    }}
+    rowActions={(person) => [
+        { label: 'Send link', icon: <Mail />, run: sendLink },
+        { label: 'Revoke tokens', icon: <KeyRound />, destructive: true, run: revokeTokens },
+    ]}
+    rowLabel={(person) => person.column_Name}
+/>;
+```
+
+- **`search`** draws a box first on the toolbar, named by `label`, with `placeholder` as its hint
+  (`label` when left out). Once typing pauses (`GRID_SEARCH_DEBOUNCE_MS`, 300 ms), the text is
+  sent as one OR filter set, `contains` the text on each of `fields`, and the grid goes back to
+  page 1. The text is trimmed and cut to `GRID_SEARCH_MAX_LENGTH` (200) characters. The clear
+  button and Escape clear it at once. Name text columns in `fields`: the server compares as it
+  does for a column's `contains` filter.
+- **`quickFilter`** draws chips after the search: a toolbar of toggle buttons named by `label`,
+  one pressed at a time (`aria-pressed`). A chip sets `field`'s own filter, the set its column
+  popover edits, to its one `filter`; the option whose `filter` is `null`, such as All, clears it.
+  Pressing the pressed chip goes back to that option. The chip pressed follows the field's filter:
+  when the popover sets a filter no chip names, no chip is pressed. The chips are one Tab stop,
+  and the arrow keys, Home and End move between them.
+- **`rowActions`** adds a last column, pinned right, with a ⋯ button on each row, named
+  "Actions for" and `rowLabel(row)` (the row's key without `rowLabel`). Its menu lists the items
+  `rowActions(row)` gives when it opens, and each item's `run` gets the row. A `destructive` item
+  takes the destructive colour, set off by a separator. A click or a key in the menu never opens
+  the row (`onRowClick`) or selects it.
+
+The search and the chip are filters in the grid's one list, so a saved view keeps them with the
+other filters, applying the view shows the text and presses the chip again, and changing either
+marks the view changed. A view keeps a chip's operator even when the column's own type does not
+offer it in its popover, such as `notIn` on a `chip` column.
+
+An embedded grid has no toolbar, so it shows no search or chips.
+
+The box, the chips and the menu work inside a shadow root: the menu opens in the root its button
+is in, and they move the keyboard focus there themselves. Their borders, outlines and shadows set
+each property alone, not through a Tailwind utility that reads a variable only `@property` sets.
 
 ### Cells
 
