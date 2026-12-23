@@ -37,7 +37,7 @@ export const Article: Story = {
                 <p>A gate never times out on its own.</p>
             </blockquote>
             <figure>
-                <div className="h-16 rounded-[2px] border border-dashed border-docs-line" />
+                <div className="h-16 rounded-[2px] border-dashed [border-width:1px] border-docs-line" />
                 <figcaption>Typography&apos;s own caption, under a plain figure.</figcaption>
             </figure>
             <FigureFrame caption="a figure in the article, not-prose" label="A figure">

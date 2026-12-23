@@ -2,18 +2,23 @@ import { act, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { lastObserver, stubIntersectionObserver } from './fake-intersection-observer';
+import { FakeIntersectionObserver, lastObserver, stubIntersectionObserver } from './fake-intersection-observer';
 import { END, progress, useScrollIn } from './use-scroll-in';
 
-/** A figure that plays for a second: it shows its time, or `whole`. */
-function Figure() {
+/** A figure that plays for `duration` ms, a second by default: it shows `playing`, or `whole`. */
+function Figure({ duration = 1000 }: { duration?: number }) {
     const ref = useRef<HTMLDivElement>(null);
-    const { time } = useScrollIn(ref, 1000);
+    const { time, replay } = useScrollIn(ref, duration);
 
     return (
-        <div ref={ref} data-testid="figure">
-            {time === END ? 'whole' : 'playing'}
-        </div>
+        <>
+            <div ref={ref} data-testid="figure">
+                {time === END ? 'whole' : 'playing'}
+            </div>
+            <button type="button" onClick={replay}>
+                Replay
+            </button>
+        </>
     );
 }
 
@@ -49,20 +54,119 @@ describe('useScrollIn', () => {
         expect(shown()).toBe('whole');
     });
 
-    it('plays a figure taller than 2.5 viewports once it fills the viewport', () => {
+    it('plays a figure taller than the window once it fills 40% of the window', () => {
         render(<Figure />);
         const observer = lastObserver();
 
         observer.report({ ratio: 0, height: 4000, viewport: 800 });
-        observer.report({ ratio: 0.15, height: 4000, viewport: 800 });
+        observer.report({ ratio: 0.05, height: 4000, viewport: 800 });
 
         expect(observer.disconnected).toBe(false);
 
-        observer.report({ ratio: 0.2, height: 4000, viewport: 800 });
+        observer.report({ ratio: 0.08, height: 4000, viewport: 800 });
 
         expect(observer.disconnected).toBe(true);
         expect(shown()).toBe('playing');
     });
+
+    it.each([
+        [4000, 0.07, 0.08],
+        [8000, 0.03, 0.04],
+        [32_000, 0.001, 0.01],
+    ])('plays a %ipx figure in an 800px window not at %s of it, but at %s: once it fills 40%% of the window', (height, before, at) => {
+        render(<Figure />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0, height, viewport: 800 });
+        observer.report({ ratio: before, height, viewport: 800 });
+
+        expect(observer.disconnected).toBe(false);
+
+        observer.report({ ratio: at, height, viewport: 800 });
+
+        expect(observer.disconnected).toBe(true);
+        expect(shown()).toBe('playing');
+    });
+
+    it('plays a figure so tall that the observer cannot report it again in the window at first sight', () => {
+        render(<Figure />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0, height: 200_000, viewport: 800 });
+        // Its next report would be at 1%, 2000px: more than the window shows.
+        observer.report({ ratio: 0.001, height: 200_000, viewport: 800 });
+
+        expect(observer.disconnected).toBe(true);
+    });
+
+    it('plays a figure for 10 seconds at most', () => {
+        render(<Figure duration={60_000} />);
+
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 0.4 });
+        act(() => vi.advanceTimersByTime(9_900));
+
+        expect(shown()).toBe('playing');
+
+        act(() => vi.advanceTimersByTime(200));
+
+        expect(shown()).toBe('whole');
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('plays a 3000px figure in a pane 64px shorter than a 1000px window', () => {
+        render(<Figure />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0, height: 3000, viewport: 1000 });
+        // The pane shows at most 936px of the figure: 31.2% of it.
+        observer.report({ ratio: 0.312, height: 3000, viewport: 1000 });
+
+        expect(observer.disconnected).toBe(true);
+        expect(shown()).toBe('playing');
+    });
+
+    it('draws a figure whole when its duration changes as it plays, and does not stop half-drawn', () => {
+        const { rerender } = render(<Figure duration={1000} />);
+
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 0.4 });
+        act(() => vi.advanceTimersByTime(300));
+
+        expect(shown()).toBe('playing');
+
+        rerender(<Figure duration={2000} />);
+
+        expect(shown()).toBe('whole');
+
+        // The new observer finds the figure in view, so it stays as drawn.
+        lastObserver().report({ ratio: 1 });
+        act(() => vi.advanceTimersByTime(5000));
+
+        expect(shown()).toBe('whole');
+    });
+
+    it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, -100])(
+        'draws a figure of duration %s whole, hides it never and plays it never',
+        (duration) => {
+            render(<Figure duration={duration} />);
+            const observer = FakeIntersectionObserver.last;
+
+            observer?.report({ ratio: 0 });
+
+            expect(shown()).toBe('whole');
+
+            observer?.report({ ratio: 0.4 });
+            act(() => screen.getByRole('button', { name: 'Replay' }).click());
+
+            expect(shown()).toBe('whole');
+
+            act(() => vi.advanceTimersByTime(5000));
+
+            expect(shown()).toBe('whole');
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
 
     it('draws a figure in view when it mounts whole at once, and leaves it whole', () => {
         render(<Figure />);
