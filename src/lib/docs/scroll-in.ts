@@ -9,30 +9,46 @@
 const THRESHOLDS = Array.from({ length: 41 }, (_, n) => n / 100);
 
 /**
- * The share of an element that must be in view for it to play: 40%, or for
- * one taller than 2.5 viewports, which never has 40% in view, the share that
- * fills the viewport.
+ * Whether an observer's entry has enough of its element in view to play: 40%
+ * of it, or for one taller than the window, as much as fills 40% of the
+ * window. The second is read from the height in view, not the share, so an
+ * element in a pane that clips it, such as an article that scrolls inside a
+ * layout shorter than the window, still plays.
  */
-export function shareToPlay(height: number, viewport: number): number {
-    return height > 0 ? Math.min(0.4, viewport / height) : 0.4;
-}
-
-/** Whether an observer's entry has enough of its element in view to play. */
 function inViewToPlay(entry: IntersectionObserverEntry): boolean {
-    const viewport = entry.rootBounds?.height ?? window.innerHeight;
-    const share = shareToPlay(entry.boundingClientRect.height, viewport);
-    // A tall element's share in view stops at the viewport's share of it,
-    // which the observer, reporting every 1%, may report just under.
-    const slack = share < 0.4 ? 0.01 : 0;
+    if (!entry.isIntersecting) {
+        return false;
+    }
 
-    return entry.isIntersecting && entry.intersectionRatio >= share - slack;
+    if (entry.intersectionRatio >= 0.4) {
+        return true;
+    }
+
+    const height = entry.boundingClientRect.height;
+    const viewport = entry.rootBounds?.height ?? window.innerHeight;
+
+    if (height <= viewport) {
+        return false;
+    }
+
+    // The observer reports every 1% of the element, which may fall just
+    // short of 40% of the window: allow 2% of the window for that.
+    if (entry.intersectionRect.height >= 0.38 * viewport) {
+        return true;
+    }
+
+    // An element so tall that 1% of it is more than the window shows is
+    // not reported again while it is in view: this is its one chance.
+    const next = (Math.floor(entry.intersectionRatio * 100 + 1e-9) + 1) / 100;
+
+    return next * height > viewport;
 }
 
 /**
  * Watches an element scroll into view. If any of it is in view at the
  * observer's first report, it stays as drawn and neither callback is called.
  * Otherwise `hide` is called then, and `play` once enough of it is in view
- * (see shareToPlay). Gives back a function that stops watching.
+ * (see inViewToPlay). Gives back a function that stops watching.
  */
 export function watchScrollIn(
     element: Element,

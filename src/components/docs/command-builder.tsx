@@ -26,7 +26,7 @@ import type {
     Value,
     ValueCheck,
 } from '../../lib/docs/command-usage';
-import { FOCUS_RING } from '../../lib/docs/focus-ring';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { CopyButton } from './code-block';
 import type { CommandCardOption } from './command-card';
@@ -47,20 +47,25 @@ import { TerminalWindow } from './terminal';
  */
 
 const INPUT = cn(
-    'h-9 w-full min-w-0 rounded-[2px] border border-docs-line bg-white px-2.5 font-mono text-[13px] text-docs-ink placeholder:text-slate-500 aria-invalid:border-rose-700 aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-docs-surface aria-disabled:text-slate-500',
-    FOCUS_RING,
+    // A border sets its own style and width: Tailwind's border reads --tw-border-style, which a shadow root never sets.
+    'h-9 w-full min-w-0 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-2.5 font-mono text-[13px] text-docs-ink placeholder:text-slate-500 aria-invalid:border-rose-700 aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-docs-surface aria-disabled:text-slate-500',
+    FOCUS.ring,
 );
 
 const CHECK = cn(
     'mt-[3px] size-4 flex-none accent-docs-accent aria-disabled:cursor-not-allowed',
-    FOCUS_RING,
+    FOCUS.ring,
 );
 
 const ABOUT = 'text-[13.5px] leading-[1.55] text-slate-600';
 
-/** Code and links in a description: links underlined at all times, as in an article. */
+/**
+ * Code and links in a description: links underlined at all times, as in an
+ * article, and ringed as FOCUS.ring rings a control, its classes written out
+ * for Tailwind to find.
+ */
 export const DESCRIPTION_CONTENT =
-    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline [&_a]:decoration-docs-accent/40 [&_a]:underline-offset-2 hover:[&_a]:decoration-docs-accent [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-solid [&_a:focus-visible]:outline-docs-accent';
+    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline [&_a]:decoration-docs-accent/40 [&_a]:underline-offset-2 hover:[&_a]:decoration-docs-accent [&_a:focus-visible]:[outline-width:2px] [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-solid [&_a:focus-visible]:outline-docs-accent [&_a:focus-visible]:[box-shadow:0_0_0_2px_#fff]';
 
 /** The ids that describe a field, joined, or undefined when there are none. */
 function ids(...each: (string | null | undefined | false)[]): string | undefined {
@@ -245,7 +250,7 @@ function ValueList({
                             aria-label={`Remove ${name} ${n + 1}`}
                             className={cn(
                                 'flex size-9 flex-none items-center justify-center rounded-[2px] text-slate-500 hover:bg-docs-surface hover:text-docs-ink',
-                                FOCUS_RING,
+                                FOCUS.ring,
                             )}
                         >
                             <X className="size-4" aria-hidden="true" />
@@ -266,7 +271,7 @@ function ValueList({
                     aria-describedby={off ? about : undefined}
                     className={cn(
                         'inline-flex w-fit items-center gap-1 rounded-[2px] text-[12.5px] font-medium text-docs-accent hover:underline aria-disabled:cursor-not-allowed aria-disabled:text-slate-500 aria-disabled:no-underline',
-                        FOCUS_RING,
+                        FOCUS.ring,
                     )}
                 >
                     <Plus className="size-3.5" aria-hidden="true" />
@@ -286,7 +291,7 @@ export const OPTION_COLUMNS = 'sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]';
  */
 export function CommandPanel({ children }: { children: ReactNode }) {
     return (
-        <div className="rounded-b-[3px] border border-t-0 border-docs-line bg-white px-4 py-4 sm:px-5">
+        <div className="rounded-b-[3px] border-solid [border-width:0_1px_1px] border-docs-line bg-white px-4 py-4 sm:px-5">
             {children}
         </div>
     );

@@ -8,7 +8,7 @@ import {
     VALUE_CHECKS,
 } from '../../lib/docs/command-usage';
 import type { CommandUsage, ValueCheck } from '../../lib/docs/command-usage';
-import { FOCUS_RING_ON_DARK } from '../../lib/docs/focus-ring';
+import { FOCUS } from '../../lib/docs/tokens';
 import { useStored } from '../../lib/docs/stored';
 import { cn } from '../../lib/utils';
 import { CodeBlock, CopyButton } from './code-block';
@@ -195,7 +195,7 @@ function ModeTabs({
                     onClick={() => onChange(build)}
                     className={cn(
                         'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 aria-pressed:bg-white/10 aria-pressed:text-white',
-                        FOCUS_RING_ON_DARK,
+                        FOCUS.ring,
                     )}
                 >
                     {label}
@@ -254,7 +254,8 @@ function FlagList({ flags }: { flags: readonly CommandCardOption[] }) {
     }
 
     return (
-        <ul className="divide-y divide-docs-line border-y border-docs-line">
+        // Each border sets its own style and width: border-y and divide-y read --tw-border-style, which a shadow root never sets.
+        <ul className="border-solid [border-width:1px_0] border-docs-line [&>li+li]:[border-top-style:solid] [&>li+li]:[border-top-width:1px] [&>li+li]:border-docs-line">
             {flags.map(({ syntax, description }, n) => (
                 <li
                     key={n}
