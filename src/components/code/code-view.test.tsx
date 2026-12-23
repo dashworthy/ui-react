@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodeView } from './code-view';
@@ -76,8 +76,17 @@ function watchResizes() {
     };
 }
 
+/** Puts a stand-in for the browser's copy command on the document for one test. */
+function stubCopyCommand(run: (command: string) => boolean) {
+    const execCommand = vi.fn(run);
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true });
+
+    return execCommand;
+}
+
 afterEach(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    delete (document as { execCommand?: unknown }).execCommand;
 });
 
 describe('CodeView', () => {
@@ -149,6 +158,71 @@ describe('CodeView', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Close the box' }));
 
         expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    });
+
+    it('puts the box to copy by hand below the warning, and says it holds the raw code, hidden characters and all', async () => {
+        stubClipboard(() => Promise.reject(new Error('denied')));
+        render(<CodeView code={`${FLOW}run: npm test\u202e # x\n`} label="flow" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' });
+
+        expect(screen.getByText(WARNING).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(box).toHaveAccessibleDescription(/hidden characters/);
+    });
+
+    it('gives the real code, a lone CR and CRLF as they are, when the box is copied from', async () => {
+        const code = 'a: 1\rb: 2\r\nc: 3\n';
+        stubClipboard(() => Promise.reject(new Error('denied')));
+        render(<CodeView code={code} label="flow" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' }) as HTMLTextAreaElement;
+        const setData = vi.fn();
+
+        // The box shows each line break as LF, as a textarea does, but a copy from it gives the code.
+        expect(box.value).toBe('a: 1\nb: 2\nc: 3\n');
+        fireEvent.copy(box, { clipboardData: { setData } });
+        expect(setData).toHaveBeenLastCalledWith('text/plain', code);
+
+        box.setSelectionRange(5, 11);
+        fireEvent.copy(box, { clipboardData: { setData } });
+        expect(setData).toHaveBeenLastCalledWith('text/plain', 'b: 2\r\nc');
+    });
+
+    it('copies with the browser\'s copy command when the clipboard refuses, putting the real code on the clipboard, and opens no box', async () => {
+        const code = 'a: 1\rb: 2\r\nc: 3\n';
+        const setData = vi.fn();
+        stubClipboard(() => Promise.reject(new Error('denied')));
+        const execCommand = stubCopyCommand(() => {
+            fireEvent.copy(document.activeElement!, { clipboardData: { setData } });
+
+            return true;
+        });
+        render(<CodeView code={code} label="flow" />);
+        const button = screen.getByRole('button', { name: 'Copy' });
+
+        await userEvent.click(button);
+
+        expect(execCommand).toHaveBeenCalledWith('copy');
+        expect(setData).toHaveBeenCalledWith('text/plain', code);
+        expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.');
+        expect(document.querySelector('textarea')).toBeNull();
+        expect(button).toHaveFocus();
+    });
+
+    it('opens the box to copy by hand when the copy command fails too', async () => {
+        stubClipboard(() => Promise.reject(new Error('denied')));
+        const execCommand = stubCopyCommand(() => false);
+        render(<CodeView code={FLOW} label="flow" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(execCommand).toHaveBeenCalledWith('copy');
+        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
+        expect(document.querySelectorAll('textarea')).toHaveLength(1);
     });
 
     it('says the code could not be copied where the browser has no clipboard', async () => {

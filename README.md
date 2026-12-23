@@ -267,11 +267,16 @@ import { CodeView } from '@dashworthy/ui-react/code';
   warnings, then notes, each in the order given. At most 100 show under one line, then one row
   counts the rest and names their severities, such as "3 more messages on line 4: 1 error, 2
   notes", so a note can never push an error out of view.
-- `copyable` (default `true`) shows Copy. The button shows "Copied" or "Couldn't copy", and a
-  screen reader hears which. When the clipboard refuses the code, a read-only box under the header
-  holds the real code, selected, to copy by hand.
-- Selecting the code by hand picks up only the code: the line numbers, markers and messages are
-  left out of the selection.
+- `copyable` (default `true`) shows Copy, which copies the real code. The button shows "Copied" or
+  "Couldn't copy", and a screen reader hears which. When the clipboard API refuses the code, Copy
+  tries the browser's copy command, from an off-screen box that holds the real code. When that
+  fails too, a read-only box below the warning holds the raw code, selected, to copy by hand. It
+  says that it holds any hidden characters as they are. It shows each line break as a new line (a
+  textarea shows CR and CRLF as LF), but copying from it gives the real code, line breaks included.
+- Selecting the code by hand copies what the view draws, not the real code: the line numbers,
+  markers and messages are left out, and so are the hidden characters the markers stand for (and
+  the spaces a ⟨300 spaces⟩ marker counts). Line breaks come out as LF. To copy the real code, use
+  Copy.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 

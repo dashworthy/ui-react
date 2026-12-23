@@ -1,5 +1,6 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ClipboardEvent } from 'react';
 import { planMarkers } from '../../lib/code/hidden-characters';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
 import type { CodeLanguage } from '../../lib/code/tokens';
@@ -75,6 +76,20 @@ const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX;
     warning: { word: 'Warning', Icon: TriangleAlert, className: 'border-code-marker-warning bg-code-marker-warning/15' },
     info: { word: 'Note', Icon: Info, className: 'border-code-marker-info bg-code-marker-info/10' },
 };
+
+/**
+ * Where an offset into a textarea's value falls in the code it holds: the value has LF for each CR
+ * and CRLF of the code, so a CRLF is one character of the value and two of the code.
+ */
+function codeOffset(code: string, offset: number): number {
+    let at = 0;
+
+    for (let shown = 0; shown < offset && at < code.length; shown++) {
+        at += code.startsWith('\r\n', at) ? 2 : 1;
+    }
+
+    return at;
+}
 
 /** Where a marker outside the code points: "Line 40 (past the end)", or "No line" for a line that is not a number. */
 function placeOutside(marker: CodeMarker): string {
@@ -164,6 +179,7 @@ export function CodeView({
     // Counts the failed copies the box below the header is open for, so each one selects the code again.
     const [byHand, setByHand] = useState(0);
     const byHandBox = useRef<HTMLTextAreaElement>(null);
+    const byHandNoteId = useId();
     const copyButton = useRef<HTMLButtonElement>(null);
     const rowsByLine = useRef(new Map<number, HTMLTableRowElement>());
     const region = useRef<HTMLDivElement>(null);
@@ -253,6 +269,12 @@ export function CodeView({
             setByHand((count) => count + 1);
         }
     };
+    // The box shows each CR and CRLF as LF, as a textarea does: a copy from it gives the code's own line breaks.
+    const copyFromBox = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+        const { selectionStart, selectionEnd } = event.currentTarget;
+        event.clipboardData.setData('text/plain', code.slice(codeOffset(code, selectionStart), codeOffset(code, selectionEnd)));
+        event.preventDefault();
+    };
     const closeByHand = () => {
         setByHand(0);
         copyButton.current?.focus();
@@ -289,13 +311,20 @@ export function CodeView({
                     {status}
                 </span>
             </div>
+            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} plan={plan} />
             {byHand > 0 && (
                 <div className="flex flex-col gap-1 border-b px-3 py-2">
+                    <p id={byHandNoteId} className="text-xs text-code-line-number">
+                        The raw code, to copy by hand. It holds any hidden characters the view marks as they are, so it can read differently
+                        from the view. It shows each line break as a new line, but copying from it gives the code&apos;s own line breaks.
+                    </p>
                     <textarea
                         ref={byHandBox}
                         readOnly
                         aria-label="The code, to copy by hand"
+                        aria-describedby={byHandNoteId}
                         value={code}
+                        onCopy={copyFromBox}
                         rows={Math.min(8, Math.max(2, lines.length))}
                         wrap="off"
                         spellCheck={false}
@@ -307,7 +336,6 @@ export function CodeView({
                     </Button>
                 </div>
             )}
-            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} plan={plan} />
             <div
                 ref={region}
                 role="region"
