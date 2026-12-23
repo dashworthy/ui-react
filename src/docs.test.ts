@@ -70,6 +70,19 @@ describe('the docs entry', () => {
                 // Command cards.
                 'COMMAND_MODE_KEY',
                 'CommandCard',
+                // Diagrams.
+                'ArrowMarkers',
+                'Connector',
+                'DIAGRAM_LINE',
+                'DIAGRAM_LOOP',
+                'FlowCanvas',
+                'FlowDiagram',
+                'NodeMark',
+                'edgeLabel',
+                'nodeClasses',
+                'flowProblem',
+                'parseFlow',
+                'readFlow',
             ].sort(),
         );
     });

@@ -936,6 +936,32 @@ and says why. The builder puts a value in single quotes unless it is a plain wor
 expands nothing in it, `!` included, and says when an argument's value starts with `-`, which the
 command would read as an option.
 
+### Diagrams
+
+A diagram takes its spec as text in `source`, in the small language that its parser reads, such
+as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, under it the
+line that fits no statement or what the flow lacks, such as a parallel stage with no branches. A
+host that reads or builds a spec itself passes it as `spec`, which is checked the same way, and
+can call `readFlow` (or `flowProblem` for a spec it built) in a test to check each diagram on its
+pages.
+
+The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
+lead to it, and a route back to a stage above is a dashed loop at the right. A route's label goes
+on its line, or beside a loop's, with 6px clear of stages, group borders, arrowheads and other
+labels. In a narrow figure, as on a phone, the drawing moves left to make that room, or a loop's
+label goes over its arrow, on two lines if it must; a drawing wider than the figure scrolls. A
+flow that would play for longer than 10 seconds plays faster. Screen readers read the flow as text:
+each stage with its kind, and each route with its label.
+
+```tsx
+<FlowDiagram
+  source={`caption: fig. 1 — the life of a run
+start -> build [loom start]
+build -> review [loom advance]
+review -> build [loom advance, loop]
+review -> end [the run ends]`}
+/>
+
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy
