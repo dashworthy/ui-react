@@ -25,7 +25,7 @@ import {
     useSyncExternalStore,
 } from 'react';
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
-import { formatAgo, formatDuration, formatMoment } from '../../lib/runs/format';
+import { formatAgo, formatClockTime, formatDuration, formatMoment } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
 import { attemptNumber, attemptText, gateOf, passedSteps } from '../../lib/runs/run-timeline';
 import type { ShownGate, TimelineEntry } from '../../lib/runs/run-timeline';
@@ -43,10 +43,11 @@ import { SteerButtons, useHandBackFocus } from './run-tree-reason';
 /**
  * The moment the timeline's times are written as of. Each time reads it
  * alone, so a tick draws again only the times whose text changes, not the
- * steps they are in.
+ * steps they are in. Null on a server, and while a page drawn there
+ * hydrates, unless the app passes its clock (see `useNow`).
  */
 export type TimelineClock = {
-    get: () => number;
+    get: () => number | null;
     subscribe: (listener: () => void) => () => void;
 };
 
@@ -64,6 +65,12 @@ export const NOTHING_OPEN: OpenSets = { steps: new Set(), attempts: new Set() };
 export type TimelineContextValue = {
     clock: TimelineClock;
     timeZone?: string;
+    /**
+     * False on a server and while a page drawn there hydrates: times of day
+     * are written in `timeZone`, or UTC without one, as the server's zone
+     * is not the viewer's. Once hydrated, the viewer's zone without one.
+     */
+    hydrated: boolean;
     /** Selects a step; undefined when the app passes no onSelect. */
     select?: (step: RunTimelineStep) => void;
     /** Opens or closes a step's sub-steps or its earlier attempts, by its entry's key. */
@@ -96,8 +103,8 @@ function useTimeline(): TimelineContextValue {
 
 const STILL = () => () => {};
 
-/** A text written from the clock, drawn again only when it changes, and only while `ticking`. */
-function useClockText(write: (now: number) => string, ticking: boolean): string {
+/** A text written from the clock (null for no now yet), drawn again only when it changes, and only while `ticking`. */
+function useClockText(write: (now: number | null) => string, ticking: boolean): string {
     const { clock } = useTimeline();
     const read = () => write(clock.get());
 
@@ -195,21 +202,28 @@ export function Facts({ children, className, ...props }: ComponentProps<'div'>) 
 
 /**
  * A moment as the timeline writes it: how long ago, then when, in the
- * zone (`12m ago · 1:47:07 PM`), moving on with the clock. A moment past
- * what a Date holds never reaches here (every moment is read by `toMs`);
- * if one did, it would write nothing rather than throw.
+ * zone (`12m ago · 1:47:07 PM`), moving on with the clock. With no now yet
+ * (a page drawn on a server, until it hydrates), only its time of day, in
+ * the zone given or UTC, so the server and the browser write the same. A
+ * moment past what a Date holds never reaches here (every moment is read
+ * by `toMs`); if one did, it would write nothing rather than throw.
  */
 export function Moment({ at }: { at: number }) {
-    const { timeZone } = useTimeline();
+    const { timeZone, hydrated } = useTimeline();
+    const zone = hydrated ? timeZone : (timeZone ?? 'UTC');
     const [ago, when] = useClockText(
-        (now) => `${formatAgo(now - at)}\n${formatMoment(at, now, timeZone)}`,
+        (now) => (now === null ? `\n${formatClockTime(at, zone)}` : `${formatAgo(now - at)}\n${formatMoment(at, now, zone)}`),
         true,
     ).split('\n');
 
     return (
         <span className="tabular-nums">
-            {ago}
-            <Dot />
+            {ago ? (
+                <>
+                    {ago}
+                    <Dot />
+                </>
+            ) : null}
             <time dateTime={isMomentMs(at) ? new Date(at).toISOString() : undefined}>{when}</time>
         </span>
     );
@@ -228,12 +242,17 @@ export function Started({ at, visible = false }: { at: number; visible?: boolean
 /**
  * How long a step took, or has taken so far, ticking while it is live: its
  * whole branch's time, read from the index in one step, never by a walk.
+ * With no now yet, a live step's time is not written.
  */
 export function Duration({ entry }: { entry: TimelineEntry }) {
     const parts = entry.span;
     const live = parts.live && parts.start !== null;
     const text = useClockText((now) => {
-        const ms = spanMs(spanAt(parts, now));
+        if (live && now === null) {
+            return '';
+        }
+
+        const ms = spanMs(spanAt(parts, now ?? 0));
 
         return ms === null ? '' : formatDuration(ms);
     }, live);

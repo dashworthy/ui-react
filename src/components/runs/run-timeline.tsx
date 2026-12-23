@@ -1,5 +1,5 @@
 import { CircleAlertIcon } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Isolated } from '../../lib/runs/isolated';
 import { describeChanges, indexTimeline, passedSteps } from '../../lib/runs/run-timeline';
@@ -88,16 +88,18 @@ export const IDLE_TICK_MS = 30_000;
 /**
  * The timeline's clock: `now` (from `useNow`, ticking each second while the
  * run is live, or the app's) and, while `idle`, the viewer's clock each half
- * minute. A time subscribes to it alone, so a tick draws no step again.
+ * minute. A time subscribes to it alone, so a tick draws no step again. It
+ * is null while `useNow` is: on a server, and while a page drawn there
+ * hydrates, unless the app passes its clock.
  */
-function useTimelineClock(now: number, idle: boolean): TimelineClock & { set: (now: number) => void } {
+function useTimelineClock(now: number | null, idle: boolean): TimelineClock & { set: (now: number | null) => void } {
     const [clock] = useState(() => {
         let current = now;
         const listeners = new Set<() => void>();
 
         return {
             get: () => current,
-            set: (next: number) => {
+            set: (next: number | null) => {
                 if (next !== current) {
                     current = next;
                     listeners.forEach((listener) => listener());
@@ -268,6 +270,8 @@ function Loading() {
     );
 }
 
+const subscribeToNothing = () => () => undefined;
+
 /** Errors and reloads so far, and the run the timeline held at the last of them. */
 type Failures = { count: number; error: string | null; run: RunTimelineStep | null };
 
@@ -308,7 +312,8 @@ export function RunTimeline({
     const index = useMemo(() => (run === null ? null : indexTimeline(run)), [run]);
     const live = index !== null && index.live;
     const now = useNow(live, appClock);
-    const clock = useTimelineClock(now ?? Date.now(), !live && toMs(appClock) === null);
+    const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+    const clock = useTimelineClock(now, !live && toMs(appClock) === null);
 
     /* What shows: the reader's own choices, and once each the branches that start to run, wait or fail. */
     const [stored, setView] = useState(() => freshView(index, defaultExpanded));
@@ -371,6 +376,7 @@ export function RunTimeline({
         () => ({
             clock,
             timeZone,
+            hydrated,
             select: selectable ? select : undefined,
             toggle,
             answer: answers ? answer : undefined,
@@ -379,7 +385,7 @@ export function RunTimeline({
             settled,
             answerRound,
         }),
-        [clock, timeZone, selectable, select, toggle, answers, answer, steers, steer, nameOf, settled, answerRound],
+        [clock, timeZone, hydrated, selectable, select, toggle, answers, answer, steers, steer, nameOf, settled, answerRound],
     );
 
     const tops = index?.root.children ?? [];
