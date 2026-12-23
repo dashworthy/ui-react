@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import type { DiffLine } from './line-diff';
 import { diffLines, diffSequence, diffWords, foldUnchanged, markChangedWords, openFolds, pairChanges } from './line-diff';
 
-/** The fastest of `times` runs, in milliseconds: the best guess at the cost on a busy machine. */
+/** The least CPU time of `times` runs, in milliseconds: the best guess at the cost on a busy machine. */
 function fastest(run: () => unknown, times = 3): number {
     let best = Infinity;
 
+    // CPU time, not wall time: on a loaded machine a process waits for a core, and wall time counts
+    // the wait. Vitest runs each test file in a process of its own, so this counts only this file.
     for (let index = 0; index < times; index++) {
-        const start = performance.now();
+        const start = process.cpuUsage();
         run();
-        best = Math.min(best, performance.now() - start);
+        const used = process.cpuUsage(start);
+        best = Math.min(best, (used.user + used.system) / 1000);
     }
 
     return best;
@@ -301,7 +304,8 @@ describe('the cost of word marks', () => {
         const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
         const pairs = Array.from({ length: 40 }, () => [words.join(' '), [...words].reverse().join(' ')]);
 
-        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(200);
+        // About 20 ms of CPU with the step cap, and about 80 ms without it.
+        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(60);
     });
 
     it('gives up a word diff that would take more steps than it may, and marks the line whole', () => {
