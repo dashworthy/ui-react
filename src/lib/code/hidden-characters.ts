@@ -1,93 +1,363 @@
 /**
  * Characters that change how text reads without showing themselves: bidirectional controls, which
- * can reorder what follows them (so a changed `run:` line can look like another), and zero-width
- * or blank characters. The code and diff views draw each as a labelled marker instead.
+ * can reorder what follows them (so a changed `run:` line can look like another); zero-width,
+ * default-ignorable and control characters, which draw as nothing (tag characters can spell a
+ * whole instruction that no one sees); a lone carriage return, which YAML reads as a line break;
+ * and the line and paragraph separators and NEL, where some YAML parsers break a line too. The code
+ * and diff views draw each as a labelled marker instead.
+ *
+ * The set comes from Unicode properties, not a list: every default-ignorable code point, control
+ * character (except tab and line feed), line or paragraph separator, and interlinear annotation
+ * character. A carriage return counts only when no line feed follows it.
  */
-const NAMES: Record<string, string> = {
-    '­': 'soft hyphen',
-    '͏': 'combining grapheme joiner',
-    '؜': 'Arabic letter mark',
-    'ᅟ': 'Hangul choseong filler',
-    'ᅠ': 'Hangul jungseong filler',
-    '឴': 'Khmer vowel inherent aq',
-    '឵': 'Khmer vowel inherent aa',
-    '᠎': 'Mongolian vowel separator',
-    '​': 'zero width space',
-    '‌': 'zero width non-joiner',
-    '‍': 'zero width joiner',
-    '‎': 'left-to-right mark',
-    '‏': 'right-to-left mark',
-    '‪': 'left-to-right embedding',
-    '‫': 'right-to-left embedding',
-    '‬': 'pop directional formatting',
-    '‭': 'left-to-right override',
-    '‮': 'right-to-left override',
-    '⁠': 'word joiner',
-    '⁡': 'function application',
-    '⁢': 'invisible times',
-    '⁣': 'invisible separator',
-    '⁤': 'invisible plus',
-    '⁦': 'left-to-right isolate',
-    '⁧': 'right-to-left isolate',
-    '⁨': 'first strong isolate',
-    '⁩': 'pop directional isolate',
-    '⁪': 'inhibit symmetric swapping',
-    '⁫': 'activate symmetric swapping',
-    '⁬': 'inhibit Arabic form shaping',
-    '⁭': 'activate Arabic form shaping',
-    '⁮': 'national digit shapes',
-    '⁯': 'nominal digit shapes',
-    'ㅤ': 'Hangul filler',
-    '﻿': 'zero width no-break space',
-    'ﾠ': 'halfwidth Hangul filler',
-};
+const CANDIDATES = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Zl}\p{Zp}\u{FFF9}-\u{FFFB}]/gu;
+const EMOJI = /\p{Extended_Pictographic}/u;
+const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
+const LETTER = /[\p{L}\p{M}]/u;
+const KEYCAP_BASE = /[0-9#*]/;
 
-const HIDDEN = new RegExp(`[${Object.keys(NAMES).join('')}]`, 'u');
-const HIDDEN_ALL = new RegExp(HIDDEN.source, 'gu');
+const TAB = 0x09;
+const LINE_FEED = 0x0a;
+const CARRIAGE_RETURN = 0x0d;
+const ZWNJ = 0x200c;
+const ZWJ = 0x200d;
+const VS15 = 0xfe0e;
+const VS16 = 0xfe0f;
+const KEYCAP = 0x20e3;
+const TAGS_START = 0xe0000;
+const TAGS_END = 0xe007f;
 
-/** A hidden character as the views label it: its code point, such as `U+202E`, and its name. */
-export type HiddenCharacter = { code: string; name: string };
+/** Names for the characters a reader is most likely to meet; any other is labelled by its code point. */
+const NAMES = new Map<number, string>([
+    [0x0000, 'null'],
+    [0x000d, 'carriage return'],
+    [0x0085, 'next line'],
+    [0x00ad, 'soft hyphen'],
+    [0x034f, 'combining grapheme joiner'],
+    [0x061c, 'Arabic letter mark'],
+    [0x115f, 'Hangul choseong filler'],
+    [0x1160, 'Hangul jungseong filler'],
+    [0x17b4, 'Khmer vowel inherent aq'],
+    [0x17b5, 'Khmer vowel inherent aa'],
+    [0x180b, 'Mongolian free variation selector one'],
+    [0x180c, 'Mongolian free variation selector two'],
+    [0x180d, 'Mongolian free variation selector three'],
+    [0x180e, 'Mongolian vowel separator'],
+    [0x180f, 'Mongolian free variation selector four'],
+    [0x200b, 'zero width space'],
+    [0x200c, 'zero width non-joiner'],
+    [0x200d, 'zero width joiner'],
+    [0x200e, 'left-to-right mark'],
+    [0x200f, 'right-to-left mark'],
+    [0x2028, 'line separator'],
+    [0x2029, 'paragraph separator'],
+    [0x202a, 'left-to-right embedding'],
+    [0x202b, 'right-to-left embedding'],
+    [0x202c, 'pop directional formatting'],
+    [0x202d, 'left-to-right override'],
+    [0x202e, 'right-to-left override'],
+    [0x2060, 'word joiner'],
+    [0x2061, 'function application'],
+    [0x2062, 'invisible times'],
+    [0x2063, 'invisible separator'],
+    [0x2064, 'invisible plus'],
+    [0x2066, 'left-to-right isolate'],
+    [0x2067, 'right-to-left isolate'],
+    [0x2068, 'first strong isolate'],
+    [0x2069, 'pop directional isolate'],
+    [0x206a, 'inhibit symmetric swapping'],
+    [0x206b, 'activate symmetric swapping'],
+    [0x206c, 'inhibit Arabic form shaping'],
+    [0x206d, 'activate Arabic form shaping'],
+    [0x206e, 'national digit shapes'],
+    [0x206f, 'nominal digit shapes'],
+    [0x3164, 'Hangul filler'],
+    [0xfeff, 'zero width no-break space'],
+    [0xffa0, 'halfwidth Hangul filler'],
+    [0xfff9, 'interlinear annotation anchor'],
+    [0xfffa, 'interlinear annotation separator'],
+    [0xfffb, 'interlinear annotation terminator'],
+]);
 
-/** A stretch of text: plain text, or one hidden character to draw as a marker. */
-export type TextPart = { text: string; hidden?: HiddenCharacter };
+function nameOf(code: number): string | undefined {
+    if (code >= 0xfe00 && code <= 0xfe0f) {
+        return `variation selector-${code - 0xfe00 + 1}`;
+    }
+
+    if (code >= 0xe0100 && code <= 0xe01ef) {
+        return `variation selector-${code - 0xe0100 + 17}`;
+    }
+
+    return NAMES.get(code) ?? (code < 0x20 || (code >= 0x7f && code <= 0x9f) ? 'control character' : undefined);
+}
+
+/** At most this many markers are drawn on one line; past it, one marker counts the rest. */
+export const MAX_MARKERS_PER_LINE = 20;
+
+/** How long a tag-character marker's spelled text may be before it is cut short. */
+const MAX_SPELLED = 60;
+
+/**
+ * What a marker stands for: a run of one hidden character, a run of tag characters and the text
+ * they spell, or the hidden characters past a line's cap.
+ */
+export type HiddenMarker =
+    | { kind: 'character'; code: string; name: string | undefined; count: number }
+    | { kind: 'tags'; count: number; spells: string }
+    | { kind: 'more'; count: number };
+
+/** A stretch of text: plain text, or a run of hidden characters drawn as one marker. */
+export type TextPart = { text: string; marker?: HiddenMarker };
+
+/**
+ * A run of hidden characters at [start, end) of a text. It is drawn as its marker; one with no
+ * marker is past the line's cap, and its characters are left out (the marker before it counts them).
+ */
+export type HiddenRun = { start: number; end: number; marker?: HiddenMarker };
+
+const codeOf = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+const isTag = (code: number) => code >= TAGS_START && code <= TAGS_END;
+const test = (pattern: RegExp, code: number | undefined) => code !== undefined && pattern.test(String.fromCodePoint(code));
+
+/** The code point that ends just before `index`, or undefined at the start. */
+function codePointBefore(text: string, index: number): number | undefined {
+    if (index === 0) {
+        return undefined;
+    }
+
+    const low = text.charCodeAt(index - 1);
+
+    if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+        const high = text.charCodeAt(index - 2);
+
+        if (high >= 0xd800 && high <= 0xdbff) {
+            return text.codePointAt(index - 2);
+        }
+    }
+
+    return low;
+}
+
+/** Whether `index` comes right after an emoji: a pictograph, with any skin tone or variation selector after it. */
+function afterEmoji(text: string, index: number): boolean {
+    let at = index;
+
+    for (let step = 0; step < 4; step++) {
+        const before = codePointBefore(text, at);
+
+        if (before === undefined) {
+            return false;
+        }
+
+        if (before === VS15 || before === VS16 || test(EMOJI_MODIFIER, before)) {
+            at -= before > 0xffff ? 2 : 1;
+            continue;
+        }
+
+        return test(EMOJI, before);
+    }
+
+    return false;
+}
+
+/**
+ * Whether a candidate character at `index` is drawn as a marker. Joiners and variation selectors
+ * that are part of an emoji, or of a word in a script that needs them, are left as they are.
+ */
+function isHidden(text: string, index: number, code: number): boolean {
+    if (code === TAB || code === LINE_FEED) {
+        return false;
+    }
+
+    if (code === CARRIAGE_RETURN) {
+        return text.charCodeAt(index + 1) !== LINE_FEED;
+    }
+
+    if (code === ZWJ || code === ZWNJ) {
+        if (test(LETTER, codePointBefore(text, index)) && test(LETTER, text.codePointAt(index + 1))) {
+            return false;
+        }
+
+        return !(code === ZWJ && afterEmoji(text, index));
+    }
+
+    if (code === VS15 || code === VS16) {
+        const before = codePointBefore(text, index);
+
+        if (test(EMOJI, before)) {
+            return false;
+        }
+
+        return !(code === VS16 && test(KEYCAP_BASE, before) && text.codePointAt(index + 1) === KEYCAP);
+    }
+
+    return true;
+}
+
+/** The ASCII a run of tag characters spells, cut short with an ellipsis. */
+function spelled(text: string, start: number, end: number): string {
+    let out = '';
+
+    for (let at = start; at < end && out.length <= MAX_SPELLED; at += 2) {
+        const code = text.codePointAt(at)! - TAGS_START;
+
+        if (code >= 0x20 && code <= 0x7e) {
+            out += String.fromCharCode(code);
+        }
+    }
+
+    return out.length > MAX_SPELLED ? `${out.slice(0, MAX_SPELLED)}…` : out;
+}
+
+/**
+ * The runs of hidden characters in a text, in order. A run is one character repeated, or tag
+ * characters in a row. The first `maxMarkers` runs each get a marker; the next gets a marker that
+ * counts every hidden character from there on, and the rest get none. Linear in the text's length.
+ */
+export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): HiddenRun[] {
+    const runs: HiddenRun[] = [];
+    let open: { start: number; end: number; code: number; count: number } | undefined;
+    let past = 0;
+    const close = () => {
+        if (!open) {
+            return;
+        }
+
+        const { start, end, code, count } = open;
+
+        if (runs.length < maxMarkers) {
+            const marker: HiddenMarker = isTag(code)
+                ? { kind: 'tags', count, spells: spelled(text, start, end) }
+                : { kind: 'character', code: codeOf(code), name: nameOf(code), count };
+            runs.push({ start, end, marker });
+        } else {
+            past += count;
+            runs.push({ start, end });
+        }
+
+        open = undefined;
+    };
+
+    for (const found of text.matchAll(CANDIDATES)) {
+        const index = found.index;
+        const code = found[0].codePointAt(0)!;
+
+        if (!isHidden(text, index, code)) {
+            continue;
+        }
+
+        const end = index + found[0].length;
+
+        if (open && open.end === index && (open.code === code || (isTag(open.code) && isTag(code)))) {
+            open.end = end;
+            open.count++;
+            continue;
+        }
+
+        close();
+        open = { start: index, end, code, count: 1 };
+    }
+
+    close();
+
+    if (past > 0) {
+        runs[maxMarkers].marker = { kind: 'more', count: past };
+    }
+
+    return runs;
+}
 
 /** Whether a text has a character the views draw as a marker. */
 export function hasHiddenCharacters(text: string): boolean {
-    return HIDDEN.test(text);
+    return firstHiddenMarker(text) !== undefined;
 }
 
-/** The first hidden character in a text, for the views' warning, or undefined. */
-export function firstHiddenCharacter(text: string): HiddenCharacter | undefined {
-    const found = HIDDEN.exec(text);
+/** The marker for a text's first hidden character, for the views' warning, or undefined. */
+export function firstHiddenMarker(text: string): HiddenMarker | undefined {
+    for (const found of text.matchAll(CANDIDATES)) {
+        const code = found[0].codePointAt(0)!;
 
-    return found ? describe(found[0]) : undefined;
-}
-
-function describe(char: string): HiddenCharacter {
-    return { code: `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`, name: NAMES[char] };
-}
-
-/** Splits a text into plain stretches and its hidden characters, one part each, in order. */
-export function splitHidden(text: string): TextPart[] {
-    if (!HIDDEN.test(text)) {
-        return [{ text }];
+        if (isHidden(text, found.index, code)) {
+            return isTag(code) ? { kind: 'tags', count: 1, spells: spelled(text, found.index, found.index + 2) } : { kind: 'character', code: codeOf(code), name: nameOf(code), count: 1 };
+        }
     }
 
+    return undefined;
+}
+
+/**
+ * Splits a text into plain stretches and markers, in order. Past `maxMarkers`, the hidden
+ * characters are left out of the plain stretches and counted by one last marker.
+ */
+export function splitHidden(text: string, maxMarkers = MAX_MARKERS_PER_LINE): TextPart[] {
     const parts: TextPart[] = [];
+    let plain = '';
     let last = 0;
 
-    for (const found of text.matchAll(HIDDEN_ALL)) {
-        if (found.index > last) {
-            parts.push({ text: text.slice(last, found.index) });
-        }
+    for (const run of hiddenRuns(text, maxMarkers)) {
+        plain += text.slice(last, run.start);
+        last = run.end;
 
-        parts.push({ text: found[0], hidden: describe(found[0]) });
-        last = found.index + found[0].length;
+        if (run.marker) {
+            if (plain !== '') {
+                parts.push({ text: plain });
+                plain = '';
+            }
+
+            parts.push({ text: text.slice(run.start, run.end), marker: run.marker });
+        }
     }
 
-    if (last < text.length) {
-        parts.push({ text: text.slice(last) });
+    plain += text.slice(last);
+
+    if (plain !== '') {
+        parts.push({ text: plain });
     }
 
     return parts;
+}
+
+const counted = (count: number) => count.toLocaleString('en-US');
+
+/** What a marker shows: ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨tags “…”⟩ or ⟨+5 more⟩. */
+export function markerText(marker: HiddenMarker): string {
+    if (marker.kind === 'tags') {
+        return `⟨tags “${marker.spells}”⟩`;
+    }
+
+    if (marker.kind === 'more') {
+        return `⟨+${counted(marker.count)} more⟩`;
+    }
+
+    return marker.count > 1 ? `⟨${marker.code} ×${counted(marker.count)}⟩` : `⟨${marker.code}⟩`;
+}
+
+/** A marker's tooltip, which names what it stands for. */
+export function markerTitle(marker: HiddenMarker): string {
+    if (marker.kind === 'tags') {
+        return `${counted(marker.count)} tag characters, which draw as nothing and spell “${marker.spells}”`;
+    }
+
+    if (marker.kind === 'more') {
+        return `${counted(marker.count)} more hidden characters on this line, not shown one by one`;
+    }
+
+    const named = marker.name ? `${marker.code} ${marker.name}` : `${marker.code}, a hidden character`;
+
+    return marker.count > 1 ? `${named}, ${counted(marker.count)} times` : named;
+}
+
+/** What a screen reader hears for a marker. */
+export function markerSpoken(marker: HiddenMarker): string {
+    if (marker.kind === 'tags') {
+        return `${counted(marker.count)} hidden tag characters, spelling “${marker.spells}”`;
+    }
+
+    if (marker.kind === 'more') {
+        return `${counted(marker.count)} more hidden characters`;
+    }
+
+    const named = marker.name ? `hidden character ${marker.code}, ${marker.name}` : `hidden character ${marker.code}`;
+
+    return marker.count > 1 ? `${named}, ${counted(marker.count)} times` : named;
 }

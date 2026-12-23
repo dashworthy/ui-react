@@ -1,10 +1,11 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
 import type { CodeLanguage } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
 import { Toggle } from '../toggle';
-import { CodeTokens, HiddenCharactersNotice, codeLines } from './code-tokens';
+import { CarriageReturnMarker, CodeTokens, HiddenCharactersNotice, Visible, codeLines } from './code-tokens';
 import { useCopy } from './use-copy';
 
 export type CodeMarkerSeverity = 'error' | 'warning' | 'info';
@@ -39,6 +40,9 @@ export type CodeViewProps = {
 
 const SEVERITY_ORDER: CodeMarkerSeverity[] = ['error', 'warning', 'info'];
 
+/** At most this many messages show under one line (or after the code); one more row counts the rest. */
+export const MAX_MESSAGES_PER_LINE = 100;
+
 const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX; className: string }> = {
     error: { word: 'Error', Icon: CircleX, className: 'border-destructive bg-destructive/10' },
     warning: { word: 'Warning', Icon: TriangleAlert, className: 'border-warning bg-warning/15' },
@@ -53,7 +57,7 @@ function MarkerNote({ marker, className }: { marker: CodeMarker; className?: str
         <div className={cn('flex items-start gap-1.5 rounded-sm border-l-2 px-2 py-1 font-sans text-foreground', severityClass, className)}>
             <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             <span>
-                <span className="sr-only">{word}:</span> {marker.message}
+                <span className="sr-only">{word}:</span> <Visible text={marker.message} />
             </span>
         </div>
     );
@@ -69,6 +73,29 @@ function MarkerRow({ marker, wrap }: { marker: CodeMarker; wrap: boolean }) {
             </td>
         </tr>
     );
+}
+
+/** The row that stands for the messages past MAX_MESSAGES_PER_LINE on one line, or after the code. */
+function MoreMessagesRow({ count, where }: { count: number; where: string }) {
+    return (
+        <tr data-marker="more">
+            <td />
+            <td className="py-1 pr-4 font-sans text-code-line-number">
+                {count.toLocaleString('en-US')} more messages {where}
+            </td>
+        </tr>
+    );
+}
+
+/** A line's messages as rows, at most MAX_MESSAGES_PER_LINE of them, then one row that counts the rest. */
+function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string) {
+    const rows = markers.slice(0, MAX_MESSAGES_PER_LINE).map((marker, index) => <MarkerRow key={`${key}-${index}`} marker={marker} wrap={wrap} />);
+
+    if (markers.length > MAX_MESSAGES_PER_LINE) {
+        rows.push(<MoreMessagesRow key={`${key}-more`} count={markers.length - MAX_MESSAGES_PER_LINE} where={where} />);
+    }
+
+    return rows;
 }
 
 /**
@@ -96,6 +123,7 @@ export function CodeView({
     const region = useRef<HTMLDivElement>(null);
     const scrolledTo = useRef<number | undefined>(undefined);
     const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
+    const carriageReturns = useMemo(() => linesEndingInCarriageReturn(code), [code]);
     const { markersByLine, outside } = useMemo(() => {
         const byLine = new Map<number, CodeMarker[]>();
         const after: CodeMarker[] = [];
@@ -104,7 +132,14 @@ export function CodeView({
             const line = Math.floor(marker.line);
 
             if (line >= 1 && line <= lines.length) {
-                byLine.set(line, [...(byLine.get(line) ?? []), marker]);
+                // Pushed onto the line's own list: copying it for each marker made 40,000 on one line quadratic.
+                const list = byLine.get(line);
+
+                if (list) {
+                    list.push(marker);
+                } else {
+                    byLine.set(line, [marker]);
+                }
             } else {
                 after.push(marker);
             }
@@ -140,7 +175,7 @@ export function CodeView({
         <div className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
             <div className="flex items-center gap-2 border-b px-3 py-1">
                 <span id={labelId} className="min-w-0 truncate font-medium">
-                    {label}
+                    <Visible text={label} />
                 </span>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
                     {wrapToggle && (
@@ -160,7 +195,7 @@ export function CodeView({
                     {status}
                 </span>
             </div>
-            <HiddenCharactersNotice texts={[code]} />
+            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} />
             <div
                 ref={region}
                 role="region"
@@ -171,9 +206,12 @@ export function CodeView({
                 {lines.length === 0 ? (
                     <div className="px-3 py-2">
                         <p className="text-code-line-number">No lines.</p>
-                        {(markers ?? []).map((marker, index) => (
+                        {(markers ?? []).slice(0, MAX_MESSAGES_PER_LINE).map((marker, index) => (
                             <MarkerNote key={index} marker={marker} className="mt-1" />
                         ))}
+                        {(markers?.length ?? 0) > MAX_MESSAGES_PER_LINE && (
+                            <p className="mt-1 font-sans text-code-line-number">{(markers!.length - MAX_MESSAGES_PER_LINE).toLocaleString('en-US')} more messages</p>
+                        )}
                     </div>
                 ) : (
                     <table aria-labelledby={labelId} data-wrap={String(wrap)} className="w-full border-collapse font-mono text-xs leading-5 [tab-size:4]">
@@ -210,18 +248,15 @@ export function CodeView({
                                             <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
                                                 <CodeTokens tokens={tokens} />
+                                                {carriageReturns.has(number) && <CarriageReturnMarker />}
                                                 {isHighlighted && <span className="sr-only"> (highlighted)</span>}
                                             </td>
                                         </tr>
-                                        {lineMarkers.map((marker, markerIndex) => (
-                                            <MarkerRow key={markerIndex} marker={marker} wrap={wrap} />
-                                        ))}
+                                        {markerRows(lineMarkers, wrap, `on line ${number}`, 'line')}
                                     </Fragment>
                                 );
                             })}
-                            {outside.map((marker, index) => (
-                                <MarkerRow key={`outside-${index}`} marker={marker} wrap={wrap} />
-                            ))}
+                            {markerRows(outside, wrap, 'outside the code', 'outside')}
                         </tbody>
                     </table>
                 )}

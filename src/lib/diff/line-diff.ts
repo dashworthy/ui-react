@@ -234,14 +234,21 @@ function bisect(a: Int32Array, b: Int32Array, aLo: number, aHi: number, bLo: num
     return null;
 }
 
-/** A line of a line diff, numbered from 1 on each side it is on. */
+/**
+ * A line of a line diff, numbered from 1 on each side it is on. `carriageReturn` is set on a line
+ * that a lone CR ends (on either side, for an unchanged line): YAML reads it as a line break, but
+ * some tools don't, and it draws as nothing.
+ */
 export type DiffLine =
-    | { kind: 'equal'; oldNumber: number; newNumber: number; text: string }
-    | { kind: 'removed'; oldNumber: number; newNumber?: undefined; text: string; noNewline: boolean }
-    | { kind: 'added'; oldNumber?: undefined; newNumber: number; text: string; noNewline: boolean };
+    | { kind: 'equal'; oldNumber: number; newNumber: number; text: string; carriageReturn?: true }
+    | { kind: 'removed'; oldNumber: number; newNumber?: undefined; text: string; noNewline: boolean; carriageReturn?: true }
+    | { kind: 'added'; oldNumber?: undefined; newNumber: number; text: string; noNewline: boolean; carriageReturn?: true };
 
-/** How a text ends its lines. `none` when it has no line break. */
-export type LineEnding = 'lf' | 'crlf' | 'mixed' | 'none';
+/** How a text ends its lines. `mixed` when it uses more than one kind, `none` when it has no line break. */
+export type LineEnding = 'lf' | 'crlf' | 'cr' | 'mixed' | 'none';
+
+/** One line's break. */
+type LineBreak = 'lf' | 'crlf' | 'cr';
 
 export type LineDiff = {
     lines: DiffLine[];
@@ -249,36 +256,46 @@ export type LineDiff = {
     removed: number;
     /** Whether no line was added or removed. Line endings may still differ: see `endings`. */
     identical: boolean;
-    endings: { old: LineEnding; new: LineEnding };
+    /** How each side ends its lines, and how many unchanged lines end differently on the two sides. */
+    endings: { old: LineEnding; new: LineEnding; differOn: number };
 };
 
-function endingOf(text: string): LineEnding {
-    const crlf = /\r\n/.test(text);
-    const lf = /(?:^|[^\r])\n/.test(text);
+function endingOf(breaks: LineBreak[]): LineEnding {
+    const kinds = new Set(breaks);
 
-    return crlf && lf ? 'mixed' : crlf ? 'crlf' : lf ? 'lf' : 'none';
+    return kinds.size === 0 ? 'none' : kinds.size > 1 ? 'mixed' : breaks[0];
 }
 
-/** A text's lines without their endings, and whether its last line has no final newline. */
-function linesOf(text: string): { lines: string[]; noNewline: boolean } {
-    if (text === '') {
-        return { lines: [], noNewline: false };
+type Side = { lines: string[]; breaks: LineBreak[]; noNewline: boolean };
+
+/**
+ * A text's lines without their endings, split at LF, CRLF or a lone CR as YAML does; each line's
+ * break; and whether its last line has no final newline (it then has no break).
+ */
+function linesOf(text: string): Side {
+    const lines: string[] = [];
+    const breaks: LineBreak[] = [];
+    let last = 0;
+
+    for (const found of text.matchAll(/\r\n|\r|\n/g)) {
+        lines.push(text.slice(last, found.index));
+        breaks.push(found[0] === '\n' ? 'lf' : found[0] === '\r' ? 'cr' : 'crlf');
+        last = found.index + found[0].length;
     }
 
-    const lines = text.split(/\r\n|\n/);
-    const noNewline = lines.at(-1) !== '';
+    const noNewline = last < text.length;
 
-    if (!noNewline) {
-        lines.pop();
+    if (noNewline) {
+        lines.push(text.slice(last));
     }
 
-    return { lines, noNewline };
+    return { lines, breaks, noNewline };
 }
 
 /**
- * Diffs two texts line by line. CRLF and LF read as the same line break (`endings` says how
- * each side ends its lines). A last line that gains or loses its final newline reads as changed,
- * and the side without one is marked `noNewline`.
+ * Diffs two texts line by line. LF, CRLF and a lone CR read as the same line break (`endings`
+ * says how each side ends its lines). A last line that gains or loses its final newline reads as
+ * changed, and the side without one is marked `noNewline`.
  */
 export function diffLines(oldText: string, newText: string): LineDiff {
     const old = linesOf(oldText);
@@ -296,12 +313,24 @@ export function diffLines(oldText: string, newText: string): LineDiff {
 
         return id;
     };
-    const keys = (side: { lines: string[]; noNewline: boolean }) =>
+    const keys = (side: Side) =>
         side.lines.map((line, index) => (side.noNewline && index === side.lines.length - 1 ? -1 - idOf(line) : idOf(line)));
     const edits = diffSequence(keys(old), keys(now));
+    let differOn = 0;
+    const cr = (isCr: boolean) => (isCr ? { carriageReturn: true as const } : {});
     const lines: DiffLine[] = edits.map((edit) => {
         if (edit.kind === 'equal') {
-            return { kind: 'equal', oldNumber: edit.oldIndex + 1, newNumber: edit.newIndex + 1, text: old.lines[edit.oldIndex] };
+            const oldBreak = old.breaks[edit.oldIndex];
+            const newBreak = now.breaks[edit.newIndex];
+            differOn += oldBreak === newBreak ? 0 : 1;
+
+            return {
+                kind: 'equal',
+                oldNumber: edit.oldIndex + 1,
+                newNumber: edit.newIndex + 1,
+                text: old.lines[edit.oldIndex],
+                ...cr(oldBreak === 'cr' || newBreak === 'cr'),
+            };
         }
 
         if (edit.kind === 'removed') {
@@ -310,6 +339,7 @@ export function diffLines(oldText: string, newText: string): LineDiff {
                 oldNumber: edit.oldIndex + 1,
                 text: old.lines[edit.oldIndex],
                 noNewline: old.noNewline && edit.oldIndex === old.lines.length - 1,
+                ...cr(old.breaks[edit.oldIndex] === 'cr'),
             };
         }
 
@@ -318,12 +348,13 @@ export function diffLines(oldText: string, newText: string): LineDiff {
             newNumber: edit.newIndex + 1,
             text: now.lines[edit.newIndex],
             noNewline: now.noNewline && edit.newIndex === now.lines.length - 1,
+            ...cr(now.breaks[edit.newIndex] === 'cr'),
         };
     });
     const added = lines.filter((line) => line.kind === 'added').length;
     const removed = lines.filter((line) => line.kind === 'removed').length;
 
-    return { lines, added, removed, identical: added === 0 && removed === 0, endings: { old: endingOf(oldText), new: endingOf(newText) } };
+    return { lines, added, removed, identical: added === 0 && removed === 0, endings: { old: endingOf(old.breaks), new: endingOf(now.breaks), differOn } };
 }
 
 /** A stretch of a changed line, and whether it is part of what changed. */

@@ -4,7 +4,7 @@ import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
 import type { DiffLine, FoldedRow, LineEnding, PairedRow, WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';
-import { CodeTokens, HiddenCharactersNotice, codeLines } from '../code/code-tokens';
+import { CarriageReturnMarker, CodeTokens, HiddenCharactersNotice, Visible, codeLines } from '../code/code-tokens';
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 
 export type DiffViewMode = 'unified' | 'split';
@@ -33,7 +33,7 @@ export type DiffViewProps = {
 /** Below this width, side by side is too cramped and the view shows unified. */
 export const SPLIT_MIN_WIDTH = 720;
 
-const ENDING_NAMES: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', mixed: 'mixed line endings', none: 'no line breaks' };
+const ENDING_NAMES: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'mixed line endings', none: 'no line breaks' };
 
 /** Whether the element is narrower than side by side needs, from a ResizeObserver; wide until measured. */
 function useNarrow(): [React.RefObject<HTMLDivElement | null>, boolean] {
@@ -101,6 +101,7 @@ function LineCode({ line, sides }: { line: DiffLine; sides: Sides }) {
                 marks={sides.marks.get(line)}
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
             />
+            {line.carriageReturn && <CarriageReturnMarker />}
             {line.kind !== 'equal' && line.noNewline && (
                 <>
                     {' '}
@@ -167,9 +168,12 @@ export function DiffView({
     const [focusLine, setFocusLine] = useState<DiffLine | null>(null);
     const focusRow = useCallback((row: HTMLTableRowElement | null) => row?.focus(), []);
 
-    const name = `Changes${label ? ` to ${label}` : ''} from ${oldLabel} to ${newLabel}`;
     const endingsDiffer = diff.endings.old !== 'none' && diff.endings.new !== 'none' && diff.endings.old !== diff.endings.new;
-    const endingsNote = `${oldLabel} uses ${ENDING_NAMES[diff.endings.old]} and ${newLabel} uses ${ENDING_NAMES[diff.endings.new]}.`;
+    const endingsNote = (
+        <>
+            <Visible text={oldLabel} /> uses {ENDING_NAMES[diff.endings.old]} and <Visible text={newLabel} /> uses {ENDING_NAMES[diff.endings.new]}.
+        </>
+    );
 
     const changeMode = (next: string) => {
         if (next !== 'unified' && next !== 'split') {
@@ -236,12 +240,23 @@ export function DiffView({
     return (
         <div ref={rootRef} className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
             <span id={nameId} className="sr-only">
-                {name}
+                Changes
+                {label && (
+                    <>
+                        {' '}
+                        to <Visible text={label} />
+                    </>
+                )}{' '}
+                from <Visible text={oldLabel} /> to <Visible text={newLabel} />
             </span>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1">
-                {label && <span className="min-w-0 truncate font-medium">{label}</span>}
+                {label && (
+                    <span className="min-w-0 truncate font-medium">
+                        <Visible text={label} />
+                    </span>
+                )}
                 <span className="text-code-line-number">
-                    {oldLabel} → {newLabel}
+                    <Visible text={oldLabel} /> → <Visible text={newLabel} />
                 </span>
                 {!diff.identical && (
                     <span className="font-mono text-xs tabular-nums">
@@ -269,9 +284,9 @@ export function DiffView({
                     </span>
                 )}
             </div>
-            <HiddenCharactersNotice texts={[oldText, newText]} />
+            <HiddenCharactersNotice texts={[oldText, newText, oldLabel, newLabel, label ?? '']} />
             {diff.identical ? (
-                <p className="px-3 py-2">{endingsDiffer ? `No changes. Only the line endings differ: ${endingsNote}` : 'No changes.'}</p>
+                <p className="px-3 py-2">{endingsDiffer ? <>No changes. Only the line endings differ: {endingsNote}</> : 'No changes.'}</p>
             ) : (
                 <>
                     {endingsDiffer && <p className="border-b px-3 py-1 text-xs">The line endings differ: {endingsNote}</p>}
@@ -285,19 +300,31 @@ export function DiffView({
                             <thead className="sr-only">
                                 {shown === 'unified' ? (
                                     <tr>
-                                        <th scope="col">{oldLabel} line</th>
-                                        <th scope="col">{newLabel} line</th>
+                                        <th scope="col">
+                                            <Visible text={oldLabel} /> line
+                                        </th>
+                                        <th scope="col">
+                                            <Visible text={newLabel} /> line
+                                        </th>
                                         <th scope="col">Change</th>
                                         <th scope="col">Code</th>
                                     </tr>
                                 ) : (
                                     <tr>
-                                        <th scope="col">{oldLabel} line</th>
+                                        <th scope="col">
+                                            <Visible text={oldLabel} /> line
+                                        </th>
                                         <th scope="col">Change</th>
-                                        <th scope="col">{oldLabel}</th>
-                                        <th scope="col">{newLabel} line</th>
+                                        <th scope="col">
+                                            <Visible text={oldLabel} />
+                                        </th>
+                                        <th scope="col">
+                                            <Visible text={newLabel} /> line
+                                        </th>
                                         <th scope="col">Change</th>
-                                        <th scope="col">{newLabel}</th>
+                                        <th scope="col">
+                                            <Visible text={newLabel} />
+                                        </th>
                                     </tr>
                                 )}
                             </thead>

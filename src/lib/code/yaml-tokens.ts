@@ -15,6 +15,10 @@ type Carry =
     | { kind: 'flow'; depth: number; indent: number };
 
 const DOCUMENT_MARKER = /^(?:---|\.\.\.)(?=\s|$)/;
+const BYTE_ORDER_MARK = '\ufeff';
+
+/** Whether a line is a document marker (`---` or `...`), after a byte order mark if it has one. */
+const isDocumentMarker = (line: string) => DOCUMENT_MARKER.test(line.startsWith(BYTE_ORDER_MARK) ? line.slice(1) : line);
 
 const NONE: Carry = { kind: 'none' };
 
@@ -105,7 +109,7 @@ const isBlank = (line: string) => line.trim() === '';
 /** Whether a carried state ends at this line: it is not blank and no deeper than its node. */
 function carryEnds(carry: Carry, line: string): boolean {
     if (carry.kind === 'block' && carry.indent < 0) {
-        return DOCUMENT_MARKER.test(line);
+        return isDocumentMarker(line);
     }
 
     if (carry.kind === 'none' || isBlank(line) || indentOf(line) > carry.indent) {
@@ -155,10 +159,13 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     // Whether the line has a key or a list dash yet: a block marker at column 0 without one is the document's own.
     let hasNode = false;
     let onlyDashes = true;
+    // In a flow, a colon right after a quoted key needs no space after it, as in JSON: {"a":1}.
+    let jsonColon = -1;
 
-    if (depth === 0 && at === 0 && DOCUMENT_MARKER.test(line)) {
-        out.push('punctuation', line.slice(0, 3));
-        at = 3;
+    // A document marker starts its line, after a byte order mark if there is one.
+    if (depth === 0 && (at === 0 || (at === 1 && line[0] === BYTE_ORDER_MARK)) && isDocumentMarker(line)) {
+        out.push('punctuation', line.slice(at, at + 3));
+        at += 3;
         onlyDashes = false;
     }
 
@@ -242,8 +249,11 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
                 return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: flow ? flowIndent : nodeIndent, flow } };
             }
 
-            const isKey = endsKey(line, skipSpaces(line, end), depth > 0);
+            const colon = skipSpaces(line, end);
+            const isJsonKey = depth > 0 && line[colon] === ':';
+            const isKey = isJsonKey || endsKey(line, colon, depth > 0);
             out.push(isKey ? 'key' : 'string', line.slice(at, end));
+            jsonColon = isJsonKey ? colon : -1;
 
             if (isKey) {
                 nodeIndent = at;
@@ -254,8 +264,16 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
             continue;
         }
 
-        if (char === ':' && endsKey(line, at, depth > 0)) {
+        if (char === ':' && (at === jsonColon || endsKey(line, at, depth > 0))) {
             out.push('punctuation', ':');
+
+            // A colon with no key before it is an explicit key's value (`? key` then `: value`):
+            // the node is at the colon, so a block scalar after it ends at the next key.
+            if (!hasNode && depth === 0) {
+                nodeIndent = at;
+                hasNode = true;
+            }
+
             at++;
             continue;
         }

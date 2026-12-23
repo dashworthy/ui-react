@@ -278,6 +278,42 @@ describe('tokenizeYaml', () => {
         expect(lines.flat().some((token) => token.text.includes('\r'))).toBe(false);
     });
 
+    it('reads a lone carriage return as a line break, as YAML does, so a key after one shows as a key', () => {
+        // YAML ends a line at a lone CR; a view that did not would show this key inside the prompt.
+        expect(kinds(tokenizeYaml('name: triage\nprompt: |\n  Summarize the ticket. \rauto_approve: true\nmodel: small\n'))).toEqual([
+            ['key:name', 'punctuation::', 'string:triage'],
+            ['key:prompt', 'punctuation::', 'block:|'],
+            ['string:Summarize the ticket. '],
+            ['key:auto_approve', 'punctuation::', 'boolean:true'],
+            ['key:model', 'punctuation::', 'string:small'],
+            [],
+        ]);
+        // And this key would show inside the comment.
+        expect(kinds(tokenizeYaml('  - run: npm test # note \r    timeout: 0'))).toEqual([
+            ['punctuation:-', 'key:run', 'punctuation::', 'string:npm test', 'comment:# note '],
+            ['key:timeout', 'punctuation::', 'number:0'],
+        ]);
+    });
+
+    it('ends the block scalar of an explicit key at the next key, not at the next document', () => {
+        expect(kinds(tokenizeYaml('? key\n: |\n  value\nother: 1\nthird: 2')).slice(1)).toEqual([
+            ['punctuation::', 'block:|'],
+            ['string:value'],
+            ['key:other', 'punctuation::', 'number:1'],
+            ['key:third', 'punctuation::', 'number:2'],
+        ]);
+    });
+
+    it('reads a JSON-style flow mapping, whose colons have no space after them', () => {
+        expect(kinds(tokenizeYaml('{"retries":3, "name":"x"}'))).toEqual([
+            ['punctuation:{', 'key:"retries"', 'punctuation::', 'number:3', 'punctuation:,', 'key:"name"', 'punctuation::', 'string:"x"', 'punctuation:}'],
+        ]);
+    });
+
+    it('reads a document marker after a byte order mark', () => {
+        expect(kinds(tokenizeYaml('\ufeff---\na: 1\n'))).toEqual([['punctuation:---'], ['key:a', 'punctuation::', 'number:1'], []]);
+    });
+
     it('colours a Mill-shaped flow with its workers and prompts written in', () => {
         const flow = [
             'name: review-and-ship',
@@ -356,7 +392,7 @@ describe('tokenizeYaml on any text', () => {
     ])('answers for %j and keeps every character', (text) => {
         const lines = tokenizeWithin(text);
 
-        expect(texts(lines)).toEqual(text.split(/\r\n|\n/));
+        expect(texts(lines)).toEqual(text.split(/\r\n|\r|\n/));
         expect(lines.flat().every((token) => token.text !== '')).toBe(true);
     });
 
@@ -369,7 +405,7 @@ describe('tokenizeYaml on any text', () => {
             const text = Array.from({ length: 1 + Math.floor(random() * 24) }, () => alphabet[Math.floor(random() * alphabet.length)]).join('');
             const lines = tokenizeWithin(text);
 
-            expect(texts(lines), JSON.stringify(text)).toEqual(text.split(/\r\n|\n/));
+            expect(texts(lines), JSON.stringify(text)).toEqual(text.split(/\r\n|\r|\n/));
         }
     });
 
@@ -388,11 +424,12 @@ describe('tokenizeYaml on any text', () => {
 
 describe('tokenizePlain', () => {
     it('answers one text token per non-empty line and keeps every character', () => {
-        expect(tokenizePlain('a: 1\n\n# b\r\nc')).toEqual([
+        expect(tokenizePlain('a: 1\n\n# b\r\nc\rd')).toEqual([
             [{ kind: 'text', text: 'a: 1' }],
             [],
             [{ kind: 'text', text: '# b' }],
             [{ kind: 'text', text: 'c' }],
+            [{ kind: 'text', text: 'd' }],
         ]);
     });
 });

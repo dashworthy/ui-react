@@ -141,11 +141,27 @@ describe('diffLines', () => {
 
         expect(diff.identical).toBe(true);
         expect(diff.lines.map(show)).toEqual(['  1 1 a', '  2 2 b']);
-        expect(diff.endings).toEqual({ old: 'crlf', new: 'lf' });
+        expect(diff.endings).toEqual({ old: 'crlf', new: 'lf', differOn: 2 });
     });
 
     it('names mixed line endings, and none for a single line', () => {
-        expect(diffLines('a\r\nb\nc', 'one line').endings).toEqual({ old: 'mixed', new: 'none' });
+        expect(diffLines('a\r\nb\nc', 'one line').endings).toEqual({ old: 'mixed', new: 'none', differOn: 0 });
+    });
+
+    it('counts unchanged lines that end differently, even when both sides mix their endings', () => {
+        const diff = diffLines('a\r\nb\n', 'a\nb\r\n');
+
+        expect(diff.identical).toBe(true);
+        expect(diff.endings).toEqual({ old: 'mixed', new: 'mixed', differOn: 2 });
+    });
+
+    it('reads a lone carriage return as a line break, as YAML does, and marks the line it ends', () => {
+        const diff = diffLines('a: 1\nb: 2\n', 'a: 1\rb: 2\n');
+
+        expect(diff.lines.map(show)).toEqual(['  1 1 a: 1', '  2 2 b: 2']);
+        expect(diff.endings).toEqual({ old: 'lf', new: 'mixed', differOn: 1 });
+        expect(diff.lines.map((line) => line.carriageReturn ?? false)).toEqual([true, false]);
+        expect(diffLines('a\rb\r', 'a\nb\n').endings).toEqual({ old: 'cr', new: 'lf', differOn: 2 });
     });
 
     it('shows a last line that gains or loses its final newline as changed', () => {

@@ -1,8 +1,8 @@
 import { TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
 import type { ReactNode } from 'react';
-import { firstHiddenCharacter, splitHidden } from '../../lib/code/hidden-characters';
-import type { HiddenCharacter } from '../../lib/code/hidden-characters';
+import { firstHiddenMarker, hiddenRuns, markerSpoken, markerText, markerTitle } from '../../lib/code/hidden-characters';
+import type { HiddenMarker, HiddenRun } from '../../lib/code/hidden-characters';
 import { tokenizePlain } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken, CodeTokenKind } from '../../lib/code/tokens';
 import { tokenizeYaml } from '../../lib/code/yaml-tokens';
@@ -36,38 +36,110 @@ export function codeLines(code: string, language?: CodeLanguage): CodeToken[][] 
 
     const lines = language === 'yaml' ? tokenizeYaml(code) : tokenizePlain(code);
 
-    return /\r?\n$/.test(code) ? lines.slice(0, -1) : lines;
+    return /[\r\n]$/.test(code) ? lines.slice(0, -1) : lines;
 }
 
 /**
- * A hidden or bidirectional character drawn as a small labelled marker, such as ⟨U+202E⟩, in place
- * of the character itself, so it can neither hide nor reorder the text around it.
+ * Hidden or bidirectional characters drawn as a small labelled marker, such as ⟨U+202E⟩ or
+ * ⟨U+200B ×40⟩, in place of the characters themselves, so they can neither hide nor reorder the
+ * text around them. A marker is not selectable: selecting the code never picks up its label.
  */
-function HiddenMarker({ hidden }: { hidden: HiddenCharacter }) {
+function MarkerChip({ marker }: { marker: HiddenMarker }) {
     return (
         <span
-            data-hidden-character={hidden.code}
-            title={`${hidden.code} ${hidden.name}`}
-            className="mx-px inline-block rounded-xs border border-warning bg-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic"
+            data-hidden-character={marker.kind === 'character' ? marker.code : marker.kind}
+            title={markerTitle(marker)}
+            className="mx-px inline-block select-none rounded-xs border border-warning bg-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic"
         >
-            <span aria-hidden="true">⟨{hidden.code}⟩</span>
-            <span className="sr-only">
-                hidden character {hidden.code}, {hidden.name}
-            </span>
+            <span aria-hidden="true">{markerText(marker)}</span>
+            <span className="sr-only">{markerSpoken(marker)}</span>
         </span>
     );
 }
 
-/** Text with each hidden character drawn as a marker. */
-function Visible({ text }: { text: string }): ReactNode {
-    return splitHidden(text).map((part, index) =>
-        part.hidden ? <HiddenMarker key={index} hidden={part.hidden} /> : <Fragment key={index}>{part.text}</Fragment>,
-    );
+const CARRIAGE_RETURN: HiddenMarker = { kind: 'character', code: 'U+000D', name: 'carriage return', count: 1 };
+
+/** The marker at the end of a line that a lone CR ends: YAML breaks the line there, but it draws as nothing. */
+export function CarriageReturnMarker(): ReactNode {
+    return <MarkerChip marker={CARRIAGE_RETURN} />;
 }
 
-/** The warning above a view whose text has hidden or bidirectional characters; nothing when it has none. */
+/** A piece of a line as drawn: plain text, or a marker. */
+type Drawn = string | HiddenMarker;
+
+/**
+ * Cuts the pieces of one line into plain text and markers, from the line's hidden runs (found on
+ * the whole line, so a joiner between two pieces is judged by both its neighbours). A marker is
+ * drawn in the piece its run starts in. Characters past the line's cap are left out, and the plain
+ * text on either side of them is joined, so a long line can't turn into thousands of text nodes.
+ */
+function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
+    if (runs.length === 0) {
+        return texts.map((text) => (text === '' ? [] : [text]));
+    }
+
+    const out: Drawn[][] = [];
+    let start = 0;
+    let next = 0;
+
+    for (const text of texts) {
+        const end = start + text.length;
+        const drawn: Drawn[] = [];
+        let plain = '';
+        let at = start;
+
+        while (next < runs.length && runs[next].start < end) {
+            const run = runs[next];
+
+            if (run.start > at) {
+                plain += text.slice(at - start, run.start - start);
+            }
+
+            if (run.marker && run.start >= start) {
+                if (plain !== '') {
+                    drawn.push(plain);
+                    plain = '';
+                }
+
+                drawn.push(run.marker);
+            }
+
+            at = Math.min(run.end, end);
+
+            if (run.end > end) {
+                break;
+            }
+
+            next++;
+        }
+
+        plain += text.slice(at - start);
+
+        if (plain !== '') {
+            drawn.push(plain);
+        }
+
+        out.push(drawn);
+        start = end;
+    }
+
+    return out;
+}
+
+const drawParts = (parts: Drawn[]) =>
+    parts.map((part, index) => (typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <MarkerChip key={index} marker={part} />));
+
+/** Text with its hidden characters drawn as markers: for a label or a message as much as for code. */
+export function Visible({ text }: { text: string }): ReactNode {
+    return drawParts(cutPieces([text], hiddenRuns(text))[0]);
+}
+
+/**
+ * The warning above a view whose text (or label, or message) has hidden or bidirectional
+ * characters; nothing when it has none. A CRLF line break is not one, and a lone CR is.
+ */
 export function HiddenCharactersNotice({ texts }: { texts: string[] }): ReactNode {
-    const first = texts.map(firstHiddenCharacter).find((found) => found !== undefined);
+    const first = texts.map(firstHiddenMarker).find((found) => found !== undefined);
 
     if (!first) {
         return null;
@@ -78,7 +150,7 @@ export function HiddenCharactersNotice({ texts }: { texts: string[] }): ReactNod
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
             <span>
                 This text has hidden or bidirectional Unicode characters, which can make it read differently from what it holds. Each is
-                shown as a marker, such as ⟨{first.code}⟩.
+                shown as a marker, such as {markerText(first)}.
             </span>
         </p>
     );
@@ -134,15 +206,24 @@ export function CodeTokens({ tokens, marks, markAs }: { tokens: CodeToken[]; mar
         }
     }
 
+    const texts = all.map((piece) => piece.text);
+    const drawn = cutPieces(texts, hiddenRuns(texts.join('')));
+    const drawnOf = new Map(all.map((piece, index) => [piece, drawn[index]]));
+
     const draw = (piece: Piece, index: number) => {
         const className = TOKEN_CLASSES[piece.kind];
+        const parts = drawnOf.get(piece)!;
+
+        if (parts.length === 0) {
+            return null;
+        }
 
         return className ? (
             <span key={index} className={className}>
-                <Visible text={piece.text} />
+                {drawParts(parts)}
             </span>
         ) : (
-            <Visible key={index} text={piece.text} />
+            <Fragment key={index}>{drawParts(parts)}</Fragment>
         );
     };
 
