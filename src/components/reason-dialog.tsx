@@ -1,6 +1,7 @@
 import { Loader2Icon } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
+import { isValidElement, useEffect, useId, useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react';
+import { rejectionMessage } from '../lib/rejection-message';
 import { Button } from './button';
 import {
     Dialog,
@@ -28,39 +29,44 @@ export type ReasonDialogProps = {
     placeholder?: string;
     /** `destructive` styles the confirm button for an action such as a roll back or an archive. */
     variant?: 'default' | 'destructive';
-    /** The fewest characters a reason has, after trimming; at least 1. */
+    /** The fewest characters a reason has, after trimming; at least 1. Characters are code points, as Laravel's `min:` counts them. */
     minLength?: number;
-    /** The most characters a reason has, after trimming; shows a counter when set. */
+    /** The most characters a reason has, after trimming; shows a counter when set. Counted as `minLength` is. */
     maxLength?: number;
-    /** The host's message about the reason, such as Inertia's `errors.reason`. */
+    /**
+     * The host's message about the reason, such as Inertia's `errors.reason`.
+     * It is shown in place of the dialog's own message about a refusal. A
+     * message already set when the dialog opens, or when the reason is sent,
+     * belongs to an earlier attempt, so it is shown only once it changes or
+     * once that send is refused.
+     */
     error?: string | null;
     /**
      * Sends the trimmed reason. While the promise is pending the dialog shows
-     * it is working and can be neither sent again nor closed; when it settles
-     * the dialog closes, and when it rejects the dialog stays open showing the
-     * rejection's message, with the reason as typed.
+     * it is working and can be neither sent again nor closed. When the promise
+     * resolves the dialog closes; when it rejects the dialog stays open with
+     * the reason as typed, showing the rejection's message. The promise of an
+     * opening that has since closed changes nothing.
      */
     onConfirm: (reason: string) => Promise<unknown> | void;
     /** Controlled open state; leave out, with `trigger` or `defaultOpen`, to let the dialog keep its own. */
     open?: boolean;
     defaultOpen?: boolean;
     onOpenChange?: (open: boolean) => void;
-    /** The element that opens the dialog; focus goes back to it when the dialog closes. */
-    trigger?: ReactNode;
+    /**
+     * The element that opens the dialog, such as a `Button`; focus goes back to
+     * it when the dialog closes. Without one (or with `false` or `null`), focus
+     * goes back to what had it as the dialog opened.
+     */
+    trigger?: ReactElement | false | null;
     /** Called as the dialog closes, before focus goes back; `event.preventDefault()` keeps it from moving. */
     onCloseAutoFocus?: (event: Event) => void;
 };
 
 const FAILED = "That didn't work. Try again.";
 
-/** What a rejection says: an Error's message or a string, otherwise a general failure. */
-function messageOf(rejection: unknown): string {
-    if (rejection instanceof Error && rejection.message.trim() !== '') {
-        return rejection.message;
-    }
-
-    return typeof rejection === 'string' && rejection.trim() !== '' ? rejection : FAILED;
-}
+/** A reason's length in characters (code points), as Laravel's `mb_strlen` counts it. */
+const characters = (text: string) => [...text].length;
 
 /**
  * A dialog that asks why before it confirms an action: a save, a publish, a
@@ -86,11 +92,25 @@ export function ReasonDialog({
     onCloseAutoFocus,
 }: ReasonDialogProps) {
     const [ownOpen, setOwnOpen] = useState(defaultOpen);
-    const [pending, setPending] = useState(false);
     const isOpen = open ?? ownOpen;
+    // Whether the current opening's confirm is pending, as its form reports it.
+    const [pending, setPending] = useState(false);
+    // Each opening gets a new form, so nothing from an earlier opening (a reason,
+    // a pending confirm, its result) reaches it, even one reopened as it fades out.
+    const [opening, setOpening] = useState(0);
+    const [wasOpen, setWasOpen] = useState(isOpen);
+    const hasTrigger = isValidElement(trigger);
     const field = useRef<HTMLTextAreaElement>(null);
     // What had focus as the dialog opened, to give it back when there is no trigger to.
     const opener = useRef<Element | null>(null);
+
+    if (isOpen !== wasOpen) {
+        setWasOpen(isOpen);
+
+        if (isOpen) {
+            setOpening(opening + 1);
+        }
+    }
 
     const setOpen = (next: boolean) => {
         if (open === undefined) {
@@ -104,14 +124,15 @@ export function ReasonDialog({
         <Dialog
             open={isOpen}
             onOpenChange={(next) => {
-                if (!(pending && !next)) {
+                if (next || !pending) {
                     setOpen(next);
                 }
             }}
         >
-            {trigger !== undefined && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+            {hasTrigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
             <DialogContent
-                aria-busy={pending}
+                className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+                closeDisabled={pending}
                 onOpenAutoFocus={(event) => {
                     opener.current = document.activeElement;
                     event.preventDefault();
@@ -120,8 +141,8 @@ export function ReasonDialog({
                 onCloseAutoFocus={(event) => {
                     onCloseAutoFocus?.(event);
 
-                    // Radix gives focus back to a trigger only; a controlled dialog gives it back to its opener.
-                    if (!event.defaultPrevented && trigger === undefined) {
+                    // Radix gives focus back to a trigger only; without one, it goes back to the opener.
+                    if (!event.defaultPrevented && !hasTrigger) {
                         event.preventDefault();
 
                         if (opener.current instanceof HTMLElement && opener.current.isConnected) {
@@ -133,6 +154,7 @@ export function ReasonDialog({
                 {...(description === undefined ? { 'aria-describedby': undefined } : {})}
             >
                 <ReasonForm
+                    key={opening}
                     title={title}
                     description={description}
                     confirmLabel={confirmLabel}
@@ -145,8 +167,8 @@ export function ReasonDialog({
                     error={error}
                     onConfirm={onConfirm}
                     field={field}
-                    pending={pending}
-                    setPending={setPending}
+                    open={isOpen}
+                    onPendingChange={setPending}
                     close={() => setOpen(false)}
                 />
             </DialogContent>
@@ -163,15 +185,13 @@ type ReasonFormProps = Required<
     Pick<ReasonDialogProps, 'description' | 'placeholder' | 'maxLength'> & {
         error: string | null;
         field: RefObject<HTMLTextAreaElement | null>;
-        pending: boolean;
-        setPending: (pending: boolean) => void;
+        /** Whether this form's opening is still open; a result that comes after it closed is dropped. */
+        open: boolean;
+        onPendingChange: (pending: boolean) => void;
         close: () => void;
     };
 
-/**
- * The dialog's form. It mounts with the dialog's content, so each opening
- * starts with an empty reason and no messages.
- */
+/** One opening's form: its reason, its messages and its confirm. */
 function ReasonForm({
     title,
     description,
@@ -185,27 +205,56 @@ function ReasonForm({
     error,
     onConfirm,
     field,
-    pending,
-    setPending,
+    open,
+    onPendingChange,
     close,
 }: ReasonFormProps) {
     const id = useId();
     const [reason, setReason] = useState('');
     const [tried, setTried] = useState(false);
+    const [pending, setPendingState] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
+    // The host's message as the dialog opened, then as the reason was last sent: one from an earlier attempt.
+    const [errorBefore, setErrorBefore] = useState(error);
+    const [refused, setRefused] = useState(false);
+    // Set as the reason is sent and cleared only if it is refused, so a second press sends
+    // nothing, even one before React draws the disabled button or as the dialog fades out.
+    const sent = useRef(false);
+    // Whether this form is mounted and its opening open: a confirm's result for a closed opening is dropped.
+    const current = useRef(true);
+
+    useEffect(() => {
+        current.current = open;
+    }, [open]);
+
+    useEffect(() => {
+        current.current = true;
+
+        return () => {
+            current.current = false;
+            onPendingChange(false);
+        };
+    }, [onPendingChange]);
+
+    const setPending = (next: boolean) => {
+        setPendingState(next);
+        onPendingChange(next);
+    };
 
     const trimmed = reason.trim();
+    const length = characters(trimmed);
     const problem =
-        trimmed.length === 0
+        length === 0
             ? minLength > 1
                 ? `Give a reason of at least ${minLength} characters.`
                 : 'Give a reason.'
-            : trimmed.length < minLength
+            : length < minLength
               ? `Give a reason of at least ${minLength} characters.`
-              : maxLength !== undefined && trimmed.length > maxLength
+              : maxLength !== undefined && length > maxLength
                 ? `Keep the reason to ${maxLength} characters.`
                 : null;
-    const message = (tried ? problem : null) ?? failure ?? error;
+    const hostError = error !== null && (refused || error !== errorBefore) ? error : null;
+    const message = (tried ? problem : null) ?? hostError ?? failure;
 
     const counterId = `${id}-counter`;
     const messageId = `${id}-message`;
@@ -215,7 +264,7 @@ function ReasonForm({
             .join(' ') || undefined;
 
     const send = async () => {
-        if (pending) {
+        if (sent.current) {
             return;
         }
 
@@ -227,21 +276,30 @@ function ReasonForm({
             return;
         }
 
+        sent.current = true;
         setFailure(null);
+        setRefused(false);
+        setErrorBefore(error);
         setPending(true);
 
         try {
             await onConfirm(trimmed);
         } catch (rejection) {
-            setPending(false);
-            setFailure(messageOf(rejection));
-            field.current?.focus();
+            if (current.current) {
+                sent.current = false;
+                setPending(false);
+                setFailure(rejectionMessage(rejection, FAILED));
+                setRefused(true);
+                field.current?.focus();
+            }
 
             return;
         }
 
-        setPending(false);
-        close();
+        if (current.current) {
+            setPending(false);
+            close();
+        }
     };
 
     const onSubmit = (event: FormEvent) => {
@@ -257,7 +315,7 @@ function ReasonForm({
     };
 
     return (
-        <form noValidate onSubmit={onSubmit} className="grid gap-4">
+        <form noValidate aria-busy={pending} onSubmit={onSubmit} className="grid gap-4">
             <DialogHeader>
                 <DialogTitle>{title}</DialogTitle>
                 {description !== undefined && <DialogDescription>{description}</DialogDescription>}
@@ -270,6 +328,7 @@ function ReasonForm({
                     value={reason}
                     placeholder={placeholder}
                     readOnly={pending}
+                    aria-required
                     aria-invalid={message !== null}
                     aria-describedby={describedBy}
                     onChange={(event) => setReason(event.target.value)}
@@ -279,12 +338,12 @@ function ReasonForm({
                     <p
                         id={counterId}
                         className={
-                            trimmed.length > maxLength
+                            length > maxLength
                                 ? 'text-xs text-red-600 dark:text-red-400'
                                 : 'text-xs text-muted-foreground'
                         }
                     >
-                        {trimmed.length} of {maxLength} characters
+                        {length} of {maxLength} characters
                     </p>
                 )}
                 {message !== null && (

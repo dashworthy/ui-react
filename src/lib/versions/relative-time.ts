@@ -16,12 +16,14 @@ const UNITS: ReadonlyArray<[Intl.RelativeTimeFormatUnit, number]> = [
     ['minute', MINUTE],
 ];
 
-const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+// Always a number: "yesterday" or "last week" names a calendar day or week, which whole
+// 24-hour blocks do not, so it could contradict the date shown beside it.
+const format = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
 
 /**
  * How long before `nowMs` the moment `thenMs` was, in the largest whole unit
- * it reaches: "just now" within a minute, then "5 minutes ago", "yesterday",
- * "last week", "3 months ago" and "2 years ago". A month is 30 days and a
+ * it reaches: "just now" within a minute, then "5 minutes ago", "1 day ago",
+ * "3 months ago" and "2 years ago". A day is 24 hours, a month 30 days and a
  * year 365. A moment after now reads ahead ("in 5 minutes"), as a skewed
  * clock can give.
  */
@@ -40,19 +42,27 @@ export function relativeTime(thenMs: number, nowMs: number): string {
     return 'just now';
 }
 
-/** `now` when given, otherwise the time, read again each minute so relative times stay true. */
-export function useMinuteClock(now?: Date): number {
-    const [tick, setTick] = useState(() => Date.now());
+/**
+ * The time relative times count from: `now` when given, otherwise the time
+ * read once the component mounts and again each minute. Null until then, so
+ * a server render and its hydration read no clock and agree. Taking `now`
+ * away reads the time again at once.
+ */
+export function useMinuteClock(now?: Date): number | null {
+    const [tick, setTick] = useState<number | null>(null);
+    // Reading the clock: no fixed time was given.
+    const live = now === undefined;
 
     useEffect(() => {
-        if (now !== undefined) {
+        if (!live) {
             return;
         }
 
+        setTick(Date.now());
         const timer = setInterval(() => setTick(Date.now()), MINUTE);
 
         return () => clearInterval(timer);
-    }, [now]);
+    }, [live]);
 
     return now?.getTime() ?? tick;
 }

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useUiAdapter } from '../../adapter';
 import { formatDateCell, momentMs } from '../../lib/grid/cell-format';
+import { rejectionMessage } from '../../lib/rejection-message';
 import { cn } from '../../lib/utils';
 import { relativeTime, useMinuteClock } from '../../lib/versions/relative-time';
 import { Badge } from '../badge';
@@ -10,7 +11,11 @@ import { Button } from '../button';
 import { Checkbox } from '../checkbox';
 import { ReasonDialog } from '../reason-dialog';
 
-/** A moment as the host has it: an ISO 8601 string (no offset is UTC), epoch milliseconds or a Date. */
+/**
+ * A moment as the host has it: an ISO 8601 string (no offset is UTC), epoch
+ * milliseconds (never seconds) or a Date. One that cannot be read, or that a
+ * Date cannot hold, is left out.
+ */
 export type VersionMoment = string | number | Date;
 
 /** One saved version: its number, who saved it, when and why, and how many runs used it. */
@@ -46,7 +51,11 @@ export type VersionHistoryProps = {
      * prompt: the history then marks no version and offers no publish or roll back.
      */
     published?: number | null;
-    /** Each move of the published pointer, in any order; left out, no publishing history shows. */
+    /**
+     * Each move of the published pointer, in any order; left out, no publishing
+     * history shows. Moves at the same moment show latest given first, so send
+     * them oldest first.
+     */
     pointerLog?: readonly PointerMove[];
     onView?: (version: VersionItem) => void;
     /** Compares two picked versions, the older first. */
@@ -61,8 +70,16 @@ export type VersionHistoryProps = {
     reasonMaxLength?: number;
     /** More, older versions can be loaded. */
     hasMore?: boolean;
+    /**
+     * Loads older versions. Resolve once they are in `versions`: focus then
+     * moves to the first of them. A rejection's message shows by the button.
+     */
     onLoadMore?: () => Promise<unknown> | void;
-    /** The time relative times are counted from; the real time, read each minute, when absent. */
+    /**
+     * The time relative times are counted from. When absent, the real time,
+     * read once the list has mounted and then each minute; until then only the
+     * date and time show, so a server render and its hydration agree.
+     */
     now?: Date;
     className?: string;
 };
@@ -88,8 +105,11 @@ function Heading({ level, id, children }: { level: number; id: string; children:
     );
 }
 
-/** When a moment was: how long ago, and the date and time in the adapter's timezone. Nothing for a moment it cannot read. */
-function When({ at, now, timeZone }: { at: VersionMoment; now: number; timeZone: string }) {
+/**
+ * When a moment was: how long ago (once there is a time to count from), and
+ * the date and time in the adapter's timezone. Nothing for a moment it cannot read.
+ */
+function When({ at, now, timeZone }: { at: VersionMoment; now: number | null; timeZone: string }) {
     const ms = momentMs(at);
 
     if (ms === null) {
@@ -100,10 +120,9 @@ function When({ at, now, timeZone }: { at: VersionMoment; now: number; timeZone:
 
     return (
         <>
+            {now !== null && ` · ${relativeTime(ms, now)}`}
             {' · '}
-            <time dateTime={iso}>{relativeTime(ms, now)}</time>
-            {' · '}
-            {formatDateCell(iso, 'datetime', { timeZone })}
+            <time dateTime={iso}>{formatDateCell(iso, 'datetime', { timeZone })}</time>
         </>
     );
 }
@@ -114,6 +133,8 @@ function When({ at, now, timeZone }: { at: VersionMoment; now: number; timeZone:
  * runs used it. With a published pointer it marks the published version and
  * the drafts newer than it, and can publish or roll back, each saying why.
  * There is no delete: a version a run used is kept.
+ *
+ * Needs a `UiAdapterProvider` above it, for the timezone it shows dates in.
  */
 export function VersionHistory({
     versions,
@@ -136,44 +157,66 @@ export function VersionHistory({
     const id = useId();
     const { timezone } = useUiAdapter();
     const nowMs = useMinuteClock(now);
-    const [picked, setPicked] = useState<number[]>([]);
+    const [pickedState, setPicked] = useState<number[]>([]);
     const [action, setAction] = useState<Action | null>(null);
     const [loading, setLoading] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    // Counts the loads that have settled; the effect after each one moves focus and forgets the load.
+    const [loadsSettled, setLoadsSettled] = useState(0);
     const rows = useRef(new Map<number, HTMLLIElement>());
     const acted = useRef(false);
     // How many versions there were when more were asked for: the first new one takes focus.
     const loadedFrom = useRef<number | null>(null);
 
     const sorted = [...versions].sort((a, b) => b.number - a.number);
+    const listed = new Set(sorted.map((version) => version.number));
+    // A pick whose version has left the list is dropped, so it does not come back picked.
+    const picked = pickedState.filter((number) => listed.has(number));
     const hasPointer = published !== undefined;
     const pickedVersions = sorted.filter((version) => picked.includes(version.number)).reverse();
 
     useEffect(() => {
+        setPicked((current) => {
+            const kept = current.filter((number) => listed.has(number));
+
+            return kept.length === current.length ? current : kept;
+        });
+    }, [versions]);
+
+    useEffect(() => {
         const from = loadedFrom.current;
+        loadedFrom.current = null;
 
         if (from !== null && sorted.length > from) {
-            loadedFrom.current = null;
             rows.current.get(sorted[from].number)?.focus();
         }
-    });
+    }, [loadsSettled]);
 
     const loadMore = async () => {
+        if (onLoadMore === undefined) {
+            return;
+        }
+
         loadedFrom.current = sorted.length;
-        const answer = onLoadMore?.();
+        setLoadError(null);
 
-        if (answer instanceof Promise) {
-            setLoading(true);
+        try {
+            const answer = onLoadMore();
 
-            try {
+            if (answer instanceof Promise) {
+                setLoading(true);
                 await answer;
-            } finally {
-                setLoading(false);
             }
+        } catch (rejection) {
+            setLoadError(rejectionMessage(rejection, "Couldn't load more versions. Try again."));
+        } finally {
+            setLoading(false);
+            setLoadsSettled((count) => count + 1);
         }
     };
 
     const togglePick = (number: number, on: boolean) =>
-        setPicked((current) => (on ? [...current, number].slice(-2) : current.filter((n) => n !== number)));
+        setPicked(on ? [...picked, number].slice(-2) : picked.filter((n) => n !== number));
 
     const compareHint =
         pickedVersions.length === 2
@@ -289,11 +332,16 @@ export function VersionHistory({
             )}
 
             {hasMore && onLoadMore !== undefined && (
-                <div>
+                <div className="grid justify-items-start gap-2">
                     <Button variant="outline" size="sm" disabled={loading} onClick={() => void loadMore()}>
                         {loading && <Loader2Icon aria-hidden className="animate-spin" />}
                         Load more versions
                     </Button>
+                    {loadError !== null && (
+                        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                            {loadError}
+                        </p>
+                    )}
                 </div>
             )}
 
@@ -306,10 +354,11 @@ export function VersionHistory({
                         <p className="text-sm text-muted-foreground">No version has been published.</p>
                     ) : (
                         <ol className="grid gap-2">
-                            {[...pointerLog]
-                                .map((move) => ({ move, ms: momentMs(move.at) ?? -Infinity }))
-                                .sort((a, b) => b.ms - a.ms)
-                                .map(({ move }, index) => (
+                            {pointerLog
+                                .map((move, index) => ({ move, index, ms: momentMs(move.at) ?? -Infinity }))
+                                // Newest first; at the same moment (or none), the one given later first.
+                                .sort((a, b) => b.ms - a.ms || b.index - a.index)
+                                .map(({ move, index }) => (
                                     <li key={index} className="grid gap-1 text-sm">
                                         <span className="font-medium">
                                             {move.kind === 'publish'

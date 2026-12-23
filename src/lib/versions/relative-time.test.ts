@@ -1,4 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { relativeTime, useMinuteClock } from './relative-time';
 
@@ -19,16 +21,22 @@ describe('relativeTime', () => {
         expect(relativeTime(NOW - 59 * MINUTE - 59_000, NOW)).toBe('59 minutes ago');
         expect(relativeTime(NOW - HOUR, NOW)).toBe('1 hour ago');
         expect(relativeTime(NOW - 23 * HOUR - 59 * MINUTE, NOW)).toBe('23 hours ago');
-        expect(relativeTime(NOW - DAY, NOW)).toBe('yesterday');
+        expect(relativeTime(NOW - DAY, NOW)).toBe('1 day ago');
         expect(relativeTime(NOW - 6 * DAY, NOW)).toBe('6 days ago');
     });
 
+    it('says a count of one as a number, as "yesterday" can be the wrong calendar day', () => {
+        // 23:30 to 00:10 the next day is under an hour, and 00:10 to 23:50 the same day is under a day.
+        expect(relativeTime(NOW - 25 * HOUR, NOW)).toBe('1 day ago');
+        expect(relativeTime(NOW - 8 * DAY, NOW)).toBe('1 week ago');
+    });
+
     it('counts weeks, then months, then years', () => {
-        expect(relativeTime(NOW - 7 * DAY, NOW)).toBe('last week');
+        expect(relativeTime(NOW - 7 * DAY, NOW)).toBe('1 week ago');
         expect(relativeTime(NOW - 29 * DAY, NOW)).toBe('4 weeks ago');
-        expect(relativeTime(NOW - 30 * DAY, NOW)).toBe('last month');
+        expect(relativeTime(NOW - 30 * DAY, NOW)).toBe('1 month ago');
         expect(relativeTime(NOW - 364 * DAY, NOW)).toBe('12 months ago');
-        expect(relativeTime(NOW - 365 * DAY, NOW)).toBe('last year');
+        expect(relativeTime(NOW - 365 * DAY, NOW)).toBe('1 year ago');
         expect(relativeTime(NOW - 3 * 365 * DAY, NOW)).toBe('3 years ago');
     });
 
@@ -50,6 +58,30 @@ describe('useMinuteClock', () => {
 
         act(() => vi.advanceTimersByTime(MINUTE));
         expect(result.current).toBe(NOW + MINUTE);
+    });
+
+    it('reads the time again at once when its fixed time is taken away', () => {
+        vi.useFakeTimers({ now: NOW });
+        const { result, rerender } = renderHook(({ now }: { now?: Date }) => useMinuteClock(now), {
+            initialProps: { now: new Date(NOW - HOUR) } as { now?: Date },
+        });
+
+        act(() => vi.advanceTimersByTime(5 * MINUTE));
+        rerender({ now: undefined });
+
+        expect(result.current).toBe(NOW + 5 * MINUTE);
+    });
+
+    it('reads no time while rendering, so a server render and its hydration agree', () => {
+        const read = vi.spyOn(Date, 'now');
+        const Probe = () => String(useMinuteClock());
+
+        try {
+            expect(renderToString(createElement(Probe))).toBe('null');
+            expect(read).not.toHaveBeenCalled();
+        } finally {
+            read.mockRestore();
+        }
     });
 
     it('keeps to the moment it is given, and stops reading the time', () => {

@@ -58,7 +58,7 @@ describe('VersionHistory', () => {
         expect(items[0]).toHaveTextContent('No runs');
 
         // A moment with no offset is UTC, as Laravel stores it.
-        expect(items[1]).toHaveTextContent('yesterday');
+        expect(items[1]).toHaveTextContent('1 day ago');
         expect(items[1]).toHaveTextContent('Dec 21, 2026, 4:30 AM');
         expect(items[1]).toHaveTextContent('1 run');
         expect(items[2]).toHaveTextContent('4 runs');
@@ -179,12 +179,22 @@ describe('VersionHistory', () => {
         expect(screen.getByRole('button', { name: 'Publish version 3' })).toHaveFocus();
     });
 
-    it("shows the host's message about the reason in the dialog", async () => {
-        const { user } = renderHistory({ published: 2, onPublish: vi.fn(), reasonError: 'The reason is too long.' });
+    it("shows the host's message about the reason in the dialog when it refuses a publish", async () => {
+        let refuse!: (reason: unknown) => void;
+        const onPublish = vi.fn(() => new Promise<void>((_, fail) => (refuse = fail)));
+        const { user, rerender } = renderHistory({ published: 2, onPublish });
 
         await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Short');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
 
-        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveAccessibleDescription('The reason is too long.');
+        // As an Inertia host does: the errors bag gets the message, and the visit fails.
+        rerender({ published: 2, onPublish, reasonError: 'The reason must be at least 20 characters.' });
+        await act(async () => refuse({ status: 422 }));
+
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveAccessibleDescription(
+            'The reason must be at least 20 characters.',
+        );
     });
 
     it('passes its reason limits to the dialog', async () => {
@@ -310,5 +320,78 @@ describe('VersionHistory', () => {
 
         expect(screen.getByRole('heading', { level: 3, name: 'Prompt versions' })).toBeInTheDocument();
         expect(screen.getByRole('heading', { level: 4, name: 'Publishing history' })).toBeInTheDocument();
+    });
+
+    it('drops its focus target once a load settles, so versions that arrive later take no focus', async () => {
+        const onLoadMore = vi.fn(() => Promise.resolve());
+        const { user, rerender } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        const more = screen.getByRole('button', { name: 'Load more versions' });
+        await user.click(more);
+        await waitFor(() => expect(more).toBeEnabled());
+
+        rerender({ versions: [v3, v2, v1], hasMore: true, onLoadMore });
+
+        expect(item(1)).not.toHaveFocus();
+    });
+
+    it('says why loading more failed, keeps Load more, and leaves no rejection unhandled', async () => {
+        const onLoadMore = vi.fn(() => Promise.reject(new Error('The server is busy. Try again in a minute.')));
+        const { user } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('The server is busy. Try again in a minute.');
+        expect(screen.getByRole('button', { name: 'Load more versions' })).toBeEnabled();
+    });
+
+    it('says loading more failed in general words when the rejection has no message', async () => {
+        const onLoadMore = vi.fn().mockRejectedValueOnce({ status: 500 }).mockResolvedValueOnce(undefined);
+        const { user } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load more versions. Try again.");
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    });
+
+    it('drops a pick whose version has left the list', async () => {
+        const onCompare = vi.fn();
+        const { user, rerender } = renderHistory({ onCompare });
+
+        await user.click(within(item(1)).getByRole('checkbox', { name: 'Compare version 1' }));
+        await user.click(within(item(3)).getByRole('checkbox', { name: 'Compare version 3' }));
+        rerender({ onCompare, versions: [v2, v3] });
+
+        expect(within(item(2)).getByRole('checkbox', { name: 'Compare version 2' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Compare' })).toHaveAccessibleDescription(
+            'Version 3 picked. Pick one more to compare.',
+        );
+
+        rerender({ onCompare, versions });
+        expect(within(item(1)).getByRole('checkbox', { name: 'Compare version 1' })).not.toBeChecked();
+    });
+
+    it('leaves out a time a Date cannot hold, instead of failing to draw the list', () => {
+        renderHistory({ versions: [{ number: 1, author: 'Ann', savedAt: 8.64e15 + 1, reason: 'First draft' }] });
+
+        expect(item(1)).toHaveTextContent(/^Version 1Saved by AnnFirst draft$/);
+        expect(item(1).querySelector('time')).toBeNull();
+    });
+
+    it('orders moves by their milliseconds, and moves at the same moment latest given first', () => {
+        renderHistory({
+            published: 3,
+            pointerLog: [
+                { kind: 'publish', from: null, to: 1, by: 'Ann', at: '2026-12-22T14:40:00.100Z', reason: 'First' },
+                { kind: 'publish', from: 1, to: 2, by: 'Ann', at: '2026-12-22T14:40:00.900Z', reason: 'Second' },
+                { kind: 'rollback', from: 2, to: 1, by: 'Bo', at: '2026-12-22T14:41:00Z', reason: 'Third' },
+                { kind: 'publish', from: 1, to: 3, by: 'Bo', at: '2026-12-22T14:41:00Z', reason: 'Fourth' },
+            ],
+        });
+
+        const moves = within(within(screen.getByRole('region', { name: 'Publishing history' })).getByRole('list')).getAllByRole('listitem');
+        expect(moves.map((move) => move.lastElementChild?.textContent)).toEqual(['Fourth', 'Third', 'Second', 'First']);
     });
 });
