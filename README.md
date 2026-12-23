@@ -810,7 +810,7 @@ A slice is a share of the run's time, counted once however many branches overlap
 | Field | Type | |
 | --- | --- | --- |
 | `id` | `string` | Unique in the split. If an id repeats, the first slice with it is drawn and the later ones are left out. |
-| `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. |
+| `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. A number is written out; a name with no text (missing, null, anything else, or only bidirectional marks) gives way to the id. |
 | `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. A negative or unreadable time counts as none, and one past 8.64e15 (as far as a `Date` reaches) as that. |
 | `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. A kind this library does not know is drawn as no kind. |
 | `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. A moment as the shared shape reads one: a date alone is no moment, and the part does not grow. |
