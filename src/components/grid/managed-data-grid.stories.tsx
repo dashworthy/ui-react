@@ -1,10 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { Mail, Trash2, UserCog } from 'lucide-react';
 import { FilterOperator, FilterSetOperator, SortOperator } from '../../headless';
-import { fn } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import type { RequestOutcome } from '../../adapter';
 import type { DatagridView, DatagridViewRoutes } from '../../lib/grid/datagrid-views';
-import type { GridDataResponse, GridRequestBody, GridRow, GridSchema } from '../../lib/grid/types';
+import type {
+    GridDataResponse,
+    GridQuickFilter,
+    GridRequestBody,
+    GridRequestFilterSet,
+    GridRow,
+    GridSchema,
+    GridSearch,
+    RowMenuItem,
+} from '../../lib/grid/types';
 import type { FakeAdapterParameters } from '../../../.storybook/fake-adapter';
 import { firstNameOf, SAMPLE_PEOPLE } from '../../sample-people';
 import { ManagedDataGrid } from './managed-data-grid';
@@ -41,11 +51,37 @@ const users: GridRow[] = Array.from({ length: 64 }, (_, index) => {
     };
 });
 
-/** Answers a data request the way the server would: sorted by the first sort, then one page. */
+/** Whether a row meets one filter, as the server compares: text ignoring case, a list by its values. */
+function meets(row: GridRow, filter: GridRequestFilterSet['filters'][number]): boolean {
+    const value = row[filter.field] ?? null;
+    const list = Array.isArray(filter.value) ? (filter.value as unknown[]) : [filter.value];
+
+    switch (filter.filter_operator) {
+        case FilterOperator.Contains:
+            return String(value ?? '').toLowerCase().includes(String(filter.value).toLowerCase());
+        case FilterOperator.Equals:
+            return value === filter.value;
+        case FilterOperator.In:
+            return list.includes(value);
+        case FilterOperator.NotIn:
+            return !list.includes(value);
+        default:
+            // The stories' other operators are not filtered here: the row stays.
+            return true;
+    }
+}
+
+/** Answers a data request the way the server would: filtered by its sets, sorted by the first sort, then one page. */
 function pageOf(rows: GridRow[]) {
     return (body: object | undefined): RequestOutcome<GridDataResponse> => {
-        const { page = 1, per_page = 25, sorts = [] } = (body ?? {}) as Partial<GridRequestBody>;
-        const sorted = [...rows];
+        const { page = 1, per_page = 25, sorts = [], filter_sets = [] } = (body ?? {}) as Partial<GridRequestBody>;
+        const sorted = rows.filter((row) =>
+            filter_sets.every((set) =>
+                set.filter_set_operator === FilterSetOperator.Or
+                    ? set.filters.some((filter) => meets(row, filter))
+                    : set.filters.every((filter) => meets(row, filter)),
+            ),
+        );
         const [sort] = sorts;
 
         if (sort) {
@@ -65,8 +101,8 @@ function pageOf(rows: GridRow[]) {
                 data,
                 current_page: page,
                 per_page,
-                total: rows.length,
-                last_page: Math.max(1, Math.ceil(rows.length / per_page)),
+                total: sorted.length,
+                last_page: Math.max(1, Math.ceil(sorted.length / per_page)),
                 from: data.length ? start + 1 : null,
                 to: data.length ? start + data.length : null,
             },
@@ -282,5 +318,192 @@ export const CellTypes: Story = {
             ...adapter({ [CELLS_DATA_URL]: pageOf(people) }).adapter,
             timezone: 'Europe/London',
         },
+    },
+};
+
+const MEMBERS_DATA_URL = '/grids/members/data';
+const MEMBERS_VIEWS_URL = '/grids/members/views';
+
+const membersSchema: GridSchema = {
+    visualization_key: 'grids.members',
+    views: true,
+    columns: [
+        { ...cellColumn('column_id', 'Id', 'number'), pin: 'left' },
+        { ...cellColumn('column_name', 'Name', 'text'), is_filterable: true },
+        { ...cellColumn('column_email', 'Email', 'text'), is_filterable: true },
+        { ...cellColumn('column_role', 'Role', 'chip', { severity: { admin: 'primary', member: 'info' } }), is_filterable: true },
+    ],
+    floating_filters: [],
+    default_sorts: [{ field: 'column_name', sort_operator: SortOperator.Asc }],
+};
+
+const MEMBER_ROLES = ['admin', 'member', null];
+
+const members: GridRow[] = NAMES.map((name, index) => ({
+    column_id: index + 1,
+    column_name: name,
+    column_email: `${firstNameOf(name).toLowerCase()}@example.com`,
+    column_role: MEMBER_ROLES[index % MEMBER_ROLES.length],
+}));
+
+const memberSearch: GridSearch = { label: 'Search members', placeholder: 'Search name or email', fields: ['column_name', 'column_email'] };
+
+const roleChips: GridQuickFilter = {
+    label: 'Role',
+    field: 'column_role',
+    options: [
+        { label: 'All', filter: null },
+        { label: 'Admin', filter: { operator: FilterOperator.In, value: ['admin'] } },
+        { label: 'Member', filter: { operator: FilterOperator.In, value: ['member'] } },
+        { label: 'No role', filter: { operator: FilterOperator.In, value: [null] } },
+    ],
+};
+
+const sendInvite = fn().mockName('sendInvite');
+const changeRole = fn().mockName('changeRole');
+const removeMember = fn().mockName('removeMember');
+
+/** Each member's ⋯ menu: two actions, then a destructive one. */
+const memberActions = (): RowMenuItem[] => [
+    { label: 'Send invite', icon: <Mail />, run: sendInvite },
+    { label: 'Change role', icon: <UserCog />, run: changeRole },
+    { label: 'Remove', icon: <Trash2 />, destructive: true, run: removeMember },
+];
+
+const membersViews = Object.assign(() => ({ url: MEMBERS_VIEWS_URL, method: 'get' as const }), {
+    store: () => ({ url: MEMBERS_VIEWS_URL, method: 'post' as const }),
+    update: ({ view }: { view: number }) => ({ url: `${MEMBERS_VIEWS_URL}/${view}`, method: 'patch' as const }),
+    destroy: ({ view }: { view: number }) => ({ url: `${MEMBERS_VIEWS_URL}/${view}`, method: 'delete' as const }),
+    default: ({ view }: { view: number }) => ({ url: `${MEMBERS_VIEWS_URL}/${view}/default`, method: 'put' as const }),
+    clearDefault: ({ view }: { view: number }) => ({ url: `${MEMBERS_VIEWS_URL}/${view}/default`, method: 'delete' as const }),
+}) satisfies DatagridViewRoutes;
+
+/** A saved view of admins whose name or email holds the first sample person's first name. */
+const adminsNamed = firstNameOf(NAMES[0]).toLowerCase();
+const adminsView: DatagridView = {
+    id: 21,
+    grid_key: 'grids.members',
+    name: 'Admins',
+    filter_sets: [
+        {
+            filter_set_operator: FilterSetOperator.Or,
+            filters: memberSearch.fields.map((field) => ({ field, value: adminsNamed, filter_operator: FilterOperator.Contains })),
+        },
+        { filter_set_operator: FilterSetOperator.And, filters: [{ field: 'column_role', value: ['admin'], filter_operator: FilterOperator.In }] },
+    ],
+    sorts: null,
+    visibility: null,
+    page_size: null,
+    is_default: false,
+    updated_at: null,
+};
+
+const membersAdapter = (views: DatagridView[] = []) =>
+    adapter({
+        [MEMBERS_DATA_URL]: pageOf(members),
+        [`GET ${MEMBERS_VIEWS_URL}`]: { status: 'ok', data: { data: views } },
+        [`POST ${MEMBERS_VIEWS_URL}`]: (body) => ({
+            status: 'ok',
+            data: { data: { ...adminsView, ...(body as object), id: 22, is_default: false } },
+        }),
+    });
+
+const membersArgs = {
+    schema: membersSchema,
+    schemaUrl: undefined,
+    dataUrl: MEMBERS_DATA_URL,
+    views: membersViews,
+    selectable: true,
+    search: memberSearch,
+    quickFilter: roleChips,
+    rowActions: memberActions,
+    rowLabel: (row: GridRow) => String(row.column_name),
+    onRowClick: fn().mockName('onRowClick'),
+};
+
+/**
+ * A quick search, role chips and a ⋯ menu on each row. The search and the
+ * chip are filters like any other, so a saved view keeps them.
+ */
+export const QuickSearchChipsAndRowMenu: Story = {
+    args: membersArgs,
+    parameters: membersAdapter([adminsView]),
+};
+
+/** A search typed: after a pause, only the rows whose name or email holds it. */
+export const SearchTyped: Story = {
+    args: membersArgs,
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findByText(NAMES[0]);
+        await userEvent.type(canvas.getByRole('searchbox', { name: 'Search members' }), firstNameOf(NAMES[1]).toLowerCase());
+        await waitFor(() => expect(canvas.queryByText(NAMES[0])).not.toBeInTheDocument());
+        await expect(canvas.getByText(NAMES[1])).toBeInTheDocument();
+    },
+};
+
+/** The Admin chip pressed: only the admins, and the chip says so with aria-pressed. */
+export const ChipPressed: Story = {
+    args: membersArgs,
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findByText(NAMES[1]);
+
+        const chip = within(canvas.getByRole('toolbar', { name: 'Role' })).getByRole('button', { name: 'Admin' });
+
+        await userEvent.click(chip);
+        await waitFor(() => expect(canvas.queryByText(NAMES[1])).not.toBeInTheDocument());
+        await expect(chip).toHaveAttribute('aria-pressed', 'true');
+    },
+};
+
+/** A row's ⋯ menu open: its items act on that row, and never open it. */
+export const RowMenuOpen: Story = {
+    args: membersArgs,
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        await userEvent.click(await within(canvasElement).findByRole('button', { name: `Actions for ${NAMES[0]}` }));
+        await expect(await within(document.body).findByRole('menu')).toBeInTheDocument();
+    },
+};
+
+/** A saved view applied: its search is back in the box and its chip is pressed. */
+export const SavedViewApplied: Story = {
+    args: membersArgs,
+    parameters: membersAdapter([{ ...adminsView, is_default: true }]),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await waitFor(() => expect(canvas.getByTestId('grid-view-picker')).toHaveTextContent('View: Admins'));
+        await expect(canvas.getByRole('searchbox', { name: 'Search members' })).toHaveValue(adminsNamed);
+        await expect(within(canvas.getByRole('toolbar', { name: 'Role' })).getByRole('button', { name: 'Admin' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+    },
+};
+
+/** The same in the dark theme, with a chip pressed and a row's menu open. */
+export const DarkTheme: Story = {
+    args: membersArgs,
+    parameters: membersAdapter(),
+    globals: { theme: 'dark' },
+    decorators: [
+        (Story) => (
+            <div className="flex h-[640px] flex-col bg-background p-4 text-foreground">
+                <Story />
+            </div>
+        ),
+    ],
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await userEvent.click(within(await canvas.findByRole('toolbar', { name: 'Role' })).getByRole('button', { name: 'Member' }));
+        await userEvent.click(await canvas.findByRole('button', { name: `Actions for ${NAMES[1]}` }));
+        await expect(await within(document.body).findByRole('menu')).toBeInTheDocument();
     },
 };

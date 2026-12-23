@@ -379,12 +379,12 @@ function ReasonActions({
 /**
  * Why an answer, or a steer, was not taken: the host's message, beside the
  * card it was for or over the view, cut to `NOT_TAKEN_LENGTH` characters,
- * as an alert reads it all out. Its border has a style of its own, so it
- * shows in a shadow root.
+ * as an alert reads it all out. Its border has a style of its own, and its
+ * icon's nudge down a translate written out, so both show in a shadow root.
  */
 export function NotTaken({ title, text }: { title: string; text: string }) {
     return (
-        <Alert variant="destructive" data-part="not-taken" className="mt-2 border-solid">
+        <Alert variant="destructive" data-part="not-taken" className="mt-2 border-solid [&>svg]:[translate:0_calc(var(--spacing)*0.5)]">
             <CircleAlertIcon aria-hidden="true" />
             <AlertTitle>{title}</AlertTitle>
             <div data-part="message" className="col-start-2 text-foreground [overflow-wrap:anywhere]">
@@ -504,7 +504,12 @@ export function SteerButtons({
     retrying,
 }: {
     node: RunNode;
-    onSteer?: RunCallbacks['onSteer'];
+    /*
+     | Written out, not as RunCallbacks['onSteer']: react-docgen, which
+     | Storybook builds a props table with, gives an indexed type no
+     | signature, and Storybook then fails to type the prop.
+     */
+    onSteer?: (node: RunNode, steer: RunSteer) => void;
     handBackFocus?: () => void;
     tabIndex?: number;
     place?: unknown;

@@ -1,14 +1,15 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Seven views are built so far: ./run-tree, which takes
- * `RunNode` and the types it holds, ./time-split, which takes `TimeSlice`s,
- * ./lanes, which takes `RunLane`s, ./handoff, which takes a `RunRelay`,
- * ./sequence, which takes a `RunSequence`, the ./timeline Gantt, which
- * takes `TimelineRow`, and ./fleet, which takes a list of `RunNode`s. The
- * other views are planned, and each type below names the planned view it is
- * for: ./branch-graph, ./crew and ./inbox are planned, and take `RunNode`
- * too.
+ * data holds. Nine views are built so far: ./run-tree, which takes
+ * `RunNode` and the types it holds, ./run-timeline, which takes
+ * `RunTimelineStep`, which a `RunNode` serves as, ./time-split, which takes
+ * `TimeSlice`s, ./lanes, which takes `RunLane`s, ./handoff, which takes a
+ * `RunRelay`, ./sequence, which takes a `RunSequence`, the ./timeline
+ * Gantt, which takes `TimelineRow`, ./inbox, which takes `RunNode`s, and
+ * ./fleet, which takes a list of `RunNode`s. The other views are planned,
+ * and each type below names the planned view it is for: ./branch-graph and
+ * ./crew are planned, and take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -80,7 +81,7 @@ export type RunHandoff = {
     items?: readonly RunHandoffItem[];
 };
 
-/** One of a part's latest steps (an event, a tool call), oldest first, for the planned views whose cards unfold them; ./run-tree does not show them. */
+/** One of a part's latest steps (an event, a tool call), oldest first, for ./inbox, whose cards unfold them; ./run-tree does not show them. A step with no label is left out. */
 export type RunStep = {
     id?: string;
     label: string;
@@ -120,7 +121,7 @@ export type RunPart = {
     context?: RunContext | null;
     /** The names of the tools it used. */
     tools?: readonly string[];
-    /** Its latest steps, oldest first, for the planned views that unfold them. */
+    /** Its latest steps, oldest first, for ./inbox, whose cards unfold them. */
     steps?: readonly RunStep[];
 };
 
@@ -182,7 +183,7 @@ export type RunRelay = {
 
 /* ./sequence --------------------------------------------------------------- */
 
-/** Who takes part in a sequence: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
+/** Who takes part in a sequence, and who ran a step of a run timeline: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
 export type SequenceParticipantKind = 'person' | 'worker' | 'tool' | 'external';
 
 /** A column of a sequence diagram, with its lifeline. */
@@ -270,4 +271,55 @@ export type TimelineRow = {
     name: string;
     bars: readonly RunPart[];
     children?: readonly TimelineRow[];
+};
+
+/* ./run-timeline ----------------------------------------------------------- */
+
+/**
+ * Who or what ran a step, in the kinds a sequence's participants take: a
+ * person, a worker (a stage's role, and the agent that took it), a tool (a
+ * command), or something outside the run (another run). `caption` says
+ * more: the agent a worker ran on, or the model.
+ */
+export type RunActor = {
+    name: string;
+    kind?: SequenceParticipantKind | null;
+    caption?: string | null;
+};
+
+/**
+ * A gate a person answers: what it asks and, once answered, the answer, who
+ * gave it, when and why. It waits while its step needs a person and nobody
+ * has answered.
+ */
+export type RunGate = {
+    /** What it asks; a needs-person step's `reason` when left out. */
+    question?: string | null;
+    answer?: RunAnswer | null;
+    /** Who answered. */
+    by?: string | null;
+    /** When it was answered. */
+    at?: RunMoment | null;
+    /** Why, in the words of the person who answered. */
+    reason?: string | null;
+};
+
+/**
+ * A step of a run timeline: a node that can also say who ran it, the gate it
+ * waited at, and its earlier attempts. A step keeps its id from one attempt
+ * to the next: its own fields are its latest attempt's, and each earlier
+ * attempt is a step of its own, with an id of its own. A `RunNode` is a step
+ * as it is, and a step is a `RunNode`, so one tree serves both views.
+ */
+export type RunTimelineStep = RunPart & {
+    /** Its sub-steps, or the steps of a run it started, in any order: the timeline orders them by start. */
+    children?: readonly RunTimelineStep[];
+    /** Its children run at the same time (a parallel stage's branches). */
+    parallel?: boolean;
+    by?: RunActor | null;
+    gate?: RunGate | null;
+    /** The attempts before this one, oldest first. */
+    earlierAttempts?: readonly RunTimelineStep[];
+    /** How many attempts it may take, for `Attempt 2 of 3`. */
+    maxAttempts?: number | null;
 };

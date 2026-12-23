@@ -11,6 +11,12 @@ import { TableBody, TableCell, TableRow } from '../table';
 /** The id of a selectable grid's checkbox column. */
 export const SELECT_COLUMN_ID = 'select';
 
+/** The id of the last column of a grid with a row menu, which holds each row's ⋯ button. */
+export const ROW_MENU_COLUMN_ID = 'row-menu';
+
+/** Keeps a click or key in a cell from reaching the row, which would open it. */
+const stayInCell = (event: { stopPropagation: () => void }) => event.stopPropagation();
+
 /**
  * Insets the table's first and last columns, so cell text sits off the box's
  * edges: a widget card's (the card's padding, moved onto the table) or a
@@ -42,7 +48,9 @@ type Props<Row extends GridRow = GridRow> = {
  * A grid's body: skeleton rows while loading, a button to confirm when the
  * data endpoint wants a fresh confirmation, the failure with a Retry, "No
  * results.", or the rows. A row opens on click or Enter/Space when
- * `onRowClick` is given; a click on the selection checkbox never opens it.
+ * `onRowClick` is given; a click on the selection checkbox never opens it,
+ * and neither does a click or a key in the row menu's cell, its menu
+ * included, which React's events reach through the menu's portal.
  */
 export function GridTableBody<Row extends GridRow = GridRow>({
     table,
@@ -146,14 +154,25 @@ export function GridTableBody<Row extends GridRow = GridRow>({
                         {row.getVisibleCells().map((cell) => (
                             <TableCell
                                 key={cell.id}
-                                className={CELL_INSET}
+                                className={cn(
+                                    CELL_INSET,
+                                    cell.column.id === ROW_MENU_COLUMN_ID &&
+                                        'w-px py-0 text-right',
+                                )}
                                 /*
                                  * Selection is its own gesture: ticking the
-                                 * checkbox must not also open the row.
+                                 * checkbox must not also open the row. Nor
+                                 * may the row menu, by pointer or key.
                                  */
                                 onClick={
-                                    cell.column.id === SELECT_COLUMN_ID
-                                        ? (event) => event.stopPropagation()
+                                    cell.column.id === SELECT_COLUMN_ID ||
+                                    cell.column.id === ROW_MENU_COLUMN_ID
+                                        ? stayInCell
+                                        : undefined
+                                }
+                                onKeyDown={
+                                    cell.column.id === ROW_MENU_COLUMN_ID
+                                        ? stayInCell
                                         : undefined
                                 }
                             >

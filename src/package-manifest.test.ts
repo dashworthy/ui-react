@@ -98,6 +98,20 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the run-timeline entry to its built files', () => {
+        expect(manifest.exports['./run-timeline']).toEqual({
+            types: './dist/run-timeline.d.ts',
+            import: './dist/run-timeline.js',
+        });
+    });
+
+    it('maps the inbox entry to its built files', () => {
+        expect(manifest.exports['./inbox']).toEqual({
+            types: './dist/inbox.d.ts',
+            import: './dist/inbox.js',
+        });
+    });
+
     it('maps the fleet entry to its built files', () => {
         expect(manifest.exports['./fleet']).toEqual({
             types: './dist/fleet.d.ts',
@@ -165,6 +179,8 @@ describe('package manifest', () => {
         expect(built).toContain('src/handoff.ts');
         expect(built).toContain('src/sequence.ts');
         expect(built).toContain('src/timeline.ts');
+        expect(built).toContain('src/run-timeline.ts');
+        expect(built).toContain('src/inbox.ts');
         expect(built).toContain('src/fleet.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
