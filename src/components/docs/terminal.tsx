@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
+import { watchScrollIn, whenPrinting } from '../../lib/docs/scroll-in';
+import { RADII } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /*
@@ -17,6 +20,11 @@ const OUTPUT_INDENT = '     ';
 /** u: the user, c: a command, o: output, a: the agent, s: a stop, y: the person, q: a question */
 export type LineKind = 'u' | 'c' | 'o' | 'a' | 's' | 'y' | 'q';
 
+/**
+ * Each line kind's classes: `line` for the line and its text, `mark` for its
+ * prefix. Draw the prefix in a TerminalPrefix, which hides it from screen
+ * readers.
+ */
 export const lineStyle: Record<
     LineKind,
     { line: string; mark: string; prefix: string }
@@ -28,7 +36,7 @@ export const lineStyle: Record<
     },
     c: { line: 'text-slate-200', mark: 'text-sky-300', prefix: '$ ' },
     o: {
-        line: 'pl-0.5 text-zinc-500',
+        line: 'pl-0.5 text-zinc-400',
         mark: 'text-zinc-700',
         prefix: OUTPUT_LEAD,
     },
@@ -44,14 +52,43 @@ export const lineStyle: Record<
 
 /** A choice in a prompt box: sky with ❯ when chosen, dim when another was. */
 export const choiceClass = (on: boolean, off: boolean) =>
-    on ? 'text-sky-400' : off ? 'text-zinc-700' : 'text-zinc-300';
-
-export const choiceText = (on: boolean, n: number, label: string) =>
-    (on ? '❯ ' : '  ') + (n + 1) + '. ' + label;
+    on ? 'text-sky-400' : off ? 'text-[#7c8aa0]' : 'text-zinc-300';
 
 /**
- * The window: a dark box with three dots and a centred title. A docs block
- * puts its tabs after the dots and its Copy button at the right.
+ * A choice's text, `❯ 2. Reject` when chosen: the ❯ is hidden from screen
+ * readers, which hear `(chosen)` instead.
+ */
+export const choiceText = (on: boolean, n: number, label: string): ReactNode => (
+    <>
+        <TerminalPrefix>{on ? '❯ ' : '  '}</TerminalPrefix>
+        {`${n + 1}. ${label}`}
+        {on && <span className="sr-only"> (chosen)</span>}
+    </>
+);
+
+/**
+ * A line's prefix, such as `$ `, `⏺ `, `❯ ` or the ⎿ lead-in: drawn for the
+ * eye, but hidden from screen readers and left out of a selection.
+ */
+export function TerminalPrefix({
+    className,
+    children,
+}: {
+    className?: string;
+    children: ReactNode;
+}) {
+    return (
+        <span aria-hidden="true" className={cn('whitespace-pre select-none', className)}>
+            {children}
+        </span>
+    );
+}
+
+/**
+ * The window: a dark box with three dots and a centred title, painted from
+ * the --docs-terminal and --docs-terminal-bar tokens. A docs block puts its
+ * tabs after the dots and its Copy button at the right. It is a named group,
+ * not a landmark, and `not-prose`, so an article's styles leave it alone.
  */
 export function TerminalWindow({
     title,
@@ -70,16 +107,18 @@ export function TerminalWindow({
     children: ReactNode;
 }) {
     return (
-        <section
+        <div
+            role="group"
             aria-label={label}
             className={cn(
-                'overflow-hidden rounded-[3px] bg-[#0e0f13] shadow-[inset_0_1px_0_rgba(255,255,255,.06)]',
+                'not-prose overflow-hidden bg-docs-terminal shadow-[inset_0_1px_0_rgba(255,255,255,.06)]',
+                RADII.terminal,
                 className,
             )}
         >
             <div
                 className={cn(
-                    'relative flex items-center gap-2 border-b border-white/[.06] bg-[#141519] px-3.5',
+                    'relative flex items-center gap-2 border-b border-white/[.06] bg-docs-terminal-bar px-3.5',
                     tabs || actions ? 'py-1.5' : 'py-3',
                 )}
             >
@@ -97,19 +136,20 @@ export function TerminalWindow({
                 )}
             </div>
             {children}
-        </section>
+        </div>
     );
 }
 
 /**
- * The terminal palette, as hex, for code that is coloured outside Tailwind
- * (Shiki's theme in lib/highlight.ts). TERMINAL_TOKEN_CLASSES below uses the same
- * values as Tailwind classes, which must be written out in full.
+ * The terminal palette, as hex, for code that is coloured outside Tailwind,
+ * such as by a syntax highlighter's theme. `background` is the
+ * --docs-terminal default. TERMINAL_TOKEN_CLASSES below uses the same values
+ * as Tailwind classes, which must be written out in full.
  */
 export const TERMINAL_PALETTE = {
     plain: '#e2e8f0',
     muted: '#94a3b8',
-    comment: '#64748b',
+    comment: '#7c8aa0',
     sky: '#38bdf8',
     violet: '#a78bfa',
     pink: '#f472b6',
@@ -121,7 +161,7 @@ export const TERMINAL_PALETTE = {
 
 /** The colours of a terminal's tokens, shared by the docs' shell blocks and terminal figures. */
 export const TERMINAL_TOKEN_CLASSES = {
-    prompt: 'text-slate-500 select-none',
+    prompt: 'text-[#7c8aa0] select-none',
     lead: 'text-zinc-600 select-none',
     name: 'font-semibold text-white',
     subcommand: 'text-[#38bdf8]',
@@ -130,11 +170,11 @@ export const TERMINAL_TOKEN_CLASSES = {
     key: 'text-[#f472b6]',
     value: 'text-white',
     string: 'text-[#86efac]',
-    comment: 'italic text-slate-500',
+    comment: 'italic text-[#7c8aa0]',
     keyword: 'text-[#a78bfa]',
     plain: 'text-slate-200',
     output: 'text-[#cbd5e1]',
-    punct: 'text-slate-500',
+    punct: 'text-[#7c8aa0]',
     stage: 'text-[#38bdf8]',
     number: 'text-white',
     good: 'text-[#86efac]',
@@ -161,12 +201,18 @@ export function paint(tokens: readonly Token[]): ReactNode[] {
     ));
 }
 
-// The parts of an output line that get a colour of their own, in order of precedence.
+/*
+ * The parts of an output line that get a colour of their own, in order of
+ * precedence: a run id, a key=value pair, a stage name, then status words
+ * and numbers. A stage name is known by the words before it, which would
+ * take lookbehind to match here, and Safari before 16.4 cannot load a
+ * pattern with lookbehind; so stageStarts finds stage names apart, and
+ * outputTokens takes whichever part starts first.
+ */
 const OUTPUT_PART = new RegExp(
     [
         String.raw`(?<run>\br-\d{1,9}\b)`,
         String.raw`(?<key>\b[A-Za-z][\w.-]*)=(?<value>\S+)`,
-        String.raw`(?<stage>(?<=\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) )[A-Za-z][\w-]*|(?<=· )[A-Za-z][\w-]*(?= \((?:agent|command|group)\b))`,
         String.raw`(?<good>✓|\b(?:passed|approved|done|no problems)\b)`,
         String.raw`(?<wait>\b(?:waits|waiting|[Ss]topped)\b)`,
         String.raw`(?<bad>\b(?:failed|timeout|lost)\b)`,
@@ -174,6 +220,37 @@ const OUTPUT_PART = new RegExp(
     ].join('|'),
     'g',
 );
+
+/** The words that name a stage after them, such as `waiting at plan`, ending where the name starts. */
+const BEFORE_STAGE = /\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) $/;
+const STAGE_NAME = /^[A-Za-z][\w-]*/;
+/** A stage in a list of them, after a `· `: `· review (agent)`. */
+const LISTED_STAGE = /^[A-Za-z][\w-]*(?= \((?:agent|command|group)\b)/;
+
+/** Where each stage name of a line starts, and the name. */
+function stageStarts(text: string): { start: number; name: string }[] {
+    const stages: { start: number; name: string }[] = [];
+
+    for (let start = 1; start < text.length; start += 1) {
+        if (text[start - 1] !== ' ') {
+            continue;
+        }
+
+        const before = text.slice(0, start);
+        const rest = text.slice(start);
+        const name = BEFORE_STAGE.test(before)
+            ? STAGE_NAME.exec(rest)?.[0]
+            : before.endsWith('· ')
+              ? LISTED_STAGE.exec(rest)?.[0]
+              : undefined;
+
+        if (name !== undefined) {
+            stages.push({ start, name });
+        }
+    }
+
+    return stages;
+}
 
 // A JSON string, number or literal, or a piece of punctuation.
 const JSON_PART =
@@ -245,11 +322,39 @@ export function outputTokens(text: string): Token[] {
     }
 
     const tokens: Token[] = [];
+    const stages = stageStarts(text);
     let at = 0;
 
-    for (const match of text.matchAll(OUTPUT_PART)) {
-        const start = match.index ?? 0;
-        const groups = match.groups ?? {};
+    for (;;) {
+        OUTPUT_PART.lastIndex = at;
+        const match = OUTPUT_PART.exec(text);
+        const groups = match?.groups ?? {};
+        const stage = stages.find((found) => found.start >= at);
+        // A stage name takes precedence over all but a run id or key=value starting where it does.
+        const stageFirst =
+            stage !== undefined &&
+            (match === null ||
+                stage.start < match.index ||
+                (stage.start === match.index &&
+                    groups.run === undefined &&
+                    groups.key === undefined));
+
+        if (stageFirst) {
+            if (stage.start > at) {
+                tokens.push({ text: text.slice(at, stage.start), colour: 'output' });
+            }
+
+            tokens.push({ text: stage.name, colour: 'stage' });
+            at = stage.start + stage.name.length;
+
+            continue;
+        }
+
+        if (match === null) {
+            break;
+        }
+
+        const start = match.index;
 
         if (start > at) {
             tokens.push({ text: text.slice(at, start), colour: 'output' });
@@ -263,7 +368,7 @@ export function outputTokens(text: string): Token[] {
             );
         } else {
             const colour = (
-                ['run', 'stage', 'good', 'wait', 'bad', 'number'] as const
+                ['run', 'good', 'wait', 'bad', 'number'] as const
             ).find((name) => groups[name] !== undefined);
             tokens.push({ text: match[0], colour: colour ?? 'output' });
         }
@@ -282,11 +387,9 @@ export function outputTokens(text: string): Token[] {
 export function OutputLine({ text, first }: { text: string; first: boolean }) {
     return (
         <span className="flex min-h-[1lh]">
-            <span
-                className={cn('flex-none whitespace-pre', TERMINAL_TOKEN_CLASSES.lead)}
-            >
+            <TerminalPrefix className={cn('flex-none', TERMINAL_TOKEN_CLASSES.lead)}>
                 {first ? OUTPUT_LEAD : OUTPUT_INDENT}
-            </span>
+            </TerminalPrefix>
             <span className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap">
                 {paint(outputTokens(text))}
             </span>
@@ -310,24 +413,37 @@ export function isAnimated(steps: readonly number[]): boolean {
 }
 
 /**
- * Reveals a terminal's steps once it is 40% in view, once per page load:
+ * Reveals a terminal's steps once it scrolls into view, once per page load:
  * a typed step (its length in characters) types at about 30ms a character,
  * a command taking at most a second, and every other step (0) appears 120ms
- * after the one before. The server, a reader who prefers reduced motion and
- * a terminal that does not animate all show every step at once; the hidden
- * steps keep their space, so nothing moves.
+ * after the one before. It plays once 40% of the terminal is in view, or as
+ * much as fits for one taller than 2.5 viewports. The server, a reader who
+ * prefers reduced motion, a terminal that does not animate, one already in
+ * view when the page draws it and a page being printed all show every step
+ * at once; the hidden steps keep their space, so nothing moves.
  */
 export function useReveal(
     ref: RefObject<HTMLElement | null>,
     steps: readonly number[],
 ): Reveal {
-    const done = { step: steps.length, chars: 0 };
-    const [reveal, setReveal] = useState<Reveal>(done);
+    const [reveal, setReveal] = useState<Reveal>({
+        step: steps.length,
+        chars: 0,
+    });
     const key = steps.join(',');
 
     useEffect(() => {
         const element = ref.current;
         const counts = key === '' ? [] : key.split(',').map(Number);
+        const showAll = () =>
+            setReveal((shown) =>
+                shown.step === counts.length && shown.chars === 0
+                    ? shown
+                    : { step: counts.length, chars: 0 },
+            );
+
+        // Steps that change show whole, whatever the last ones had reached.
+        showAll();
 
         if (
             element === null ||
@@ -339,7 +455,6 @@ export function useReveal(
         }
 
         let timer: number | undefined;
-        setReveal({ step: 0, chars: 0 });
 
         const run = (step: number, chars: number) => {
             setReveal({ step, chars });
@@ -358,19 +473,19 @@ export function useReveal(
             }
         };
 
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (entries.some((entry) => entry.isIntersecting)) {
-                    observer.disconnect();
-                    run(0, 0);
-                }
-            },
-            { threshold: 0.4 },
-        );
-        observer.observe(element);
+        const stopWatching = watchScrollIn(element, {
+            hide: () => setReveal({ step: 0, chars: 0 }),
+            play: () => run(0, 0),
+        });
+        const stopPrinting = whenPrinting(() => {
+            stopWatching();
+            window.clearTimeout(timer);
+            flushSync(showAll);
+        });
 
         return () => {
-            observer.disconnect();
+            stopWatching();
+            stopPrinting();
             window.clearTimeout(timer);
         };
     }, [ref, key]);
@@ -401,7 +516,8 @@ export function Caret() {
 
 /**
  * Tokens with the first `chars` characters shown and the rest kept, invisible,
- * in their place; with the caret after the shown part.
+ * in their place; with the caret after the shown part. Screen readers get the
+ * whole text at once instead of the part typed so far.
  */
 export function typed(tokens: readonly Token[], chars: number): ReactNode[] {
     const out: ReactNode[] = [];
@@ -442,5 +558,12 @@ export function typed(tokens: readonly Token[], chars: number): ReactNode[] {
         out.push(<Caret key="caret" />);
     }
 
-    return out;
+    return [
+        <span key="whole" className="sr-only">
+            {tokens.map((token) => token.text).join('')}
+        </span>,
+        <span key="typed" aria-hidden="true">
+            {out}
+        </span>,
+    ];
 }

@@ -24,7 +24,7 @@ describe('Compare', () => {
 
         expect(wrong).toHaveTextContent('✕Without --handoff');
         expect(right).toHaveTextContent('✓With --handoff');
-        const terminals = screen.getAllByRole('region', { name: 'terminal' });
+        const terminals = screen.getAllByRole('group', { name: 'terminal' });
 
         expect(terminals).toHaveLength(2);
         expect(terminals[0]).toHaveTextContent('loom: give --handoff');

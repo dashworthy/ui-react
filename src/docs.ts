@@ -1,9 +1,32 @@
-export * from './components/docs/docs-router';
-export * from './components/docs/figure-frame';
-export * from './components/docs/terminal';
-export * from './lib/docs/stored';
-export * from './lib/docs/spec-lines';
-export * from './lib/docs/use-scroll-in';
+/*
+ * The ./docs entry. It names what it exports, so the docs' internals stay
+ * out: the figures' animation helpers (END, progress, rise), the terminal's
+ * drawing helpers (paint, typed, Caret) and the resetStored test helper.
+ * The docs components import those from their modules.
+ */
+export { DocsLink, DocsRouterProvider, useDocsRouter } from './components/docs/docs-router';
+export type { DocsLinkProps, DocsRouter } from './components/docs/docs-router';
+export { FigureFrame } from './components/docs/figure-frame';
+export {
+    choiceClass,
+    choiceText,
+    isAnimated,
+    jsonTokens,
+    lineStyle,
+    OUTPUT_LEAD,
+    OutputLine,
+    outputTokens,
+    stateOf,
+    TERMINAL_PALETTE,
+    TERMINAL_TOKEN_CLASSES,
+    TerminalPrefix,
+    TerminalWindow,
+    useReveal,
+} from './components/docs/terminal';
+export type { LineKind, Reveal, Token as TerminalToken, TokenColour } from './components/docs/terminal';
+export { useStored, writeStored } from './lib/docs/stored';
+export { specLines } from './lib/docs/spec-lines';
+export { useScrollIn } from './lib/docs/use-scroll-in';
 export * from './components/docs/callout';
 export * from './components/docs/steps';
 export * from './components/docs/field-table';
@@ -14,7 +37,20 @@ export * from './components/docs/on-this-page';
 export * from './components/docs/docs-sidebar';
 export * from './components/docs/docs-search';
 export * from './components/docs/version-select';
-export * from './components/docs/shell-code';
-export * from './components/docs/code-block';
-export * from './components/docs/highlighted-code';
-export * from './components/docs/compare';
+export {
+    chunks,
+    commandTokens,
+    isShell,
+    ShellCliProvider,
+    ShellCode,
+    ShellCommandLine,
+    shellCopyText,
+    ShellInline,
+    useShellCli,
+} from './components/docs/shell-code';
+export type { ShellCli } from './components/docs/shell-code';
+export { CodeBlock, CopyButton } from './components/docs/code-block';
+export type { CodeBlockProps, CodeTab } from './components/docs/code-block';
+export { HighlightedCode } from './components/docs/highlighted-code';
+export { Compare } from './components/docs/compare';
+export type { CompareSide } from './components/docs/compare';
