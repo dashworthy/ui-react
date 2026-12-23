@@ -1,0 +1,470 @@
+import { EditorSelection } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { DIAGRAM_BLOCK } from '../../lib/markdown/format';
+import { inShadow } from '../../test-shadow';
+import { MarkdownEditor } from './markdown-editor';
+import type { MarkdownEditorProps } from './markdown-editor';
+
+afterEach(() => document.body.replaceChildren());
+
+/** The editor's text box and its CodeMirror view. */
+function textBox(name = 'Instructions', within: ParentNode = document) {
+    const box = [...within.querySelectorAll<HTMLElement>('[role="textbox"]')].find((element) => element.getAttribute('aria-label') === name) ?? screen.getByRole('textbox', { name });
+
+    return { box, view: EditorView.findFromDOM(box)! };
+}
+
+function renderEditor(props: Partial<MarkdownEditorProps> = {}) {
+    const onChange = vi.fn();
+    const result = render(
+        <form>
+            <MarkdownEditor aria-label="Instructions" name="instructions" onChange={onChange} {...props} />
+        </form>,
+    );
+
+    return { ...result, onChange, form: result.container.querySelector('form')!, ...textBox() };
+}
+
+/** Selects `text` in the editor, the first time it appears. */
+function select(view: EditorView, text: string) {
+    const from = view.state.doc.toString().indexOf(text);
+
+    act(() => view.dispatch({ selection: EditorSelection.range(from, from + text.length) }));
+}
+
+/** Types `text` at the cursor, as CodeMirror's input does. */
+function type(view: EditorView, text: string) {
+    act(() => view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.type' }));
+}
+
+const posted = (form: HTMLFormElement) => new FormData(form).get('instructions');
+
+describe('MarkdownEditor', () => {
+    it('is a text box named, described and marked invalid as the form says', () => {
+        render(
+            <>
+                <span id="label">Worker instructions</span>
+                <span id="error">Write at least one line.</span>
+                <MarkdownEditor id="instructions" aria-labelledby="label" aria-describedby="error" aria-invalid />
+            </>,
+        );
+
+        const box = screen.getByRole('textbox', { name: 'Worker instructions' });
+
+        expect(box).toHaveAttribute('id', 'instructions');
+        expect(box).toHaveAccessibleDescription('Write at least one line.');
+        expect(box).toHaveAttribute('aria-invalid', 'true');
+        expect(box).toHaveAttribute('aria-multiline', 'true');
+        expect(box.closest('[data-slot="markdown-editor"]')).toHaveAttribute('data-invalid', 'true');
+        expect(box.closest('[data-slot="markdown-editor"]')).toHaveClass('border-destructive-foreground');
+    });
+
+    it('draws a valid editor with the control border and no aria-invalid', () => {
+        const { box } = renderEditor({ 'aria-invalid': false });
+
+        expect(box).not.toHaveAttribute('aria-invalid');
+        expect(box.closest('[data-slot="markdown-editor"]')).toHaveClass('border-control');
+    });
+
+    it('shows the placeholder while the text is empty', () => {
+        const { box, container } = renderEditor({ placeholder: 'Tell the worker what to do' });
+
+        expect(box).toHaveAttribute('aria-placeholder', 'Tell the worker what to do');
+        expect(container.querySelector('.cm-placeholder')).toHaveTextContent('Tell the worker what to do');
+    });
+
+    it('grows from its min height to its max height, then scrolls', () => {
+        const { box } = renderEditor({ minHeight: 120, maxHeight: '30rem' });
+        const frame = box.closest<HTMLElement>('[data-slot="markdown-editor"]')!;
+
+        expect(frame.style.getPropertyValue('--markdown-editor-min-height')).toBe('120px');
+        expect(frame.style.getPropertyValue('--markdown-editor-max-height')).toBe('30rem');
+    });
+
+    describe('the text it saves', () => {
+        const exact = 'Line one  \r\n\tindented\rold Mac line\n\n  - [ ] trailing\t​\n';
+
+        it('posts the text exactly as given, CR, CRLF, tabs, trailing spaces and invisible characters included', () => {
+            const { form, view } = renderEditor({ defaultValue: exact });
+
+            expect(view.state.doc.toString()).toBe(exact);
+            expect(posted(form)).toBe(exact);
+        });
+
+        it('posts and reports exactly what was typed, and changes nothing else', () => {
+            const { form, view, onChange } = renderEditor({ defaultValue: exact });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(exact.length) }));
+            type(view, 'two spaces  \tand a tab');
+
+            expect(onChange).toHaveBeenLastCalledWith(`${exact}two spaces  \tand a tab`);
+            expect(posted(form)).toBe(`${exact}two spaces  \tand a tab`);
+        });
+
+        it('writes only a line break on Enter: no list marker and no indent it was not given', () => {
+            const { view, box, onChange } = renderEditor({ defaultValue: '\t- a tab-indented item' });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+            act(() => {
+                fireEvent.keyDown(box, { key: 'Enter' });
+            });
+
+            expect(onChange).toHaveBeenLastCalledWith('\t- a tab-indented item\n');
+        });
+
+        it('pastes exactly what was copied: an address over a selection stays an address, and CRLF stays CRLF', () => {
+            const { view, box, onChange } = renderEditor({ defaultValue: 'see the docs' });
+            const paste = (text: string) =>
+                act(() => {
+                    fireEvent.paste(box, { clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') } });
+                });
+
+            select(view, 'the docs');
+            paste('https://example.com/docs');
+            expect(onChange).toHaveBeenLastCalledWith('see https://example.com/docs');
+
+            paste('\r\none\r\ntwo');
+            expect(onChange).toHaveBeenLastCalledWith('see https://example.com/docs\r\none\r\ntwo');
+        });
+
+        it('takes a new value from the app without reporting it back, and posts it', () => {
+            function Host() {
+                const [value, setValue] = useState('first');
+
+                return (
+                    <form>
+                        <MarkdownEditor aria-label="Instructions" name="instructions" value={value} onChange={setValue} />
+                        <button type="button" onClick={() => setValue('second\r\nline')}>
+                            Load
+                        </button>
+                    </form>
+                );
+            }
+            const { container } = render(<Host />);
+            const { view } = textBox();
+            const form = container.querySelector('form')!;
+
+            fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+
+            expect(view.state.doc.toString()).toBe('second\r\nline');
+            expect(posted(form)).toBe('second\r\nline');
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+            type(view, '!');
+
+            expect(posted(form)).toBe('second\r\nline!');
+        });
+
+        it('does not call onChange when the value comes from the app', () => {
+            const onChange = vi.fn();
+            const { rerender } = render(<MarkdownEditor aria-label="Instructions" value="one" onChange={onChange} />);
+
+            rerender(<MarkdownEditor aria-label="Instructions" value="two" onChange={onChange} />);
+
+            expect(textBox().view.state.doc.toString()).toBe('two');
+            expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it('posts nothing when disabled, as a disabled field does not, and posts when read-only', () => {
+            const disabled = renderEditor({ defaultValue: 'kept', disabled: true });
+
+            expect(new FormData(disabled.form).has('instructions')).toBe(false);
+            disabled.unmount();
+
+            const readOnly = renderEditor({ defaultValue: 'kept', readOnly: true });
+
+            expect(posted(readOnly.form)).toBe('kept');
+        });
+
+        it('has no hidden input without a name', () => {
+            const { container } = render(<MarkdownEditor aria-label="Instructions" defaultValue="x" />);
+
+            expect(container.querySelector('input[type="hidden"]')).toBeNull();
+        });
+    });
+
+    describe('the toolbar', () => {
+        it('is an ARIA toolbar that controls the text box, with a button for each action', () => {
+            const { box } = renderEditor();
+            const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
+
+            expect(toolbar).toHaveAttribute('aria-controls', box.id);
+            expect(within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+                'Heading',
+                'Bold',
+                'Italic',
+                'Bulleted list',
+                'Numbered list',
+                'Inline code',
+                'Code block',
+                'Link',
+                'Diagram',
+            ]);
+            expect(screen.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-keyshortcuts', 'Control+B');
+            expect(screen.getByRole('button', { name: 'Italic' })).toHaveAttribute('title', 'Italic (Ctrl+I)');
+        });
+
+        it.each([
+            ['Heading', 'Intro', '### Intro\nmake this bold'],
+            ['Bold', 'this', 'Intro\nmake **this** bold'],
+            ['Italic', 'this', 'Intro\nmake _this_ bold'],
+            ['Bulleted list', 'Intro\nmake', '- Intro\n- make this bold'],
+            ['Numbered list', 'Intro\nmake', '1. Intro\n2. make this bold'],
+            ['Inline code', 'this', 'Intro\nmake `this` bold'],
+            ['Code block', 'make this bold', 'Intro\n```\nmake this bold\n```'],
+            ['Link', 'this', 'Intro\nmake [this](url) bold'],
+            ['Diagram', 'bold', `Intro\nmake this bold\n${DIAGRAM_BLOCK}`],
+        ])('%s works on the selection, and gives the focus back to the text', async (name, selected, expected) => {
+            const { view, box, onChange, form } = renderEditor({ defaultValue: 'Intro\nmake this bold' });
+
+            select(view, selected);
+            await userEvent.click(screen.getByRole('button', { name }));
+
+            expect(onChange).toHaveBeenLastCalledWith(expected);
+            expect(posted(form)).toBe(expected);
+            expect(document.activeElement).toBe(box);
+        });
+
+        it('keeps the focus in the text when a button is pressed with the mouse', () => {
+            const { box } = renderEditor();
+
+            box.focus();
+
+            expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Bold' }))).toBe(false);
+        });
+
+        it('is one Tab stop, and the arrow keys, Home and End move along it, round at the ends', async () => {
+            renderEditor();
+            const buttons = within(screen.getByRole('toolbar')).getAllByRole('button');
+
+            expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[0]]);
+
+            buttons[0].focus();
+            await userEvent.keyboard('{ArrowRight}');
+            expect(document.activeElement).toBe(buttons[1]);
+            expect(buttons.filter((button) => button.tabIndex === 0)).toEqual([buttons[1]]);
+
+            await userEvent.keyboard('{End}');
+            expect(document.activeElement).toBe(buttons.at(-1));
+            await userEvent.keyboard('{ArrowRight}');
+            expect(document.activeElement).toBe(buttons[0]);
+            await userEvent.keyboard('{ArrowLeft}');
+            expect(document.activeElement).toBe(buttons.at(-1));
+            await userEvent.keyboard('{Home}');
+            expect(document.activeElement).toBe(buttons[0]);
+        });
+
+        it('runs from the keyboard: Tab onto it, Enter on a button', async () => {
+            const { view, onChange } = renderEditor({ defaultValue: 'make this bold' });
+
+            select(view, 'this');
+            screen.getByRole('tab', { name: 'Write' }).focus();
+            await userEvent.tab();
+            expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Heading' }));
+            await userEvent.keyboard('{ArrowRight}{Enter}');
+
+            expect(onChange).toHaveBeenLastCalledWith('make **this** bold');
+        });
+
+        it.each([{ disabled: true }, { readOnly: true }])('cannot be used when %o', (props) => {
+            renderEditor({ defaultValue: 'x', ...props });
+
+            for (const button of within(screen.getByRole('toolbar')).getAllByRole('button')) {
+                expect(button).toBeDisabled();
+            }
+        });
+    });
+
+    describe('the shortcuts', () => {
+        it.each([
+            ['b', 'make **this** bold'],
+            ['i', 'make _this_ bold'],
+        ])('Ctrl+%s wraps the selection', (key, expected) => {
+            const { view, box, onChange } = renderEditor({ defaultValue: 'make this bold' });
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key, ctrlKey: true });
+            });
+
+            expect(onChange).toHaveBeenLastCalledWith(expected);
+        });
+
+        it('takes the bold off again with a second Ctrl+B, as one undo step each', () => {
+            const { view, box, onChange } = renderEditor({ defaultValue: 'make this bold' });
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key: 'b', ctrlKey: true });
+                fireEvent.keyDown(box, { key: 'b', ctrlKey: true });
+            });
+            expect(onChange).toHaveBeenLastCalledWith('make this bold');
+
+            act(() => {
+                fireEvent.keyDown(box, { key: 'z', ctrlKey: true });
+            });
+            expect(onChange).toHaveBeenLastCalledWith('make **this** bold');
+        });
+
+        it('changes nothing in a read-only editor', () => {
+            const { view, box, onChange } = renderEditor({ defaultValue: 'make this bold', readOnly: true });
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key: 'b', ctrlKey: true });
+                fireEvent.keyDown(box, { key: 'i', ctrlKey: true });
+            });
+
+            expect(onChange).not.toHaveBeenCalled();
+            expect(view.state.doc.toString()).toBe('make this bold');
+        });
+    });
+
+    describe('Write and Preview', () => {
+        it('shows the text drawn as markdown in Preview, without the toolbar, and keeps the editor as it was', async () => {
+            const { view } = renderEditor({ defaultValue: '## Steps\n\n- run the **tests**' });
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            const panel = screen.getByRole('tabpanel', { name: 'Preview' });
+
+            expect(within(panel).getByRole('heading', { level: 2, name: 'Steps' })).toBeInTheDocument();
+            expect(within(panel).getByText('tests').tagName).toBe('STRONG');
+            expect(screen.queryByRole('toolbar')).toBeNull();
+            expect(screen.queryByRole('textbox')).toBeNull();
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Write' }));
+
+            expect(textBox().view).toBe(view);
+            expect(screen.getByRole('toolbar')).toBeInTheDocument();
+        });
+
+        it('says there is nothing to preview when the text is blank', async () => {
+            renderEditor({ defaultValue: ' \n ' });
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            expect(screen.getByRole('tabpanel')).toHaveTextContent('Nothing to preview.');
+        });
+
+        it('previews what was typed since it opened', async () => {
+            const { view } = renderEditor();
+
+            type(view, '# Typed');
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            expect(screen.getByRole('heading', { level: 1, name: 'Typed' })).toBeInTheDocument();
+        });
+
+        it('opens on Preview when asked, and the arrow keys move between the tabs', async () => {
+            renderEditor({ defaultValue: 'Some *text*', defaultTab: 'preview' });
+
+            expect(screen.getByRole('tab', { name: 'Preview' })).toHaveAttribute('aria-selected', 'true');
+
+            screen.getByRole('tab', { name: 'Preview' }).focus();
+            await userEvent.keyboard('{ArrowLeft}');
+
+            expect(screen.getByRole('tab', { name: 'Write' })).toHaveAttribute('aria-selected', 'true');
+        });
+
+        it('lets a disabled or read-only editor show its preview', async () => {
+            renderEditor({ defaultValue: '**kept**', disabled: true });
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            expect(within(screen.getByRole('tabpanel', { name: 'Preview' })).getByText('kept').tagName).toBe('STRONG');
+        });
+    });
+
+    describe('disabled and read-only', () => {
+        it('cannot be edited or focused when disabled, and says so', () => {
+            const { box, view } = renderEditor({ defaultValue: 'x', disabled: true });
+
+            expect(box).toHaveAttribute('contenteditable', 'false');
+            expect(box).toHaveAttribute('aria-disabled', 'true');
+            expect(view.state.readOnly).toBe(true);
+        });
+
+        it('can be focused but not edited when read-only, and says so', () => {
+            const { box, view } = renderEditor({ defaultValue: 'x', readOnly: true });
+
+            expect(box).toHaveAttribute('contenteditable', 'true');
+            expect(box).toHaveAttribute('aria-readonly', 'true');
+            expect(box).not.toHaveAttribute('aria-disabled');
+            expect(view.state.readOnly).toBe(true);
+        });
+
+        it('follows disabled and readOnly as they change', () => {
+            const { rerender } = render(<MarkdownEditor aria-label="Instructions" defaultValue="x" disabled />);
+
+            rerender(<MarkdownEditor aria-label="Instructions" defaultValue="x" />);
+
+            const { box, view } = textBox();
+
+            expect(box).toHaveAttribute('contenteditable', 'true');
+            expect(box).not.toHaveAttribute('aria-disabled');
+            expect(view.state.readOnly).toBe(false);
+        });
+    });
+
+    describe('in a shadow root', () => {
+        it('mounts CodeMirror in the root, with its styles in the root', () => {
+            const { shadow, mount } = inShadow();
+
+            render(<MarkdownEditor aria-label="Shadowed" defaultValue="# In a root" />, { container: mount });
+
+            const content = shadow.querySelector<HTMLElement>('.cm-content')!;
+            const view = EditorView.findFromDOM(content)!;
+            const styles = [...shadow.querySelectorAll('style')].map((style) => style.textContent).join('\n');
+
+            expect(view.root).toBe(shadow);
+            expect(styles).toMatch(/\.cm-scroller/);
+            expect(styles).toMatch(/--markdown-editor-max-height/);
+        });
+
+        it('moves along the toolbar and the tabs with the arrow keys there, where document.activeElement is the host', async () => {
+            const { shadow, mount } = inShadow();
+
+            render(<MarkdownEditor aria-label="Shadowed" defaultValue="x" />, { container: mount });
+
+            const buttons = [...shadow.querySelectorAll<HTMLElement>('[role="toolbar"] button')];
+
+            buttons[0].focus();
+            fireEvent.keyDown(buttons[0], { key: 'ArrowRight' });
+            expect(shadow.activeElement).toBe(buttons[1]);
+            fireEvent.keyDown(buttons[1], { key: 'End' });
+            expect(shadow.activeElement).toBe(buttons.at(-1));
+
+            const [write, preview] = shadow.querySelectorAll<HTMLElement>('[role="tab"]');
+
+            write.focus();
+            fireEvent.keyDown(write, { key: 'ArrowRight' });
+            expect(shadow.activeElement).toBe(preview);
+            expect(preview).toHaveAttribute('aria-selected', 'true');
+        });
+
+        it('formats there, from the toolbar and from the keyboard', () => {
+            const { shadow, mount } = inShadow();
+            const onChange = vi.fn();
+
+            render(<MarkdownEditor aria-label="Shadowed" defaultValue="make this bold" onChange={onChange} />, { container: mount });
+
+            const { box, view } = textBox('Shadowed', shadow);
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key: 'b', ctrlKey: true });
+            });
+            expect(onChange).toHaveBeenLastCalledWith('make **this** bold');
+
+            fireEvent.click(shadow.querySelector<HTMLElement>('[aria-label="Italic"]')!);
+            expect(onChange).toHaveBeenLastCalledWith('make **_this_** bold');
+            expect(shadow.activeElement).toBe(box);
+        });
+    });
+});

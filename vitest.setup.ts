@@ -32,3 +32,8 @@ window.matchMedia ??= (query: string) =>
 
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
+
+// jsdom lays nothing out, and has no Range rects. CodeMirror (the markdown editor) measures its text with them after
+// each update, and a missing method there throws outside the test. An empty list and an empty rect stand in.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
