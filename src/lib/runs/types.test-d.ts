@@ -7,6 +7,7 @@ import type {
     RunMoment,
     RunNode,
     RunPart,
+    RunRelay,
     RunStatus,
     RunSteer,
     RunTimelineStep,
@@ -47,6 +48,10 @@ describe('run types', () => {
 
     it('lets a slice say since when it has been growing', () => {
         expectTypeOf<TimeSlice['growingSince']>().toEqualTypeOf<RunMoment | null | undefined>();
+    });
+
+    it('lets a relay say which run it is, so another run is drawn afresh', () => {
+        expectTypeOf<RunRelay['id']>().toEqualTypeOf<string | null | undefined>();
     });
 
     it('steers with a stop, a retry or a message', () => {

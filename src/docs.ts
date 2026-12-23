@@ -56,3 +56,48 @@ export { DocsSidebar } from './components/docs/docs-sidebar';
 export type { DocsNavGroup, DocsNavItem, DocsPageIcon, DocsSidebarProps } from './components/docs/docs-sidebar';
 export { parseOpenGroups, sidebarKey, useOpenGroups } from './lib/docs/sidebar-state';
 export type { OpenGroups } from './lib/docs/sidebar-state';
+export { DocsSearch } from './components/docs/docs-search';
+export type { DocsSearchPage, DocsSearchProps } from './components/docs/docs-search';
+export { VersionSelect } from './components/docs/version-select';
+export type { DocsVersion, VersionSelectProps } from './components/docs/version-select';
+export {
+    chunks,
+    commandTokens,
+    isShell,
+    ShellCliProvider,
+    ShellCode,
+    ShellCommandLine,
+    shellCopyText,
+    ShellInline,
+    useShellCli,
+} from './components/docs/shell-code';
+export type { ShellCli } from './components/docs/shell-code';
+export { CodeBlock, CopyButton } from './components/docs/code-block';
+export type { CodeBlockProps, CodeTab } from './components/docs/code-block';
+export { HighlightedCode } from './components/docs/highlighted-code';
+export { Compare } from './components/docs/compare';
+export type { CompareSide } from './components/docs/compare';
+export { COMMAND_MODE_KEY, CommandCard } from './components/docs/command-card';
+export type { CommandCardOption, CommandCardProps, ValueCheck } from './components/docs/command-card';
+export { ArrowMarkers, Connector, DIAGRAM_LINE, DIAGRAM_LOOP, edgeLabel, nodeClasses, NodeMark } from './components/docs/diagram-parts';
+export type { NodeKind } from './components/docs/diagram-parts';
+export { FlowCanvas, FlowDiagram } from './components/docs/flow-diagram';
+export type { FlowDiagramProps } from './components/docs/flow-diagram';
+export { flowProblem, parseFlow, readFlow } from './lib/docs/flow-spec';
+export type { FlowEdge, FlowNode, FlowReading, FlowSpec } from './lib/docs/flow-spec';
+export { FolderTree } from './components/docs/folder-tree';
+export type { FolderTreeProps } from './components/docs/folder-tree';
+export { parseTree } from './lib/docs/tree-spec';
+export type { TreeRowSpec, TreeSpec } from './lib/docs/tree-spec';
+export { Lanes } from './components/docs/lanes';
+export type { LanesProps } from './components/docs/lanes';
+export { parseLanes } from './lib/docs/lanes-spec';
+export type { LaneStep, LanesSpec } from './lib/docs/lanes-spec';
+export { TerminalFigure } from './components/docs/terminal-figure';
+export type { TerminalFigureProps } from './components/docs/terminal-figure';
+export { parseTerminal } from './lib/docs/terminal-spec';
+export type { TermItem, TerminalSpec, TermWindow } from './lib/docs/terminal-spec';
+export { TroubleshootCards } from './components/docs/troubleshoot';
+export type { TroubleshootCardsProps } from './components/docs/troubleshoot';
+export { parseTroubleshoot } from './lib/docs/troubleshoot-spec';
+export type { TroubleshootEntry } from './lib/docs/troubleshoot-spec';
