@@ -55,8 +55,9 @@ export function FigureFrame({
                     aria-label="Play the figure again"
                     title="Play again"
                     className={cn(
-                        'absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
-                        // It may sit over a terminal's bar, where the accent alone is under 3:1.
+                        'absolute top-3 right-3 z-10 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
+                        // It may sit over a terminal's bar, where the accent alone is under 3:1. The bar is positioned and
+                        // later in the tree, so without z-10 it would paint over the control and take its clicks.
                         FOCUS.ring,
                     )}
                 >

@@ -74,4 +74,15 @@ describe('FigureFrame', () => {
             '[ FIGURE 3: the gate ]',
         ]);
     });
+
+    it('draws the replay control above what the figure holds, such as a terminal bar', () => {
+        render(
+            <FigureFrame caption={null} label="A flow" onReplay={() => {}}>
+                <p>x</p>
+            </FigureFrame>,
+        );
+
+        // The control and a terminal's bar are both positioned; with no z-index, the bar, later in the tree, paints over it.
+        expect(screen.getByRole('button', { name: 'Play the figure again' }).className).toMatch(/(?:^|\s)z-(?:\d+|\[\d+\])(?:\s|$)/);
+    });
 });
