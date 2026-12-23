@@ -1,3 +1,4 @@
+import { composeStories } from '@storybook/react-vite';
 import { act, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -6,6 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { lastObserver, stubIntersectionObserver, stubReducedMotion } from '../../lib/docs/fake-intersection-observer';
 import { parseTerminal } from '../../lib/docs/terminal-spec';
 import { TerminalFigure, terminalSteps } from './terminal-figure';
+import * as stories from './terminal-figure.stories';
+
+const { DoesNotParse } = composeStories(stories);
 
 const gate = [
     'caption: fig. 2 — the run stops at the gate',
@@ -115,6 +119,15 @@ describe('TerminalFigure', () => {
 
         expect(screen.queryByRole('figure')).toBeNull();
         expect(container.querySelector('pre')?.textContent).toBe(source);
+    });
+
+    it('says on the DoesNotParse story why its spec does not parse, and shows the whole spec as it is', () => {
+        const { container } = render(<DoesNotParse />);
+
+        expect(screen.queryByRole('figure')).toBeNull();
+        expect(container.querySelector('pre')?.textContent).toBe(DoesNotParse.args.source);
+        expect(DoesNotParse.args.source?.split('\n').length).toBeGreaterThan(1);
+        expect(screen.getByText(/no lines, so it does not parse/)).toBeVisible();
     });
 
     it('shows every line at once where it cannot play', () => {

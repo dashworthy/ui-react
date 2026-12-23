@@ -116,4 +116,10 @@ describe('parseTerminal', () => {
         expect(parseTerminal('')).toBeNull();
         expect(parseTerminal('caption: fig. 2 — the run stops at the gate')).toBeNull();
     });
+
+    it('gives back null for a spec whose windows have no lines, and keeps an empty window beside one with lines', () => {
+        expect(parseTerminal('caption: fig. 2 — the run stops at the gate\nwindow: agent — my-app')).toBeNull();
+        expect(parseTerminal('window: agent — my-app\nwindow: terminal')).toBeNull();
+        expect(parseTerminal('window: agent — my-app\nwindow: terminal\n$ loom next r-0001')?.windows.map((window) => window.items.length)).toEqual([0, 1]);
+    });
 });
