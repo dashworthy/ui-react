@@ -32,6 +32,10 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./versions": {
+      "types": "./dist/versions.d.ts",
+      "import": "./dist/versions.js"
+    },
     "./theme.css": "./src/theme.css"
   },
   "files": [

@@ -6,10 +6,11 @@ filter and sort payloads for the visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
-| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, …), `Toolbar`, `ConfirmToView`, the adapter, `useVisualizationData` |
+| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
+| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -136,6 +137,18 @@ Import the theme after Tailwind in your app's stylesheet:
 
 Dark mode follows a `dark` class on an ancestor (usually `<html>`).
 
+Form controls (`Input`, `Textarea`, `SelectTrigger`, `Checkbox`, the `InputOTP` slots,
+`SidebarInput`, and the date range field of a filter set or the floating filters) draw their
+border in `--control`: `#737373` in light and `#a1a1a1` in dark, each 3:1 or more against the page
+and the control's fill, as WCAG 1.4.11 asks of a control's only boundary. A disabled control, and a
+read-only field, is filled with `--muted` instead of faded, so its border keeps that contrast. A
+focused field draws its border in `--primary`, and the `InputOTP` slot that takes the next key is
+framed in `--primary`. A focused field that is invalid keeps its red border and draws a solid red
+ring. `theme.css` sets `--control` with its other colours, so a host that changes the palette sets
+`--control` too, and checks it for 3:1 against its own `--background` and `--muted`. `--input`
+still fills a `SelectTrigger` in dark mode, and draws the outline buttons, toggles and the
+calendar's month and year pickers.
+
 ## Adapter
 
 The grid and widgets never talk to a server or router directly. Wrap them in a
@@ -258,6 +271,191 @@ for these characters:
 
 `\` prints the next character as written. Any other character, including PHP characters not in
 this list (such as `T`, `e`, `U`), is printed as written.
+
+## Asking why
+
+`ReasonDialog` (from the main entry) asks for a reason before it confirms an action: a save, a
+publish, a roll back or an archive. The reason is required and trimmed before it is checked or
+sent. Confirm sends it, and so does Ctrl+Enter (Cmd+Enter on a Mac); Enter alone starts a new line.
+
+```tsx
+import { Button, ReasonDialog } from '@dashworthy/ui-react';
+
+<ReasonDialog
+  trigger={<Button variant="outline">Archive</Button>}
+  title="Archive the review flow"
+  description="Its runs and versions are kept."
+  confirmLabel="Archive"
+  variant="destructive"
+  maxLength={255}
+  error={errors.reason}
+  onConfirm={(reason, { signal }) => archive({ reason }, { signal })} // a Promise
+/>;
+```
+
+- `onConfirm(reason, { signal })` returns a Promise (or any thenable). While it is pending, the
+  dialog says it is working, the reason is read-only (and filled grey), and it sends nothing more;
+  a held Ctrl+Enter sends once. When the promise resolves, the dialog closes and focus goes back to
+  what opened it. Each opening sends once: a press after its send resolved sends nothing, however
+  late the host closes the dialog. When the promise rejects, the dialog stays open with the reason
+  as typed and says why. A press made before the refusal shows, or within half a second of it,
+  sends nothing: a click of any kind, such as the second click of a double-click on Confirm, or a
+  key, such as a second quick Ctrl+Enter. An edit of the reason, or a moment's wait, lets it send
+  again. After the wait, the first click the system counts as a second or later click is ignored
+  once, unless an edit of the reason or a single click after the wait came first.
+- Cancel, Escape and the close button (and, with nothing pending, a press outside) ask the host to
+  close the dialog, and from then on the opening sends nothing, however late the host closes it:
+  Confirm is disabled. A controlled host that ignores `onOpenChange(false)` keeps the dialog open;
+  editing the reason then lets it send again.
+- Cancel, Escape and the close button abandon a pending send: `signal` aborts, and the send's result
+  is dropped when it comes. A press outside the dialog does not abandon it. Abandoning does not undo
+  a request the server has already received, so reload what it may have changed (with Inertia,
+  `router.reload()`). Settle the promise on every outcome: one that never settles leaves the dialog
+  working until the user abandons it. With Inertia, settle in `onFinish` too, as a 500 or a lost
+  connection calls neither `onSuccess` nor `onError`:
+
+  ```tsx
+  onConfirm={(reason, { signal }) =>
+    new Promise((resolve, reject) =>
+      router.post(url, { reason }, {
+        onCancelToken: (token) => signal.addEventListener('abort', () => token.cancel()),
+        onSuccess: () => resolve(undefined),
+        onError: (errors) => reject(errors), // the errors bag: errors.reason shows by the reason
+        onFinish: () => reject(new Error("That didn't work. Try again.")), // ignored once settled
+      }),
+    )
+  }
+  ```
+
+- Reject a validation failure with the reason's message. axios, ky and ofetch reject a 422 with an
+  `Error` whose words say only that the request failed, so map the 422 to its body, whose
+  `errors.reason` holds the message (with ky, `await error.response.json()`; with ofetch,
+  `error.data`):
+
+  ```ts
+  try {
+    await axios.post(url, { reason }, { signal });
+  } catch (error) {
+    throw isAxiosError(error) && error.response?.status === 422 ? error.response.data : error;
+  }
+  ```
+
+- Reject any other refusal with words that say why: an `Error`, a string, or a body whose own
+  `message` says it, as a Laravel 422's body does for an error on another field (such as `from`).
+- A refused send shows, in order: the reason's message the rejection carries (Inertia's errors
+  bag, `{ reason }`, or a Laravel 422's body, `{ errors: { reason: ['…'] } }`); `error`, if it
+  changed since the send; the rejection's own words (an `Error`'s message, a string, or a plain
+  object's `message`); and last "That didn't work. Try again." Only an object's own properties
+  count, never ones it inherits.
+- `error` is the host's message about the reason, such as Inertia's `errors.reason`. Only a message
+  that changes after this opening has sent is its own: one set before then belongs to an earlier
+  opening, an abandoned send or another action, and never shows. A message that comes while a later
+  send is pending, or after it is refused, cannot be told from that send's, so a host that does not
+  abort its request on `signal` drops a late result itself:
+
+  ```ts
+  onError: (errors) => {
+    if (!signal.aborted) setErrors(errors);
+  },
+  ```
+
+- `keepOpen` keeps the dialog open after a resolved send, its reason emptied for another, as for
+  notes added one after another; its status says "Sent.", and a press before the emptied reason is
+  touched sends nothing. Cancel, Escape and the close button close it.
+- Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
+  A host that closes the dialog during a send abandons it, as above.
+- `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
+  as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
+- Characters that draw nothing (zero-width spaces and joiners, direction marks and other format
+  characters, variation selectors, the Hangul fillers, control characters other than the tab and
+  the line breaks, and the blank braille pattern) do not fill a reason or count towards
+  `minLength`, so a reason of only those is blank. They still count towards `maxLength` and its
+  counter, so when the counter shows the minimum met but the visible characters fall short, the
+  message says so: "Give a reason of at least 20 characters. Characters that draw nothing, such as
+  emoji joiners, don't count." The reason is sent as typed, trimmed. Apply the same rule on the
+  server, as a request can skip the dialog.
+- The reason grows with its text to 16rem or 35% of the window's height, whichever is less, then
+  scrolls, so a long paste keeps the title and the buttons on screen.
+- It keeps its own open state from a `trigger` element or `defaultOpen`, or takes `open` and
+  `onOpenChange`. With no trigger element (`false` and `null` included), it gives focus back to
+  the element that had it as the dialog opened; `onCloseAutoFocus` lets the host move focus
+  elsewhere instead.
+- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words.
+
+## Version history
+
+`VersionHistory` (from `@dashworthy/ui-react/versions`) lists the saved versions of something
+kept in numbered versions, such as a worker, a prompt or a flow, newest first. Each version shows
+its number, who saved it, when (how long ago, and the date and time in the adapter's `timezone`),
+why, and, when given, how many runs used it. It needs a `UiAdapterProvider` above it, for that
+timezone.
+
+```tsx
+import { VersionHistory } from '@dashworthy/ui-react/versions';
+
+<VersionHistory
+  versions={flow.versions} // { number, author, savedAt, reason, runCount? }[]
+  published={flow.published_version} // a number, or null when none is published
+  pointerLog={flow.pointer_moves} // { kind, from, to, by, at, reason }[]
+  onView={(version) => router.visit(show(flow, version.number))}
+  onCompare={(older, newer) => router.visit(compare(flow, older.number, newer.number))}
+  onPublish={(version, reason, { from, signal }) =>
+    publish(flow, version.number, { reason, from }, { signal }) // a Promise
+  }
+  onRollback={(version, reason, { from, signal }) =>
+    rollBack(flow, version.number, { reason, from }, { signal })
+  }
+  reasonError={errors.reason}
+/>;
+```
+
+- `savedAt` and a move's `at` take an ISO 8601 string (with no offset it is UTC, as Laravel stores
+  it), epoch milliseconds (not seconds) or a `Date`. A time it cannot read, or one a `Date` cannot
+  hold, is left out.
+- Leave `published` out for something with no published pointer (a worker or a prompt): no version
+  is marked, and there is no publish or roll back. With it, the published version is marked
+  Published and the versions newer than it Draft; with `null`, every version is a draft.
+- Each action shows only when its callback is given. Publish is offered on a draft and roll back
+  on a version older than the published one; the published version offers neither. Both open a
+  `ReasonDialog`, and a refusal shows in it as that dialog's `onConfirm` describes. After a publish
+  or roll back, or when the dialog closes on a version that no longer offers its action, focus goes
+  to the version's row, which draws a solid outline as it has focus.
+- Confirm checks the action again: a version no longer newer (to publish) or older (to roll back)
+  than the published one, or an action whose callback the host has taken away, is refused in the
+  dialog, and nothing is sent. `onPublish` and `onRollback` also get `{ from, signal }`. `from` is
+  the published version the dialog names ("Version 3 replaces version 2"; null for none): send it,
+  so the server can refuse a move when its pointer is no longer `from` (a compare-and-set). If
+  `published` has moved since the dialog opened, Confirm is refused once ("The published version is
+  now version 1."), the dialog names the new version, and the next Confirm sends it as `from`.
+  `signal` aborts when the user abandons the send.
+- When the server refuses a compare-and-set, reject with words, so the dialog can say why: an
+  `Error`, a string, or a Laravel 422's body, whose `message` holds the first error. An Inertia
+  errors bag shows only its `reason`, so reject a refused `from` as
+  `reject(errors.from ? new Error(errors.from) : errors)`. After an abandoned send, reload the
+  versions: its request may still have moved the pointer.
+- `reasonError` reaches only the dialog open as it changes, once that dialog has sent: a message
+  left from an earlier action, or one that comes late from an abandoned send, never shows in
+  another. A late one can still show while a later send is pending, or after it is refused, so
+  drop it with `if (!signal.aborted)` when the request is not aborted.
+- Authors, movers and reasons are isolated (`<bdi>`), so a name that ends in a direction mark
+  cannot reorder the time that follows it. Version numbers are always drawn as numbers, so a
+  host's unchecked string cannot carry a direction mark into a label, the compare hint or the
+  dialog. A reason with no visible characters is left out, as `ReasonDialog` counts it blank.
+- Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
+  version that leaves `versions` is no longer ticked.
+- There is no delete: a version a run used is kept.
+- `pointerLog` adds a Publishing history of each publish and roll back, newest first, to the
+  millisecond. Moves at the same moment show the one given later first, so send them oldest first.
+- `hasMore` and `onLoadMore` add Load more versions. While its promise (or any thenable) is
+  pending the list is busy. Resolve it once the older versions are in `versions`: focus then goes
+  to the first of them. A rejection's message shows by the button, which stays to try again.
+- `heading` and `headingLevel` set the list's heading (`Versions`, level 2); the publishing
+  history's heading is one level below.
+- Relative times count whole units: "1 day ago" is 24 hours, not the day before. They are read once
+  the list has mounted and again each minute, so a server render and its hydration agree; until
+  then only the date and time show. A client-only app's first paint has no relative times either:
+  they appear a moment later. `now` fixes the time they count from and shows them on the first
+  paint.
 
 ## Headless hooks
 
