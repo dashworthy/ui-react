@@ -85,3 +85,7 @@ export { FlowCanvas, FlowDiagram } from './components/docs/flow-diagram';
 export type { FlowDiagramProps } from './components/docs/flow-diagram';
 export { flowProblem, parseFlow, readFlow } from './lib/docs/flow-spec';
 export type { FlowEdge, FlowNode, FlowReading, FlowSpec } from './lib/docs/flow-spec';
+export { FolderTree } from './components/docs/folder-tree';
+export type { FolderTreeProps } from './components/docs/folder-tree';
+export { parseTree } from './lib/docs/tree-spec';
+export type { TreeRowSpec, TreeSpec } from './lib/docs/tree-spec';

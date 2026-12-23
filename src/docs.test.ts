@@ -83,6 +83,9 @@ describe('the docs entry', () => {
                 'flowProblem',
                 'parseFlow',
                 'readFlow',
+                // The folder tree.
+                'FolderTree',
+                'parseTree',
             ].sort(),
         );
     });

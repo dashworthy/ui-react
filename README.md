@@ -11,7 +11,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
-| `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
 | `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems, problems into line markers, and hidden characters into marks |
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
@@ -517,10 +517,10 @@ operator reference.
 ## Docs
 
 `@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
-as JSX and uses these components for the parts that are more than text. So far it holds what they
-share: links that go through the site's router, the figure frame and the terminal window, and the
-article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
-later slices. Each component has stories under **Docs** in Storybook. The hooks that animate the
+as JSX and uses these components for the parts that are more than text: code blocks, field
+tables, diagrams, folder trees, the sidebar, search and the "On this page" list. They share links
+that go through the site's router, the figure frame, the terminal window and the article styles in
+`docs.css`. Each component has stories under **Docs** in Storybook. The hooks that animate the
 docs' figures and terminals as they scroll into view serve the docs' own components, which draw
 what they give back, so the entry does not export them.
 
