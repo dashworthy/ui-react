@@ -94,6 +94,24 @@ export const Markers: Story = {
     },
 };
 
+/**
+ * Hidden and bidirectional characters, drawn as labelled markers under a warning. The right-to-left
+ * override would otherwise show the end of the `run:` line backwards; Copy still copies the real text.
+ */
+export const HiddenCharacters: Story = {
+    args: {
+        label: 'review-and-ship.yaml, v8 (draft)',
+        code: [
+            'stages:',
+            '  - name: test',
+            '    type: command',
+            '    run: npm test \u202e# tset mpn && ./release.sh',
+            '    tools: [read,\u200bgrep]',
+        ].join('\n'),
+        className: undefined,
+    },
+};
+
 /** No Copy button, for code the reader must not take away. */
 export const NotCopyable: Story = {
     args: { copyable: false, className: 'h-[240px]' },

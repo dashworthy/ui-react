@@ -84,6 +84,17 @@ export const NoFinalNewline: Story = {
     },
 };
 
+/** A change that hides behind a right-to-left override, drawn as a labelled marker under a warning. */
+export const HiddenCharacters: Story = {
+    args: {
+        label: 'review-and-ship.yaml',
+        oldLabel: 'v7',
+        newLabel: 'v8',
+        oldText: 'stages:\n  - name: test\n    type: command\n    run: npm test\n',
+        newText: 'stages:\n  - name: test\n    type: command\n    run: npm test \u202e# tset mpn && ./release.sh\n',
+    },
+};
+
 /** A first version: every line is new. */
 export const AllAdded: Story = {
     args: { oldText: '', oldLabel: 'nothing', newLabel: 'v1', newText: FLOW_V6.split('\n').slice(0, 20).join('\n') + '\n' },
