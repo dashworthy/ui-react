@@ -61,6 +61,10 @@ describe('the docs entry', () => {
                 'isShell',
                 'shellCopyText',
                 'useShellCli',
+                // Code blocks.
+                'CodeBlock',
+                'CopyButton',
+                'HighlightedCode',
             ].sort(),
         );
     });

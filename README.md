@@ -888,6 +888,25 @@ output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&
 heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
 prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
 
+### Code blocks
+
+`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal (see
+Shell blocks) and never reaches Shiki. Any other is coloured by Shiki's core and its JavaScript
+regex engine, which load in the browser the first time a block needs them, with one grammar per
+language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP and Python. Other languages show
+plain. (`HighlightedCode` on its own colours a shell language, or `shellscript`, with Shiki's shell
+grammar.) A grammar or Shiki itself that fails to load is tried again by the next block.
+
+A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and shows on every block with that
+tab; a tab picked on one block shows there until a choice is kept after it, so a tab without a label
+can be picked too. Every tab's panel stays mounted, so a console tab types once per page load. Copy
+says Copy failed where the browser gives no clipboard, as on plain http.
+
+Each control draws the docs focus, `FOCUS.ring`: a 2px white ring inside a 2px solid `docs-accent`
+outline. On the terminal, where the accent is under 3:1, the white ring carries it. A tab's panel
+draws a 2px sky-400 outline inside its edge, as the block clips what is outside it. Tab moves onto
+the shown tab, and the arrow keys, Home and End move between tabs, in a shadow root too.
+
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy

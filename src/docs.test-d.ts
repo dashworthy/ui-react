@@ -1,6 +1,8 @@
 import type {
     CalloutProps,
     CalloutVariant,
+    CodeBlockProps,
+    CodeTab,
     CommandFilterGroup,
     CommandFilterProps,
     CommandFilterRow,
@@ -73,4 +75,6 @@ export type DocsPublicTypes = [
     DocsVersion,
     VersionSelectProps,
     ShellCli,
+    CodeBlockProps,
+    CodeTab,
 ];
