@@ -95,5 +95,12 @@ describe('markHiddenCharacters', () => {
         ])('still marks a joiner %s', (_name, text, shown) => {
             expect(markHiddenCharacters(text)).toBe(shown);
         });
+
+        it('marks a ZWNJ before a tatweel or a haraka, and a ZWJ after a virama with no Malayalam letter before it', () => {
+            expect(markHiddenCharacters('\u0628\u064E\u200C\u0640')).toBe('\u0628\u064E⟨U+200C⟩\u0640');
+            expect(markHiddenCharacters('\u0628\u064E\u200C\u064B')).toBe('\u0628\u064E⟨U+200C⟩\u064B');
+            expect(markHiddenCharacters('x\u0D4D\u200D')).toBe('x\u0D4D⟨U+200D⟩');
+            expect(markHiddenCharacters('\u0D4D\u200D')).toBe('\u0D4D⟨U+200D⟩');
+        });
     });
 });

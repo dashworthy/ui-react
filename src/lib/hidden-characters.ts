@@ -14,6 +14,7 @@ const MARK = /\p{M}/u;
 const ARABIC = /\p{Script=Arabic}/u;
 /** Arabic letters, and the marks Arabic shares with other scripts, such as the fatha. */
 const ARABIC_EXTENDED = /\p{Script_Extensions=Arabic}/u;
+const MALAYALAM_LETTER = /(?=\p{L})\p{Script=Malayalam}/u;
 const KEYCAP_BASE = /[0-9#*]/;
 
 /**
@@ -134,11 +135,13 @@ function afterArabicHaraka(text: string, index: number): boolean {
 /**
  * Whether a joiner or selector at `index` is drawn as a mark. One that is part of an emoji, or of a
  * word in a script that needs it, is left as it is:
- * - a ZWJ or ZWNJ between two letters of one joining script, such as the Persian می‌خواهم;
- * - a ZWJ between two emoji, such as a family, with skin tones or VS16 between;
- * - VS15 or VS16 right after an emoji, and VS16 in a keycap such as 1️⃣;
- * - a Malayalam ZWJ after a virama at the end of a word, which draws an old-style chillu;
- * - a ZWNJ after an Arabic letter with harakat, before another Arabic letter.
+ * - a ZWJ or ZWNJ between two letters of one joining script, such as the Persian `می\u200Cخواهم`;
+ * - a ZWJ between two emoji, such as a family, with skin tones, VS15 or VS16 between;
+ * - a VS15 or VS16 right after an emoji, and a VS16 in a keycap such as `1\uFE0F\u20E3`;
+ * - a Malayalam ZWJ after a virama on a Malayalam letter, at the end of a word, which draws an
+ *   old-style chillu;
+ * - a ZWNJ after an Arabic letter with harakat, before another letter of the Arabic script (not a
+ *   tatweel, which is common to several scripts, nor another haraka).
  */
 function isHidden(text: string, index: number, code: number): boolean {
     if (code === ZWJ || code === ZWNJ) {
@@ -149,11 +152,11 @@ function isHidden(text: string, index: number, code: number): boolean {
             return false;
         }
 
-        if (code === ZWJ && before === MALAYALAM_VIRAMA && !test(LETTER, after)) {
+        if (code === ZWJ && before === MALAYALAM_VIRAMA && test(MALAYALAM_LETTER, codePointBefore(text, index - 1)) && !test(LETTER, after)) {
             return false;
         }
 
-        if (code === ZWNJ && test(LETTER, after) && test(ARABIC_EXTENDED, after) && afterArabicHaraka(text, index)) {
+        if (code === ZWNJ && test(LETTER, after) && test(ARABIC, after) && afterArabicHaraka(text, index)) {
             return false;
         }
 
