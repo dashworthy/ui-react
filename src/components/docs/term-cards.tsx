@@ -248,7 +248,8 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
         document.addEventListener('keydown', onKeyDown);
 
         // A term that had focus before the listeners were in, as when a reader tabs to it before the page hydrates, opens its card now.
-        const focused = termOf(document.activeElement);
+        // The root node's focus, not the document's: in a shadow root, document.activeElement is the host.
+        const focused = termOf((article.getRootNode() as Document | ShadowRoot).activeElement);
 
         if (focused && article.contains(focused)) {
             show(focused);
@@ -275,18 +276,20 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
 
         const onKey = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
-                // Focus in the card goes back to its term, as the card goes.
-                if (open.host.contains(document.activeElement)) {
+                // Focus in the card goes back to its term, as the card goes. The root node's focus: in a shadow root,
+                // document.activeElement is the host.
+                if (open.host.contains((open.anchor.getRootNode() as Document | ShadowRoot).activeElement)) {
                     open.anchor.focus();
                 }
 
                 hide();
             }
         };
+        // On document, a press inside a shadow root has the host as its target, so the press's path says where it was.
         const onDown = (event: PointerEvent) => {
-            const target = event.target as Node;
+            const path = event.composedPath();
 
-            if (!open.host.contains(target) && !open.anchor.contains(target)) {
+            if (!path.includes(open.host) && !path.includes(open.anchor)) {
                 hide();
             }
         };
