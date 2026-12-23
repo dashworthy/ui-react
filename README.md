@@ -255,18 +255,31 @@ import { CodeView } from '@dashworthy/ui-react/code';
 ```
 
 - `label` names the code. It is shown in the header and is the code's accessible name.
-- `scrollToLine` scrolls a line into view and marks it as the current line, as a `#L35` link
-  would. The view never reads the URL: the host passes the line.
-- A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A marker
-  past the last line is shown after the last line.
-- `copyable` (default `true`) shows Copy. A screen reader hears whether the copy worked.
+- `scrollToLine` scrolls the view's own region (never the page) to a line and marks it as the
+  current line, as a `#L35` link would. It scrolls when `scrollToLine` changes, or when its line
+  first appears, and not again when only the code changes. The view never reads the URL: the host
+  passes the line.
+- A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A line
+  that is not a whole number counts as the whole number below it (2.7 is line 2). A marker outside
+  the code, before line 1 or past the last line, is shown after the last line, on its own.
+- `copyable` (default `true`) shows Copy. The button shows "Copied" or "Couldn't copy", and a
+  screen reader hears which.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 
 The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, strings,
 numbers, booleans, null, comments, anchors, aliases, tags, block scalars and punctuation). It
 colours; it never parses or checks the YAML, so invalid YAML still shows, coloured as well as it
-can be.
+can be. It reads any text in time linear in its length, and joining a line's tokens gives the line
+back.
+
+### Hidden characters
+
+Both views draw bidirectional controls (such as U+202E, which shows the text after it backwards)
+and zero-width or blank characters (such as U+200B) as small labelled markers, such as ⟨U+202E⟩,
+instead of the characters themselves. Each marker names its character in a title and to screen
+readers, and a warning above the view says the text has them. Such a character can make a changed
+line read as something else. Copy still copies the real text.
 
 ## Diff
 
@@ -289,10 +302,23 @@ import { DiffView } from '@dashworthy/ui-react/diff';
 - The header counts the lines added and removed (+N −M). Identical texts show "No changes".
 - CRLF and LF line endings compare as the same. When only the endings differ, the view says so.
   A last line without a newline is a changed line, with a "No newline at end of file" note.
-- `language="yaml"` colours both sides, with the same tokenizer as `CodeView`.
+- `language="yaml"` colours both sides, with the same tokenizer as `CodeView`. A removed line is
+  coloured as the old version reads it; an unchanged or added line as the new version reads it.
+- Opening a fold moves focus to the first line it shows.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
-algorithm on lines in linear space; `diffWords` does the same on words inside a changed line.
+algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
+`markChangedWords(lines)` marks the words of every changed pair in a diff, as the view does.
+
+Each has a limit on its cost, so a huge rewrite can't stall the page:
+
+- A line diff stops searching after `MAX_DIFF_STEPS` (5 million) steps, about 50 ms, and shows
+  what it has not resolved as removed, then added. It is still a correct diff, but it may show more
+  changed lines than the fewest. Below that, 5,000 lines with about 1,500 scattered changes come
+  out exactly.
+- A pair of lines gets word marks only if it could share 30% of its text, and gives up after
+  50,000 steps. One diff spends at most 1 million steps on word marks; after that, the remaining
+  changed lines are marked whole.
 
 Both views use the theme's `code-*` colours for syntax and line numbers, and `diff-added`,
 `diff-removed`, `diff-added-word` and `diff-removed-word` for changes. Each text colour has a
