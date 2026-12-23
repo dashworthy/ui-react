@@ -83,7 +83,7 @@ type DateValue =
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CLOCK = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 const MOMENT =
-    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i;
 
 /**
  * Milliseconds since the epoch of a UTC calendar time (`monthIndex` from 0).
@@ -170,7 +170,9 @@ function readDateValue(value: unknown): DateValue | null {
     if (moment) {
         const [year, month, date, hour, minute] = moment.slice(1, 6).map(Number);
         const second = Number(moment[6] ?? 0);
-        const offset = offsetMinutes(moment[7]);
+        // A fraction of a second to the millisecond: Laravel can send microseconds.
+        const millisecond = Number((moment[7] ?? '').slice(0, 3).padEnd(3, '0'));
+        const offset = offsetMinutes(moment[8]);
 
         if (
             !isDay(year, month, date) ||
@@ -184,7 +186,8 @@ function readDateValue(value: unknown): DateValue | null {
             kind: 'moment',
             epochMs:
                 utcMs(year, month - 1, date, hour, minute, second) -
-                offset * 60_000,
+                offset * 60_000 +
+                millisecond,
         };
     }
 
@@ -349,6 +352,33 @@ function formatPhp(format: string, parts: DateParts): string {
     }
 
     return text;
+}
+
+/** The furthest a `Date` reaches either side of the epoch, in milliseconds. */
+const DATE_LIMIT_MS = 8.64e15;
+
+/**
+ * Milliseconds since the epoch of `value`, read as a cell reads it: an ISO
+ * 8601 moment with its offset (none is UTC) and its fraction of a second to
+ * the millisecond, or a calendar day at its midnight in UTC. A number is
+ * epoch milliseconds, never seconds, and a `Date` is taken as it is. Null for
+ * anything else: a clock time, as it names no day, and a number a `Date`
+ * cannot hold.
+ */
+export function momentMs(value: unknown): number | null {
+    if (value instanceof Date || typeof value === 'number') {
+        const ms = value instanceof Date ? value.getTime() : value;
+
+        return Number.isFinite(ms) && Math.abs(ms) <= DATE_LIMIT_MS ? ms : null;
+    }
+
+    const read = readDateValue(value);
+
+    if (read?.kind === 'moment') {
+        return read.epochMs;
+    }
+
+    return read?.kind === 'day' ? utcMs(read.year, read.month - 1, read.day) : null;
 }
 
 export type DateColumnType = 'date' | 'datetime' | 'time';
