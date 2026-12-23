@@ -226,6 +226,18 @@ describe('momentMs', () => {
         expect(momentMs(new Date(1_797_948_000_000))).toBe(1_797_948_000_000);
     });
 
+    it('keeps the milliseconds of a fraction of a second, as Laravel can send microseconds', () => {
+        expect(momentMs('2026-12-22T14:03:07.250Z')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7, 250));
+        expect(momentMs('2026-12-22 14:03:07.123456')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7, 123));
+        expect(momentMs('2026-12-22T14:03:07.5+01:00')).toBe(Date.UTC(2026, 11, 22, 13, 3, 7, 500));
+    });
+
+    it('is null for epoch milliseconds a Date cannot hold', () => {
+        expect(momentMs(8.64e15)).toBe(8.64e15);
+        expect(momentMs(8.64e15 + 1)).toBeNull();
+        expect(momentMs(-8.64e15 - 1)).toBeNull();
+    });
+
     it('is null for what is not a moment', () => {
         expect(momentMs('14:30')).toBeNull();
         expect(momentMs('2026-02-30T10:00:00Z')).toBeNull();
