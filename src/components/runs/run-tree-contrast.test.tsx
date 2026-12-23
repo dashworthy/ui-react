@@ -89,6 +89,19 @@ function utilityColour(classes: Iterable<string>, utility: string): { token: str
     return found;
 }
 
+/** The colour of a lit card's ring: an inset box-shadow of its own, as `[box-shadow:inset_0_0_0_2px_var(--color-info-line)]`. */
+function litRingColour(classes: Iterable<string>): { token: string; opacity: number } | null {
+    for (const name of classes) {
+        const match = /^\[box-shadow:inset_0_0_0_\d+px_var\(--color-([a-z-]+)\)\]$/.exec(name);
+
+        if (match && MODES.light.has(match[1])) {
+            return { token: match[1], opacity: 1 };
+        }
+    }
+
+    return null;
+}
+
 const ratio = (mode: Mode, found: { token: string; opacity: number }) =>
     contrast(colour(mode, found.token, found.opacity), colour(mode, 'background'));
 
@@ -152,7 +165,7 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
             })),
             {
                 what: 'lit card',
-                found: utilityColour(litCard.classList, 'inset-ring') ?? utilityColour(litCard.classList, 'ring'),
+                found: litRingColour(litCard.classList),
             },
         ];
         const low = measured

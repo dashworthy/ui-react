@@ -166,9 +166,12 @@ export type RunTreeCardProps = {
 /**
  * A card's shadow, Tailwind's shadow-xs written out, so it draws in a
  * shadow root too, where the utility's variables are not registered. A
- * muted card has none, and a lit one its ring.
+ * muted card has none, and a lit one its ring (`LIT_RING`) in its place.
  */
 const CARD_SHADOW = '[box-shadow:0_1px_2px_0_rgb(0_0_0/0.05)]';
+
+/** A lit card's ring, inside its edge in the colour lit lines take: a box-shadow of its own, as inset-ring-* draws nothing in a shadow root. */
+const LIT_RING = '[box-shadow:inset_0_0_0_2px_var(--color-info-line)]';
 
 /**
  * One node of a run tree: its name and caption, a visit or attempt badge,
@@ -216,7 +219,7 @@ export function RunTreeCard({
                 'relative w-60 shrink-0 rounded-lg border border-l-4 border-solid bg-card p-3 text-left text-sm text-card-foreground transition-[box-shadow,border-color]',
                 statusAccentClass(node.status),
                 isMuted(node) ? 'border-dashed bg-muted/40 shadow-none' : !lit && CARD_SHADOW,
-                lit && 'inset-ring-2 inset-ring-info-line',
+                lit && LIT_RING,
                 className,
             )}
         >
