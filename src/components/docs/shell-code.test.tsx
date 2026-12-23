@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { below, decoration, textPairs } from '../../lib/docs/colour-contrast';
+import { decoration, textPairs } from '../../lib/docs/text-colours';
+import { below } from '../../test-contrast';
 import { lastObserver, stubIntersectionObserver, stubReducedMotion } from '../../lib/docs/fake-intersection-observer';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 

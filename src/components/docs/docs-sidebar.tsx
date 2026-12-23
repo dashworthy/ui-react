@@ -1,8 +1,9 @@
 import { ChevronRight, File } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId } from 'react';
 import type { ComponentType } from 'react';
 
-import { sidebarKey, useOpenGroups } from '../../lib/docs/sidebar-state';
+import { FOCUS } from '../../lib/docs/tokens';
+import { isKeptOpen, sidebarKey, useClosedOn, useOpenGroups } from '../../lib/docs/sidebar-state';
 import { cn } from '../../lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
 import { DocsLink } from './docs-router';
@@ -40,6 +41,8 @@ export type DocsSidebarProps = {
     navigation: DocsNavGroup[];
     /** The docs version, which keeps its own open and closed groups. */
     version: string;
+    /** The site's name, such as `loom`, when it shares its origin with another site's docs. */
+    site?: string;
     /** Each page's icon, by slug. A page without one shows a plain page. */
     icons?: Record<string, DocsPageIcon>;
     /** Called when the reader follows a link, such as to close the mobile menu. */
@@ -55,42 +58,39 @@ function Marker({ className }: { className?: string }) {
  * The docs sidebar: each group as a heading that opens and closes its pages,
  * with the group's page count beside it. Every group starts open; a group
  * the reader closes stays closed for this version, except the current
- * page's group, which opens on each new page. Each page shows its icon from
+ * page's group, which opens on each new page. Every copy of the sidebar on
+ * the page follows the reader's choices. Each page shows its icon from
  * `icons`, or a plain page for a slug without one. The header's search
  * finds pages, so the sidebar has no filter of its own.
  */
-export function DocsSidebar({ navigation, version, icons = {}, onNavigate }: DocsSidebarProps) {
-    const [remembered, remember] = useOpenGroups(sidebarKey(version));
-    // The page whose own group the reader closed; any other page opens its group again.
+export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate }: DocsSidebarProps) {
+    const key = sidebarKey(version, site);
+    const [remembered, remember] = useOpenGroups(key);
     const current = navigation.flatMap((group) => group.items).find((item) => item.current)?.url;
-    const [closedCurrentOn, setClosedCurrentOn] = useState<string | null>(null);
-    const [shown, setShown] = useState(current);
+    // The page on which the reader closed its own group, in every copy; any other page opens its group again.
+    const [closedOn, setClosedOn] = useClosedOn(key);
 
-    // Another page: its group opens, even if it was this group closed by hand.
-    if (shown !== current) {
-        setShown(current);
-        setClosedCurrentOn(null);
-    }
+    useEffect(() => {
+        if (closedOn !== null && closedOn !== current) {
+            setClosedOn(null);
+        }
+    }, [closedOn, current, setClosedOn]);
+
     const listId = useId();
 
-    const isOpen = (group: DocsNavGroup): boolean => {
-        if (group.current) {
-            return closedCurrentOn !== current;
-        }
-
-        return remembered[group.title] ?? true;
-    };
+    const isOpen = (group: DocsNavGroup): boolean =>
+        group.current ? closedOn !== current : isKeptOpen(remembered, group.title);
 
     const toggle = (group: DocsNavGroup, open: boolean) => {
         if (group.current) {
-            setClosedCurrentOn(open ? null : (current ?? null));
+            setClosedOn(open ? null : (current ?? null));
         }
 
         remember(group.title, open);
     };
 
     return (
-        <nav aria-label="Docs" className="text-sm">
+        <nav aria-label="Docs" className="not-prose text-sm">
             <div className="flex flex-col gap-1">
                 {navigation.map((group, index) => (
                     <Collapsible
@@ -101,12 +101,17 @@ export function DocsSidebar({ navigation, version, icons = {}, onNavigate }: Doc
                         <h2 className="relative">
                             <CollapsibleTrigger
                                 aria-controls={`${listId}-group-${index}`}
-                                className="group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-colors hover:text-docs-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-docs-accent/50 data-[state=open]:text-docs-ink"
+                                className={cn(
+                                    'group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-colors hover:text-docs-ink data-[state=open]:text-docs-ink',
+                                    // Inside its edge, as a sidebar that scrolls clips what is outside it.
+                                    FOCUS.ring,
+                                    'focus-visible:-outline-offset-2',
+                                )}
                             >
                                 <span className="pr-6">{group.title}</span>
                                 <ChevronRight
                                     aria-hidden="true"
-                                    className="size-3.5 flex-none text-slate-400 transition-transform group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
+                                    className="size-3.5 flex-none text-slate-500 transition-transform group-data-[state=open]/trigger:rotate-90 motion-reduce:transition-none"
                                 />
                             </CollapsibleTrigger>
                             {/* Outside the button, so its name stays the group's title; clicks pass through to it. */}
@@ -124,9 +129,10 @@ export function DocsSidebar({ navigation, version, icons = {}, onNavigate }: Doc
                             id={`${listId}-group-${index}`}
                             hidden={!isOpen(group)}
                         >
-                            <ul className="mt-0.5 mb-2 border-l border-docs-line data-[state=closed]:hidden">
+                            <ul className="mt-0.5 mb-2 [border-left-style:solid] [border-left-width:1px] border-docs-line data-[state=closed]:hidden">
                                 {group.items.map((item) => {
-                                    const Icon = icons[item.slug] ?? File;
+                                    // Only the host's own entry: a slug such as "constructor" must not read Object.prototype's.
+                                    const Icon = Object.hasOwn(icons, item.slug) ? icons[item.slug] : File;
 
                                     return (
                                         <li key={item.url} className={cn(item.new && 'relative')}>
@@ -135,7 +141,9 @@ export function DocsSidebar({ navigation, version, icons = {}, onNavigate }: Doc
                                                 onClick={onNavigate}
                                                 aria-current={item.current ? 'page' : undefined}
                                                 className={cn(
-                                                    '-ml-px flex items-start gap-2 border-l py-1 pl-3.5 leading-5 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-docs-accent/50',
+                                                    '-ml-px flex items-start gap-2 [border-left-style:solid] [border-left-width:1px] py-1 pl-3.5 leading-5 transition-colors',
+                                                    FOCUS.ring,
+                                                    'focus-visible:-outline-offset-2',
                                                     item.current
                                                         ? 'border-docs-accent font-medium text-docs-accent'
                                                         : 'border-transparent text-docs-body hover:border-slate-400 hover:text-docs-ink',
@@ -147,7 +155,7 @@ export function DocsSidebar({ navigation, version, icons = {}, onNavigate }: Doc
                                                     strokeWidth={1.75}
                                                     className={cn(
                                                         'mt-[3px] size-3.5 flex-none',
-                                                        item.current ? 'text-docs-accent' : 'text-slate-400',
+                                                        item.current ? 'text-docs-accent' : 'text-slate-500',
                                                     )}
                                                 />
                                                 {item.title}
