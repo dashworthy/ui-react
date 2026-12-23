@@ -185,6 +185,44 @@ describe('formatMoment', () => {
     });
 });
 
+describe('formatMoment with what is no moment, and its formatters', () => {
+    const now = Date.UTC(2026, 11, 22, 19, 3, 7);
+
+    it.each([
+        ['a moment of 1e20', 1e20, now],
+        ['a now of 1e20', now, 1e20],
+        ['a moment of NaN', Number.NaN, now],
+    ])('writes nothing for %s, rather than throw', (_case, ms, at) => {
+        expect(formatMoment(ms, at, 'UTC')).toBe('');
+    });
+
+    /*
+     | The zone is a host prop: a moment's formatters are kept as the clock
+     | time's are, by the zone each resolves to, and none for a zone the
+     | browser does not know.
+     */
+    it('keeps its formatters by the zone they resolve to, and none for a zone it does not know', async () => {
+        vi.resetModules();
+
+        const fresh = await import('./format');
+        const set = vi.spyOn(Map.prototype, 'set');
+        let written: string[];
+        let keys: unknown[];
+
+        try {
+            written = ['America/New_York', 'america/new_york', 'Nowhere/1', 'Nowhere/2', ''].map((zone) =>
+                fresh.formatMoment(now - 2 * 86_400_000, now, zone),
+            );
+            keys = set.mock.calls.map(([key]) => key);
+        } finally {
+            set.mockRestore();
+        }
+
+        expect(written).toEqual(['Dec 20, 2:03:07 PM', 'Dec 20, 2:03:07 PM', 'Dec 20, 7:03:07 PM', 'Dec 20, 7:03:07 PM', 'Dec 20, 7:03:07 PM']);
+        expect([...new Set(keys)].sort()).toEqual(['America/New_York', 'UTC']);
+    });
+});
+
 describe('formatTokens', () => {
     it.each([
         [0, '0'],

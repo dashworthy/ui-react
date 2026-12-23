@@ -169,59 +169,31 @@ export function formatAgo(ms: number): string {
 }
 
 /**
- * The formatters of a moment's day (to compare two) and its date, with or
- * without the year, by zone, kept as `clockFormatters` are: the viewer's own
- * zone apart from an empty one.
- */
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function dateFormatter(timeZone: string | undefined, kind: 'day' | 'date' | 'year'): Intl.DateTimeFormat {
-    const key = `${kind}|${timeZone === undefined ? '' : `=${timeZone}`}`;
-    let formatter = dateFormatters.get(key);
-
-    if (!formatter) {
-        const options: Intl.DateTimeFormatOptions =
-            kind === 'day'
-                ? { year: 'numeric', month: '2-digit', day: '2-digit' }
-                : {
-                      ...(kind === 'year' ? { year: 'numeric' as const } : {}),
-                      month: 'short',
-                      day: 'numeric',
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      second: '2-digit',
-                  };
-
-        try {
-            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone });
-        } catch {
-            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
-        }
-
-        dateFormatters.set(key, formatter);
-    }
-
-    return formatter;
-}
-
-/**
  * A moment as a feed writes it, in `timeZone` as `formatClockTime` reads
  * it: its time of day (`2:03:07 PM`) on the same day as `now` there, with
  * its date in front on another day (`Dec 21, 11:00:00 PM`), and the year as
- * well in another year (`Dec 31, 2025, 11:00:00 PM`).
+ * well in another year (`Dec 31, 2025, 11:00:00 PM`). Its formatters are
+ * the clock times' own, kept by the zone each resolves to. Nothing when
+ * either is a number that is no moment, past what a Date holds, rather
+ * than throw.
  */
 export function formatMoment(ms: number, now: number, timeZone?: string): string {
-    const day = dateFormatter(timeZone, 'day');
+    if (!isMomentMs(ms) || !isMomentMs(now)) {
+        return '';
+    }
 
-    if (day.format(ms) === day.format(now)) {
+    const day = clockFormatter('day', timeZone);
+    const [momentDay, today] = [day.format(ms), day.format(now)];
+
+    if (momentDay === today) {
         return formatClockTime(ms, timeZone);
     }
 
-    const year = (moment: number) => day.formatToParts(moment).find((part) => part.type === 'year')?.value;
-    const sameYear = year(ms) === year(now);
+    const year = (written: string) => written.slice(written.lastIndexOf('/') + 1);
 
-    // Some ICU versions put a narrow no-break space before AM or PM.
-    return dateFormatter(timeZone, sameYear ? 'date' : 'year').format(ms).replace(/ /g, ' ');
+    return clockFormatter(year(momentDay) === year(today) ? 'date' : 'year', timeZone)
+        .format(ms)
+        .replace(NARROW_SPACE, ' ');
 }
 
 /** One decimal place below ten of a unit, none above, rounded down: never more than were used. */
