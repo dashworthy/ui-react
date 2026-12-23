@@ -108,6 +108,17 @@ export type RowMenuItem<Row = GridRow> = {
     label: string;
     icon?: React.ReactNode;
     destructive?: boolean;
+    /**
+     * Keeps the item in its place, muted, where the arrow keys still reach
+     * it, but no click or key runs it and the menu stays open.
+     */
+    disabled?: boolean;
+    /**
+     * Why a disabled item is disabled: a tooltip beside it while the pointer
+     * or the focus is on it, and its accessible description. Shown only when
+     * `disabled`, and not when blank.
+     */
+    disabledReason?: string;
     run: (row: Row) => void;
 };
 
