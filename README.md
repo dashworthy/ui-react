@@ -1450,8 +1450,9 @@ scrolls sideways in its own box.
   status, Stop or Retry button, has an outline of its own; the selected card has a primary
   outline on its edge, which the focus outline takes the place of while it has focus. Every
   border and outline has a style of its own, and a dialog opens inside the tree's shadow root
-  when it is in one, so the tree draws in a shadow root too. A reason dialog opens with focus on
-  what it says. Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
+  when it is in one, so the tree draws in a shadow root too. There a reason dialog keeps Tab in
+  it and hides the rest of the root from assistive technology, as in the document. A reason dialog
+  opens with focus on what it says. Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
 
 ### Crew
@@ -1499,7 +1500,9 @@ narrow panel of a wide page lays out the same way.
   member that leads others, theirs with it), every tool by name (the first 50, then a count), and
   its last handoff, with who gave it and when. The dialog opens with focus on what it says, so a
   held key presses nothing; Escape closes it and gives focus back to the card. In a shadow root it
-  opens inside that root.
+  opens inside that root and works as it does in the document: Tab stays in the dialog, and the
+  rest of the root, but for the crew's live region, is hidden from assistive technology while it is
+  open.
 - **Answers and steering.** Approve and Reject show for a member that needs a person, with
   `onAnswer`; Stop while a member is live, Retry once it has failed or stopped, and Message at any
   time, with `onSteer`. Message opens a field for a short instruction: Enter or Send sends it,

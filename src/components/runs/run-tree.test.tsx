@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
-import { inShadow } from '../../test-shadow';
+import { hiddenFromAssistiveTech, inShadow } from '../../test-shadow';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { FOLD_DEPTH, RunTree } from './run-tree';
 import * as stories from './run-tree.stories';
@@ -3353,5 +3353,50 @@ describe('RunTree review fixes, from the crew (#38)', () => {
         await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
 
         expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+
+    describe('the reason dialog as a modal, in the page and in a shadow root', () => {
+        /** The tree drawn in the page or in a shadow root, with the gate's reason open. */
+        async function opened(where: 'light' | 'shadow') {
+            const user = userEvent.setup();
+            const shadowed = where === 'shadow' ? inShadow() : null;
+            const root: Document | ShadowRoot = shadowed?.shadow ?? document;
+            const run = node('run', 'running', { start: at(0), children: [node('gate', 'needs-person', { start: at(0), reason: 'Ship it?' }), node('b', 'running', { start: at(0) })] });
+
+            render(<RunTree run={run} now={T0} onAnswer={vi.fn()} onSteer={vi.fn()} />, shadowed ? { container: shadowed.mount } : undefined);
+            await user.click(root.querySelector<HTMLElement>('[data-node-id="gate"] [data-part="reason"]')!);
+
+            return { root, details: root.querySelector<HTMLElement>('[role="dialog"]')!, done: () => shadowed?.host.remove() };
+        }
+
+        /* review #38 M3, which #26's reason dialog shares. */
+        it.each(['light', 'shadow'] as const)('keeps Tab in the dialog (%s DOM): Tab on Close, the last, goes round to Approve, the first, and Shift+Tab back', async (where) => {
+            const { root, details, done } = await opened(where);
+
+            try {
+                const close = within(details).getByRole('button', { name: 'Close' });
+                const approve = within(details).getByRole('button', { name: 'Approve' });
+
+                close.focus();
+                fireEvent.keyDown(close, { key: 'Tab' });
+                expect(root.activeElement).toBe(approve);
+
+                fireEvent.keyDown(approve, { key: 'Tab', shiftKey: true });
+                expect(root.activeElement).toBe(close);
+            } finally {
+                done();
+            }
+        });
+
+        it.each(['light', 'shadow'] as const)('hides the tree behind the dialog from assistive technology, and keeps its live region (%s DOM)', async (where) => {
+            const { root, done } = await opened(where);
+
+            try {
+                expect(hiddenFromAssistiveTech(root.querySelector('[role="tree"]'))).toBe(true);
+                expect(hiddenFromAssistiveTech(root.querySelector('[data-slot="run-tree-announcer"]'))).toBe(false);
+            } finally {
+                done();
+            }
+        });
     });
 });

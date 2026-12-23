@@ -1,6 +1,7 @@
 import { CircleAlertIcon, RotateCcwIcon, SquareIcon } from 'lucide-react';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
+import { moveFocus, useHideOthers } from '../../lib/docs/shadow-focus';
 import { SettleLayoutContext, useSettledClick } from '../../lib/runs/settled-click';
 import type { SettledClick, SettleLayout } from '../../lib/runs/settled-click';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
@@ -64,6 +65,47 @@ export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBac
 }
 
 /**
+ * Makes a dialog drawn in a shadow root (`container`) modal there, as Radix
+ * makes it in the page. In a shadow root Radix's focus trap and aria-hidden
+ * read `document.activeElement` and `document.body`, which see only the
+ * host (see lib/docs/shadow-focus). So on the dialog's box, `ref` keeps
+ * `content` and hides the rest of the root from assistive technology, its
+ * live regions kept, and `onKeyDown` takes Tab and Shift+Tab round the
+ * dialog's buttons and fields. In the page, with no `container`, neither
+ * does anything, and Radix does the work.
+ */
+export function useShadowModal(
+    container: ShadowRoot | undefined,
+    content: RefObject<HTMLDivElement | null>,
+): { ref: (element: HTMLDivElement | null) => void; onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void } {
+    /* The dialog's box while it is open: Radix mounts it a render after the dialog opens. */
+    const [box, setBox] = useState<HTMLDivElement | null>(null);
+    const ref = useCallback(
+        (element: HTMLDivElement | null) => {
+            content.current = element;
+            setBox(element);
+        },
+        [content],
+    );
+
+    useHideOthers(container ?? null, box);
+
+    const onKeyDown = useCallback(
+        (event: KeyboardEvent<HTMLDivElement>) => {
+            if (event.key !== 'Tab' || container === undefined) {
+                return;
+            }
+
+            event.preventDefault();
+            moveFocus([...event.currentTarget.querySelectorAll<HTMLElement>('button, input')], container, event.shiftKey ? 'previous' : 'next', true);
+        },
+        [container],
+    );
+
+    return { ref, onKeyDown };
+}
+
+/**
  * A card opens its reason when it carries one, whatever its status: why it
  * failed or stopped, what it waits on, or what it asks a person. A failed
  * card or one that needs a person opens even without one when the app can
@@ -92,9 +134,10 @@ export function opensReason(node: RunNode, { onAnswer, onSteer }: RunCallbacks):
  * they have stood half a second (see `ReasonActions`). When it closes, for
  * any reason, every guard in the view waits again, as a click aimed at the
  * dialog would land on what stood under it. In a shadow root it opens
- * inside that root. `sentAnswer` is the answer sent to this gate that still
- * waits on the host, and `retrying` says a retry sent waits: the buttons
- * then say so and take no press.
+ * inside that root, and is modal there too (see `useShadowModal`).
+ * `sentAnswer` is the answer sent to this gate that still waits on the
+ * host, and `retrying` says a retry sent waits: the buttons then say so
+ * and take no press.
  */
 export function ReasonStatus({
     node,
@@ -117,6 +160,7 @@ export function ReasonStatus({
     const [container, setContainer] = useState<ShadowRoot | undefined>(undefined);
     const trigger = useRef<HTMLButtonElement>(null);
     const content = useRef<HTMLDivElement>(null);
+    const modal = useShadowModal(container, content);
     const description = useRef<HTMLParagraphElement>(null);
     /*
      | The view's checks, and one more as the dialog's open animation ends:
@@ -192,8 +236,9 @@ export function ReasonStatus({
                 </button>
             </DialogTrigger>
             <DialogContent
-                ref={content}
+                ref={modal.ref}
                 container={container}
+                onKeyDown={modal.onKeyDown}
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     description.current?.focus();

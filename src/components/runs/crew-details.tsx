@@ -16,7 +16,7 @@ import { cn } from '../../lib/utils';
 import { Button } from '../button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../dialog';
 import { contextWords, visitText } from './crew-card';
-import { AnswerButtons, BUTTON_FOCUS, NotTaken, SteerButtons } from './run-tree-reason';
+import { AnswerButtons, BUTTON_FOCUS, NotTaken, SteerButtons, useShadowModal } from './run-tree-reason';
 
 /**
  * Now, for the time in a member's details: its own context, so a tick draws
@@ -156,6 +156,8 @@ export function CrewDetails({
 }: CrewDetailsProps) {
     const { node, totals } = entry;
     const content = useRef<HTMLDivElement>(null);
+    /* Modal in a shadow root too: Tab stays in the details, and the crew behind them is hidden. */
+    const modal = useShadowModal(container, content);
     const description = useRef<HTMLParagraphElement>(null);
     const footer = useRef<HTMLDivElement>(null);
     const field = useRef<HTMLInputElement>(null);
@@ -254,8 +256,9 @@ export function CrewDetails({
             }}
         >
             <DialogContent
-                ref={content}
+                ref={modal.ref}
                 container={container}
+                onKeyDown={modal.onKeyDown}
                 data-part="crew-details"
                 className="border-solid sm:max-w-md"
                 onOpenAutoFocus={(event) => {
