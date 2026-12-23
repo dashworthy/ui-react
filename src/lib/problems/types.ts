@@ -38,9 +38,13 @@ export type ProblemLocation = Pick<Problem, 'target' | 'field' | 'line'> & {
 
 /**
  * An error bag as Inertia hands it to a page: each dotted path to its message, or its messages. A
- * named error bag nests a level, `{ createFlow: { name: '…' } }`, which is walked to `createFlow.name`.
+ * named error bag nests a level, `{ createFlow: { name: '…' } }`, which is walked to `createFlow.name`;
+ * an object in an array, `{ stages: [{ name: '…' }] }`, is walked to `stages.0.name`.
  */
-export type ProblemErrorBag = { readonly [path: string]: string | readonly string[] | ProblemErrorBag | null | undefined };
+export type ProblemErrorBag = { readonly [path: string]: ProblemErrorValue };
+
+/** What a path of an error bag holds: a message, messages, or more of the bag. */
+export type ProblemErrorValue = string | readonly ProblemErrorValue[] | ProblemErrorBag | null | undefined;
 
 /** A text view's marker on a line: the shape `problemLineMarkers` gives. */
 export type ProblemLineMarker = {

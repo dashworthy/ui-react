@@ -104,7 +104,37 @@ describe('problemsFromErrors', () => {
         it('keeps only messages that are text, and never throws on another value', () => {
             const bag = { a: 5, b: true, c: null, d: ['x', null, 3, '', { y: 'z' }], e: undefined, f: new Date(0), g: new Map([['h', 'i']]) };
 
-            expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none).map((problem) => [problem.path, problem.message])).toEqual([['d', 'x']]);
+            expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none).map((problem) => [problem.path, problem.message])).toEqual([
+                ['d', 'x'],
+                ['d.4.y', 'z'],
+            ]);
+        });
+
+        it('walks an object or array inside an array, with its index as a segment of the path', () => {
+            expect(problemsFromErrors({ stages: [{ name: 'Required.' }, { to: 'Bad.' }] }, none).map((problem) => [problem.path, problem.message])).toEqual([
+                ['stages.0.name', 'Required.'],
+                ['stages.1.to', 'Bad.'],
+            ]);
+            expect(problemsFromErrors({ a: ['x', { b: 'y' }, [['w']], 'z'] }, none).map((problem) => [problem.id, problem.message])).toEqual([
+                ['["a",0]', 'x'],
+                ['["a.1.b",0]', 'y'],
+                ['["a.2.0",0]', 'w'],
+                ['["a",1]', 'z'],
+            ]);
+        });
+
+        it('says that a bag holding only what it cannot show was refused, rather than give no problem', () => {
+            const refused = [{ id: '["refused"]', severity: 'error', message: 'The server refused this, with errors that cannot be shown.' }];
+
+            for (const bag of [{ a: 5 }, { a: '' }, { a: [null, 3] }, { a: { b: true } }, { a: new Date(0) }]) {
+                expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none)).toEqual(refused);
+            }
+        });
+
+        it('gives no problem for a bag with nothing in it', () => {
+            for (const bag of [{}, { a: null }, { a: undefined }, { a: {} }, { a: [] }]) {
+                expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none)).toEqual([]);
+            }
         });
 
         it('gives nothing, and does not throw, for a bag that is not an object', () => {
@@ -113,10 +143,23 @@ describe('problemsFromErrors', () => {
             }
         });
 
-        it('walks 32 levels deep and no deeper, and does not throw on a bag 10,000 deep', () => {
+        it('walks 32 levels deep, and counts the messages deeper than that in one problem', () => {
+            const tooDeep = (message: string) => [{ id: '["too-deep"]', severity: 'error', message }];
+
             expect(problemsFromErrors(nest(31, { m: 'Deep.' }), none).map((problem) => problem.path?.split('.').length)).toEqual([32]);
-            expect(problemsFromErrors(nest(32, { m: 'Too deep.' }), none)).toEqual([]);
-            expect(() => problemsFromErrors(nest(10_000, { m: 'Far too deep.' }), none)).not.toThrow();
+            expect(problemsFromErrors(nest(32, { m: 'Too deep.' }), none)).toEqual(tooDeep('1 more error is nested too deep to show.'));
+            expect(problemsFromErrors(nest(32, { m: 'Too deep.', n: ['A.', { o: 'B.' }], p: 5 }), none)).toEqual(tooDeep('3 more errors are nested too deep to show.'));
+            expect(problemsFromErrors(nest(10_000, { m: 'Far too deep.' }), none)).toEqual(tooDeep('1 more error is nested too deep to show.'));
+            expect(problemsFromErrors({ a: 'A.', b: nest(32, { m: 'Too deep.' }) } as unknown as ProblemErrorBag, none).map((problem) => problem.message)).toEqual([
+                'A.',
+                '1 more error is nested too deep to show.',
+            ]);
+        });
+
+        it('walks an object shared under two keys once, under the first', () => {
+            const shared = { name: 'Required.' };
+
+            expect(problemsFromErrors({ createFlow: shared, editFlow: shared }, none).map((problem) => problem.path)).toEqual(['createFlow.name']);
         });
 
         it('walks an object it meets again, as in a cycle, only once', () => {
@@ -151,8 +194,11 @@ describe('problemsFromErrors', () => {
         expect(problemsFromErrors({ a: 'A.' }, () => ({ severity: 'notice' }) as unknown as ProblemLocation)[0].severity).toBe('error');
     });
 
-    it('skips an empty message, and gives nothing for no errors', () => {
-        expect(problemsFromErrors({ 'stages.0': '', 'stages.1': [] }, resolve)).toEqual([]);
+    it('skips an empty message, says a bag of only empty messages was refused, and gives nothing for no errors', () => {
+        expect(problemsFromErrors({ 'stages.0': '', 'stages.1': 'deploy is never reached.' }, resolve).map((problem) => problem.path)).toEqual(['stages.1']);
+        expect(problemsFromErrors({ 'stages.0': '', 'stages.1': [] }, resolve)).toEqual([
+            { id: '["refused"]', severity: 'error', message: 'The server refused this, with errors that cannot be shown.' },
+        ]);
         expect(problemsFromErrors({}, resolve)).toEqual([]);
     });
 });

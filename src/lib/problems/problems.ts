@@ -38,15 +38,33 @@ const isPlainObject = (value: unknown): value is Readonly<Record<string, unknown
     return prototype === Object.prototype || prototype === null;
 };
 
+/** A container the walk goes into: a plain object, or an array. */
+const isContainer = (value: unknown): value is object => isPlainObject(value) || Array.isArray(value);
+
+/** A message: text that is not empty. */
+const isMessage = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
 /**
  * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. A named error
- * bag's nesting, `{ createFlow: { name: '…' } }`, is walked into dotted paths, `createFlow.name`,
- * up to 32 levels deep. Only messages that are text are kept; any other value is skipped.
+ * bag's nesting, `{ createFlow: { name: '…' } }`, is walked into dotted paths, `createFlow.name`, and
+ * so is an object inside an array, with its index as a segment: `{ stages: [{ name: '…' }] }` gives
+ * `stages.0.name`. An array's messages are each a problem at the array's own path. Only messages that
+ * are text are kept.
  *
  * `resolve` says where each path is; a path it does not know (it answers `null` or `undefined`)
  * gives a problem about the whole, so no error is dropped. A path with several messages gives a
  * problem for each. Each problem's id is its path and its place among the path's messages, as
  * JSON: `["name",0]`.
+ *
+ * So that a failed save never says No problems, two more problems, about the whole, can follow:
+ * - the bag is walked 32 levels deep; the messages deeper than that are counted in one problem,
+ *   "3 more errors are nested too deep to show.", with the id `["too-deep"]`;
+ * - a bag that gives no problem, but holds a value that is not a message (a number, an empty string,
+ *   a date), gives "The server refused this, with errors that cannot be shown.", with the id
+ *   `["refused"]`. A bag that holds nothing but null, undefined and empty objects or arrays gives none.
+ *
+ * An object met a second time, in a cycle or shared under two keys, is walked once, under its first
+ * path, so that a bag built in code cannot make the walk grow without end.
  */
 export function problemsFromErrors(
     errors: ProblemErrorBag,
@@ -54,19 +72,50 @@ export function problemsFromErrors(
 ): Problem[] {
     const problems: Problem[] = [];
     const places = new Map<string, number>();
+    const located = new Map<string, ProblemLocation>();
     const walked = new Set<object>();
-    // An explicit stack, not recursion, so no depth of bag can overflow the call stack. Each bag's
-    // entries go on in reverse, so they come off in its order.
+    let tooDeep = 0;
+    let refused = false;
+    // An explicit stack, not recursion, so no depth of bag can overflow the call stack. Each
+    // container's entries go on in reverse, so they come off in its order.
     const stack: { path: string; value: unknown; depth: number }[] = [];
-    const walk = (bag: Readonly<Record<string, unknown>>, prefix: string, depth: number) => {
-        const entries = Object.entries(bag);
+    const join = (prefix: string, key: string) => (prefix === '' ? key : `${prefix}.${key}`);
+    const walk = (container: object, prefix: string, depth: number) => {
+        walked.add(container);
 
-        walked.add(bag);
+        if (Array.isArray(container)) {
+            // Messages in an array are at the array's path; an object or array in it is one level down.
+            for (let index = container.length - 1; index >= 0; index -= 1) {
+                const value: unknown = container[index];
+
+                stack.push({ path: isContainer(value) ? join(prefix, String(index)) : prefix, value, depth });
+            }
+
+            return;
+        }
+
+        const entries = Object.entries(container);
 
         for (let index = entries.length - 1; index >= 0; index -= 1) {
             const [key, value] = entries[index];
 
-            stack.push({ path: prefix === '' ? key : `${prefix}.${key}`, value, depth });
+            stack.push({ path: join(prefix, key), value, depth });
+        }
+    };
+    /** Counts the messages in a container too deep to walk into, each container once. */
+    const count = (container: object) => {
+        const below: object[] = [container];
+
+        while (below.length > 0) {
+            const next = below.pop()!;
+
+            if (walked.has(next)) continue;
+            walked.add(next);
+
+            for (const value of Array.isArray(next) ? next : Object.values(next)) {
+                if (isContainer(value)) below.push(value);
+                else if (isMessage(value)) tooDeep += 1;
+            }
         }
     };
 
@@ -75,37 +124,48 @@ export function problemsFromErrors(
     while (stack.length > 0) {
         const { path, value, depth } = stack.pop()!;
 
-        if (isPlainObject(value)) {
-            // An object met again, as in a cycle, is not walked twice.
-            if (depth < MAX_DEPTH && !walked.has(value)) walk(value, path, depth + 1);
+        if (isContainer(value)) {
+            if (walked.has(value)) continue;
+            if (depth < MAX_DEPTH) walk(value, path, depth + 1);
+            else count(value);
             continue;
         }
 
-        const messages = (typeof value === 'string' ? [value] : Array.isArray(value) ? value : []).filter(
-            (message): message is string => typeof message === 'string' && message !== '',
-        );
-
-        if (messages.length === 0) continue;
+        if (!isMessage(value)) {
+            refused ||= value !== null && value !== undefined;
+            continue;
+        }
 
         // Only these four, so a resolver that answers a wider object cannot replace the message, id or path.
-        const { target, field, line, severity } = resolve(path) ?? {};
+        if (!located.has(path)) located.set(path, resolve(path) ?? {});
 
-        for (const message of messages) {
-            // The place among the messages at this path so far, as a flat and a nested path can be the same.
-            const place = places.get(path) ?? 0;
+        const { target, field, line, severity } = located.get(path)!;
+        // The place among the messages at this path so far, as a flat and a nested path can be the same.
+        const place = places.get(path) ?? 0;
 
-            places.set(path, place + 1);
-            problems.push({
-                // JSON, so that no other path and place can give the same id, as `${path}#${place}` could.
-                id: JSON.stringify([path, place]),
-                path,
-                severity: severityOf({ severity }),
-                message,
-                ...(target === undefined ? {} : { target }),
-                ...(field === undefined ? {} : { field }),
-                ...(line === undefined ? {} : { line }),
-            });
-        }
+        places.set(path, place + 1);
+        problems.push({
+            // JSON, so that no other path and place can give the same id, as `${path}#${place}` could.
+            id: JSON.stringify([path, place]),
+            path,
+            severity: severityOf({ severity }),
+            message: value,
+            ...(target === undefined ? {} : { target }),
+            ...(field === undefined ? {} : { field }),
+            ...(line === undefined ? {} : { line }),
+        });
+    }
+
+    if (tooDeep > 0) {
+        problems.push({
+            id: JSON.stringify(['too-deep']),
+            severity: 'error',
+            message: tooDeep === 1 ? '1 more error is nested too deep to show.' : `${tooDeep} more errors are nested too deep to show.`,
+        });
+    }
+
+    if (problems.length === 0 && refused) {
+        problems.push({ id: JSON.stringify(['refused']), severity: 'error', message: 'The server refused this, with errors that cannot be shown.' });
     }
 
     return problems;
