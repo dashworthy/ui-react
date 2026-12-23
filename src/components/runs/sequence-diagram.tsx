@@ -9,9 +9,10 @@ import {
     XIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
-import { formatClockTime, formatDuration } from '../../lib/runs/format';
+import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
+import { Isolated } from '../../lib/runs/isolated';
 import {
     describeMessage,
     frameRuns,
@@ -22,6 +23,7 @@ import {
 } from '../../lib/runs/sequence';
 import type { FrameRun, SequenceColumn } from '../../lib/runs/sequence';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
+import { plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import type {
     RunAnswer,
@@ -55,7 +57,8 @@ export type SequenceDiagramProps = {
     /**
      * Now, for live times: the app's clock (its server's time, or a fixed
      * moment). Without one the diagram ticks on the viewer's clock, each
-     * second while a message is live.
+     * second while a message is live, and a live message shows no length on
+     * a server or until the page has hydrated.
      */
     now?: RunMoment | null;
     /**
@@ -68,7 +71,11 @@ export type SequenceDiagramProps = {
      * The buttons show only when this is given.
      */
     onSteer?: (message: SequenceMessage, steer: RunSteer) => void;
-    /** The IANA zone the time of day on a row's hover is shown in; the viewer's own by default. */
+    /**
+     * The IANA zone the time of day on a row's hover is shown in; the
+     * viewer's own by default, which is UTC on a server and until the page
+     * has hydrated.
+     */
     timeZone?: string;
     className?: string;
 };
@@ -111,7 +118,8 @@ const FRAME_TABS: ReadonlyMap<string, string> = new Map<SequenceFrame['kind'], s
 /** The colour of a message's line and its arrowhead, by status. Whole class names, so Tailwind finds them. */
 const LINES: ReadonlyMap<string, string> = new Map<RunStatus, string>([
     ['done', 'border-foreground/60 text-foreground/60'],
-    ['running', 'border-info text-info'],
+    /* The info colour for a line on the background, 3:1 or more in both themes, as the run tree's lit lines. */
+    ['running', 'border-info-line text-info-line'],
     ['needs-person', 'border-warning text-warning'],
     ['waiting', 'border-muted-foreground text-muted-foreground'],
     ['failed', 'border-destructive text-destructive'],
@@ -122,15 +130,32 @@ const LINES: ReadonlyMap<string, string> = new Map<RunStatus, string>([
 /** A status's line colour: a muted one for a status the library does not know. */
 const lineOf = (status: RunStatus) => LINES.get(status) ?? 'border-muted-foreground text-muted-foreground';
 
+/**
+ * A focused row or region's outline, as the run tree draws its own: the
+ * foreground's colour, 3:1 or more in both themes. A row's is inside it, so
+ * the scrolling box does not clip it and the row below does not cover it.
+ * Tailwind's `outline-none` sets no style, so the focused one sets its own.
+ */
+const FOCUS_OUTLINE = 'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground';
+
+/** Nothing to subscribe to: a value that changes only from server to browser. */
+const subscribeToNothing = () => () => undefined;
+
 /** A percentage written as briefly as it reads: `25%`, `16.6667%`. */
 const percent = (value: number) => `${Number(value.toFixed(4))}%`;
 
 const columnsTemplate = (count: number) => `${GUTTER_REM}rem repeat(${count}, minmax(${COLUMN_REM}rem, 1fr))`;
 
+/**
+ * A participant's column head. Its name, caption and description are the
+ * host's text: each is isolated where it is shown, so a bidirectional
+ * control in one does not reorder the words after it, and left out of its
+ * title and what a screen reader hears.
+ */
 function ParticipantHead({ column, index }: { column: SequenceColumn; index: number }) {
     const { participant, implicit } = column;
     const { icon: Icon, text } = kindOf(participant.kind);
-    const spoken = [participant.name, text, participant.caption].filter(Boolean).join(', ');
+    const spoken = plainText([participant.name, text, participant.caption].filter(Boolean).join(', '));
 
     return (
         <li
@@ -141,7 +166,7 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
         >
             <div
                 aria-hidden="true"
-                title={[participant.name, participant.description].filter(Boolean).join('\n')}
+                title={plainText([participant.name, participant.description].filter(Boolean).join('\n'))}
                 className={cn(
                     'flex w-full max-w-44 min-w-0 items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-card-foreground shadow-xs',
                     implicit && 'border-dashed',
@@ -149,15 +174,19 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
             >
                 <Icon className="size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">{participant.name}</div>
+                    <div className="truncate text-sm font-medium">
+                        <Isolated>{participant.name}</Isolated>
+                    </div>
                     {participant.caption ? (
-                        <div className="truncate text-xs text-muted-foreground">{participant.caption}</div>
+                        <div className="truncate text-xs text-muted-foreground">
+                            <Isolated>{participant.caption}</Isolated>
+                        </div>
                     ) : null}
                 </div>
             </div>
             <span aria-hidden="true" className="h-3 border-l border-dashed border-border" />
             <span className="sr-only">
-                {participant.description ? `${spoken}: ${participant.description}` : spoken}
+                {participant.description ? `${spoken}: ${plainText(participant.description)}` : spoken}
             </span>
         </li>
     );
@@ -203,7 +232,8 @@ function FramePiece({ run, opens, closes, top, bottom }: { run: FrameRun; opens:
         marginTop: opens ? `${top * TAB_REM}rem` : '0rem',
         marginBottom: closes ? `${bottom * FOOT_REM}rem` : '0rem',
     };
-    const tab = [FRAME_TABS.get(run.frame.kind) ?? unknownKindName(run.frame.kind), run.frame.label].filter(Boolean).join(' · ');
+    const kind = FRAME_TABS.get(run.frame.kind) ?? unknownKindName(run.frame.kind);
+    const { label } = run.frame;
 
     return (
         <span
@@ -224,10 +254,16 @@ function FramePiece({ run, opens, closes, top, bottom }: { run: FrameRun; opens:
             {opens ? (
                 <span
                     data-part="frame-tab"
-                    title={tab}
+                    title={label ? `${kind} · ${plainText(label)}` : kind}
                     className="absolute top-0 left-0 max-w-full truncate rounded-tl-md rounded-br-md border-r border-b border-muted-foreground/50 bg-muted px-1.5 text-[0.6875rem] leading-5 font-medium text-muted-foreground"
                 >
-                    {tab}
+                    {kind}
+                    {label ? (
+                        <>
+                            {' · '}
+                            <Isolated>{label}</Isolated>
+                        </>
+                    ) : null}
                 </span>
             ) : null}
         </span>
@@ -265,7 +301,11 @@ function rowActions(status: RunStatus, onAnswer: unknown, onSteer: unknown) {
     };
 }
 
-/** A row's answer and steering buttons, keyed apart so a Stop that becomes a Retry is a new button. */
+/**
+ * A row's answer and steering buttons, keyed apart so a Stop that becomes a
+ * Retry is a new button, each named without the label's bidirectional
+ * controls.
+ */
 function RowButtons({
     message,
     actions,
@@ -277,6 +317,8 @@ function RowButtons({
     onAnswer?: SequenceDiagramProps['onAnswer'];
     onSteer?: SequenceDiagramProps['onSteer'];
 }) {
+    const label = plainText(message.label);
+
     return (
         <div className="flex gap-1">
             {actions.answer && onAnswer ? (
@@ -284,7 +326,7 @@ function RowButtons({
                     <Button
                         key="approve"
                         size="sm"
-                        aria-label={`Approve: ${message.label}`}
+                        aria-label={`Approve: ${label}`}
                         className="h-6 px-2 text-xs"
                         onClick={() => onAnswer(message, 'approve')}
                     >
@@ -294,7 +336,7 @@ function RowButtons({
                         key="reject"
                         size="sm"
                         variant="outline"
-                        aria-label={`Reject: ${message.label}`}
+                        aria-label={`Reject: ${label}`}
                         className="h-6 px-2 text-xs"
                         onClick={() => onAnswer(message, 'reject')}
                     >
@@ -307,7 +349,7 @@ function RowButtons({
                     key="stop"
                     size="sm"
                     variant="outline"
-                    aria-label={`Stop ${message.label}`}
+                    aria-label={`Stop ${label}`}
                     className="h-6 gap-1 px-2 text-xs"
                     onClick={() => onSteer(message, { type: 'stop' })}
                 >
@@ -320,7 +362,7 @@ function RowButtons({
                     key="retry"
                     size="sm"
                     variant="outline"
-                    aria-label={`Retry ${message.label}`}
+                    aria-label={`Retry ${label}`}
                     className="h-6 gap-1 px-2 text-xs"
                     onClick={() => onSteer(message, { type: 'retry' })}
                 >
@@ -383,7 +425,7 @@ function MessageRow({
                 'absolute inset-x-0 top-1/2 border-t-2',
                 kind === 'reply' ? 'border-dashed' : 'border-solid',
                 lineOf(status),
-                status === 'running' && 'motion-safe:animate-pulse',
+                status === 'running' && 'motion-safe:animate-lit-pulse',
             )}
         />
     );
@@ -401,8 +443,8 @@ function MessageRow({
                         </span>
                     ) : null}
                     {message.detail ? (
-                        <span data-part="detail" title={message.detail} className="truncate">
-                            {message.detail}
+                        <span data-part="detail" title={plainText(message.detail)} className="truncate">
+                            <Isolated>{message.detail}</Isolated>
                         </span>
                     ) : null}
                 </div>
@@ -432,8 +474,10 @@ function MessageRow({
                 gridTemplateRows: `${opening.length * TAB_REM}rem auto ${closing.length * FOOT_REM}rem`,
             }}
             className={cn(
-                'relative grid rounded-md outline-none',
-                selectable && 'cursor-pointer hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                'relative grid rounded-md',
+                FOCUS_OUTLINE,
+                'focus-visible:-outline-offset-2',
+                selectable && 'cursor-pointer hover:bg-accent/50',
                 selected && 'bg-accent',
             )}
         >
@@ -482,15 +526,15 @@ function MessageRow({
                                 {failed ? <Cross side="left" className={lineOf(status)} /> : <Arrowhead direction="left" className={lineOf(status)} />}
                             </span>
                         </span>
-                        <span data-part="label" title={message.label} className="max-w-36 truncate bg-background px-1 text-xs leading-5">
-                            {message.label}
+                        <span data-part="label" title={plainText(message.label)} className="max-w-36 truncate bg-background px-1 text-xs leading-5">
+                            <Isolated>{message.label}</Isolated>
                         </span>
                     </div>
                 ) : (
                     <div data-part="drawing" aria-hidden="true">
                         <div style={{ marginLeft: edge, marginRight: edge }} className="flex justify-center px-2">
-                            <span data-part="label" title={message.label} className="truncate bg-background px-1 text-xs leading-5">
-                                {message.label}
+                            <span data-part="label" title={plainText(message.label)} className="truncate bg-background px-1 text-xs leading-5">
+                                <Isolated>{message.label}</Isolated>
                             </span>
                         </div>
                         <div data-part="track" style={{ marginLeft: edge, marginRight: edge }} className="relative h-2">
@@ -533,6 +577,11 @@ function Legend() {
  * the sequence, a live message how long it has gone on, and a screen reader
  * hears every message in words. A wide diagram scrolls sideways in its own
  * box.
+ *
+ * A server's clock and zone are not the viewer's: without `now`, a live
+ * message shows no length, and without `timeZone` the times of day are
+ * written in UTC, until the page has hydrated. Then the viewer's clock and
+ * zone take over.
  */
 export function SequenceDiagram({
     sequence,
@@ -555,6 +604,10 @@ export function SequenceDiagram({
     const runs = useMemo(() => frameRuns(rows, columnOf), [rows, columnOf]);
     const live = rows.some((row) => isLive(row.status ?? 'done') && toMs(row.at) !== null);
     const now = useNow(live, clock);
+    const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+    const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
+    /** The zone times of day are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
+    const zone = resolved ?? (hydrated ? undefined : 'UTC');
     const start = sequenceStart(rows);
     const names = new Map(columns.map(({ participant }) => [participant.id, participant.name]));
     const sentAt = new Map(rows.map((row) => [row.id, toMs(row.at)]));
@@ -627,7 +680,7 @@ export function SequenceDiagram({
                 role="region"
                 aria-label={label}
                 tabIndex={selectable && rows.length > 0 ? undefined : 0}
-                className="overflow-x-auto rounded-md pb-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className={cn('overflow-x-auto rounded-md pb-2 focus-visible:outline-offset-2', FOCUS_OUTLINE)}
             >
                 <div style={{ minWidth: `${GUTTER_REM + columns.length * COLUMN_REM}rem` }} className="w-full p-1">
                     <ul
@@ -660,7 +713,7 @@ export function SequenceDiagram({
                                             nameOf: (id) => names.get(id) ?? id,
                                             start,
                                             now,
-                                            timeZone,
+                                            timeZone: zone,
                                             replied: sent !== null ? called : null,
                                         })}
                                         time={
@@ -668,7 +721,7 @@ export function SequenceDiagram({
                                                 ? null
                                                 : {
                                                       offset: sent === start ? '0s' : `+${formatDuration(sent - start)}`,
-                                                      clock: formatClockTime(sent, timeZone),
+                                                      clock: formatClockTime(sent, zone),
                                                       iso: new Date(sent).toISOString(),
                                                   }
                                         }

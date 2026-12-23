@@ -192,7 +192,9 @@ export type DescribeMessageOptions = {
  * whom, a call or a reply, what it said, when (the time of day, how far into
  * the sequence, and for a reply how long after its call), how it ended or
  * how long it has gone on while live (once there is a now), and the frames
- * it is in.
+ * it is in. The names, label, detail and frame labels are the host's text:
+ * the words leave out their bidirectional controls, which would reorder
+ * whatever is read after them.
  */
 export function describeMessage(message: SequenceMessage, options: DescribeMessageOptions): string {
     const { nameOf, start, now, timeZone, replied } = options;
@@ -227,5 +229,5 @@ export function describeMessage(message: SequenceMessage, options: DescribeMessa
         parts.push(sentence(phrases.charAt(0).toUpperCase() + phrases.slice(1)));
     }
 
-    return parts.join(' ');
+    return plainText(parts.join(' '));
 }

@@ -319,6 +319,60 @@ describe('SequenceDiagram messages', () => {
     });
 });
 
+/*
+ | Participants' names, captions and descriptions, messages' labels and
+ | details and frames' labels are the host's text. A right-to-left override
+ | in one must not reorder the words after it: each is isolated where it is
+ | shown, and left out of titles, labels and what a screen reader hears.
+ */
+describe('SequenceDiagram text from the data', () => {
+    const RLO = '\u202E';
+    const BIDI = /[\u202A-\u202E\u2066-\u2069]/;
+    const isolated = (element: HTMLElement) =>
+        element.getAttribute('dir') === 'auto' && element.className.includes('[unicode-bidi:isolate]');
+
+    it('isolates each text where it is shown, and keeps bidirectional controls out of titles and labels', () => {
+        render(
+            <SequenceDiagram
+                sequence={{
+                    participants: [
+                        worker('edit', { name: `${RLO}Edit`, caption: `${RLO}stage`, description: `${RLO}Edits it.` }),
+                        worker('verify'),
+                    ],
+                    messages: [
+                        message('a', 'edit', 'verify', {
+                            label: `${RLO}Run checks`,
+                            detail: `${RLO}exit 1`,
+                            status: 'failed',
+                            at: at(0),
+                            frames: [{ id: 'r', kind: 'retry', label: `${RLO}Twice` }],
+                        }),
+                    ],
+                }}
+                timeZone="UTC"
+                onSteer={vi.fn()}
+            />,
+        );
+
+        const shown = [`${RLO}Edit`, `${RLO}stage`, `${RLO}Run checks`, `${RLO}exit 1`, `${RLO}Twice`];
+
+        expect(shown.flatMap((text) => screen.getAllByText(text)).every(isolated)).toBe(true);
+
+        const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
+
+        expect(titles).toEqual(expect.arrayContaining(['Edit\nEdits it.', 'Run checks', 'exit 1', 'retry · Twice']));
+        expect(titles.filter((title) => BIDI.test(title))).toEqual([]);
+        expect(document.querySelector('[data-participant-id="edit"] .sr-only')).toHaveTextContent(
+            'Edit, a worker, stage: Edits it.',
+        );
+        expect(document.querySelector('[data-participant-id="edit"] .sr-only')!.textContent).not.toMatch(BIDI);
+        expect(row('a').querySelector(':scope > .sr-only')!.textContent).toBe(
+            'Edit to Verify, call: Run checks. 2:00:00 PM, at the start. Failed: exit 1. In a retry: Twice.',
+        );
+        expect(screen.getByRole('button', { name: 'Retry Run checks' })).toBeInTheDocument();
+    });
+});
+
 describe('SequenceDiagram times', () => {
     it('gives each row its time into the sequence, and the time of day on hover, in the zone given', () => {
         render(
@@ -332,6 +386,16 @@ describe('SequenceDiagram times', () => {
         expect(part('b', 'time')).toHaveTextContent('+1m 05s');
         expect(part('b', 'time')).toHaveAttribute('title', '2:01:05 PM');
         expect(part('b', 'time')).toHaveAttribute('dateTime', '2026-12-22T14:01:05.000Z');
+    });
+
+    /* Lit as the run tree's lines are: in the info colour drawn for a line, its pulse no fainter than 3:1. */
+    it('draws a running message’s line in the info line colour, pulsing no fainter than 3:1', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify', { status: 'running', at: at(0) }))} now={T0 + 5_000} />);
+
+        expect(part('a', 'line')!.className).toContain('border-info-line');
+        expect(part('a', 'line')!.className).toContain('motion-safe:animate-lit-pulse');
+        expect(part('a', 'line')!.className.split(' ')).not.toContain('motion-safe:animate-pulse');
+        expect(part('a', 'arrowhead')!.getAttribute('class')).toContain('text-info-line');
     });
 
     it('leaves the time of a message that does not say when it was sent empty', () => {
@@ -612,6 +676,23 @@ describe('SequenceDiagram selection', () => {
 
         await user.keyboard('{ArrowUp}');
         expect(option('a')).toHaveFocus();
+    });
+
+    /* The run tree's focus outline, not a ring: a selected row keeps its own background beside it. */
+    it('outlines a focused row and the region in the foreground’s colour, a row’s inside it', () => {
+        const outlined = (element: HTMLElement) =>
+            ['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground'].every((name) =>
+                element.className.split(' ').includes(name),
+            ) && !/focus-visible:ring/.test(element.className);
+        const { rerender } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} onSelect={vi.fn()} selectedId="collect-draft" />);
+
+        expect(outlined(row('collect-draft'))).toBe(true);
+        expect(row('collect-draft').className).toContain('focus-visible:-outline-offset-2');
+        expect(row('collect-draft').className).toContain('bg-accent');
+
+        rerender(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
+
+        expect(outlined(screen.getByRole('region', { name: 'Sequence' }))).toBe(true);
     });
 
     it('starts the tab stop on the row selected', () => {
