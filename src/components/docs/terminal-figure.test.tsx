@@ -4,7 +4,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { compileDocsCss } from '../../lib/docs/css-checks';
+import { stylesheetFor } from '../../lib/docs/cascade';
 import { lastObserver, stubIntersectionObserver, stubReducedMotion } from '../../lib/docs/fake-intersection-observer';
 import { parseTerminal } from '../../lib/docs/terminal-spec';
 import { TerminalFigure, terminalSteps } from './terminal-figure';
@@ -152,12 +152,15 @@ describe('TerminalFigure', () => {
 
     it('draws its border with a style and width of its own, so it shows in a shadow root', async () => {
         const { container } = render(<TerminalFigure source="caption: none" />);
-        const classes = [...container.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
-        const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+        const { rules } = await stylesheetFor(container);
 
         expect(container.querySelector('pre')).not.toBeNull();
         // Only Tailwind's @property rules set --tw-border-style, and a shadow root does not register them.
-        expect(rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
+        expect(
+            rules
+                .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-border-style\s*\)/.test(declaration.value)))
+                .map((rule) => rule.selector),
+        ).toEqual([]);
     });
 
     it('shows every line at once where it cannot play', () => {
