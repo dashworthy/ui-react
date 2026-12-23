@@ -74,6 +74,88 @@ export function formatClockTime(ms: number, timeZone?: string): string {
     return clockFormatter(timeZone).format(ms).replace(/ /g, ' ');
 }
 
+/**
+ * How long ago a moment was, `ms` before now, in its largest unit: `45s ago`,
+ * `12m ago`, `3h ago`, `2d ago`; `just now` under a second, or for a moment
+ * that seems ahead, as a viewer's clock may lag the server's. Rounded down,
+ * as `formatDuration` is.
+ */
+export function formatAgo(ms: number): string {
+    if (!Number.isFinite(ms) || ms < SECOND) {
+        return 'just now';
+    }
+
+    if (ms < MINUTE) {
+        return `${Math.floor(ms / SECOND)}s ago`;
+    }
+
+    if (ms < HOUR) {
+        return `${Math.floor(ms / MINUTE)}m ago`;
+    }
+
+    if (ms < DAY) {
+        return `${Math.floor(ms / HOUR)}h ago`;
+    }
+
+    return `${Math.floor(ms / DAY)}d ago`;
+}
+
+/**
+ * The formatters of a moment's day (to compare two) and its date, with or
+ * without the year, by zone, kept as `clockFormatters` are: the viewer's own
+ * zone apart from an empty one.
+ */
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function dateFormatter(timeZone: string | undefined, kind: 'day' | 'date' | 'year'): Intl.DateTimeFormat {
+    const key = `${kind}|${timeZone === undefined ? '' : `=${timeZone}`}`;
+    let formatter = dateFormatters.get(key);
+
+    if (!formatter) {
+        const options: Intl.DateTimeFormatOptions =
+            kind === 'day'
+                ? { year: 'numeric', month: '2-digit', day: '2-digit' }
+                : {
+                      ...(kind === 'year' ? { year: 'numeric' as const } : {}),
+                      month: 'short',
+                      day: 'numeric',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                      second: '2-digit',
+                  };
+
+        try {
+            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone });
+        } catch {
+            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+        }
+
+        dateFormatters.set(key, formatter);
+    }
+
+    return formatter;
+}
+
+/**
+ * A moment as a feed writes it, in `timeZone` as `formatClockTime` reads
+ * it: its time of day (`2:03:07 PM`) on the same day as `now` there, with
+ * its date in front on another day (`Dec 21, 11:00:00 PM`), and the year as
+ * well in another year (`Dec 31, 2025, 11:00:00 PM`).
+ */
+export function formatMoment(ms: number, now: number, timeZone?: string): string {
+    const day = dateFormatter(timeZone, 'day');
+
+    if (day.format(ms) === day.format(now)) {
+        return formatClockTime(ms, timeZone);
+    }
+
+    const year = (moment: number) => day.formatToParts(moment).find((part) => part.type === 'year')?.value;
+    const sameYear = year(ms) === year(now);
+
+    // Some ICU versions put a narrow no-break space before AM or PM.
+    return dateFormatter(timeZone, sameYear ? 'date' : 'year').format(ms).replace(/ /g, ' ');
+}
+
 /** One decimal place below ten of a unit, none above, rounded down: never more than were used. */
 function abbreviate(value: number, unit: string): string {
     const shown = value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value);

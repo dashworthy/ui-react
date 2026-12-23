@@ -3,8 +3,10 @@ import {
     contextLevel,
     contextShare,
     formatClockTime,
+    formatAgo,
     formatCost,
     formatDuration,
+    formatMoment,
     formatTokens,
 } from './format';
 
@@ -89,6 +91,62 @@ describe('formatClockTime', () => {
 
     it('falls back to UTC for a zone it does not know', () => {
         expect(formatClockTime(moment, 'Nowhere/Special')).toBe('7:03:07 PM');
+    });
+});
+
+describe('formatAgo', () => {
+    it.each([
+        [0, 'just now'],
+        [999, 'just now'],
+        [1_000, '1s ago'],
+        [59_999, '59s ago'],
+        [60_000, '1m ago'],
+        [3_599_999, '59m ago'],
+        [3_600_000, '1h ago'],
+        [86_399_999, '23h ago'],
+        [86_400_000, '1d ago'],
+        [40 * 86_400_000, '40d ago'],
+    ])('writes %d ms ago as %s', (ms, text) => {
+        expect(formatAgo(ms)).toBe(text);
+    });
+
+    /* A viewer's clock may lag the server's, so a moment can seem to be in the future. */
+    it.each([
+        ['a moment ahead', -5_000],
+        ['NaN', Number.NaN],
+    ])('writes %s as just now', (_case, ms) => {
+        expect(formatAgo(ms)).toBe('just now');
+    });
+});
+
+describe('formatMoment', () => {
+    /** 7:03:07 PM UTC on Tuesday, December 22nd 2026: 2:03:07 PM in New York. */
+    const now = Date.UTC(2026, 11, 22, 19, 3, 7);
+    const hours = (count: number) => count * 3_600_000;
+
+    it('writes a moment on the same day as now as its time of day', () => {
+        expect(formatMoment(now - hours(5), now, 'UTC')).toBe('2:03:07 PM');
+        expect(formatMoment(now, now, 'America/New_York')).toBe('2:03:07 PM');
+    });
+
+    /*
+     | The day is the zone's: 11 PM in New York on the 21st is already the
+     | 22nd in UTC, where now is the 22nd as well.
+     */
+    it('puts the date in front of a moment on another day, by the zone’s own days', () => {
+        const lateOnThe21st = Date.UTC(2026, 11, 22, 4, 0, 0);
+
+        expect(formatMoment(lateOnThe21st, now, 'America/New_York')).toBe('Dec 21, 11:00:00 PM');
+        expect(formatMoment(lateOnThe21st, now, 'UTC')).toBe('4:00:00 AM');
+    });
+
+    it('adds the year to a moment in another year', () => {
+        expect(formatMoment(Date.UTC(2025, 11, 31, 23, 0, 0), now, 'UTC')).toBe('Dec 31, 2025, 11:00:00 PM');
+    });
+
+    it('falls back to UTC for a zone it does not know, as the clock times do', () => {
+        expect(formatMoment(now, now, 'Nowhere/Special')).toBe('7:03:07 PM');
+        expect(formatMoment(now - hours(24), now, '')).toBe('Dec 21, 7:03:07 PM');
     });
 });
 
