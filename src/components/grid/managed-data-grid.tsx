@@ -33,6 +33,7 @@ import type {
     ColumnFilterSet,
     GridColumnSchema,
     GridPrimaryAction,
+    GridQuickFilter,
     GridRequestFilterSet,
     GridRow,
     GridSchema,
@@ -53,10 +54,12 @@ import {
     columnFilterIn,
     floatingValueIn,
     isFilteredElsewhere,
+    quickFilterChoice,
     searchSetIndex,
     searchTextIn,
     withColumnFilter,
     withFloatingValue,
+    withQuickFilter,
     withSearchText,
 } from '../../lib/grid/filter-set-ownership';
 import { Button } from '../button';
@@ -69,6 +72,7 @@ import type { FloatingRangeValue } from './floating-filter-sidebar';
 import { GridColumnsMenu } from './grid-columns-menu';
 import { GridFiltersToggle } from './grid-filters-toggle';
 import { GridPager } from './grid-pager';
+import { GridQuickFilterChips } from './grid-quick-filter';
 import { GridSearchInput } from './grid-search';
 import { GridSelectionCount } from './grid-selection-count';
 import { CELL_INSET, GridTableBody, SELECT_COLUMN_ID } from './grid-table-body';
@@ -158,6 +162,14 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * again. An embedded grid has no toolbar, and so no search.
      */
     search?: GridSearch;
+    /**
+     * Chips on a page grid's toolbar, after the search, one pressed at a
+     * time, each setting `field`'s filter to its own (`null`, such as All,
+     * clears it). A chip's filter is the field's column set, the one its
+     * popover edits, so a saved view keeps it, and the chip pressed is the
+     * option whose filter that set is: none when the popover set another.
+     */
+    quickFilter?: GridQuickFilter;
 };
 
 const NO_BASE_FILTER_SETS: GridRequestFilterSet[] = [];
@@ -208,6 +220,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     views,
     ref,
     search,
+    quickFilter: givenQuickFilter,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -239,14 +252,32 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [searchKey],
     );
 
-    // The operators the page sends beyond a field's type, which a view applied keeps.
-    const addedOperators = useMemo(
-        () =>
-            new Map<string, FilterOperator[]>(
-                searchFields.map((field) => [field, [FilterOperator.Contains]]),
-            ),
-        [searchFields],
+    const quickFilter = isEmbedded ? undefined : givenQuickFilter;
+    // The field and operators of the quick filter's chips, as one key: the page may hand a fresh but equal object each render.
+    const chipKey = JSON.stringify(
+        quickFilter
+            ? [
+                  quickFilter.field,
+                  quickFilter.options.flatMap((option) =>
+                      option.filter ? [option.filter.operator] : [],
+                  ),
+              ]
+            : null,
     );
+
+    // The operators the page sends beyond a field's type, which a view applied keeps.
+    const addedOperators = useMemo(() => {
+        const added = new Map<string, FilterOperator[]>(
+            searchFields.map((field) => [field, [FilterOperator.Contains]]),
+        );
+        const chips = JSON.parse(chipKey) as [string, FilterOperator[]] | null;
+
+        if (chips) {
+            added.set(chips[0], [...(added.get(chips[0]) ?? []), ...chips[1]]);
+        }
+
+        return added;
+    }, [searchFields, chipKey]);
 
     const tableState = useGridTableState({
         schema: activeSchema,
@@ -490,10 +521,36 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
             />
         ) : null;
 
+    const chips = quickFilter ? (
+        <GridQuickFilterChips
+            quickFilter={quickFilter}
+            pressed={quickFilterChoice(filterSets, quickFilter, searchIndex)}
+            onPick={(index) => {
+                const option = quickFilter.options[index];
+
+                setFilterSets((sets) =>
+                    withQuickFilter(
+                        sets,
+                        quickFilter.field,
+                        option.filter,
+                        searchSetIndex(sets, searchFields),
+                    ),
+                );
+            }}
+        />
+    ) : null;
+
     // Only a page has a toolbar row; an embedded grid builds none.
     const toolbar = isEmbedded ? null : (
         <Toolbar
-            lead={searchBox}
+            lead={
+                searchBox || chips ? (
+                    <>
+                        {searchBox}
+                        {chips}
+                    </>
+                ) : undefined
+            }
             startItems={[
                 ...(primaryAction && primaryAction.visible !== false
                     ? [
