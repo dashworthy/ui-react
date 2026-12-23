@@ -35,8 +35,8 @@ const transform = vi.fn();
 const state = vi.hoisted(() => {
     const page1Response: GridDataResponse = {
         data: [
-            { column_id: 1, column_name: 'Ada', column_email: 'ada@x.io' },
-            { column_id: 2, column_name: 'Bo', column_email: 'bo@x.io' },
+            { column_id: 1, column_name: 'Ada', column_email: 'ada@example.com' },
+            { column_id: 2, column_name: 'Bo', column_email: 'bo@example.com' },
         ],
         current_page: 1,
         per_page: 25,
@@ -163,7 +163,7 @@ describe('ManagedDataGrid', () => {
     it('renders rows from the pushed schema + fetched data', async () => {
         render(<ManagedDataGrid dataUrl="/grids/users/data" schema={schema} />);
         expect(await screen.findByText('Ada')).toBeInTheDocument();
-        expect(screen.getByText('bo@x.io')).toBeInTheDocument();
+        expect(screen.getByText('bo@example.com')).toBeInTheDocument();
         // header columns present
         expect(
             screen.getByRole('columnheader', { name: /name/i }),
@@ -313,8 +313,8 @@ describe('ManagedDataGrid', () => {
     it('retains a row selected on page 1 after navigating to page 2', async () => {
         state.response = {
             data: [
-                { column_id: 1, column_name: 'Ada', column_email: 'ada@x.io' },
-                { column_id: 2, column_name: 'Bo', column_email: 'bo@x.io' },
+                { column_id: 1, column_name: 'Ada', column_email: 'ada@example.com' },
+                { column_id: 2, column_name: 'Bo', column_email: 'bo@example.com' },
             ],
             current_page: 1,
             per_page: 25,
@@ -350,8 +350,8 @@ describe('ManagedDataGrid', () => {
         // Simulate the next page's fetch resolving before the "Next page" click is processed.
         state.response = {
             data: [
-                { column_id: 3, column_name: 'Cy', column_email: 'cy@x.io' },
-                { column_id: 4, column_name: 'Di', column_email: 'di@x.io' },
+                { column_id: 3, column_name: 'Cy', column_email: 'cy@example.com' },
+                { column_id: 4, column_name: 'Di', column_email: 'di@example.com' },
             ],
             current_page: 2,
             per_page: 25,
