@@ -90,7 +90,7 @@ describe('publishing', () => {
         expect(manifest.scripts?.release).toBe('node scripts/release.mjs');
     });
 
-    // The scope's registry wins over --registry and over a user's npm config, so the package can never go to npmjs.org.
+    // The scope's registry wins over the registry setting and --registry. The release scripts also pass it on npm's command line, which publishConfig cannot override.
     it("maps the @dashworthy scope to GitHub Packages in the repository's .npmrc", () => {
         expect(npmrc).toContain('@dashworthy:registry=https://npm.pkg.github.com');
     });

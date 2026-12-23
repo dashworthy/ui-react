@@ -332,6 +332,11 @@ a machine starts private, and a public package can never be made private again. 
 - [ ] Make sure the organization owns the `dashworthy` name on npmjs.com, so nobody else can
   publish `@dashworthy/*` there. An app whose `.npmrc` lacks the scope line would install such a
   package from npmjs.org instead (dependency confusion).
+- [ ] In the repository's settings, under **Secrets and variables › Actions › Variables**, set
+  `RELEASE_FIRST_PUBLISH` to `true` for the first release only. The release guard counts the
+  registry's 404 as "never published" only while it is set, as a token without access, an
+  organization setting or a fault also gets a 404. Delete it once the first version is out: the
+  next release refuses while it is still set. From a machine, pass `--first-publish` instead.
 - [ ] After the first publish, check on the package's page that it is private. Then, under
   **Package settings › Manage Actions access**, give each app's repository the **Read** role.
 
@@ -344,44 +349,65 @@ a machine starts private, and a public package can never be made private again. 
    the merge commit of the pull request, or a commit made on `0.x`, not a commit from inside a
    merged branch.
 
-The `publish` workflow then runs two jobs, one at a time across all releases:
+The `publish` workflow then runs two jobs:
 
 1. **build**, whose token can only read packages:
-   1. reads the registry's latest version, in the one step with the token, before any
-      dependency's code runs;
-   2. runs `npm ci` and `npm test`, with no token;
-   3. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), with no
-      token. It refuses a release whose tag is not `v` and `package.json`'s version, a commit off
-      `origin/0.x`'s first-parent line, or a working tree that the install or the tests changed,
-      and chooses the dist-tag;
-   4. packs the package with `npm pack`, with no token, and lifts `"private"` in the packed
-      `package.json` alone;
-2. **publish**, whose token can write packages, with no checkout, no `npm ci` and no build:
-   1. checks that the release scripts it got from the build are the ones the build checked out;
-   2. reads the registry's latest version again, and refuses if the build's dist-tag is no longer
-      the right one;
-   3. publishes the tarball with `npm publish <tarball> --ignore-scripts --tag <dist-tag>`. npm
-      runs no package script when it publishes a tarball, so npm alone runs with the token.
+   1. reads the registry's dist-tags and versions with the read token, in the one step that holds
+      it (the checkout also gets the job's read-only token, and keeps no credentials);
+   2. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), before
+      `npm ci`, so a release it refuses runs no dependency's code. It refuses a release whose tag
+      is not `v` and `package.json`'s version, a commit off `origin/0.x`'s first-parent line, or a
+      changed working tree;
+   3. runs `npm ci` and `npm test` with no token, checks that the working tree is still clean,
+      and packs the package with `npm pack`.
+2. **publish**, whose token can write packages. It does not trust the build, which ran
+   dependency code, and takes nothing from it but the tarball:
+   1. checks out the release commit itself, `scripts/` and `package.json` only, with no Node setup,
+      no `npm ci` and no build;
+   2. under the publish lock, runs the guard's tag and first-parent checks again, reads the
+      registry and chooses the dist-tag;
+   3. reads the tarball strictly: only files and folders, each a plain path under `package/`,
+      each once. Its `package.json`, without `"private"`, must be this checkout's `package.json`
+      without `"private"`, byte for byte, so the build cannot change the name, the version or
+      `publishConfig`;
+   4. rebuilds the tarball from what it read, with `"private"` lifted, and publishes it with
+      `npm publish <absolute path> --ignore-scripts --tag <dist-tag>`, a fresh npm config of two
+      lines and an empty global config. npm reads a relative path such as `release/x.tgz` as a
+      GitHub repository, which it would clone, build and publish, so the guard refuses one.
 
 | Release | Dist-tag | Install it with |
 | --- | --- | --- |
 | A version with a pre-release part, such as `0.2.0-next.1`, or a release marked as a pre-release | `next` | `npm install @dashworthy/ui-react@next` |
 | A version above the registry's `latest` | `latest` | `npm install @dashworthy/ui-react` |
-| Any other version, such as a fix to an older line | `release-<major>`, such as `release-0` | `npm install @dashworthy/ui-react@release-0` |
+| Any other version while the major is 0, such as a fix to 0.2 | `release-0.<minor>`, such as `release-0.2` | `npm install @dashworthy/ui-react@release-0.2` |
+| Any other version from 1.0 on | `release-<major>`, such as `release-1` | `npm install @dashworthy/ui-react@release-1` |
 
-So `latest` never moves back to an older version.
+So `latest` never moves back to an older version, and each 0.x line has its own tag, as each
+minor version can break. A line's tag only moves forward: the guard refuses a version below the
+one it names.
 
 When you untick **Set as a pre-release** on a published release, GitHub sends `released`, and the
 workflow's **move-latest** job moves `latest` to that version if it is published and above
-`latest`. It installs and builds nothing.
+`latest`. It checks out the release commit the same way, and installs and builds nothing. GitHub
+also sends `released` with every release published as a release: the job then finds the version
+not published yet, as its publish job is still building, and says so as a warning.
 
-GitHub keeps one run of the workflow waiting while another runs. A third release cancels the
-waiting run: re-run it from the Actions tab.
+The publish and move-latest jobs share one lock, so two never act on the dist-tags at once. A
+later release's publish job publishes under the dist-tag it chooses under the lock: if a higher
+version went out while it built, it goes out under its line's tag, not `latest`. GitHub keeps
+only one job waiting for the lock: a third cancels the waiting one. If a run's publish or
+move-latest job shows as cancelled, open the run and choose **Re-run failed jobs**, which
+re-runs cancelled jobs too.
+
+Don't release from a machine while a run of the workflow is in progress: the registry cannot
+check that a dist-tag is still what the guard read when it moves it, and the lock only covers the
+workflow.
 
 ### From a machine
 
 `package.json` keeps `"private": true`, so a plain `npm publish` refuses, even with
-`ignore-scripts` in your npm config. Publish with `npm run release` instead.
+`ignore-scripts` in your npm config. Publish with `npm run release` instead. It needs Docker,
+running, and refuses without it.
 
 Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
 set it for the one command:
@@ -392,20 +418,28 @@ git switch --detach v0.2.0
 NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-write -w)" npm run release
 ```
 
-`npm run release` ([`scripts/release.mjs`](scripts/release.mjs)) runs the release guard, then
-`npm ci`, `npm test` and `npm pack` with the token taken out of their environment, so no
-dependency's code runs with it. It lifts `"private"` in the packed copy alone, reads the
-registry's latest version again, and publishes the tarball with `--ignore-scripts`. The guard
-refuses the release unless:
+`npm run release` ([`scripts/release.mjs`](scripts/release.mjs)) runs no dependency's code on
+your machine:
 
-- the working tree is clean, untracked files included, before the install and after the tests;
+1. It runs the release guard, then `git archive HEAD` into a temporary folder.
+2. It runs `npm ci`, `npm test` and `npm pack` in a throwaway Docker container, from a `node`
+   image pinned by its digest, with no token, no capabilities, and no folder of yours but the
+   archive's (read-only) and an output folder.
+3. On your machine, it checks and rebuilds the tarball as the publish job does, reads the
+   registry again, and publishes the tarball by its absolute path with `--ignore-scripts` and a
+   fresh npm config. git runs with no token, and with fsmonitor and hooks turned off.
+
+The guard refuses the release unless:
+
+- the working tree is clean, untracked files included;
 - `HEAD` has the tag `v` and `package.json`'s version;
-- `HEAD` is on `origin/0.x`'s first-parent line, after the guard runs `git fetch origin 0.x`;
-- a pre-release version goes out under a dist-tag other than `latest`: release it with
-  `npm run release --tag next`;
-- a version released under `latest` is above the registry's `latest`, both before the install
-  and just before the publish. Release any other version with `--tag release-<major>`, such as
-  `npm run release --tag release-0`. The guard reads the registry with `NODE_AUTH_TOKEN` alone.
+- `HEAD` is on `origin/0.x`'s first-parent line, after the guard fetches `0.x`;
+- `--tag` names the dist-tag the guard chooses, from the table above: no `--tag` for `latest`,
+  `npm run release --tag next` for a pre-release, and the line's tag for any other version, such
+  as `npm run release --tag release-0.2`. It reads the registry before the build and again just
+  before the publish, with `NODE_AUTH_TOKEN` alone;
+- the registry has the package, or you pass `--first-publish` for the first publish:
+  `npm run release -- --first-publish`.
 
 ## License
 
