@@ -351,8 +351,8 @@ import { HandoffRelay } from '@dashworthy/ui-react/handoff';
 
 A run as a relay: a column for each step, in order, and between two steps a card for each handoff
 the first gave, saying where it came from and went to, when, what it said and what it passed on.
-What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind
-last. A lost item, one that was meant to pass on and did not, is struck through and says why. In a
+What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind,
+or of a kind this library does not know, last. A lost item, one that was meant to pass on and did not, is struck through and says why. In a
 box narrower than 42rem the steps stack, each above the handoffs it gave; in a wider one they sit
 side by side, and a relay wider than its box scrolls sideways in its own region, fading out at
 each side there is more on.
@@ -361,8 +361,9 @@ A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a s
 and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
 activity, and its cost and tokens when it has them. Each handoff names the step that gave it
 (`from`) and the step it went to (`to`) by id, with its `text`, `at` and `items`, each item
-`{ label, kind?, lost?, reason? }`. Pass the run's `id`, so that a switch to another run is drawn
-afresh rather than as news.
+`{ label, kind?, lost?, reason? }`, and its own `id` (none, or `null`, to tell handoffs apart by
+`from`, `to`, `at` and `text`). Pass the run's `id`, so that a switch to another run is drawn
+afresh rather than as news; `null` is no id.
 
 | Prop | |
 | --- | --- |
@@ -371,8 +372,8 @@ afresh rather than as news.
 | `selectedId` | The id of the selected step or handoff, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. Keep step and handoff ids apart. |
 | `onAnswer` | Shows Approve and Reject in a needs-person step's dialog. |
 | `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
-| `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A step's time dates its start and end in its tooltip when they fall on different days there. |
 | `formatCost` | How a cost is written; US dollars by default. |
 | `label` | The relay's accessible name; `Handoffs` by default. |
 
@@ -381,13 +382,24 @@ afresh rather than as news.
   one that names no step of the relay sits at the end. Its card names both ends it knows.
 - **Items.** A card shows the first five items of each kind and the rest on request. A bar over
   the relay counts its steps, its handoffs, the items passed on and those lost.
-- **Handoffs arriving.** When a handoff arrives, its card and the arrow into its gap light up for a
-  moment, and a screen reader hears who handed what to whom. Handoffs already there when the relay
-  first draws do not light, nor do those of another run: one with another `id` or, without ids,
-  one that shares no step with the relay before.
+- **Handoffs arriving.** When a handoff arrives, its card shows an inset ring and the arrow into
+  its gap lights up for a moment, and a screen reader hears who handed what to whom: the first
+  three that arrive together, each cut to 200 characters, and how many more. Handoffs already
+  there when the relay first draws do not light, nor do those of another run: one with another
+  `id` or, without ids, one that shares no step with the relay before.
+- **Text from the data.** Step names, captions and activities, what a handoff said and its items
+  are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one
+  does not reorder the words after it, and the bidirectional controls are left out of tooltips,
+  labels and what a screen reader hears.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live step
+  shows no time, and without `timeZone` the times are written in UTC, until the page has hydrated;
+  then the browser fills them in, on the viewer's clock and in the viewer's zone.
 - **Keyboard.** Tab reaches the relay's region (to scroll it), each card's title when cards are
   selectable, and their buttons. On a title, the arrow keys move to the next or previous card in
-  reading order, Home and End go to the first and last, and Enter or Space selects.
+  reading order, Home and End go to the first and last, and Enter or Space selects. A focused
+  title, button or region has an outline of its own, apart from a selected card's ring. When an
+  answer, Stop or Retry moves a step on, so the button pressed goes, focus goes back to the step's
+  title, or to the relay's region when cards are not selectable.
 
 Map a workflow's transitions onto it: a stage visit is a step, and a transition is a handoff from
 the visit it left to the visit it entered, its values as facts and the files it saved as files:
