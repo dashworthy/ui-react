@@ -42,12 +42,17 @@ export type PointerMove = {
 /** What `onPublish` and `onRollback` get with the version and the reason. */
 export type VersionActionContext = {
     /**
-     * The published version's number as the dialog opened, null for none.
-     * Send it so the server can refuse the move if the pointer has moved since
-     * (a compare-and-set).
+     * The published version's number the dialog names, null for none: as the
+     * dialog opened, or as a refusal last said when `published` moved while it
+     * was open. Send it so the server can refuse the move if the pointer has
+     * moved since (a compare-and-set), and reject that refusal with words.
      */
     from: number | null;
-    /** Aborts when the user abandons the send with Cancel, Escape or the close button. */
+    /**
+     * Aborts when the user abandons the send with Cancel, Escape or the close
+     * button. Abort the request with it, or drop its late result:
+     * `if (!signal.aborted) setErrors(…)`.
+     */
     signal: AbortSignal;
 };
 
@@ -75,15 +80,17 @@ export type VersionHistoryProps = {
     /**
      * Publishes a version newer than the published one. A rejection's message
      * shows in the dialog, as `ReasonDialog`'s `onConfirm` describes; so does a
-     * confirm the version no longer allows, which sends nothing.
+     * confirm the version no longer allows, or one made after `published` moved,
+     * which sends nothing.
      */
     onPublish?: (version: VersionItem, reason: string, context: VersionActionContext) => PromiseLike<unknown> | void;
     /** Rolls the pointer back to an older version; as `onPublish`. */
     onRollback?: (version: VersionItem, reason: string, context: VersionActionContext) => PromiseLike<unknown> | void;
     /**
      * The host's message about the reason, such as Inertia's `errors.reason`.
-     * A change reaches only the dialog open as it changes: a message set
-     * before an action's dialog opens never shows in it.
+     * A change reaches only the dialog open as it changes, once that dialog
+     * has sent: a message set before then, such as one that comes late from an
+     * abandoned send, never shows in it.
      */
     reasonError?: string | null;
     reasonMinLength?: number;
@@ -189,7 +196,7 @@ export function VersionHistory({
     const nowMs = useMinuteClock(now);
     const [pickedState, setPicked] = useState<number[]>([]);
     const [action, setAction] = useState<Action | null>(null);
-    // The host's message as last drawn, and the open action's share of it: only a change while it is open.
+    // The host's message as last drawn, and the open action's share of it: only a change once it has sent.
     const [errorSeen, setErrorSeen] = useState(reasonError);
     const [actionError, setActionError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -198,6 +205,8 @@ export function VersionHistory({
     const [loadsSettled, setLoadsSettled] = useState(0);
     const rows = useRef(new Map<number, HTMLLIElement>());
     const acted = useRef(false);
+    // Whether the open action has sent: before then, a change of the host's message is another send's.
+    const actionSent = useRef(false);
     // How many versions there were when more were asked for: the first new one takes focus.
     const loadedFrom = useRef<number | null>(null);
 
@@ -212,14 +221,19 @@ export function VersionHistory({
 
     if (reasonError !== errorSeen) {
         setErrorSeen(reasonError);
-        setActionError(action === null ? null : reasonError);
+        setActionError(action !== null && actionSent.current ? reasonError : null);
     }
 
     const startAction = (kind: Action['kind'], version: VersionItem) => {
         acted.current = false;
+        actionSent.current = false;
         setActionError(null);
         setAction({ kind, version, from: published ?? null });
     };
+
+    /** Whether the host still offers an action on a version, as its row's buttons show. */
+    const offers = (kind: Action['kind'], number: number) =>
+        kind === 'publish' ? onPublish !== undefined && isDraft(number) : onRollback !== undefined && isOlder(number);
 
     /** Sends the open action, if the version still allows it and the host still offers it. */
     const confirmAction = async ({ kind, version, from }: Action, reason: string, signal: AbortSignal) => {
@@ -241,6 +255,19 @@ export function VersionHistory({
             );
         }
 
+        // The pointer moved, but the action still makes sense: the dialog now says what it replaces,
+        // and the next Confirm sends that, so the host's server compares what the user has seen.
+        const current = published ?? null;
+
+        if (current !== from) {
+            setAction((open) => (open === null ? null : { ...open, from: current }));
+
+            throw new Error(
+                current === null ? 'No version is published now.' : `The published version is now version ${current}.`,
+            );
+        }
+
+        actionSent.current = true;
         await send(version, reason, { from, signal });
 
         // An abandoned send's late result moves no focus.
@@ -343,8 +370,8 @@ export function VersionHistory({
                     {sorted.map((version) => {
                         const isPublished = hasPointer && version.number === published;
                         const draft = isDraft(version.number);
-                        const canPublish = onPublish !== undefined && draft;
-                        const canRollback = onRollback !== undefined && isOlder(version.number);
+                        const canPublish = offers('publish', version.number);
+                        const canRollback = offers('rollback', version.number);
                         const isPicked = picked.includes(version.number);
 
                         return (
@@ -447,10 +474,11 @@ export function VersionHistory({
                                 .map(({ move, index }) => (
                                     <li key={index} className="grid gap-1 text-sm">
                                         <span className="font-medium">
+                                            {/* As numbers, so a host's unchecked string cannot carry a direction mark. */}
                                             {move.kind === 'publish'
-                                                ? `Published version ${move.to}`
-                                                : `Rolled back to version ${move.to}`}
-                                            {move.from !== null && ` (was version ${move.from})`}
+                                                ? `Published version ${String(Number(move.to))}`
+                                                : `Rolled back to version ${String(Number(move.to))}`}
+                                            {move.from !== null && ` (was version ${String(Number(move.from))})`}
                                         </span>
                                         <span className="text-muted-foreground">
                                             by <bdi>{move.by}</bdi>
@@ -487,10 +515,11 @@ export function VersionHistory({
                             ? `Publish version ${action.version.number}`
                             : `Roll back to version ${action.version.number}`
                     }
+                    // What the dialog sends as `from`: the published version as it opened, or as a refusal last said.
                     description={
-                        published === null || published === undefined
+                        action.from === null
                             ? `Version ${action.version.number} becomes the published version.`
-                            : `Version ${action.version.number} replaces version ${published} as the published version.`
+                            : `Version ${action.version.number} replaces version ${action.from} as the published version.`
                     }
                     variant={action.kind === 'rollback' ? 'destructive' : 'default'}
                     minLength={reasonMinLength}
@@ -498,8 +527,9 @@ export function VersionHistory({
                     error={actionError}
                     onConfirm={(reason, { signal }) => confirmAction(action, reason, signal)}
                     onCloseAutoFocus={(event) => {
-                        // After a publish or roll back the button may be gone: focus goes to the version's row.
-                        if (acted.current) {
+                        // After a publish or roll back, or once the version no longer allows it, the button
+                        // may be gone: focus goes to the version's row.
+                        if (acted.current || !offers(action.kind, action.version.number)) {
                             acted.current = false;
                             event.preventDefault();
                             rows.current.get(action.version.number)?.focus();
