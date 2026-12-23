@@ -46,7 +46,6 @@ const highlight = HighlightStyle.define([
     { tag: tags.monospace, color: 'var(--code-string)' },
     { tag: tags.quote, color: 'var(--code-comment)' },
     { tag: [tags.processingInstruction, tags.contentSeparator, tags.labelName], color: 'var(--code-boolean)' },
-    { tag: tags.list, color: 'var(--foreground)' },
     { tag: [tags.comment, tags.meta], color: 'var(--code-comment)' },
 ]);
 

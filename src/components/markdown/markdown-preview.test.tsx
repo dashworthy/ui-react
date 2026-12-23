@@ -52,6 +52,17 @@ describe('MarkdownPreview', () => {
         expect(screen.getByRole('link', { name: 'https://example.com/runs' })).toHaveAttribute('href', 'https://example.com/runs');
     });
 
+    it('draws a task item with its box in place of the bullet, and the list’s other items with theirs', () => {
+        render(<MarkdownPreview markdown={'- plain item\n- [ ] task item'} />);
+
+        const [plain, task] = screen.getAllByRole('listitem');
+
+        expect(plain.closest('ul')).toHaveClass('list-disc');
+        expect(plain).not.toHaveClass('list-none');
+        expect(task).toHaveClass('list-none');
+        expect(within(task).getByRole('checkbox')).toHaveClass('-ml-5');
+    });
+
     it('opens links in a new tab with rel="noopener noreferrer"', () => {
         render(<MarkdownPreview markdown="[the runbook](https://example.com/runbook) and <https://example.org>" />);
 

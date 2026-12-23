@@ -44,12 +44,13 @@ const components: Components = {
     h5: ({ node: _node, ...props }) => <h5 {...props} className="mt-4 text-sm font-semibold first:mt-0" />,
     h6: ({ node: _node, ...props }) => <h6 {...props} className="mt-4 text-sm font-semibold text-muted-foreground first:mt-0" />,
     p: ({ node: _node, ...props }) => <p {...props} className="mt-3 first:mt-0" />,
-    ul: ({ node: _node, className, ...props }) => (
-        <ul {...props} className={cn('mt-3 list-disc pl-6 first:mt-0', className === 'contains-task-list' && 'list-none pl-1')} />
-    ),
+    ul: ({ node: _node, ...props }) => <ul {...props} className="mt-3 list-disc pl-6 first:mt-0" />,
     ol: ({ node: _node, ...props }) => <ol {...props} className="mt-3 list-decimal pl-6 first:mt-0" />,
-    li: ({ node: _node, ...props }) => <li {...props} className="mt-1 [&>ol]:mt-1 [&>p]:mt-1 [&>ul]:mt-1" />,
-    input: ({ node: _node, ...props }) => <input {...props} className="mr-1.5 align-middle" />,
+    // A task item has its box in place of the bullet, as GitHub draws it; the list's other items keep theirs.
+    li: ({ node: _node, className, ...props }) => (
+        <li {...props} className={cn('mt-1 [&>ol]:mt-1 [&>p]:mt-1 [&>ul]:mt-1', className === 'task-list-item' && 'list-none')} />
+    ),
+    input: ({ node: _node, ...props }) => <input {...props} className="-ml-5 mr-1.5 align-middle" />,
     blockquote: ({ node: _node, ...props }) => (
         <blockquote
             {...props}
