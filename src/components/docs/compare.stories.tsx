@@ -72,3 +72,21 @@ export const Untitled: Story = {
         right: { lang: 'sh', code: 'loom gate approve r-0001 --reason "plan looks right"' },
     },
 };
+
+/** Each side over the file it is from. */
+export const WithFiles: Story = {
+    args: {
+        wrong: {
+            title: 'A gate that ends the run',
+            file: 'loom/flows/default.yaml',
+            lang: 'yaml',
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave'].join('\n'),
+        },
+        right: {
+            title: 'A gate that goes back to plan',
+            file: 'loom/flows/default.yaml',
+            lang: 'yaml',
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave', '    onReject: plan'].join('\n'),
+        },
+    },
+};

@@ -390,6 +390,21 @@ Each docs control shows the same focus ring: 2px of solid `docs-accent`, outside
 accent is under 3:1 on the terminal, so a control on a terminal, such as Copy or a tab, turns white
 while it has focus, with the ring inside it; a tab's panel rings its whole block.
 
+### Compare
+
+`Compare` shows the wrong way and the right way side by side, or stacked on a phone. Each side
+takes `lang` and `code`, a `title`, which may be React content, and a `file` to show over the code:
+
+```tsx
+<Compare
+  wrong={{ title: 'Without --handoff', lang: 'text', code: wrongRun }}
+  right={{ title: 'With --handoff', file: 'notes/run.txt', lang: 'text', code: rightRun }}
+/>
+```
+
+Each side is a figure named by its title, after the word Wrong or Right, so a screen reader hears
+which side is which. A side without a title shows the word.
+
 ## Develop
 
 ```bash
