@@ -2,7 +2,7 @@ import { Check, Circle, ExternalLink, Pencil } from 'lucide-react';
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
 
-import { FOCUS_OUTLINE } from '../../lib/docs/focus';
+import { FOCUS } from '../../lib/docs/tokens';
 import { useProgress } from '../../lib/docs/tutorial';
 import { cn } from '../../lib/utils';
 
@@ -69,9 +69,8 @@ export function StepHeading({ id, number, total, children }: StepHeadingProps) {
                         aria-label={`Mark as done, step ${number}`}
                         onClick={() => mark(id, !finished)}
                         className={cn(
-                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border px-2.5 text-[12.5px] font-medium transition-colors',
-                            FOCUS_OUTLINE,
-                            'focus-visible:outline-offset-2',
+                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] px-2.5 text-[12.5px] font-medium transition-colors',
+                            FOCUS.ring,
                             finished
                                 ? 'border-[#16a34a]/30 bg-[#f0fdf4] text-[#15803d]'
                                 : 'border-docs-line bg-white text-slate-600 hover:border-docs-ink/40 hover:text-docs-ink',
@@ -115,7 +114,7 @@ export function TutorialIntro({ needs = [], makes }: TutorialIntroProps) {
         '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink';
 
     return (
-        <div className="mt-7 grid gap-px overflow-hidden rounded-[2px] border border-docs-line bg-docs-line sm:grid-cols-2">
+        <div className="mt-7 grid gap-px overflow-hidden rounded-[2px] border-solid [border-width:1px] border-docs-line bg-docs-line sm:grid-cols-2">
             {needs.length > 0 && (
                 <div className="bg-white px-5 py-4">
                     <p className="not-prose font-mono text-[11px] tracking-wide text-slate-500 uppercase">
@@ -214,7 +213,7 @@ export function PageFooter({ editUrl = null, issueUrl = null }: PageFooterProps)
             {issueUrl && (
                 <a
                     href={issueUrl}
-                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink focus-visible:outline-offset-2', FOCUS_OUTLINE)}
+                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink', FOCUS.ring)}
                 >
                     <ExternalLink className="size-3.5" aria-hidden="true" />
                     Something wrong or missing? Report it
@@ -223,7 +222,7 @@ export function PageFooter({ editUrl = null, issueUrl = null }: PageFooterProps)
             {editUrl && (
                 <a
                     href={editUrl}
-                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink focus-visible:outline-offset-2', FOCUS_OUTLINE)}
+                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink', FOCUS.ring)}
                 >
                     <Pencil className="size-3.5" aria-hidden="true" />
                     Edit this page
