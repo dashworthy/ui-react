@@ -268,10 +268,17 @@ scrolls sideways in its own box.
   failed because a branch's command failed is one failure. A screen reader hears a count change;
   the run's cost and tokens, at the bar's end, change too often to be read out.
 - **Folding.** A card with children has a fold button that counts what it holds. Folded, the
-  button takes the colour and the icon of the most urgent status it hides. A card 64 levels under
-  the root, or deeper, starts folded, its button saying how many more are nested, and opens one
-  level at a time: React commits nested elements by recursion, so a chain drawn open overflows
-  the stack a few hundred levels down (past about 500 in Chromium).
+  button takes the colour and the icon of the most urgent status it hides. The tree decides what
+  is folded as it draws, so a run that grows deep or wide in an update is folded in that same
+  frame, never drawn open first. A branch starts folded when `defaultFolded` names it, or when its
+  children would take the tree past 2,000 cards, counted breadth first. A person can open any of
+  them: a branch they open draws all its children, and the 2,000-card budget starts again under
+  them. A card 64 levels under the card the tree is drawn from is always folded, and does not open
+  in place. Its button says how many more are nested and offers "Open from here", which draws the
+  tree from that card, under a row with "Back to the top", how many levels lie between, and the
+  three levels just above it. So the tree never draws more than 64 levels: React commits nested
+  elements by recursion, so a chain drawn open overflows the stack a few hundred levels down
+  (past about 500 in Chromium).
 - **Reasons.** A card's status opens its reason in a dialog when it has one: why it failed or
   stopped, what it waits on, or what it asks a person. A failed or needs-person card opens it even
   without one when the app can retry or answer it. Approve, Reject and Retry show there only with
@@ -279,11 +286,16 @@ scrolls sideways in its own box.
 - **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
   for a moment, and a screen reader hears who handed what to whom: the first three that arrive
   together, each cut to 200 characters, and how many more. Handoffs already there when the tree
-  first draws do not light.
+  first draws do not light. One update lights at most 100 handoffs, the most recent by `at`. A
+  handoff whose giver is more than 64 steps away along the tree lights only the two cards.
 - **Text from the data.** Names, captions, activities, handoffs, tools and reasons are each
   isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
-  not reorder the words after it, and the bidirectional controls are left out of tooltips and
-  labels.
+  not reorder the words after it. The bidirectional controls and marks are left out of tooltips
+  and labels. A tooltip that joins a name with the tree's own words also sets the name apart, with
+  U+2068 and U+2069, so a right-to-left name does not move a count or a colon. A name, caption,
+  activity, reason, handoff text or tool that is not a string is shown as text when it is a
+  number, and left out otherwise. A card with no name shows its id. A child that is not an object
+  with an id is left out.
 - **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live card
   draws no running time, and a time's tooltip is written in `timeZone`, or UTC without one, until
   the page has hydrated; then the browser fills them in, on the viewer's clock and in the
@@ -292,10 +304,10 @@ scrolls sideways in its own box.
 - **Keyboard.** The tree is one Tab stop, as the WAI-ARIA tree pattern has it: Tab lands on the
   card last focused (at first the selected card, or the run), Tab again reaches that card's own
   buttons and then leaves the tree, and Shift+Tab comes back to the same card. On a card, Down
-  and Up move through the cards shown, Right unfolds a branch or goes into it, Left folds it or
-  goes to the parent, Home and End go to the first and last card, and Enter or Space selects. The
-  focused card, and a focused fold or status button, has an outline of its own, apart from the
-  selected card's ring.
+  and Up move through the cards shown, Right unfolds a branch or goes into it (on a card 64 levels
+  down, it opens the branch from there), Left folds it or goes to the parent, Home and End go to
+  the first and last card, and Enter or Space selects. The focused card, and a focused fold,
+  status, Stop or Retry button, has an outline of its own, apart from the selected card's ring.
   Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
 
