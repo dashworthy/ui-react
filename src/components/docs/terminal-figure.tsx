@@ -223,7 +223,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
 /** A spec with no lines, shown as it is in a plain code block. */
 function TerminalSource({ source }: { source: string }) {
     return (
-        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
             <code>{source}</code>
         </pre>
     );
