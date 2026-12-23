@@ -340,18 +340,28 @@ a machine starts private, and a public package can never be made private again. 
 1. Set the new version in `package.json` (`npm version minor --no-git-tag-version`) in a pull
    request, and merge it into `0.x`.
 2. On GitHub, publish a release from `0.x` with the tag `v` and the version, such as `v0.2.0`.
-   For a pre-release, also tick **Set as a pre-release**.
+   For a pre-release, also tick **Set as a pre-release**. The tag must be on `0.x`'s own line:
+   the merge commit of the pull request, or a commit made on `0.x`, not a commit from inside a
+   merged branch.
 
-The `publish` workflow then:
+The `publish` workflow then runs two jobs, one at a time across all releases:
 
-1. reads the registry's latest version, in a job whose token can only read packages;
-2. runs `npm ci` and `npm test`, with no token;
-3. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), with no
-   token. It refuses a release whose tag is not `v` and `package.json`'s version, a commit that
-   `origin/0.x` does not contain, or a working tree that the install or the tests changed, and
-   chooses the dist-tag;
-4. publishes with `npm publish --ignore-scripts --tag <dist-tag>`. Only this step has the token
-   that can publish, and `--ignore-scripts` keeps every package script from running with it.
+1. **build**, whose token can only read packages:
+   1. reads the registry's latest version, in the one step with the token, before any
+      dependency's code runs;
+   2. runs `npm ci` and `npm test`, with no token;
+   3. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), with no
+      token. It refuses a release whose tag is not `v` and `package.json`'s version, a commit off
+      `origin/0.x`'s first-parent line, or a working tree that the install or the tests changed,
+      and chooses the dist-tag;
+   4. packs the package with `npm pack`, with no token, and lifts `"private"` in the packed
+      `package.json` alone;
+2. **publish**, whose token can write packages, with no checkout, no `npm ci` and no build:
+   1. checks that the release scripts it got from the build are the ones the build checked out;
+   2. reads the registry's latest version again, and refuses if the build's dist-tag is no longer
+      the right one;
+   3. publishes the tarball with `npm publish <tarball> --ignore-scripts --tag <dist-tag>`. npm
+      runs no package script when it publishes a tarball, so npm alone runs with the token.
 
 | Release | Dist-tag | Install it with |
 | --- | --- | --- |
@@ -361,7 +371,17 @@ The `publish` workflow then:
 
 So `latest` never moves back to an older version.
 
+When you untick **Set as a pre-release** on a published release, GitHub sends `released`, and the
+workflow's **move-latest** job moves `latest` to that version if it is published and above
+`latest`. It installs and builds nothing.
+
+GitHub keeps one run of the workflow waiting while another runs. A third release cancels the
+waiting run: re-run it from the Actions tab.
+
 ### From a machine
+
+`package.json` keeps `"private": true`, so a plain `npm publish` refuses, even with
+`ignore-scripts` in your npm config. Publish with `npm run release` instead.
 
 Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
 set it for the one command:
@@ -369,23 +389,23 @@ set it for the one command:
 ```bash
 git fetch origin --tags
 git switch --detach v0.2.0
-NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-write -w)" npm publish
+NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-write -w)" npm run release
 ```
 
-`npm publish` runs the release guard first (`prepublishOnly`), then `npm test`. The guard refuses
-the publish unless:
+`npm run release` ([`scripts/release.mjs`](scripts/release.mjs)) runs the release guard, then
+`npm ci`, `npm test` and `npm pack` with the token taken out of their environment, so no
+dependency's code runs with it. It lifts `"private"` in the packed copy alone, reads the
+registry's latest version again, and publishes the tarball with `--ignore-scripts`. The guard
+refuses the release unless:
 
-- the working tree is clean, untracked files included;
+- the working tree is clean, untracked files included, before the install and after the tests;
 - `HEAD` has the tag `v` and `package.json`'s version;
-- `origin/0.x` contains `HEAD`, after the guard runs `git fetch origin 0.x`;
-- a pre-release version goes out under a dist-tag other than `latest`: publish it with
-  `npm publish --tag next`;
-- a version published under `latest` is above the registry's `latest`. Publish any other version
-  with `--tag release-<major>`, such as `npm publish --tag release-0`. The guard reads the
-  registry with `NODE_AUTH_TOKEN`, which a `write:packages` token can do.
-
-Here `npm test` and the build run with the write token in their environment, so publish from
-GitHub when you can.
+- `HEAD` is on `origin/0.x`'s first-parent line, after the guard runs `git fetch origin 0.x`;
+- a pre-release version goes out under a dist-tag other than `latest`: release it with
+  `npm run release --tag next`;
+- a version released under `latest` is above the registry's `latest`, both before the install
+  and just before the publish. Release any other version with `--tag release-<major>`, such as
+  `npm run release --tag release-0`. The guard reads the registry with `NODE_AUTH_TOKEN` alone.
 
 ## License
 
