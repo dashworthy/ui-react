@@ -350,7 +350,8 @@ import { DiffView } from '@dashworthy/ui-react/diff';
 - CRLF, LF and a lone CR (as YAML reads it) compare as the same line break. When the endings
   differ, the view says so, and when both sides mix their endings, it says how many lines end
   differently. A last line without a newline is a changed line, with a "No newline at end of file"
-  note.
+  note. A lone CR is marked where it ends a line: side by side, only on the side whose line it
+  ends; in one column, once.
 - `language="yaml"` colours both sides, with the same tokenizer as `CodeView`. A removed line is
   coloured as the old version reads it; an unchanged or added line as the new version reads it.
 - Opening a fold moves focus to the first line it shows, once: a later change of layout, width or
@@ -363,11 +364,12 @@ algorithm on lines in linear space; `diffWords` does the same on words inside a 
 Each has a limit on its cost, so a huge rewrite can't stall the page, and says when it reached it:
 
 - A line diff searches for the fewest changes for at most 5 million steps, about 50 ms on an idle
-  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit). Past that, it anchors on
+  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit; one that is not a number
+  at or above zero, such as `NaN`, means the default). Past that, it anchors on
   the lines found exactly once on each side, as patience diff does, searches between them with as
   many steps again, and keeps whichever result keeps more lines. The result is still a correct diff,
-  but it may show unchanged lines as removed and added: `diffLines` answers `approximate: true`, and
-  the view shows a note.
+  but it may show unchanged lines as removed and added: `diffLines` answers `approximate: true`
+  whenever the limit runs out with the texts still differing, and the view shows a note.
 - A pair of lines gets word marks only if each line has at most 10,000 characters and 2,000 words,
   the two could share 30% of their text, and their word diff takes at most 20,000 steps. One diff
   spends at most 1 million steps on word marks; after that, the remaining changed lines are marked
