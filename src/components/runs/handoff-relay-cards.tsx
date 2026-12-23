@@ -25,6 +25,9 @@ import { BUTTON_FOCUS, NotTaken, opensReason, ReasonStatus, SteerButtons } from 
 /** Items of one kind shown before a "Show more" button. */
 const ITEMS_SHOWN = 5;
 
+/** How many more items of one kind each press of "Show more" shows: a bounded step, well within the relay's 2,000 budget. */
+export const ITEMS_STEP = 200;
+
 /*
  | A host may draw the relay inside a shadow root, where Tailwind's
  | `@property` rules are not registered: a utility that reads a `--tw-*`
@@ -63,8 +66,9 @@ const KINDS: Record<HandoffItemGroup['kind'], { icon: LucideIcon; one: string; m
     other: { icon: CircleDotIcon, one: 'other item', many: 'other items' },
 };
 
-const count = (amount: number, kind: HandoffItemGroup['kind']) =>
-    `${amount} ${amount === 1 ? KINDS[kind].one : KINDS[kind].many}`;
+const noun = (amount: number, kind: HandoffItemGroup['kind']) => (amount === 1 ? KINDS[kind].one : KINDS[kind].many);
+
+const count = (amount: number, kind: HandoffItemGroup['kind']) => `${amount.toLocaleString('en-US')} ${noun(amount, kind)}`;
 
 /** A click on a card selects it; one on its own buttons, or in a dialog it opened, does not. */
 export function selectOnClick(select: (() => void) | undefined) {
@@ -377,25 +381,28 @@ export const RelayStepCard = memo(function RelayStepCard({
 });
 
 /**
- * A handoff's items of one kind: the first few, and the rest on request,
- * focus going to the first item the button shows, as the button goes. A
- * lost item is struck through, and says so. Each label and reason is
- * read through #26's guard (`dataText`), and isolated.
+ * A handoff's items of one kind: the first few, and up to `ITEMS_STEP`
+ * more on each press of "Show more", which stays while more remain, focus
+ * going to the first item each press shows. A lost item is struck
+ * through, and says so. Each label and reason is read through #26's guard
+ * (`dataText`), and isolated.
  */
 function ItemGroup({ group }: { group: HandoffItemGroup }) {
-    const [open, setOpen] = useState(false);
+    /* How many items show, and the first a press showed, which takes focus once. */
+    const [view, setView] = useState<{ shown: number; firstNew: number | null }>({ shown: ITEMS_SHOWN, firstNew: null });
     const firstShown = useRef<HTMLLIElement>(null);
-    const opened = useRef(false);
-    const shown = open ? group.items : group.items.slice(0, ITEMS_SHOWN);
+    const pressed = useRef(false);
+    const shown = group.items.slice(0, view.shown);
     const more = group.items.length - shown.length;
+    const step = Math.min(ITEMS_STEP, more);
     const Icon = KINDS[group.kind].icon;
 
     useLayoutEffect(() => {
-        if (open && opened.current) {
-            opened.current = false;
+        if (pressed.current) {
+            pressed.current = false;
             firstShown.current?.focus();
         }
-    }, [open]);
+    }, [view]);
 
     return (
         <div data-part="items" data-kind={group.kind} className="mt-2">
@@ -411,11 +418,11 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                     return (
                     <li
                         key={index}
-                        ref={index === ITEMS_SHOWN ? firstShown : undefined}
-                        tabIndex={index === ITEMS_SHOWN ? -1 : undefined}
+                        ref={index === view.firstNew ? firstShown : undefined}
+                        tabIndex={index === view.firstNew ? -1 : undefined}
                         data-part="item"
                         data-lost={item.lost ? 'true' : undefined}
-                        className={cn('text-xs', index === ITEMS_SHOWN && BUTTON_FOCUS)}
+                        className={cn('text-xs', index === view.firstNew && BUTTON_FOCUS)}
                     >
                         <span
                             data-part="label"
@@ -444,15 +451,17 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                 <button
                     type="button"
                     onClick={() => {
-                        opened.current = true;
-                        setOpen(true);
+                        pressed.current = true;
+                        setView((current) => ({ shown: current.shown + step, firstNew: current.shown }));
                     }}
                     className={cn(
                         'mt-1 ml-4 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground',
                         BUTTON_FOCUS,
                     )}
                 >
-                    Show {count(more, group.kind).replace(/^(\d+) /, '$1 more ')}
+                    {more <= ITEMS_STEP
+                        ? `Show ${more} more ${noun(more, group.kind)}`
+                        : `Show ${ITEMS_STEP} more of ${more.toLocaleString('en-US')} ${noun(more, group.kind)}`}
                 </button>
             ) : null}
         </div>

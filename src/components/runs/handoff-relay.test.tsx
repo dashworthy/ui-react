@@ -1017,6 +1017,27 @@ describe('HandoffRelay keys', () => {
 
 /* Show more moves focus to what it shows, rather than drop it to the page (#30 code L2). */
 describe('HandoffRelay Show more', () => {
+    /* Lean review (#30 L2): one press draws a bounded step of items, within the relay's 2,000 budget, not all of them. */
+    it('shows at most 200 more items a press, keeps the button while more remain, and moves focus to the first it shows', () => {
+        const files = Array.from({ length: 10_000 }, (_, index) => ({ label: `f${index}.md`, kind: 'file' as const }));
+        const items = () => document.querySelectorAll('[data-part="item"]').length;
+
+        render(<HandoffRelay relay={relay({ handoffs: [{ ...toDraft, items: files }] })} now={NOW} />);
+
+        expect(items()).toBe(5);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Show [\d,]+ more/ }));
+
+        expect(items()).toBeLessThanOrEqual(2_005);
+        expect(items()).toBe(205);
+        expect(document.activeElement).toBe(item('f5.md'));
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show 200 more of 9,795 files' }));
+
+        expect(items()).toBe(405);
+        expect(document.activeElement).toBe(item('f205.md'));
+        expect(screen.getByRole('button', { name: 'Show 200 more of 9,595 files' })).toBeInTheDocument();
+    });
 
     it('moves focus to the first item that Show more shows', async () => {
         const files = Array.from({ length: 8 }, (_, index) => ({ label: `file-${index}.md`, kind: 'file' as const }));
