@@ -99,7 +99,7 @@ describe('the publish workflow', () => {
 
     it.each([
         // The publish job checks every file in the tarball outside dist/ against git.
-        ['publish', '/scripts/\n/package.json\n/README.md\n/LICENSE.md\n/src/theme.css\n'],
+        ['publish', '/scripts/\n/package.json\n/README.md\n/LICENSE.md\n/src/theme.css\n/src/docs.css\n'],
         ['check-latest', '/scripts/\n/package.json\n'],
         ['move-latest', '/scripts/\n/package.json\n'],
     ])('checks out the release commit first in the %s job, with full history, no stored credentials, and only what it reads', (name, sparse) => {

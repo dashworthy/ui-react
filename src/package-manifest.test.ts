@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Options } from 'tsup';
 import { describe, expect, it, vi } from 'vitest';
+import { RELEASE_FILES } from '../scripts/release-tarball.mjs';
 import tsupConfig from '../tsup.config';
 
 // defineConfig returns its argument; loading the real tsup (esbuild) fails under jsdom.
@@ -10,6 +11,7 @@ vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 interface Manifest {
     private?: boolean;
     exports: Record<string, unknown>;
+    files?: string[];
     scripts?: Record<string, string>;
     publishConfig?: Record<string, string>;
     dependencies?: Record<string, string>;
@@ -82,6 +84,11 @@ describe('package manifest', () => {
 });
 
 describe('publishing', () => {
+    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read.
+    it('reads from git every file outside dist/ that "files" names, so a release can hold it', () => {
+        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path))).toEqual([]);
+    });
+
     it('publishes to GitHub Packages', () => {
         expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');
     });

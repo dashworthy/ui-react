@@ -10,9 +10,9 @@
 //   names, no global pax headers, nothing after the end of the archive.
 // - Every name is a plain path under package/, each one once, whatever its case: no ./, no //, no
 //   .., so tar cannot read another package.json than the one checked here.
-// - It holds only package.json, files under dist/, src/theme.css, and a README or LICENSE. npm
-//   publish derives manifest fields from other files: an install script from a *.gyp file, a start
-//   script from server.js, contributors from AUTHORS.
+// - It holds only package.json, files under dist/, src/theme.css, src/docs.css, and a README or
+//   LICENSE. npm publish derives manifest fields from other files: an install script from a *.gyp
+//   file, a start script from server.js, contributors from AUTHORS.
 // - Every file outside dist/ is the one in git, byte for byte, and every file the release read
 //   from git is in it. The packed package.json, without "private", must be package.json from git
 //   without "private", as expectedManifest writes it. So its name, version and publishConfig are
@@ -42,7 +42,7 @@ const ROOT_DOCUMENT = /^(readme|license|licence)(\..*[^~$])?$/i;
  * The files a release reads from git, from the root of a checkout: package.json, and each file
  * outside dist/ that npm packs. The publish job's sparse checkout holds exactly these.
  */
-export const RELEASE_FILES = ['package.json', 'README.md', 'LICENSE.md', 'src/theme.css'];
+export const RELEASE_FILES = ['package.json', 'README.md', 'LICENSE.md', 'src/theme.css', 'src/docs.css'];
 const SEGMENT = /^[A-Za-z0-9._@+~-]+$/;
 const USTAR = Buffer.from('ustar\u000000', 'latin1');
 
@@ -341,7 +341,7 @@ function header(entry) {
 
 /**
  * The entry's path inside the package, refused unless the release may hold it: package.json, a file
- * or folder under dist/, src/theme.css, or a README or LICENSE at the root.
+ * or folder under dist/, src/theme.css, src/docs.css, or a README or LICENSE at the root.
  * @param {TarEntry} entry
  */
 function releasePath(entry) {
@@ -349,11 +349,15 @@ function releasePath(entry) {
     const allowed =
         entry.type === '5'
             ? path === 'dist' || path.startsWith('dist/') || path === 'src'
-            : path === 'package.json' || path.startsWith('dist/') || path === 'src/theme.css' || ROOT_DOCUMENT.test(path);
+            : path === 'package.json' ||
+              path.startsWith('dist/') ||
+              path === 'src/theme.css' ||
+              path === 'src/docs.css' ||
+              ROOT_DOCUMENT.test(path);
 
     if (!allowed) {
         throw new ReleaseRefusal(
-            `Find out what added ${JSON.stringify(entry.name)} to the tarball, as a release holds only package.json, dist/, src/theme.css, and a README or LICENSE from git.`,
+            `Find out what added ${JSON.stringify(entry.name)} to the tarball, as a release holds only package.json, dist/, src/theme.css, src/docs.css, and a README or LICENSE from git.`,
         );
     }
 

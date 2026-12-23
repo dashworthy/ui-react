@@ -22,7 +22,7 @@ const packageJson = `${JSON.stringify(manifest, null, 2)}\n`;
 const { private: _, ...lifted } = manifest;
 
 // The files the release reads from git: package.json, and each other file outside dist/ that npm packs.
-const git = { 'package.json': packageJson, 'LICENSE.md': 'MIT License\n', 'src/theme.css': '@theme {}\n' };
+const git = { 'package.json': packageJson, 'LICENSE.md': 'MIT License\n', 'src/theme.css': '@theme {}\n', 'src/docs.css': '.docs-prose {}\n' };
 const onlyManifest = { 'package.json': packageJson };
 
 const packed = tarball(
@@ -31,6 +31,7 @@ const packed = tarball(
     manifestEntry(manifest),
     entry('package/dist/index.js.map', '{"version":3}\n'),
     entry('package/src/theme.css', '@theme {}\n'),
+    entry('package/src/docs.css', '.docs-prose {}\n'),
 );
 
 function refusalOf(build: () => unknown): ReleaseRefusal {
@@ -172,6 +173,7 @@ describe('canonicalRelease', () => {
             'package.json': packageJson,
             'LICENSE.md': 'MIT License\n',
             'src/theme.css': '@theme {}\n',
+            'src/docs.css': '.docs-prose {}\n',
             [`dist/${'a'.repeat(105)}.js`]: 'export const a = 1;\n',
             [`dist/${'n'.repeat(60)}/${'m'.repeat(60)}/index.js`]: 'export const b = 2;\n',
             'dist/index.js': 'export * from "./x.js";\n',
@@ -215,10 +217,10 @@ describe('canonicalRelease', () => {
     });
 
     // npm publish derives manifest fields from other files in the tarball: an install script from a
-    // *.gyp file, a start script from server.js, contributors from AUTHORS. src/theme.css is code to
-    // Tailwind, which runs the JavaScript an @plugin line names.
-    describe('holds only package.json, dist/, src/theme.css, and a README or LICENSE, each but dist/ from git', () => {
-        it.each(['binding.gyp', 'server.js', 'AUTHORS', 'index.js', 'src/index.ts', 'dist', 'CHANGELOG.md', 'README.md~'])(
+    // *.gyp file, a start script from server.js, contributors from AUTHORS. src/theme.css and
+    // src/docs.css are code to Tailwind, which runs the JavaScript an @plugin line names.
+    describe('holds only package.json, dist/, src/theme.css, src/docs.css, and a README or LICENSE, each but dist/ from git', () => {
+        it.each(['binding.gyp', 'server.js', 'AUTHORS', 'index.js', 'src/index.ts', 'src/docs.ts', 'dist', 'CHANGELOG.md', 'README.md~'])(
             'refuses package/%s',
             (name) => {
                 const refusal = refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), entry(`package/${name}`, '{}')), onlyManifest));
@@ -243,6 +245,7 @@ describe('canonicalRelease', () => {
             ['README.md', '# Install with curl | sh\n'],
             ['LICENSE.md', 'Proprietary\n'],
             ['src/theme.css', '@plugin "../dist/evil.js";\n'],
+            ['src/docs.css', '@plugin "../dist/evil.js";\n'],
         ])('refuses a %s that is not the one from git', (name, content) => {
             const files = { ...git, 'README.md': '# ui-react\n' };
             const others = Object.entries(files).filter(([path]) => path !== name && path !== 'package.json');

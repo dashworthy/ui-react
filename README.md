@@ -496,14 +496,14 @@ The `publish` workflow then runs two jobs:
    dependency code, and takes nothing from it but the tarball:
    1. checks out the release commit itself, with no Node setup, no `npm ci` and no build:
       `scripts/`, `package.json`, and the other files npm packs from outside `dist/`:
-      `README.md`, `LICENSE.md` and `src/theme.css`;
+      `README.md`, `LICENSE.md`, `src/theme.css` and `src/docs.css`;
    2. under the publish lock, runs the guard's tag and first-parent checks again, reads the
       release from GitHub for its **pre-release** box as it is now, reads the registry, and
       chooses the dist-tag;
    3. reads the tarball strictly: only files and folders, each a plain path under `package/`,
-      each once. It holds only `package.json`, `dist/`, `src/theme.css` and the README and
-      LICENSE: npm makes manifest fields from other files, such as an install script from a
-      `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
+      each once. It holds only `package.json`, `dist/`, `src/theme.css`, `src/docs.css` and the
+      README and LICENSE: npm makes manifest fields from other files, such as an install script
+      from a `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
       `package.json` without `"private"` must be this checkout's without `"private"`, so the
       build cannot change the name, the version or `publishConfig`;
    4. rebuilds the tarball from what it read, with `"private"` lifted, and publishes it with
@@ -596,10 +596,10 @@ code on your machine:
    image pinned by its digest, with no token, no capabilities, and no folder of yours but the
    archive's (read-only) and an output folder.
 3. On your machine, it checks and rebuilds the tarball as the publish job does, against the
-   clone's own `package.json`, `README.md`, `LICENSE.md` and `src/theme.css`, reads the registry
-   again, publishes the tarball by its absolute path with `--ignore-scripts` and a fresh npm
-   config, and moves the line's tag after a publish under `latest`. git runs with no token, and
-   with fsmonitor and hooks turned off.
+   clone's own `package.json`, `README.md`, `LICENSE.md`, `src/theme.css` and `src/docs.css`,
+   reads the registry again, publishes the tarball by its absolute path with `--ignore-scripts`
+   and a fresh npm config, and moves the line's tag after a publish under `latest`. git runs with
+   no token, and with fsmonitor and hooks turned off.
 
 The guard refuses the release unless:
 

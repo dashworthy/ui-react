@@ -163,6 +163,7 @@ jobs:
             /README.md
             /LICENSE.md
             /src/theme.css
+            /src/docs.css
           sparse-checkout-cone-mode: false
 
       - name: Download the tarball

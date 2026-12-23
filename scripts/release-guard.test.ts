@@ -1038,19 +1038,21 @@ describe('readTarball', () => {
 // The files a release takes from git, read from the checkout: package.json, and each file outside
 // dist/ that npm packs, if git has it.
 describe('readReleaseFiles', () => {
-    it('reads package.json, README.md, LICENSE.md and src/theme.css, and skips one git does not have', () => {
+    it('reads package.json, README.md, LICENSE.md, src/theme.css and src/docs.css, and skips one git does not have', () => {
         const root = temporary();
 
         writeFileSync(join(root, 'package.json'), '{}\n');
         writeFileSync(join(root, 'README.md'), '# ui-react\n');
         mkdirSync(join(root, 'src'));
         writeFileSync(join(root, 'src', 'theme.css'), '@theme {}\n');
+        writeFileSync(join(root, 'src', 'docs.css'), '.docs-prose {}\n');
         writeFileSync(join(root, 'AUTHORS'), 'someone\n');
 
         const files = readReleaseFiles(root);
 
-        expect(Object.keys(files).sort()).toEqual(['README.md', 'package.json', 'src/theme.css']);
+        expect(Object.keys(files).sort()).toEqual(['README.md', 'package.json', 'src/docs.css', 'src/theme.css']);
         expect(files['src/theme.css'].toString()).toBe('@theme {}\n');
+        expect(files['src/docs.css'].toString()).toBe('.docs-prose {}\n');
     });
 
     it.skipIf(process.platform === 'win32')('refuses a release file that is a link', () => {
