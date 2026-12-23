@@ -114,6 +114,26 @@ describe('useGridTableState', () => {
         expect(result.current.page).toBe(1);
     });
 
+    it("opens with the page's own filter sets, and goes back to them for the Default view", () => {
+        const own = withColumnFilter([], 'column_name', {
+            setOperator: FilterSetOperator.And,
+            filters: [{ operator: FilterOperator.Contains, value: 'own' }],
+        });
+        const { result } = renderHook(() =>
+            useGridTableState({ schema, pageSize: 25, baseFilterKey: '[]', openingFilterSets: own }),
+        );
+
+        expect(result.current.filterSets).toEqual(own);
+        expect(result.current.openingViewState.filter_sets).toEqual(own);
+
+        act(() => result.current.setFilterSets([]));
+        act(() => {
+            result.current.applyView(null);
+        });
+
+        expect(result.current.filterSets).toEqual(own);
+    });
+
     it('does not count showing or hiding a column as a new query', () => {
         const { result } = render();
 

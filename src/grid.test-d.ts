@@ -1,5 +1,6 @@
 import type {
     GridQuickFilter,
+    GridSchema,
     GridQuickFilterChipsProps,
     GridQuickFilterOption,
     GridRow,
@@ -16,6 +17,8 @@ import {
     GridSearchInput,
     GridTableBody,
     ManagedDataGrid,
+    tableStateOf,
+    useGridTableState,
     quickFilterChoice,
     ROW_LABEL_MAX_LENGTH,
     searchSetIndex,
@@ -92,3 +95,13 @@ export const disabledItems = [
 
 // A page opens with a chip pressed by its label, beside its page size.
 export const openingState = { pageSize: 25, quickFilter: 'Active' } satisfies NonNullable<GridProps['initialState']>;
+
+// The page's own filter sets: tableStateOf's own, and the table state hook's openingFilterSets.
+const pageSchema: GridSchema = { visualization_key: 'grids.workers', columns: [], floating_filters: [], default_sorts: [] };
+export const ownState = tableStateOf(pageSchema, null, 25, undefined, []);
+export const openingOptions = {
+    schema: pageSchema,
+    pageSize: 25,
+    baseFilterKey: '[]',
+    openingFilterSets: [],
+} satisfies Parameters<typeof useGridTableState>[0];

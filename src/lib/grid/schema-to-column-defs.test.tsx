@@ -249,6 +249,16 @@ describe("a column's empty text", () => {
         expect(cellOf({ empty_text: 'Not set' }, false, 'boolean').textContent).toBe('No');
     });
 
+    it.each([
+        ['null', null],
+        ['missing', undefined],
+    ])('renders the cells of a text column whose meta is %s', (_name, meta) => {
+        const broken = meta as unknown as Record<string, unknown>;
+
+        expect(cellOf(broken, 'Ada', 'text').textContent).toBe('Ada');
+        expect(cellOf(broken, null, 'text').textContent).toBe('—');
+    });
+
     it('shows the empty text as text, never as markup', () => {
         const shown = cellOf({ empty_text: '<b>none</b>' }, null);
 

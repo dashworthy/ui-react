@@ -506,6 +506,46 @@ describe('a disabled row menu item', () => {
         expect(document.querySelector('b')).toBeNull();
     });
 
+    it('a reason that is not text does not throw', async () => {
+        const { menu } = await openWith(withDisabled(42 as unknown as string));
+        const rename = within(menu).getByRole('menuitem', { name: 'Rename' });
+
+        expect(rename).toHaveAttribute('aria-disabled', 'true');
+        expect(rename).not.toHaveAccessibleDescription();
+    });
+
+    it('shows no reason that is blank: no description and no tooltip', async () => {
+        const { user } = await openWith(withDisabled('   '));
+        const rename = screen.getByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await settle();
+
+        expect(rename).not.toHaveAttribute('aria-describedby');
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('shows no reason on an item that is not disabled, which still runs', async () => {
+        const run = vi.fn();
+        const { user } = renderGrid({ rowActions: () => [{ label: 'Rename', disabledReason: 'Owners only', run }] });
+
+        await screen.findByText(SAMPLE_PEOPLE[0]);
+        await user.click(trigger(SAMPLE_PEOPLE[0]));
+
+        const rename = await screen.findByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await settle();
+
+        expect(rename).not.toHaveAttribute('aria-disabled');
+        expect(rename).not.toHaveAccessibleDescription();
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        await user.click(rename);
+
+        expect(run).toHaveBeenCalledWith(expect.objectContaining({ column_id: 1 }));
+    });
+
     it('has no description and no tooltip without a reason, and still runs nothing', async () => {
         const items = withDisabled(null);
         const { user } = await openWith(items);
@@ -550,6 +590,20 @@ describe.each(['light', 'shadow'] as const)('a disabled row menu item from the k
         await press('ArrowDown');
 
         expect(root.activeElement).toBe(item('Remove'));
+    });
+
+    it('keeps its reason showing in the same root when it is clicked, and runs nothing', async () => {
+        const items = withDisabled();
+        const { root, item, press } = await openFromKeyboard(where, { props: { rowActions: items.rowActions } });
+        const user = userEvent.setup();
+
+        await press('ArrowDown');
+        await waitFor(() => expect((root as ParentNode).querySelector('[role="tooltip"]')).not.toBeNull());
+        await user.click(item('Rename'));
+        await settle();
+
+        expect((root as ParentNode).querySelector('[role="tooltip"]')).not.toBeNull();
+        expect(items.rename).not.toHaveBeenCalled();
     });
 
     it('closes the menu on Escape while its reason shows, and gives the focus back to the button', async () => {
