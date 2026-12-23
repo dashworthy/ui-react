@@ -251,8 +251,8 @@ grid's schema arrives, it does nothing.
 ### Quick search, chips and the row menu
 
 Three optional props add a page grid's quick controls. A grid that leaves them out is unchanged.
-The labels, fields and options come from your page: the grid writes none of its own but "Clear
-search" and "Actions for".
+The labels, fields and options come from your page: the grid's own words are only "Clear
+search", the menu column's hidden header "Actions", and "Actions for" before each row's label.
 
 ```tsx
 import { ManagedDataGrid } from '@dashworthy/ui-react/grid';
