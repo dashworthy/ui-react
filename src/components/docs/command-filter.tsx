@@ -32,9 +32,33 @@ export type CommandFilterProps = {
     groups: CommandFilterGroup[];
 };
 
-type Row = CommandFilterRow & { group: string };
+type Row = CommandFilterRow & {
+    group: string;
+    /** The row's key: its group, program, command and arguments, which two programs or groups can share a command by. */
+    key: string;
+};
 
 const noSubscribe = () => () => {};
+
+/** The docs focus ring: one solid outline in the accent, 3:1 on every docs background. */
+const RING = 'focus-visible:outline-2 focus-visible:outline-docs-accent';
+
+/** Every row of the groups, each with a key of its own, which stays as the filter hides rows. */
+function rowsOf(groups: CommandFilterGroup[]): Row[] {
+    const seen = new Map<string, number>();
+
+    return groups.flatMap((group) =>
+        group.rows.map((row) => {
+            const key = JSON.stringify([group.name, row.program, row.command, row.args]);
+            const before = seen.get(key) ?? 0;
+
+            seen.set(key, before + 1);
+
+            // A row that repeats another's words, such as a command listed twice, is told apart by its count.
+            return { ...row, group: group.name, key: before === 0 ? key : `${key} ${before}` };
+        }),
+    );
+}
 
 /** A command's link: a plain anchor to a section of this page, or the host's link to another page. */
 function RowLink({ href, ...props }: DocsLinkProps) {
@@ -61,7 +85,7 @@ export function CommandFilter({ groups }: CommandFilterProps) {
     const [query, setQuery] = useState('');
     const [picked, setPicked] = useState<string[]>([]);
 
-    const rows: Row[] = groups.flatMap((group) => group.rows.map((row) => ({ ...row, group: group.name })));
+    const rows = rowsOf(groups);
     const shown = rows.filter((row) => (picked.length === 0 || picked.includes(row.group)) && matches(row, query));
 
     const toggle = (name: string) =>
@@ -83,6 +107,16 @@ export function CommandFilter({ groups }: CommandFilterProps) {
             event.preventDefault();
             links()[0]?.focus();
         } else if (event.key === 'Enter') {
+            // An input method, such as a Japanese one, ends a word with Enter: that is not a choice of command.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                return;
+            }
+
+            // With no filter and no group, the first command is not a choice either.
+            if (query.trim() === '' && picked.length === 0) {
+                return;
+            }
+
             event.preventDefault();
             links()[0]?.click();
         }
@@ -125,7 +159,11 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                     spellCheck={false}
                     aria-controls={`${id}-list`}
                     aria-describedby={`${id}-count`}
-                    className="h-9 min-w-0 flex-[1_1_240px] rounded-[2px] border border-docs-line bg-white px-2.5 text-[14px] text-docs-ink placeholder:text-slate-400 focus-visible:border-docs-accent focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-docs-accent/25 disabled:bg-docs-surface"
+                    // The placeholder is the only visible label, so it is text at 4.5:1; the edge marks the field at 3:1.
+                    className={cn(
+                        'h-9 min-w-0 flex-[1_1_240px] rounded-[2px] border border-slate-500 bg-white px-2.5 text-[14px] text-docs-ink placeholder:text-slate-500 disabled:bg-docs-surface',
+                        RING,
+                    )}
                 />
                 <div role="group" aria-label="Groups" className="flex flex-wrap gap-2">
                     {groups.map((group) => {
@@ -139,7 +177,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                                 disabled={!ready}
                                 onClick={() => toggle(group.name)}
                                 className={cn(
-                                    'h-9 rounded-[2px] border px-2.5 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-docs-accent',
+                                    'h-9 rounded-[2px] border px-2.5 text-[13px] focus-visible:outline-offset-2',
+                                    RING,
                                     on
                                         ? 'border-docs-accent bg-docs-accent text-white'
                                         : 'border-docs-line bg-white text-docs-ink hover:border-slate-300 hover:bg-docs-surface',
@@ -158,63 +197,76 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                       ? `${rows.length} commands`
                       : `${shown.length} of ${rows.length} commands`}
             </p>
-            {shown.length === 0 ? (
+            {shown.length === 0 && (
                 <div className="flex flex-wrap items-center gap-3 px-3.5 py-4 text-[14px] text-slate-500">
                     No command matches.
                     <button
                         type="button"
                         onClick={clear}
-                        className="h-8 rounded-[2px] border border-docs-line bg-white px-2.5 text-[13px] text-docs-ink hover:bg-docs-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-docs-accent"
+                        className={cn(
+                            'h-8 rounded-[2px] border border-docs-line bg-white px-2.5 text-[13px] text-docs-ink hover:bg-docs-surface focus-visible:outline-offset-2',
+                            RING,
+                        )}
                     >
                         Clear filter
                     </button>
                 </div>
-            ) : (
-                <ul ref={list} id={`${id}-list`} onKeyDown={onListKey} className="divide-y divide-[#f1f2f4]">
-                    {shown.map((row) => {
-                        // The options it matched on, when the usage does not show them.
-                        const hits = matchingOptions(row, query).filter((option) => !row.args.includes(option));
-
-                        return (
-                            <li key={`${row.command} ${row.args}`}>
-                                <RowLink
-                                    href={row.href}
-                                    className="group/row grid gap-x-4 gap-y-1 px-3.5 py-2.5 no-underline! outline-none hover:bg-docs-surface focus-visible:bg-docs-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-docs-accent sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:items-baseline"
-                                >
-                                    <span className="min-w-0 pl-[2ch] -indent-[2ch] font-mono text-[13px] leading-[1.6] break-words">
-                                        <b className="font-semibold text-docs-ink">{row.program}</b>{' '}
-                                        <span className="text-docs-accent decoration-1 underline-offset-[3px] group-hover/row:underline group-focus-visible/row:underline">
-                                            {row.command}
-                                        </span>
-                                        {row.args && (
-                                            <>
-                                                {' '}
-                                                <span className="text-slate-500">
-                                                    {argWords(row.args).map((word, w) => (
-                                                        <Fragment key={w}>
-                                                            {w > 0 && ' '}
-                                                            <span className="whitespace-nowrap">{word}</span>
-                                                        </Fragment>
-                                                    ))}
-                                                </span>
-                                            </>
-                                        )}
-                                    </span>
-                                    <span className="min-w-0 text-[14px] leading-[1.55] text-docs-body">
-                                        {row.about}{' '}
-                                        <span className="text-[12px] whitespace-nowrap text-slate-400">· {row.group}</span>
-                                        {hits.length > 0 && (
-                                            <span className="mt-0.5 block font-mono text-[12px] text-slate-500">
-                                                {hits.join(', ')}
-                                            </span>
-                                        )}
-                                    </span>
-                                </RowLink>
-                            </li>
-                        );
-                    })}
-                </ul>
             )}
+            {/* Always in the page, empty when nothing matches, as the field's aria-controls names it. */}
+            <ul
+                ref={list}
+                id={`${id}-list`}
+                hidden={shown.length === 0}
+                onKeyDown={onListKey}
+                className="divide-y divide-[#f1f2f4]"
+            >
+                {shown.map((row) => {
+                    // The options it matched on, when the usage does not show them.
+                    const hits = matchingOptions(row, query).filter((option) => !row.args.includes(option));
+
+                    return (
+                        <li key={row.key}>
+                            <RowLink
+                                href={row.href}
+                                // No outline-none: in Tailwind 4 it sets the outline style that outline-2 reads, and hides the ring.
+                                className={cn(
+                                    'group/row grid gap-x-4 gap-y-1 px-3.5 py-2.5 no-underline! hover:bg-docs-surface focus-visible:bg-docs-surface focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:items-baseline',
+                                    RING,
+                                )}
+                            >
+                                <span className="min-w-0 pl-[2ch] -indent-[2ch] font-mono text-[13px] leading-[1.6] break-words">
+                                    <b className="font-semibold text-docs-ink">{row.program}</b>{' '}
+                                    <span className="text-docs-accent decoration-1 underline-offset-[3px] group-hover/row:underline group-focus-visible/row:underline">
+                                        {row.command}
+                                    </span>
+                                    {row.args && (
+                                        <>
+                                            {' '}
+                                            <span className="text-slate-500">
+                                                {argWords(row.args).map((word, w) => (
+                                                    <Fragment key={w}>
+                                                        {w > 0 && ' '}
+                                                        <span className="whitespace-nowrap">{word}</span>
+                                                    </Fragment>
+                                                ))}
+                                            </span>
+                                        </>
+                                    )}
+                                </span>
+                                <span className="min-w-0 text-[14px] leading-[1.55] text-docs-body">
+                                    {row.about}{' '}
+                                    <span className="text-[12px] whitespace-nowrap text-slate-500">· {row.group}</span>
+                                    {hits.length > 0 && (
+                                        <span className="mt-0.5 block font-mono text-[12px] text-slate-500">
+                                            {hits.join(', ')}
+                                        </span>
+                                    )}
+                                </span>
+                            </RowLink>
+                        </li>
+                    );
+                })}
+            </ul>
         </div>
     );
 }
