@@ -18,8 +18,12 @@ function properties(css: string): Map<string, string> {
     return new Map([...css.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
 }
 
-const rootStart = themeCss.indexOf(':root {');
-const root = properties(themeCss.slice(rootStart, themeCss.indexOf('}', rootStart)));
+/** The custom properties theme.css sets on `:root`, in every block whose selectors include it, such as `:root, :host`. */
+const root = new Map(
+    [...themeCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}@;]+)\{([^{}]*)\}/g)]
+        .filter((block) => block[1].split(',').map((selector) => selector.trim()).includes(':root'))
+        .flatMap((block) => [...properties(block[2])]),
+);
 const tailwind = properties(tailwindCss);
 
 /** The docs' backgrounds, as colours this module reads. */
