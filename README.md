@@ -1388,8 +1388,8 @@ A run drawn as lanes over time, forking and joining back. It takes the same `Run
 run tree. The run is the top lane. Each child of a parallel stage (`parallel: true`) is a branch,
 with a lane of its own: a fork line leaves the parent's lane when the branch starts, inside the
 parallel stage's time, and a join line comes back to it when the branch ends. Children that run
-one after another stay on their parent's lane. Once a branch has joined back, a later branch can take its lane again, so the
-graph is only as tall as the most branches running at once.
+one after another stay on their parent's lane. Once a branch has joined back, a later branch can
+take its lane again, so the graph is only as tall as the most branches running at once.
 
 - **A step**, a node with no children, is a block from its start to its end, with its status's
   colour, icon and name. A live step grows into now.
