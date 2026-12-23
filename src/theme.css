@@ -45,8 +45,38 @@
     --color-success-foreground: var(--success-foreground);
     --color-info: var(--info);
     --color-info-foreground: var(--info-foreground);
+    /* The info colour for a line or a ring drawn on the background: 3:1 or more against it in both themes. */
+    --color-info-line: var(--info-line);
+    /* The warning colour for a mark drawn on the background, such as a person's turn in the time split: 3:1 or more against it in both themes. */
+    --color-warning-line: var(--warning-line);
+    /* A lit line's pulse: down to 0.8 opacity, where --info-line still stands 3:1 or more against the background. */
+    --animate-lit-pulse: lit-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+    @keyframes lit-pulse {
+        50% {
+            opacity: 0.8;
+        }
+    }
+
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
+
+    /* The code and diff views: syntax colours, line numbers, a highlighted line, and added and removed lines and words. */
+    --color-code-key: var(--code-key);
+    --color-code-string: var(--code-string);
+    --color-code-number: var(--code-number);
+    --color-code-boolean: var(--code-boolean);
+    --color-code-comment: var(--code-comment);
+    --color-code-anchor: var(--code-anchor);
+    --color-code-line-number: var(--code-line-number);
+    --color-code-highlight: var(--code-highlight);
+    --color-diff-added: var(--diff-added);
+    --color-diff-added-word: var(--diff-added-word);
+    --color-diff-removed: var(--diff-removed);
+    --color-diff-removed-word: var(--diff-removed-word);
+    --color-code-marker-error: var(--code-marker-error);
+    --color-code-marker-warning: var(--code-marker-warning);
+    --color-code-marker-info: var(--code-marker-info);
 
     --color-border: var(--border);
     --color-input: var(--input);
@@ -81,6 +111,8 @@
     --font-docs-heading: var(--docs-font-heading);
 }
 
+/* The colours, set on :host too, as the docs colours are, so a shadow root that holds this file draws them. */
+:host,
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -102,7 +134,9 @@
     --success-foreground: oklch(0.985 0 0);
     --info: oklch(0.546 0.245 262.881);
     --info-foreground: oklch(0.985 0 0);
+    --info-line: oklch(0.546 0.245 262.881);
     --warning: oklch(0.769 0.188 70.08);
+    --warning-line: oklch(0.666 0.179 58.318);
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
@@ -122,6 +156,22 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.87 0 0);
+    --code-key: oklch(0.47 0.16 264);
+    --code-string: oklch(0.47 0.12 150);
+    --code-number: oklch(0.49 0.12 55);
+    --code-boolean: oklch(0.48 0.17 310);
+    --code-comment: oklch(0.47 0.02 260);
+    --code-anchor: oklch(0.47 0.075 200);
+    --code-line-number: oklch(0.47 0 0);
+    --code-highlight: oklch(0.96 0.05 95);
+    --diff-added: oklch(0.965 0.035 155);
+    --diff-added-word: oklch(0.91 0.07 155);
+    --diff-removed: oklch(0.955 0.02 20);
+    --diff-removed-word: oklch(0.9 0.05 20);
+    /* A message's bar by its severity, and a hidden character's border: 3:1 or more on every code and diff background. */
+    --code-marker-error: oklch(0.55 0.22 27);
+    --code-marker-warning: oklch(0.56 0.12 62);
+    --code-marker-info: oklch(0.52 0.2 262);
 }
 
 /*
@@ -144,6 +194,8 @@
     --docs-font-heading: var(--font-sans);
 }
 
+/* Dark, on a .dark ancestor or on a shadow root's host with the class. */
+:host(.dark),
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
@@ -165,7 +217,9 @@
     --success-foreground: oklch(0.985 0 0);
     --info: oklch(0.424 0.199 265.638);
     --info-foreground: oklch(0.985 0 0);
+    --info-line: oklch(0.623 0.214 259.815);
     --warning: oklch(0.666 0.179 58.318);
+    --warning-line: oklch(0.666 0.179 58.318);
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.269 0 0);
     --input: oklch(0.269 0 0);
@@ -179,6 +233,21 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(0.269 0 0);
     --sidebar-ring: oklch(0.439 0 0);
+    --code-key: oklch(0.79 0.1 264);
+    --code-string: oklch(0.8 0.13 150);
+    --code-number: oklch(0.8 0.12 65);
+    --code-boolean: oklch(0.79 0.13 310);
+    --code-comment: oklch(0.72 0.02 260);
+    --code-anchor: oklch(0.8 0.09 200);
+    --code-line-number: oklch(0.708 0 0);
+    --code-highlight: oklch(0.26 0.04 95);
+    --diff-added: oklch(0.24 0.04 150);
+    --diff-added-word: oklch(0.32 0.07 150);
+    --diff-removed: oklch(0.24 0.04 25);
+    --diff-removed-word: oklch(0.32 0.07 25);
+    --code-marker-error: oklch(0.7 0.19 22);
+    --code-marker-warning: oklch(0.78 0.16 70);
+    --code-marker-info: oklch(0.72 0.14 260);
 }
 
 @layer base {
