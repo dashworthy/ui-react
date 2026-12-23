@@ -27,6 +27,8 @@ describe('the docs entry', () => {
                 'lineStyle',
                 'outputTokens',
                 'specLines',
+                'Step',
+                'Steps',
                 'useDocsRouter',
                 'useStored',
                 'writeStored',
