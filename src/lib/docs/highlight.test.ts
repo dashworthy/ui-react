@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { TERMINAL_PALETTE } from '../../components/docs/terminal';
-import { below } from './colour-contrast';
+import { below } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { DOCS_THEME, highlight, LANGUAGES, languageOf } from './highlight';
 
 describe('languageOf', () => {
@@ -29,13 +30,12 @@ describe('the docs theme', () => {
     it('draws every token of YAML and TypeScript, comments too, at 4.5:1 on the terminal', async () => {
         const yaml = await highlight('# the flow\nname: change # its name\nat: 3', 'yaml');
         const ts = await highlight("// a listener\nexport const n: number = 1; // one\nconst s = 'x';", 'typescript');
-        const colours = [...(yaml ?? []), ...(ts ?? [])].flat().map((token) => ({
-            name: token.content.trim() || 'space',
-            colour: token.color ?? '',
-            on: 'docs-terminal' as const,
-        }));
+        // Each token's colour as test-contrast names a hex one: `[#rrggbb]`.
+        const colours = [...(yaml ?? []), ...(ts ?? [])]
+            .flat()
+            .map((token): ContrastPair => [token.content.trim() || 'space', `[${token.color ?? ''}]`, ['docs-terminal']]);
 
-        expect(colours.some(({ name }) => name.startsWith('#'))).toBe(true);
+        expect(colours.some(([name]) => name.startsWith('#'))).toBe(true);
         expect(below(4.5, colours)).toEqual([]);
     }, 60000);
 
@@ -44,7 +44,7 @@ describe('the docs theme', () => {
         const colours = (DOCS_THEME.settings ?? []).flatMap((rule) =>
             rule.settings.foreground === undefined
                 ? []
-                : [{ name: String(rule.scope ?? 'plain'), colour: rule.settings.foreground, on: 'docs-terminal' as const }],
+                : [[String(rule.scope ?? 'plain'), `[${rule.settings.foreground}]`, ['docs-terminal']] as ContrastPair],
         );
 
         expect(background).toBe(TERMINAL_PALETTE.background);

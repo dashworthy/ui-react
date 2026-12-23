@@ -5,11 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { compile, optimize } from '@tailwindcss/node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { below, classColours, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
+import { textPairs, themeTokenClasses } from '../../lib/docs/text-colours';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
 import { FOCUS } from '../../lib/docs/tokens';
+import { below, docsColor } from '../../test-contrast';
 import { CodeBlock } from './code-block';
 import type { CodeTab } from './code-block';
 import * as stories from './code-block.stories';
@@ -385,19 +386,10 @@ describe('CodeBlock colours', () => {
     });
 
     it("draws a tab panel's focus at 3:1 on the terminal and its bar", () => {
-        const outlines = classColours(PANEL_FOCUS.join(' '), 'outline').filter((each) => each.variant === 'focus-visible');
+        const outline = docsColor(PANEL_FOCUS.join(' '), 'focus-visible:outline');
 
-        expect(outlines).toHaveLength(1);
-        expect(
-            below(
-                3,
-                (['docs-terminal', 'docs-terminal-bar'] as const).map((on) => ({
-                    name: 'focus-visible:outline-sky-400',
-                    colour: outlines[0]!.colour,
-                    on,
-                })),
-            ),
-        ).toEqual([]);
+        expect(outline).toBe('sky-400');
+        expect(below(3, [['focus-visible:outline-sky-400', outline, ['docs-terminal', 'docs-terminal-bar']]])).toEqual([]);
     });
 });
 
