@@ -5,7 +5,7 @@ import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react';
 import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
 import { isKnownStatus, isLive, statusBadgeVariant, statusIcon, statusLabel, statusRank } from '../../lib/runs/status';
-import { cutText, plainText } from '../../lib/runs/text';
+import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import {
@@ -144,7 +144,10 @@ const BAR_FOCUS =
 type IndexedBar = {
     /** Its id as text: a number from the data is held as its text. */
     id: string;
+    /** The bar as it is drawn: its name, caption and reason read as text (see `readBar`). */
     bar: RunPart;
+    /** The host's own bar, for `onSelect`. */
+    source: RunPart;
     start: number;
     /** Its end; null while it is live, or when it ended without one. */
     end: number | null;
@@ -192,6 +195,24 @@ type RowIndex = {
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/**
+ * A bar as the timeline draws it, read once from the host's data: its name
+ * as text, or its id when the name has none; its caption and reason as
+ * text, or none (see `dataText`). Any other value React would refuse as a
+ * child, and an object one would unmount the host's page.
+ */
+function readBar(bar: Record<string, unknown>, id: string): RunPart {
+    const caption = dataText(bar.caption);
+    const reason = dataText(bar.reason);
+
+    return {
+        ...(bar as RunPart),
+        name: nodeName({ id, name: bar.name }),
+        caption: caption === '' ? undefined : caption,
+        reason: reason === '' ? undefined : reason,
+    };
+}
 
 /** A row's or a bar's id as the timeline holds it: a string, or a finite number as its text; null for anything else. */
 const idOf = (value: unknown): string | null =>
@@ -261,7 +282,7 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
                 continue;
             }
 
-            const part = bar as RunPart;
+            const part = readBar(bar, barId);
 
             barRows.set(barId, id);
             urgent = moreUrgent(urgent, { status: part.status, rank: statusRank(part.status), order: order.length });
@@ -278,7 +299,15 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
             const end = toMs(part.end);
             const runs = end === null && isLive(part.status);
 
-            bars.push({ id: barId, bar: part, start, end: end === null ? null : Math.max(end, start), live: runs, serial: ordinal });
+            bars.push({
+                id: barId,
+                bar: part,
+                source: bar as RunPart,
+                start,
+                end: end === null ? null : Math.max(end, start),
+                live: runs,
+                serial: ordinal,
+            });
             live ||= runs;
             first = Math.min(first, start);
             last = Math.max(last, end === null ? start : Math.max(end, start));
@@ -289,7 +318,8 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
         const entry: RowEntry = {
             id,
             row: row as TimelineRow,
-            name: typeof row.name === 'string' ? row.name : String(row.name ?? ''),
+            /* Its name as text, or its id when the name has none. */
+            name: nodeName({ id, name: row.name }),
             parent,
             level,
             position: 1,
@@ -380,7 +410,9 @@ function shownRows(index: RowIndex, collapsed: ReadonlySet<string>): string[] {
 type DrawnBar = {
     /** Its id as text (see `IndexedBar`). */
     id: string;
+    /** The bar as it is drawn, and the host's own (see `IndexedBar`). */
     bar: RunPart;
+    source: RunPart;
     span: RunSpan;
     lane: number;
     serial: number;
@@ -413,6 +445,7 @@ function packRows(index: RowIndex, minLength: number): ReadonlyMap<string, RowBa
             bars: entry.bars.map((bar, i) => ({
                 id: bar.id,
                 bar: bar.bar,
+                source: bar.source,
                 span: { start: bar.start, end: bar.live ? bar.start : bar.end, live: bar.live },
                 lane: lanes[i],
                 serial: bar.serial,
@@ -562,6 +595,21 @@ function isDevelopment(): boolean {
 
 const subscribeToNothing = () => () => undefined;
 
+/** How many of the ids used twice the development warning names, of rows and of bars each. */
+const DUPLICATES_NAMED = 20;
+
+/** The controls and the bidirectional characters, which the warning writes as escapes. */
+const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`, as the run tree does. */
+function quotedId(id: string): string {
+    const escaped = id
+        .replace(/["\\]/g, '\\$&')
+        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    return `"${escaped}"`;
+}
+
 /** A count as a person reads it: `2,000`. */
 const countText = (count: number) => count.toLocaleString('en-US');
 
@@ -632,7 +680,7 @@ const Bar = memo(function TimelineBar({
                         }
 
                         pointer.current = null;
-                        select?.(bar, row);
+                        select?.(drawn.source, row);
                     }}
                     className={cn(
                         'absolute flex items-center overflow-clip rounded-sm border border-muted-foreground text-xs font-medium whitespace-nowrap',
@@ -731,9 +779,11 @@ const RowView = memo(function TimelineRowView({
     const name = plainText(entry.name);
     const warn = !open && entry.urgent !== null && entry.urgent !== 'done' ? entry.urgent : null;
     const UrgentIcon = warn ? statusIcon(warn) : null;
-    const toggleLabel = open
-        ? `Collapse ${name}`
-        : `Expand ${name}, ${entry.inside} ${entry.inside === 1 ? 'row' : 'rows'} inside${warn ? `, most urgent: ${statusLabel(warn)}` : ''}`;
+    const toggleText = (rowName: string) =>
+        open
+            ? `Collapse ${rowName}`
+            : `Expand ${rowName}, ${entry.inside} ${entry.inside === 1 ? 'row' : 'rows'} inside${warn ? `, most urgent: ${statusLabel(warn)}` : ''}`;
+    const toggleLabel = toggleText(name);
     const x = (ms: number) => (ms - start) * pxPerMs;
     const placed = rowBars.bars.map((drawn) => {
         const left = x(drawn.span.start);
@@ -769,7 +819,12 @@ const RowView = memo(function TimelineRowView({
                         data-part="toggle"
                         data-status={warn ?? undefined}
                         aria-label={toggleLabel}
-                        title={toggleLabel}
+                        /*
+                         | A title is laid out as one line: the name is set apart, so a
+                         | right-to-left one cannot move the count. An accessible name
+                         | is read in order, and stays plain.
+                         */
+                        title={toggleText(isolate(name))}
                         /* A press leaves focus on the row, so the arrow keys go on working. */
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => {
@@ -955,11 +1010,21 @@ export function Timeline({
         latestSelect.current = onSelect;
     });
 
+    /*
+     | A development warning, once for each set of ids used twice: it names
+     | the first 20 of each kind, their controls written as escapes, and
+     | counts the rest. A production build does none of this work.
+     */
     useEffect(() => {
         const { rows: rowIds, bars: barIds } = index.duplicates;
+
+        if (rowIds.length + barIds.length === 0 || !isDevelopment()) {
+            return;
+        }
+
         const key = JSON.stringify([rowIds, barIds]);
 
-        if (rowIds.length + barIds.length === 0 || key === warned.current || !isDevelopment()) {
+        if (key === warned.current) {
             return;
         }
 
@@ -967,8 +1032,10 @@ export function Timeline({
 
         const named = (ids: string[]) => {
             const unique = [...new Set(ids)];
+            const shown = unique.slice(0, DUPLICATES_NAMED).map(quotedId);
+            const more = unique.length - shown.length;
 
-            return `${unique.map((id) => JSON.stringify(id)).join(', ')} ${unique.length === 1 ? 'is an id' : 'are ids'}`;
+            return `${shown.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${unique.length === 1 ? 'is an id' : 'are ids'}`;
         };
 
         console.warn(
@@ -1407,7 +1474,7 @@ export function Timeline({
                     if (!onSelect) {
                         return;
                     }
-                    select(current.bar, entry.row);
+                    select(current.source, entry.row);
                     break;
                 default:
                     return;

@@ -1556,3 +1556,124 @@ describe('Timeline with many rows', () => {
         expect(moved.length).toBeLessThanOrEqual(10);
     });
 });
+
+/*
+ | A host's JSON may send any value where text goes: a structured error as
+ | a reason, a localised name as an object. Each is read once, as text (a
+ | number written out, anything else as none), and a name with no text
+ | falls back to the id; `onSelect` still gets the host's own objects.
+ */
+describe('Timeline with text that is not a string', () => {
+    const failing = (extra: object): TimelineRow[] => [
+        {
+            id: 'r',
+            name: 'R',
+            bars: [{ id: 'b', name: 'check', status: 'failed', start: at(0), end: at(60), ...extra } as RunPart],
+        },
+    ];
+
+    it.each([
+        ['name', { name: { en: 'Build' } }],
+        ['reason', { reason: { code: 'E1', message: 'Exit 1' } }],
+        ['caption', { caption: { kind: 'command' } }],
+    ])('draws a bar whose %s is an object', (_, extra) => {
+        render(<Timeline rows={failing(extra)} now={T0} timeZone="UTC" />);
+
+        expect(screen.getByRole('gridcell')).toBeInTheDocument();
+    });
+
+    it('opens the tooltip of a bar whose caption is an object', async () => {
+        render(<Timeline rows={failing({ caption: { kind: 'command' } })} now={T0} timeZone="UTC" />);
+        act(() => screen.getByRole('gridcell').focus());
+
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('check');
+    });
+
+    it('names a bar by its id when its name is not text, and selects the host’s own bar', () => {
+        const onSelect = vi.fn();
+        const rows = failing({ name: { en: 'Build' }, reason: 42 });
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" onSelect={onSelect} />);
+
+        const cell = screen.getByRole('gridcell', { name: /^b, Failed, from 2:00:00 PM/ });
+
+        expect(cell).toHaveAccessibleDescription('42');
+
+        fireEvent.click(cell);
+
+        expect(onSelect.mock.calls[0][0]).toBe(rows[0].bars[0]);
+    });
+
+    it('names a row by its id when its name is null, empty, an object or missing, and writes a number out', () => {
+        const rows = [
+            { id: 'n1', name: null, bars: [done('n1/1')] },
+            { id: 'n2', name: '', bars: [done('n2/1')] },
+            { id: 'n3', name: { en: 'Three' }, bars: [done('n3/1')] },
+            { id: 'n4', bars: [done('n4/1')] },
+            { id: 'n5', name: 42, bars: [done('n5/1')] },
+        ] as unknown as TimelineRow[];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+
+        expect(rowNames()).toEqual(['n1', 'n2', 'n3', 'n4', '42']);
+    });
+});
+
+/*
+ | A title that joins a name with the timeline's own words sets the name
+ | apart (U+2068 … U+2069), so a right-to-left name cannot move the count
+ | after it; the marks U+200E, U+200F and U+061C are left out. Accessible
+ | names are read in order, and stay plain.
+ */
+describe('Timeline’s titles', () => {
+    it.each([
+        ['שלב', 'שלב'],
+        ['Gate‏', 'Gate'],
+        ['Gate؜', 'Gate'],
+        ['‎Gate', 'Gate'],
+    ])('isolates the row name %j in its toggle’s title, without marks', (name, plain) => {
+        const rows: TimelineRow[] = [
+            { id: 'g', name, bars: [done('g/1')], children: [{ id: 's', name: 'S', bars: [done('s/1')] }] },
+        ];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" defaultCollapsed={['g']} />);
+
+        const toggle = document.querySelector<HTMLElement>('[data-part="toggle"]')!;
+
+        expect(toggle.title).toBe(`Expand ⁨${plain}⁩, 1 row inside`);
+        expect(toggle.title).not.toMatch(/[‎‏؜]/);
+        expect(toggle.getAttribute('aria-label')).toBe(`Expand ${plain}, 1 row inside`);
+    });
+});
+
+describe('Timeline’s warning of ids used twice', () => {
+    /* 100 ids, each ending in a right-to-left override, each used twice. */
+    it('names at most 20 of them, writing their controls as escapes, and counts the rest', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const ids = Array.from({ length: 100 }, (_, i) => `d${i}‮`);
+        const rows: TimelineRow[] = [...ids, ...ids].map((id, i) => ({ id, name: `Row ${i}`, bars: [done(`b${i}`)] }));
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+
+        const message = warn.mock.calls.map(([text]) => String(text)).join('\n');
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(message).not.toContain('‮');
+        expect(message).toContain('"d0\\u{202E}", "d1\\u{202E}"');
+        expect(message).toContain('"d19\\u{202E}", and 80 more, are ids of more than one row.');
+        expect(message).not.toContain('"d20');
+    });
+
+    it('does no work toward the warning in a production build', () => {
+        vi.stubEnv('NODE_ENV', 'production');
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const stringify = vi.spyOn(JSON, 'stringify');
+
+        render(<Timeline rows={[{ id: 'a', name: 'A', bars: [done('a/1')] }, { id: 'a', name: 'A again', bars: [] }]} now={T0} timeZone="UTC" />);
+
+        expect(warn).not.toHaveBeenCalled();
+        expect(stringify).not.toHaveBeenCalled();
+        vi.unstubAllEnvs();
+    });
+});
