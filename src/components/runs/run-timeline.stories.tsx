@@ -307,3 +307,79 @@ function Measured({ count, ...args }: RunTimelineProps & { count: number }) {
  */
 export const ManySteps: Story = { tags: ['!test'], render: (args) => <Measured {...args} count={500} /> };
 export const ManyStepsDark: Story = inDark(ManySteps);
+
+/** A run drawn once, measured: how long the timeline took to draw it first. */
+function MeasuredOnce({ make, ...args }: RunTimelineProps & { make: () => RunTimelineStep }) {
+    const [run] = useState(make);
+    const started = useRef(performance.now());
+    const [mount, setMount] = useState<number | null>(null);
+
+    useLayoutEffect(() => setMount((current) => current ?? performance.now() - started.current), []);
+
+    return (
+        <div className="flex h-[560px] flex-col gap-2">
+            <span data-timing="mount" className="text-xs text-muted-foreground">
+                {mount === null ? '' : `Drawn in ${mount.toFixed(1)} ms`}
+            </span>
+            <RunTimeline {...args} run={run} className="min-h-0 flex-1" />
+        </div>
+    );
+}
+
+/** A run whose own steps are `count` running ones. */
+const wideRun = (count: number): RunTimelineStep => ({
+    id: 'wide',
+    name: `A run of ${count} steps`,
+    status: 'running',
+    start: new Date(now - 60_000).toISOString(),
+    children: Array.from({ length: count }, (_, index) => ({
+        id: `step-${index + 1}`,
+        name: `Step ${index + 1}`,
+        caption: 'command',
+        status: 'running' as const,
+        start: new Date(now - 60_000 + index).toISOString(),
+        activity: 'Working',
+    })),
+});
+
+/** A run whose one step has failed `count` times before. */
+const triedOften = (count: number): RunTimelineStep => ({
+    id: 'tried',
+    name: `A step tried ${count + 1} times`,
+    status: 'running',
+    start: new Date(now - 60_000).toISOString(),
+    children: [
+        {
+            id: 'build',
+            name: 'Build',
+            caption: 'stage',
+            status: 'running',
+            attempt: count + 1,
+            start: new Date(now - 1_000).toISOString(),
+            earlierAttempts: Array.from({ length: count }, (_, index) => ({
+                id: `build#${index + 1}`,
+                name: 'Build',
+                status: 'failed' as const,
+                attempt: index + 1,
+                reason: 'The compiler ran out of memory.',
+                start: new Date(now - 60_000 + index).toISOString(),
+                end: new Date(now - 60_000 + index + 1).toISOString(),
+            })),
+        },
+    ],
+});
+
+/**
+ * 30,000 running steps: the timeline draws 2,000 of them, and says how many
+ * more there are. Tagged `!test`, as ManySteps is: it is timed in a browser.
+ */
+export const WideRun: Story = { tags: ['!test'], render: (args) => <MeasuredOnce {...args} make={() => wideRun(30_000)} /> };
+
+/**
+ * One step with 50,000 earlier attempts: opened, they draw 2,000 at a time.
+ * Tagged `!test`: it is timed in a browser.
+ */
+export const ManyEarlierAttempts: Story = {
+    tags: ['!test'],
+    render: (args) => <MeasuredOnce {...args} make={() => triedOften(50_000)} />,
+};
