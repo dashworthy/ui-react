@@ -1,5 +1,5 @@
 import { Loader2Icon } from 'lucide-react';
-import { isValidElement, useEffect, useId, useRef, useState } from 'react';
+import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react';
 import { rejectionMessage } from '../lib/rejection-message';
 import { Button } from './button';
@@ -35,10 +35,11 @@ export type ReasonDialogProps = {
     maxLength?: number;
     /**
      * The host's message about the reason, such as Inertia's `errors.reason`.
-     * It is shown in place of the dialog's own message about a refusal. A
-     * message already set when the dialog opens, or when the reason is sent,
-     * belongs to an earlier attempt, so it is shown only once it changes or
-     * once that send is refused.
+     * A message that changes after the dialog opens, or after the reason is
+     * sent, is shown in place of the dialog's own message about a refusal. One
+     * already set then belongs to an earlier attempt: it is shown only when the
+     * send is refused with no words of its own (not an `Error` with a message
+     * or a string), as a validation response is. A refusal's own words win.
      */
     error?: string | null;
     /**
@@ -46,9 +47,9 @@ export type ReasonDialogProps = {
      * it is working and can be neither sent again nor closed. When the promise
      * resolves the dialog closes; when it rejects the dialog stays open with
      * the reason as typed, showing the rejection's message. The promise of an
-     * opening that has since closed changes nothing.
+     * opening that has since closed changes nothing. Any thenable will do.
      */
-    onConfirm: (reason: string) => Promise<unknown> | void;
+    onConfirm: (reason: string) => PromiseLike<unknown> | void;
     /** Controlled open state; leave out, with `trigger` or `defaultOpen`, to let the dialog keep its own. */
     open?: boolean;
     defaultOpen?: boolean;
@@ -112,6 +113,14 @@ export function ReasonDialog({
         }
     }
 
+    // Before the form takes focus, so it is what opened the dialog: an open
+    // field stops Radix from calling onOpenAutoFocus.
+    useLayoutEffect(() => {
+        if (isOpen) {
+            opener.current = document.activeElement;
+        }
+    }, [isOpen]);
+
     const setOpen = (next: boolean) => {
         if (open === undefined) {
             setOwnOpen(next);
@@ -134,7 +143,6 @@ export function ReasonDialog({
                 className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
                 closeDisabled={pending}
                 onOpenAutoFocus={(event) => {
-                    opener.current = document.activeElement;
                     event.preventDefault();
                     field.current?.focus();
                 }}
@@ -217,6 +225,10 @@ function ReasonForm({
     // The host's message as the dialog opened, then as the reason was last sent: one from an earlier attempt.
     const [errorBefore, setErrorBefore] = useState(error);
     const [refused, setRefused] = useState(false);
+    // Whether the last refusal carried words of its own: an Error's message or a string.
+    const [refusalSaid, setRefusalSaid] = useState(false);
+    // Counts resolved sends; the effect after each one reopens the latch if the dialog is still open.
+    const [resolved, setResolved] = useState(0);
     // Set as the reason is sent and cleared only if it is refused, so a second press sends
     // nothing, even one before React draws the disabled button or as the dialog fades out.
     const sent = useRef(false);
@@ -236,6 +248,24 @@ function ReasonForm({
         };
     }, [onPendingChange]);
 
+    // A form that mounts while the dialog is open takes focus, as Radix calls
+    // onOpenAutoFocus only once: a reopening as the dialog fades out remounts
+    // the form and removes the focused field.
+    useEffect(() => {
+        if (open) {
+            field.current?.focus();
+        }
+        // Once, on mount.
+    }, []);
+
+    // A host that keeps the dialog open after a resolved send can send again,
+    // from the same commit that enables Confirm.
+    useLayoutEffect(() => {
+        if (resolved > 0 && open) {
+            sent.current = false;
+        }
+    }, [resolved]);
+
     const setPending = (next: boolean) => {
         setPendingState(next);
         onPendingChange(next);
@@ -253,7 +283,8 @@ function ReasonForm({
               : maxLength !== undefined && length > maxLength
                 ? `Keep the reason to ${maxLength} characters.`
                 : null;
-    const hostError = error !== null && (refused || error !== errorBefore) ? error : null;
+    const hostError =
+        error !== null && (error !== errorBefore || (refused && !refusalSaid)) ? error : null;
     const message = (tried ? problem : null) ?? hostError ?? failure;
 
     const counterId = `${id}-counter`;
@@ -286,9 +317,12 @@ function ReasonForm({
             await onConfirm(trimmed);
         } catch (rejection) {
             if (current.current) {
+                const said = rejectionMessage(rejection, '');
+
                 sent.current = false;
                 setPending(false);
-                setFailure(rejectionMessage(rejection, FAILED));
+                setFailure(said === '' ? FAILED : said);
+                setRefusalSaid(said !== '');
                 setRefused(true);
                 field.current?.focus();
             }
@@ -298,6 +332,7 @@ function ReasonForm({
 
         if (current.current) {
             setPending(false);
+            setResolved((count) => count + 1);
             close();
         }
     };

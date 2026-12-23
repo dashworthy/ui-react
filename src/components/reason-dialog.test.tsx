@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Button } from './button';
 import { ReasonDialog } from './reason-dialog';
 import type { ReasonDialogProps } from './reason-dialog';
@@ -18,6 +18,36 @@ function deferred() {
 
     return { promise, resolve, reject };
 }
+
+/**
+ * Makes Radix keep closing content mounted, as a browser does while the exit
+ * animation runs: jsdom runs no animations, so the content reports one by name
+ * and never ends it. Call `exit()` once the dialog is open, before it closes.
+ */
+function stubExitAnimation() {
+    let animation = 'enter';
+    const real = window.getComputedStyle.bind(window);
+
+    vi.stubGlobal('getComputedStyle', (element: Element, pseudo?: string | null) =>
+        new Proxy(real(element, pseudo), {
+            get: (target, key) => {
+                if (key === 'animationName') {
+                    return animation;
+                }
+
+                const value = Reflect.get(target, key, target);
+
+                return typeof value === 'function' ? value.bind(target) : value;
+            },
+        }),
+    );
+
+    return { exit: () => (animation = 'exit') };
+}
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
 
 /** Renders the dialog behind a "Publish" trigger and opens it. */
 async function openWithTrigger(props: Partial<ReasonDialogProps> = {}) {
@@ -493,51 +523,152 @@ describe('ReasonDialog', () => {
     });
 
     it('sends once when Confirm is pressed again as the dialog fades out', async () => {
-        // Radix keeps closing content mounted until its exit animation ends. jsdom runs no
-        // animations, so the content reports one by name and never fires its end.
-        let animation = 'enter';
-        const real = window.getComputedStyle.bind(window);
-        const fake = (element: Element, pseudo?: string | null) =>
-            new Proxy(real(element, pseudo), {
-                get: (target, key) => {
-                    if (key === 'animationName') {
-                        return animation;
-                    }
+        const { exit } = stubExitAnimation();
+        const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+        const onConfirm = vi.fn();
 
-                    const value = Reflect.get(target, key, target);
+        render(
+            <ReasonDialog
+                title="Publish version 7"
+                confirmLabel="Publish version 7"
+                trigger={<Button>Publish</Button>}
+                onConfirm={onConfirm}
+            />,
+        );
 
-                    return typeof value === 'function' ? value.bind(target) : value;
-                },
-            });
-        vi.stubGlobal('getComputedStyle', fake);
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        exit();
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+        const confirm = screen.getByRole('button', { name: 'Publish version 7' });
 
-        try {
-            const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
-            const onConfirm = vi.fn();
+        await user.click(confirm);
+        await waitFor(() =>
+            expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed'),
+        );
+        await user.click(confirm);
 
-            render(
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts afresh when reopened as it fades out: not working, no old reason, and the old confirm cannot close it', async () => {
+        const { exit } = stubExitAnimation();
+        const user = userEvent.setup({ delay: null, pointerEventsCheck: 0 });
+        const first = deferred();
+        const onOpenChange = vi.fn();
+        const props = {
+            title: 'Roll back to version 3',
+            confirmLabel: 'Roll back to version 3',
+            onConfirm: vi.fn().mockReturnValueOnce(first.promise),
+            onOpenChange,
+        };
+        const { rerender } = render(<ReasonDialog {...props} open />);
+
+        exit();
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Version 4 broke the gate');
+        await user.click(screen.getByRole('button', { name: 'Roll back to version 3' }));
+        expect(screen.getByRole('status')).toHaveTextContent('Working…');
+
+        rerender(<ReasonDialog {...props} open={false} />);
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        rerender(<ReasonDialog {...props} open />);
+
+        expect(screen.getByRole('status')).toHaveTextContent('');
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'Roll back to version 3' })).toBeEnabled();
+
+        await act(async () => first.resolve());
+
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    });
+
+    it('puts focus in the new reason when it reopens as it fades out', () => {
+        const { exit } = stubExitAnimation();
+        const props = { title: 'Publish version 7', confirmLabel: 'Publish version 7', onConfirm: vi.fn() };
+        const { rerender } = render(<ReasonDialog {...props} open />);
+
+        exit();
+        rerender(<ReasonDialog {...props} open={false} />);
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        rerender(<ReasonDialog {...props} open />);
+
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveFocus();
+    });
+
+    it('can send again when its host keeps it open after a confirm resolves', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+
+        render(<ReasonDialog open onOpenChange={() => {}} title="Add a note" confirmLabel="Add the note" onConfirm={onConfirm} />);
+
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'First note');
+        await user.click(screen.getByRole('button', { name: 'Add the note' }));
+        await user.click(screen.getByRole('button', { name: 'Add the note' }));
+
+        expect(onConfirm).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a refusal's own words, not a host message unchanged since the send", async () => {
+        const user = userEvent.setup({ delay: null });
+        const refusal = deferred();
+
+        render(
+            <ReasonDialog
+                defaultOpen
+                title="Publish version 7"
+                confirmLabel="Publish version 7"
+                error="The reason must be at least 20 characters."
+                onConfirm={() => refusal.promise}
+            />,
+        );
+
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        await user.type(reason, 'The gate now asks who owns the changed files.');
+        await user.click(confirmButton());
+        await act(async () => refusal.reject(new Error('The server failed. Try again.')));
+
+        expect(reason).toHaveAccessibleDescription('The server failed. Try again.');
+    });
+
+    it("shows a later refusal's own words after a host message in the same opening", async () => {
+        const user = userEvent.setup({ delay: null });
+        const refusals = [deferred(), deferred()];
+
+        // A 422 fills the errors bag; a later 500 leaves the bag as it was, as Inertia does.
+        function Host() {
+            const [error, setError] = useState<string | null>(null);
+            const [sends, setSends] = useState(0);
+
+            return (
                 <ReasonDialog
+                    defaultOpen
                     title="Publish version 7"
                     confirmLabel="Publish version 7"
-                    trigger={<Button>Publish</Button>}
-                    onConfirm={onConfirm}
-                />,
+                    error={error}
+                    onConfirm={() => {
+                        setSends(sends + 1);
+
+                        if (sends === 0) {
+                            setError('The reason must be at least 20 characters.');
+                        }
+
+                        return refusals[sends].promise;
+                    }}
+                />
             );
-
-            await user.click(screen.getByRole('button', { name: 'Publish' }));
-            animation = 'exit';
-            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
-            const confirm = screen.getByRole('button', { name: 'Publish version 7' });
-
-            await user.click(confirm);
-            await waitFor(() =>
-                expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed'),
-            );
-            await user.click(confirm);
-
-            expect(onConfirm).toHaveBeenCalledTimes(1);
-        } finally {
-            vi.unstubAllGlobals();
         }
+
+        render(<Host />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        await user.type(reason, 'Too short');
+        await user.click(confirmButton());
+        await act(async () => refusals[0].reject({ status: 422 }));
+        expect(reason).toHaveAccessibleDescription('The reason must be at least 20 characters.');
+
+        await user.type(reason, ', now long enough to pass');
+        await user.click(confirmButton());
+        await act(async () => refusals[1].reject(new Error('The server failed. Try again.')));
+
+        expect(reason).toHaveAccessibleDescription('The server failed. Try again.');
     });
 });
