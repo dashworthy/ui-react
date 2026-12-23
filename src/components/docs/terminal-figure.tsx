@@ -25,7 +25,7 @@ import {
 
 export type TerminalFigureProps =
     | {
-          /** The session, as text: `--- title` starts a window, and a mark starts each line (see parseTerminal). */
+          /** The session, as text: `window: title` starts a window, and a mark starts each line (see parseTerminal). */
           source: string;
           spec?: never;
       }

@@ -7,7 +7,7 @@ import { TerminalFigure } from './terminal-figure';
 
 const gate = [
     'caption: fig. 2 — the run stops at the gate',
-    '--- agent — my-app',
+    'window: agent — my-app',
     '> Run the factory on "Add a --version flag"',
     '$ loom next r-0001',
     '⏺ planner › wrote a plan in PLAN.md',
@@ -25,7 +25,7 @@ describe('TerminalFigure', () => {
     });
 
     it('draws each window, named by its title, in a figure with its caption', () => {
-        render(<TerminalFigure source={'caption: fig. 2 — two windows\n--- agent — my-app\n$ loom next r-0001\n--- you\nyou $ loom status'} />);
+        render(<TerminalFigure source={'caption: fig. 2 — two windows\nwindow: agent — my-app\n$ loom next r-0001\nwindow: you\nyou $ loom status'} />);
 
         // A figure with a caption is named by it, and a window is a named group, not a landmark.
         const figure = screen.getByRole('figure', { name: '[ fig. 2 — two windows ]' });

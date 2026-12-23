@@ -24,7 +24,7 @@ export const Default: Story = {
     args: {
         source: [
             'caption: fig. 2 — the run stops at the gate',
-            '--- agent — my-app',
+            'window: agent — my-app',
             '> Run the factory on "Add a --version flag"',
             '$ loom next r-0001',
             '⏺ planner › wrote a plan in PLAN.md',
@@ -48,7 +48,7 @@ export const Choices: Story = {
     args: {
         source: [
             'caption: fig. 2 — the run stops at the gate',
-            '--- agent — my-app',
+            'window: agent — my-app',
             '> Run the factory on "Add a --version flag"',
             '$ loom next r-0001',
             '⏺ planner › wrote a plan in PLAN.md',
@@ -65,7 +65,7 @@ export const Choices: Story = {
 /** `❯` marks the choice made. */
 export const ChoiceMade: Story = {
     args: {
-        source: ['--- agent — my-app', '! Stopped at gate plan-ok.', '? Build to this plan?', '1. Approve', '❯ 2. Reject, back to plan'].join(
+        source: ['window: agent — my-app', '! Stopped at gate plan-ok.', '? Build to this plan?', '1. Approve', '❯ 2. Reject, back to plan'].join(
             '\n',
         ),
     },
@@ -75,17 +75,34 @@ export const ChoiceMade: Story = {
 export const TwoWindows: Story = {
     args: {
         source: [
-            '--- agent — my-app',
+            'window: agent — my-app',
             '$ loom next r-0001',
             '! Stopped at gate plan-ok.',
             '⏺ loom gate approve r-0001 --reason "<why>"',
-            '--- you — my-app',
+            'window: you — my-app',
             'you $ loom gate approve r-0001 --reason "The plan is good"',
             'r-0001 · Add a --version flag',
             'gate plan-ok (on leaving plan):',
             '  Build to this plan?',
             '✔ Type r-0001 to approve it: r-0001',
             'r-0001 waits at build (visit 1)',
+        ].join('\n'),
+    },
+};
+
+/**
+ * Output that starts like a mark: a diff's `---` lines print as they are, and
+ * a `\` before a line prints the rest as output, such as `$ 5` or `# a heading`.
+ */
+export const OutputThatLooksLikeMarks: Story = {
+    args: {
+        source: [
+            'window: agent — my-app',
+            '$ git diff --stat HEAD~1',
+            '--- a/src/flag.ts',
+            '+++ b/src/flag.ts',
+            '\\$ 5 is the price',
+            '\\# Version flag',
         ].join('\n'),
     },
 };
