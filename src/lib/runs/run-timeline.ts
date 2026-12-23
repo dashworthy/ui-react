@@ -333,7 +333,7 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
     const autoOpen: string[] = [];
     const alerts = new Map<string, RunStatus>();
     const owners: MutableEntry[] = [];
-    const lists: MutableEntry[][] = [];
+    const lists: TimelineEntry[][] = [];
 
     /*
      | Takes one scope in: the run, or an earlier attempt and what is under

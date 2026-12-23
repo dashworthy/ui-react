@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 const answered = (onAnswer: ReturnType<typeof vi.fn>) =>
-    onAnswer.mock.calls.map(([answeredStep, answer]: [RunTimelineStep, string]) => [answeredStep.name, answer]);
+    (onAnswer.mock.calls as [RunTimelineStep, string][]).map(([answeredStep, answer]) => [answeredStep.name, answer]);
 
 describe('RunTimeline gates answer once, and only the gate shown', () => {
     /*
