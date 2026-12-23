@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { below, classColours, contrast, textPairs } from '../../lib/docs/colour-contrast';
@@ -333,10 +333,12 @@ describe('FlowDiagram colours', () => {
 
 describe('FlowDiagram on the server', () => {
     it('renders on the server and hydrates without a mismatch', async () => {
-        const { problems, container, unmount } = await serverThenHydrate(<FlowDiagram source={gates} />);
+        const { errors, recovered, container, root } = await serverThenHydrate(<FlowDiagram source={gates} />);
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('plan-ok');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
     });
 });

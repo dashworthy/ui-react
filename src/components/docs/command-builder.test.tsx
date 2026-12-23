@@ -11,6 +11,7 @@ import { resetStored } from '../../lib/docs/stored';
 import { describeOption } from './command-builder';
 import { CommandCard, COMMAND_MODE_KEY } from './command-card';
 import type { CommandCardOption } from './command-card';
+import * as stories from './command-card.stories';
 
 const USAGE =
     'loom start [-f <flow>] --title <title> [--input <text> | --input-file <file>] [--after <run>]... [--worktree [<branch>]]';
@@ -623,16 +624,28 @@ describe('CommandCard examples and the server', () => {
     it('renders on the server and hydrates without a mismatch, in either mode', async () => {
         const usage = await serverThenHydrate(card(USAGE, EXAMPLE));
 
-        expect(usage.problems).toEqual([]);
-        usage.unmount();
+        expect([...usage.errors, ...usage.recovered]).toEqual([]);
+        act(() => usage.root.unmount());
+        usage.container.remove();
 
         window.localStorage.setItem(COMMAND_MODE_KEY, 'build');
         resetStored();
 
         const build = await serverThenHydrate(card(USAGE, EXAMPLE));
 
-        expect(build.problems).toEqual([]);
+        expect([...build.errors, ...build.recovered]).toEqual([]);
         expect(build.container).toHaveTextContent('loom start --title <title>');
-        build.unmount();
+        act(() => build.root.unmount());
+        build.container.remove();
+    });
+});
+
+describe('the command card stories', () => {
+    it("indent each line under a heading of the FlagsOnly example, as loom next prints them", () => {
+        const lines = String(stories.FlagsOnly.args?.example).split('\n').slice(2);
+        // A heading ends in a colon; the lines under it are indented.
+        const unindented = lines.filter((line, n) => n > 0 && !line.endsWith(':') && !line.startsWith('  '));
+
+        expect(unindented).toEqual([]);
     });
 });

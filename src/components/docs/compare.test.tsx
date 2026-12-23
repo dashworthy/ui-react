@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { below, LIGHT, textPairs } from '../../lib/docs/colour-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { Compare } from './compare';
+import * as stories from './compare.stories';
 
 const handoff = {
     wrong: {
@@ -98,10 +99,37 @@ describe('Compare', () => {
     });
 
     it('renders on the server and hydrates without a mismatch', async () => {
-        const { problems, container, unmount } = await serverThenHydrate(<Compare {...handoff} />);
+        const { errors, recovered, container, root } = await serverThenHydrate(<Compare {...handoff} />);
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('Wrong: Without --handoff');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
+    });
+});
+
+describe('Compare titles and stories', () => {
+    it('keeps a title of React content in one piece, so the row puts no gap inside it', () => {
+        render(<Compare {...(stories.Yaml.args as Parameters<typeof Compare>[0])} />);
+
+        for (const mark of ['✕', '✓']) {
+            const row = screen.getByText(mark).parentElement!;
+
+            // Text loose in the flex row would be an item of its own, with a gap before ", a rejection".
+            expect([...row.childNodes].map((node) => node.nodeName)).toEqual(['SPAN', 'SPAN']);
+        }
+    });
+
+    it('gives the Yaml story code that starts at the left edge, lines up its comments and fits a side without scrolling', () => {
+        for (const side of ['wrong', 'right'] as const) {
+            const lines = String(stories.Yaml.args?.[side]?.code).split('\n');
+            const comments = lines.map((line) => line.search(/\s#\s/)).filter((column) => column >= 0);
+
+            expect(Math.min(...lines.map((line) => line.length - line.trimStart().length)), side).toBe(0);
+            expect(new Set(comments).size, `${side}: ${comments}`).toBeLessThanOrEqual(1);
+            // A side of the docs column holds about 42 characters at 13px.
+            expect(Math.max(...lines.map((line) => line.length)), side).toBeLessThanOrEqual(40);
+        }
     });
 });

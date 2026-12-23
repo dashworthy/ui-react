@@ -45,7 +45,7 @@ export const Yaml: Story = {
                 </>
             ),
             lang: 'yaml',
-            code: ['      gates:', '        plan-ok:', '          prompt: Build to this plan?', '          at: leave'].join('\n'),
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave'].join('\n'),
         },
         right: {
             title: (
@@ -55,11 +55,11 @@ export const Yaml: Story = {
             ),
             lang: 'yaml',
             code: [
-                '      gates:',
-                '        plan-ok:',
-                '          prompt: Build to this plan?',
-                '          at: leave                # stop after the stage',
-                '          onReject: plan           # a rejection goes back to plan',
+                'gates:',
+                '  plan-ok:',
+                '    prompt: Build to this plan?',
+                '    at: leave       # stop after it',
+                '    onReject: plan  # back to plan',
             ].join('\n'),
         },
     },
