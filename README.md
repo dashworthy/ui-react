@@ -400,12 +400,17 @@ job run, under the lock, read the registry again, and move `latest` and the vers
 Both check out the release commit the same way, and install and build nothing.
 
 GitHub also sends `released` with every release published as a release, at the same time as
-`published`. check-latest then runs while the build is still going, finds the version not
-published yet, and says so as a warning, and move-latest does not run. The publish job publishes
-the version under `latest` itself, so the warning needs nothing from you once it has. The same
-holds when you untick the box before the release's publish job has run: the publish job reads it
-unticked and publishes under `latest`. If `latest` is not at the version once it is published,
-open the run of the `released` event and choose **Re-run all jobs**.
+`published`, so check-latest runs while the build is still going, and move-latest does not run:
+
+- For a version at or below `latest`, such as a fix to an older line, check-latest says that
+  `latest` stays, with no warning: the publish job publishes it under its line's tag.
+- For a version above `latest`, check-latest finds it not published yet, and says so as a
+  warning. The publish job publishes it under `latest` itself, so the warning needs nothing from
+  you once it has.
+
+The same holds when you untick the box before the release's publish job has run: the publish job
+reads it unticked and publishes under `latest`. If `latest` is not at the version once it is
+published, open the run of the `released` event and choose **Re-run all jobs**.
 
 The publish and move-latest jobs share one lock, so two never act on the dist-tags at once. A
 later release's publish job publishes under the dist-tag it chooses under the lock: if a higher
@@ -436,6 +441,9 @@ Why a fresh clone, with no `npm ci` in it:
   `git archive` run, and `core.sshCommand` and credential helpers, which `git fetch` runs. The
   script turns off only fsmonitor and hooks, so a clone you work in, where a tool could have
   written to `.git/config`, is not one to release from.
+- Run it from the root of that clone. Started from any other folder, git would read the
+  repository there, its config and its tree, so the script refuses. It runs `git` and `docker`
+  in the clone's root.
 
 Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
 set it for the one command:
