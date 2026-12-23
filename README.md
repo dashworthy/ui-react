@@ -374,6 +374,12 @@ once done, under a `ProgressBar`.
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
 
+Every group starts open. A group the reader closes stays closed for the version, kept under
+`sidebarKey(version)`, except the current page's group, which opens on each new page. Every copy
+of the sidebar on a page, such as a desktop one and a mobile one, follows the reader's choices. A
+site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
+two keep their choices apart.
+
 ## Develop
 
 ```bash
