@@ -119,9 +119,9 @@ function InstallWindow(props: ComponentProps<typeof TerminalWindow>) {
                 role="tabpanel"
                 aria-labelledby={`${id}-tab-${selected}`}
                 tabIndex={0}
-                // Its focus is an inset sky-400 box-shadow: the window clips what draws outside the panel, so not FOCUS.ring,
-                // and not ring-2, which reads --tw-* variables that a stylesheet in a shadow root never gets.
-                className="px-4 py-3 font-mono text-[13px] leading-[1.75] outline-none focus-visible:[box-shadow:inset_0_0_0_2px_#38bdf8]"
+                // Its focus is a solid sky-400 outline 2px inside its edge. Not FOCUS.ring: the window clips what draws outside
+                // the panel. An outline, as forced colours drop a box-shadow. No --tw-* variable, which a shadow root never gets.
+                className="px-4 py-3 font-mono text-[13px] leading-[1.75] outline-none focus-visible:outline-solid focus-visible:[outline-width:2px] focus-visible:-outline-offset-2 focus-visible:outline-sky-400"
             >
                 <span className="block">
                     <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.prompt}>$ </TerminalPrefix>

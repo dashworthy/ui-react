@@ -511,7 +511,18 @@ describe('the terminal colours', () => {
 
         expect(await focusTailwindReads(panel.className)).toEqual([]);
         // The window clips what draws outside it, and the panel fills the window, so its focus is inset.
-        expect(css).toMatch(/:focus-visible[^{}]*\{[^}]*box-shadow:\s*inset\b/);
+        expect(css).toMatch(/:focus-visible[^{}]*\{[^}]*outline-offset:\s*(?:-\d|calc\(\d+px \* -1\))/);
+    });
+
+    it("draws the story's tabpanel focus as a solid outline, which forced colours keep", async () => {
+        const { WithTabsAndActions } = composeStories(terminalStories);
+
+        render(<WithTabsAndActions />);
+
+        const css = optimize(await build(screen.getByRole('tabpanel').className.split(/\s+/))).code;
+
+        // Forced colours drop a box-shadow, but keep an outline.
+        expect(css).toMatch(/:focus-visible[^{}]*\{[^}]*outline-style:\s*solid/);
     });
 
     it('keeps the title at 4.5:1 on the bar', () => {
