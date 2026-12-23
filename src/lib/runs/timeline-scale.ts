@@ -316,10 +316,11 @@ type GridPoint = {
 /**
  * The moments from `from` to `to`, both included, at which the zone's wall
  * clock reads a whole number of `length`s from `origin` (every 5 seconds,
- * every hour, every Monday). It walks moments a `length` at a time while
- * the offset holds, and at a clock change takes up the wall clock's grid
- * again from the change: both runs of a repeated hour get their points, and
- * a point the clocks skip falls on the moment of the jump. Points whose
+ * every hour, every Monday). It walks from point to point of the wall
+ * clock's grid while the offset holds, and at a clock change takes up the
+ * grid again from the change: both runs of a repeated hour get their
+ * points, a point the clocks skip falls on the moment of the jump, and the
+ * points after it are the grid's own again. Points whose
  * wall time a Date cannot hold are left out. Bounded by the steps the range
  * holds, so a range that cannot be read gives none.
  */
@@ -355,7 +356,12 @@ function fixedGrid(
             }
 
             known = ms;
-            ms += length;
+            /*
+             | The next point on the zone's grid, not a step on from this one:
+             | after a jump to a time off the grid (2:00 skipped to 3:00 with
+             | a step of two hours, or Lord Howe's half hour) they differ.
+             */
+            ms = firstOnGrid(wall + 1, length, origin) - offset;
             continue;
         }
 

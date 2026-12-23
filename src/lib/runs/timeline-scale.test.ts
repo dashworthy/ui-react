@@ -474,6 +474,33 @@ describe('the scale at a zone’s clock change', () => {
         expect(cells[1][0]).toBe('2026-09-06T04:00:00.000Z');
         expect(cells[0][1]).toBe('2026-09-06T04:00:00.000Z');
     });
+
+    /*
+     | A point the clocks skip is ticked at the jump; the points after it are
+     | the zone's own again, not a step on from the jump. New York skips 2 AM
+     | (an even hour) and lands on 3 AM (an odd one); Santiago's day after the
+     | skipped midnight starts at its own midnight.
+     */
+    it('ticks on the zone’s grid again after a point the clocks skip', () => {
+        expect(
+            ticksOf(Date.UTC(2026, 2, 8, 3), Date.UTC(2026, 2, 8, 13), 2 * HOUR, 'America/New_York').map(([, label]) => label),
+        ).toEqual(['10 PM', '12 AM', '3 AM', '4 AM', '6 AM', '8 AM']);
+
+        const cells = cellsOf(Date.UTC(2026, 8, 5, 12), Date.UTC(2026, 8, 8, 12), 3 * HOUR, 'America/Santiago');
+
+        expect(cells.find(([, , label]) => label === 'Mon, Sep 7')![0]).toBe('2026-09-07T03:00:00.000Z');
+    });
+
+    /* Lord Howe moves its clocks on by half an hour, from 2:00 to 2:30, at 15:30Z on October 3rd 2026. */
+    it('ticks on the hour after Lord Howe’s half-hour jump', () => {
+        const ticks = ticksOf(Date.UTC(2026, 9, 3, 13, 30), Date.UTC(2026, 9, 3, 18), HOUR, 'Australia/Lord_Howe');
+
+        expect(ticks.filter(([ms]) => ms > '2026-10-03T15:30:00.000Z')).toEqual([
+            ['2026-10-03T16:00:00.000Z', '3 AM'],
+            ['2026-10-03T17:00:00.000Z', '4 AM'],
+            ['2026-10-03T18:00:00.000Z', '5 AM'],
+        ]);
+    });
 });
 
 /*
@@ -543,30 +570,31 @@ describe('packing lanes', () => {
         ).toEqual({ lanes: [0, 1], count: 2 });
     });
 
-    /* Packing n bars that all overlap takes about n log n, not n². */
-    it('packs many overlapping bars in near-linear time', () => {
-        const spans = (count: number) => Array.from({ length: count }, (_, i) => ({ start: i, end: 1e9 }));
-        const small = spans(20_000);
-        const large = spans(80_000);
-        const time = (input: typeof small) => {
-            const started = performance.now();
+    /*
+     | Packing n bars that all overlap takes about n log n, not n². Counted
+     | in reads of the bars' times rather than timed, so a busy machine
+     | cannot pass or fail it: four times the bars may take about four times
+     | the reads (and a little more), not sixteen.
+     */
+    it('packs many overlapping bars in about n log n reads of their times', () => {
+        let reads = 0;
+        const time = (ms: number) => ({
+            valueOf: () => {
+                reads += 1;
 
-            packLanes(input);
+                return ms;
+            },
+        });
+        const readsFor = (count: number) => {
+            reads = 0;
+            packLanes(Array.from({ length: count }, (_, i) => ({ start: time(i), end: time(1e9) })) as never);
 
-            return performance.now() - started;
+            return reads;
         };
-        // The fastest of seven runs each, taken in turns: on a busy machine a
-        // slow run says more about the machine than about the packing.
-        let fastestSmall = Number.POSITIVE_INFINITY;
-        let fastestLarge = Number.POSITIVE_INFINITY;
+        const small = readsFor(1_000);
+        const large = readsFor(4_000);
 
-        time(spans(5_000));
-
-        for (let run = 0; run < 7; run += 1) {
-            fastestSmall = Math.min(fastestSmall, time(small));
-            fastestLarge = Math.min(fastestLarge, time(large));
-        }
-
-        expect(fastestLarge / fastestSmall).toBeLessThan(8);
+        expect(large / small).toBeLessThan(8);
+        expect(large).toBeLessThan(4_000 * 64);
     });
 });
