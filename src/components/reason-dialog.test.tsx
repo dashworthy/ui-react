@@ -226,6 +226,8 @@ describe('ReasonDialog', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('Someone published another version first.');
 
         refusal = { status: 500 };
+        // Past the next frame and 300ms after the refusal: a new press.
+        await act(() => new Promise((done) => setTimeout(done, 400)));
         await user.click(confirmButton());
         await waitFor(() =>
             expect(screen.getByRole('alert')).toHaveTextContent("That didn't work. Try again."),
@@ -1270,7 +1272,113 @@ describe('ReasonDialog', () => {
             expect(onConfirm).toHaveBeenCalledTimes(1);
             expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
 
+            // Past the next frame and 300ms after the refusal: a new press.
+            await act(() => new Promise((done) => setTimeout(done, 400)));
             await user.click(confirmButton());
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends nothing on a second single click made before the refusal has settled, and sends on one a moment later', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+
+            // A double-click whose pointer moved more than the system allows: two single clicks.
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(() => new Promise((done) => setTimeout(done, 120)));
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
+
+            await act(() => new Promise((done) => setTimeout(done, 500)));
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends nothing on a click made just after a refused Ctrl+Enter, and sends on one a moment later', async () => {
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            const reason = screen.getByRole('textbox', { name: 'Reason' });
+            await userEvent.setup({ delay: null }).type(reason, 'Fixes the gate');
+
+            fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+            await act(() => new Promise((done) => setTimeout(done, 60)));
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+
+            await act(() => new Promise((done) => setTimeout(done, 500)));
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends on a later click after a refusal, even one the system counts as a second click, after ignoring one once', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error("That didn't go through.")));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await user.click(confirmButton());
+            await screen.findByRole('alert');
+
+            // A long system double-click time: each retry, however late, counts as another click.
+            await act(() => new Promise((done) => setTimeout(done, 1000)));
+            fireEvent.click(confirmButton(), { detail: 2 });
+            await act(async () => {});
+            // The first such click after the refusal is taken for a slow double-click's second click.
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+
+            await act(() => new Promise((done) => setTimeout(done, 1000)));
+            fireEvent.click(confirmButton(), { detail: 3 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('ignores the third click of a slow triple-click whose second click came during the wait', async () => {
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await userEvent.setup({ delay: null }).type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+
+            // The second click lands during the wait, which drops it; the one-time drop is still owed.
+            await act(() => new Promise((done) => setTimeout(done, 100)));
+            fireEvent.click(confirmButton(), { detail: 2 });
+            await act(() => new Promise((done) => setTimeout(done, 400)));
+            fireEvent.click(confirmButton(), { detail: 3 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends on the second click of a double-click started by a click the wait ignored', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await user.click(confirmButton());
+            await screen.findByRole('alert');
+
+            // A first click during the wait sends nothing, but it is a new press: the second click
+            // of the double-click it starts, made after the wait, sends.
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(() => new Promise((done) => setTimeout(done, 400)));
+            fireEvent.click(confirmButton(), { detail: 2 });
+            await act(async () => {});
+
             expect(onConfirm).toHaveBeenCalledTimes(2);
         });
 
@@ -1330,7 +1438,9 @@ describe('ReasonDialog', () => {
         await user.click(confirmButton());
 
         expect(onConfirm).not.toHaveBeenCalled();
-        expect(reason()).toHaveAccessibleDescription('Give a reason.');
+        expect(reason()).toHaveAccessibleDescription(
+            "Give a reason. Characters that draw nothing, such as emoji joiners, don't count.",
+        );
     });
 
     it('treats a reason of only invisible characters as blank', async () => {
@@ -1340,7 +1450,35 @@ describe('ReasonDialog', () => {
         await user.click(confirmButton());
 
         expect(onConfirm).not.toHaveBeenCalled();
-        expect(reason()).toHaveAccessibleDescription('Give a reason of at least 20 characters.');
+        expect(reason()).toHaveAccessibleDescription(
+            "Give a reason of at least 20 characters. Characters that draw nothing, such as emoji joiners, don't count.",
+        );
+    });
+
+    it('treats a reason of only control characters as blank', async () => {
+        const { user, onConfirm, reason } = await openWithTrigger({ minLength: 20 });
+
+        fireEvent.change(reason(), { target: { value: '\u0001'.repeat(20) } });
+        await user.click(confirmButton());
+
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(reason()).toHaveAccessibleDescription(
+            "Give a reason of at least 20 characters. Characters that draw nothing, such as emoji joiners, don't count.",
+        );
+    });
+
+    it('says why the minimum is not met when the counter shows it is', async () => {
+        const { user, onConfirm, reason } = await openWithTrigger({ minLength: 20, maxLength: 100 });
+
+        // 18 characters, a check mark and an emoji variation selector: 20 code points, 19 that draw.
+        fireEvent.change(reason(), { target: { value: 'Ship the gate fix \u2714\uFE0F' } });
+        await user.click(confirmButton());
+
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(screen.getByText('20 of 100 characters')).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            "Give a reason of at least 20 characters. Characters that draw nothing, such as emoji joiners, don't count.",
+        );
     });
 
     it('counts only visible characters towards the minimum, and sends the reason as typed', async () => {
@@ -1349,7 +1487,9 @@ describe('ReasonDialog', () => {
         fireEvent.change(reason(), { target: { value: ' Fix\u200B\u200B\u200B ' } });
         await user.click(confirmButton());
         expect(onConfirm).not.toHaveBeenCalled();
-        expect(reason()).toHaveAccessibleDescription('Give a reason of at least 5 characters.');
+        expect(reason()).toHaveAccessibleDescription(
+            "Give a reason of at least 5 characters. Characters that draw nothing, such as emoji joiners, don't count.",
+        );
 
         fireEvent.change(reason(), { target: { value: ' Fixes\u200D the gate ' } });
         await user.click(confirmButton());

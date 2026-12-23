@@ -33,7 +33,8 @@ export type ReasonDialogProps = {
     /**
      * The fewest characters a reason has, after trimming; at least 1. Characters are code points, as
      * Laravel's `min:` counts them. Characters that draw nothing, such as zero-width spaces, do not
-     * count, and a reason of only those is blank; the reason is still sent as typed.
+     * count, and a reason of only those is blank; the reason is still sent as typed. When every
+     * character would meet the minimum but the visible ones fall short, the message says why.
      */
     minLength?: number;
     /**
@@ -63,8 +64,9 @@ export type ReasonDialogProps = {
      * send again. When it resolves the dialog closes (with `keepOpen`, it
      * empties the reason for another); when it rejects the dialog stays open
      * with the reason as typed, showing why. A press made before the refusal
-     * shows, such as a double-click's second click or a second quick
-     * Ctrl+Enter, sends nothing.
+     * shows, a click or a key, sends nothing. An edit of the reason, or a
+     * moment's wait, lets it send again. A second click of a double-click
+     * made after the wait is ignored once.
      *
      * Reject a validation failure with the reason's message: Inertia's errors
      * bag, or a Laravel 422's body (`{ message, errors: { reason: ['…'] } }`),
@@ -115,7 +117,11 @@ export type ReasonSend = {
 
 const FAILED = "That didn't work. Try again.";
 
-/** After a refusal, how long past its first frame a press still counts as one made before it showed. */
+/**
+ * After a refusal, how long past its first frame a press, a click or a key, still counts as one
+ * made before it showed, and sends nothing. An edit of the reason, or a moment's wait, lets it send
+ * again. A second click of a double-click made after the wait is ignored once.
+ */
 const SETTLE_MS = 300;
 
 /** A reason's length in characters (code points), as Laravel's `mb_strlen` counts it. */
@@ -330,10 +336,13 @@ function ReasonForm({
     const emptiedFor = useRef(0);
     // The pending send's controller; a send that is no longer it was abandoned, and its result is dropped.
     const active = useRef<AbortController | null>(null);
-    // Set from a refusal until a frame and SETTLE_MS have passed, the reason is edited or Confirm is
-    // clicked anew: a press made before the refusal showed, such as a double-click's second click or a
-    // second quick Ctrl+Enter, sends nothing. Holds the function that cancels its timers.
+    // Set from a refusal until a frame and SETTLE_MS have passed, or the reason is edited: a press made
+    // before the refusal showed, a click of any count or a key, sends nothing. An edit of the reason, or a
+    // moment's wait, lets it send again. Holds the function that cancels its timers.
     const settling = useRef<(() => void) | null>(null);
+    // Set by a refusal: a second click of a double-click made after the wait is ignored once. A first
+    // click clears it, so a long system double-click time costs at most one click, never every retry.
+    const ignoreDouble = useRef(false);
 
     if (error !== lastError) {
         setLastError(error);
@@ -437,16 +446,14 @@ function ReasonForm({
     const length = characters(trimmed);
     // Characters that draw nothing, such as zero-width spaces, neither fill a reason nor count towards its minimum.
     const visible = characters(visibleText(trimmed));
+    const tooShort =
+        visible < minLength
+            ? (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.') +
+              // The counter counts every character, so it can show the minimum met: say why it is not.
+              (length >= minLength ? " Characters that draw nothing, such as emoji joiners, don't count." : '')
+            : null;
     const problem =
-        visible === 0
-            ? minLength > 1
-                ? `Give a reason of at least ${minLength} characters.`
-                : 'Give a reason.'
-            : visible < minLength
-              ? `Give a reason of at least ${minLength} characters.`
-              : maxLength !== undefined && length > maxLength
-                ? `Keep the reason to ${maxLength} characters.`
-                : null;
+        tooShort ?? (maxLength !== undefined && length > maxLength ? `Keep the reason to ${maxLength} characters.` : null);
     // A host message that changed since this opening last sent.
     const hostNew = changedSinceSend ? error : null;
     const refusalMessage = refusal === null ? hostNew : (refusal.field ?? hostNew ?? refusal.words ?? FAILED);
@@ -515,6 +522,7 @@ function ReasonForm({
 
         if (refused) {
             startSettling();
+            ignoreDouble.current = true;
             setRefusal({
                 field: rejectionFieldMessage(rejection, 'reason'),
                 words: rejectionMessage(rejection, '') || null,
@@ -613,12 +621,13 @@ function ReasonForm({
                         variant={variant === 'destructive' ? 'destructive' : 'default'}
                         disabled={pending || finished || dismissed}
                         onClick={(event) => {
-                            // A double-click's second click is not a new press: it sends nothing.
-                            if (event.detail > 1) {
+                            // While the wait holds, `send` drops every press. After it, the second click of a
+                            // double-click is ignored once for each refusal; a first click is a new press.
+                            if (event.detail === 1) {
+                                ignoreDouble.current = false;
+                            } else if (event.detail > 1 && settling.current === null && ignoreDouble.current) {
+                                ignoreDouble.current = false;
                                 event.preventDefault();
-                            } else if (event.detail === 1) {
-                                // A new click, made after any refusal showed.
-                                endSettling();
                             }
                         }}
                     >
