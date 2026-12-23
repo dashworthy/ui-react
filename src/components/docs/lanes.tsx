@@ -67,6 +67,11 @@ function LaneText({
 const LANE_START = 150;
 const LANE_GAP = 230;
 
+/** The px a call's label keeps clear of the lifelines at its ends, which its background would hide. */
+const LABEL_CLEAR = 6;
+/** The px from a lane's lifeline to the text of a call to itself: the loop's width, and a gap. */
+const LOOP_TEXT = 28;
+
 export type LanesProps = (
     | {
           /** The lanes' spec, as text: a `lanes:` line, then `a -> b: text` and `note a: text` (see parseLanes). */
@@ -134,22 +139,22 @@ function LanesFigure({
                     <span
                         key={i}
                         aria-hidden="true"
-                        className="absolute top-8 bottom-0 w-px bg-docs-line"
+                        className="absolute top-8 bottom-0 w-px -translate-x-1/2 bg-docs-line"
                         style={{ left: `${centre(i)}%` }}
                     />
                 ))}
+                {/* No gap between the columns: each head is centred on its column, where its lifeline stands. */}
                 <div
-                    className="relative grid gap-2"
+                    className="relative grid"
                     style={{
                         gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`,
                     }}
                 >
                     {spec.lanes.map((label, i) => (
-                        <div
-                            key={i}
-                            className="mx-auto max-w-full rounded-[2px] border border-docs-ink bg-docs-ink px-2 py-1.5 text-center font-mono text-[11px] leading-snug text-white"
-                        >
-                            {label}
+                        <div key={i} className="flex justify-center px-1">
+                            <div className="max-w-full rounded-[2px] border border-docs-ink bg-docs-ink px-2 py-1.5 text-center font-mono text-[11px] leading-snug text-white">
+                                {label}
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -194,12 +199,16 @@ function LanesFigure({
                                     style={{
                                         ...(self
                                             ? {
-                                                  marginLeft: `${centre(step.from) + 2}%`,
+                                                  marginLeft: `calc(${centre(step.from)}% + ${LOOP_TEXT}px)`,
+                                                  width:
+                                                      step.from < n - 1
+                                                          ? `calc(${centre(step.from + 1) - centre(step.from)}% - ${LOOP_TEXT + LABEL_CLEAR}px)`
+                                                          : `calc(${100 - centre(step.from)}% - ${LOOP_TEXT}px)`,
                                                   textAlign: 'left',
                                               }
                                             : {
-                                                  marginLeft: `${left}%`,
-                                                  width: `${right - left}%`,
+                                                  marginLeft: `calc(${left}% + ${LABEL_CLEAR}px)`,
+                                                  width: `calc(${right - left}% - ${2 * LABEL_CLEAR}px)`,
                                               }),
                                         opacity: stepIn(i),
                                     }}
@@ -211,6 +220,22 @@ function LanesFigure({
                                     </span>
                                     <LaneText text={step.text} commands={commands} />
                                 </div>
+                                {self && (
+                                    // A loop out of the lane's lifeline and back, its head pointing at the lane.
+                                    <div
+                                        aria-hidden="true"
+                                        className="absolute top-2 bottom-1.5 w-5 rounded-r-[4px] border border-l-0 border-slate-500"
+                                        style={{
+                                            left: `${centre(step.from)}%`,
+                                            opacity: drawnIn(i),
+                                        }}
+                                    >
+                                        <ArrowRight
+                                            className="absolute -bottom-px -left-1 size-3 translate-y-[calc(50%-0.5px)] rotate-180 text-slate-500"
+                                            strokeWidth={1.5}
+                                        />
+                                    </div>
+                                )}
                                 {!self && (
                                     <div
                                         aria-hidden="true"
