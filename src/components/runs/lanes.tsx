@@ -1429,8 +1429,8 @@ export function RunLanes({
             ref={frame}
             data-slot="run-lanes"
             className={cn('@container flex min-w-0 flex-col gap-3', className)}
-            onPointerEnter={() => {
-                settle.onPointerEnter();
+            onPointerEnter={(event) => {
+                settle.onPointerEnter(event);
                 aimAt('pointer', true);
             }}
             onPointerLeave={() => {
