@@ -185,8 +185,9 @@ jobs:
   # GitHub sends "released", not "published", when a pre-release becomes a release, and also with
   # every release published as a release. Then the published run's publish job chooses the
   # dist-tag, and latest stays. check-latest finds out which, with no lock, so only a move takes a
-  # place in the publish group. A version not yet published gets a warning: its publish job reads
-  # the flag as it is then.
+  # place in the publish group. A version above latest that is not published yet gets a warning,
+  # as its own publish job may still be building it; a version at or below latest gets a plain
+  # note.
   check-latest:
     if: github.event.action == 'released'
     runs-on: ubuntu-latest
