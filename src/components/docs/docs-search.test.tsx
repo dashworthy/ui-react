@@ -579,6 +579,7 @@ describe.each(['light', 'shadow'] as const)('the dialog as a modal, in the %s DO
         const tree = (
             <DocsRouterProvider navigate={vi.fn()}>
                 <DocsSearch pages={pages} version="0.x" />
+                <p aria-live="polite">Page loaded</p>
                 <main>
                     <a href="/docs/0.x/runs">A link on the page</a>
                 </main>
@@ -666,6 +667,13 @@ describe.each(['light', 'shadow'] as const)('the dialog as a modal, in the %s DO
 
         return event;
     }
+
+    it('keeps a live region beside it exposed while it is open, as Radix does, so what it announces is heard', async () => {
+        const { scope } = await opened();
+
+        expect(hiddenFromAssistiveTech(within(scope).getByText('Page loaded'))).toBe(false);
+        expect(hiddenFromAssistiveTech(within(scope).getByRole('main', { hidden: true }))).toBe(true);
+    });
 
     it.each([
         ['wheel', (item: Element) => {
