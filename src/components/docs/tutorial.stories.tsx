@@ -131,7 +131,16 @@ export const FooterReportOnly: Story = {
     ),
 };
 
-/** Without either link, the footer draws nothing. */
+/** Without either link, the footer draws nothing: the page ends at its last paragraph. */
 export const FooterWithoutLinks: Story = {
-    render: () => <PageFooter />,
+    decorators: [inArticle],
+    render: () => (
+        <>
+            <p>
+                That is the whole tutorial. The next page shows how a flow waits for your answer at a
+                gate.
+            </p>
+            <PageFooter />
+        </>
+    ),
 };
