@@ -12,10 +12,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 type StoryModule = Record<string, StoryFn> & { default: Meta };
 type Documented = { __docgenInfo?: unknown };
 
-const stories = import.meta.glob<StoryModule>('./**/*.stories.tsx', { eager: true });
+// Every stories module Storybook loads: .storybook/main.ts takes ../src/**/*.stories.@(ts|tsx).
+const stories = import.meta.glob<StoryModule>('./**/*.stories.{ts,tsx}', { eager: true });
 // Every module Storybook's plugin would parse: each .ts and .tsx file but tests, type tests and stories.
 const sources = import.meta.glob<Record<string, unknown>>(
-    ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./**/*.test-d.ts', '!./**/*.d.ts', '!./**/*.stories.tsx'],
+    ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./**/*.test-d.ts', '!./**/*.d.ts', '!./**/*.stories.{ts,tsx}'],
     { eager: true },
 );
 

@@ -9,7 +9,8 @@ import { renderStory } from './test-support';
 
 type StoryModule = Record<string, StoryFn> & { default: Meta };
 
-const modules = import.meta.glob<StoryModule>('./**/*.stories.tsx', { eager: true });
+// Every stories module Storybook loads: .storybook/main.ts takes ../src/**/*.stories.@(ts|tsx).
+const modules = import.meta.glob<StoryModule>('./**/*.stories.{ts,tsx}', { eager: true });
 
 afterEach(cleanup);
 
