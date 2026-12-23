@@ -7,8 +7,8 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import { stylesheetFor, winner } from '../../lib/docs/cascade';
-import { below, colourOf, focusRingFaults } from '../../lib/docs/contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
 import { DocsRouterProvider } from './docs-router';
 import type { DocsLinkProps } from './docs-router';
 import { Term, TermCards } from './term-cards';
@@ -20,7 +20,8 @@ const terms: Record<string, TermDefinition> = {
     gate: {
         term: 'Gate',
         meaning: 'A stop where a person approves or rejects.',
-        page: { title: 'Gates', url: 'http://localhost/docs/0.x/gates' },
+        // A path: #4's router hands the host only a page of this site, and reads any URL with an origin as another site's.
+        page: { title: 'Gates', url: '/docs/0.x/gates' },
     },
     'recorded value': {
         term: 'Recorded value',
@@ -138,7 +139,7 @@ describe('TermCards', () => {
 
         expect(card).toHaveTextContent('Gate');
         expect(card).toHaveTextContent('A stop where a person approves or rejects.');
-        expect(card?.querySelector('a[href="http://localhost/docs/0.x/gates"]')).toHaveAttribute('data-router', 'host');
+        expect(card?.querySelector('a[href="/docs/0.x/gates"]')).toHaveAttribute('data-router', 'host');
         expect(card?.querySelector(`a[href="${GLOSSARY}"]`)).toHaveTextContent('All terms');
         // The card shows the meaning, so the native tooltip goes.
         expect(term('gate')).not.toHaveAttribute('title');
@@ -399,16 +400,34 @@ describe('TermCards', () => {
 
         expect(
             below(4.5, [
-                ['term', colourOf(gate.className, 'text')],
-                ['card label', colourOf(label!.className, 'text')],
-                ['card word', colourOf(word!.className, 'text')],
-                ['meaning', colourOf(card.querySelector('p + p + *')!.className, 'text')],
-                ['page link', colourOf(screen.getByRole('link', { name: 'Gates' }).className, 'text')],
-                ['All terms', colourOf(screen.getByRole('link', { name: 'All terms' }).className, 'text')],
+                ['term', docsColor(gate.className, 'text')],
+                ['card label', docsColor(label!.className, 'text')],
+                ['card word', docsColor(word!.className, 'text')],
+                ['meaning', docsColor(card.querySelector('p + p + *')!.className, 'text')],
+                ['page link', docsColor(screen.getByRole('link', { name: 'Gates' }).className, 'text')],
+                ['All terms', docsColor(screen.getByRole('link', { name: 'All terms' }).className, 'text')],
             ]),
         ).toEqual([]);
-        expect(below(3, [['term underline', colourOf(gate.className, 'decoration')]])).toEqual([]);
-        expect(below(3, [['focus ring', colourOf(gate.className, 'focus-visible:outline')]])).toEqual([]);
+        expect(below(3, [['term underline', docsColor(gate.className, 'decoration')]])).toEqual([]);
+        expect(below(3, [['focus ring', docsColor(gate.className, 'focus-visible:outline')]])).toEqual([]);
+    });
+
+    it('draws its borders with a style of their own, so they show in a shadow root too', async () => {
+        const { container } = render(<Page />);
+
+        act(() => term('gate').focus());
+
+        // Tailwind's `border` and `border-t` read --tw-border-style, which only an @property rule sets, and a shadow root registers none.
+        const sheet = await stylesheetFor(container);
+        const faults = [container, ...container.querySelectorAll('*')].flatMap((element) =>
+            ['top', 'right', 'bottom', 'left']
+                .map((side) => winner(element, [`border-${side}-style`, 'border-style'], sheet))
+                .filter((found) => found?.value.includes('--tw-border-style'))
+                .map((found) => `<${element.tagName.toLowerCase()}> ${found!.selector}`),
+        );
+
+        expect(cardOf('gate')).not.toBeNull();
+        expect([...new Set(faults)]).toEqual([]);
     });
 
     it('draws the docs focus ring on each term and each link of the card', () => {

@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 import { placeCard, samePage, termOf } from '../../lib/docs/term-cards';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { DocsLink } from './docs-router';
 
@@ -31,8 +32,7 @@ import { DocsLink } from './docs-router';
 const OPEN_DELAY = 120;
 const CLOSE_DELAY = 160;
 
-/** The docs focus ring: one solid outline in the accent, 3:1 on every docs background. */
-const RING = 'focus-visible:outline-2 focus-visible:outline-docs-accent';
+/* The card's borders set their own style and width: `border` and `border-t` read a variable that a shadow root never gets. */
 
 /** A word of the glossary, for its term card. */
 export type TermDefinition = {
@@ -92,7 +92,7 @@ export function Term({ name, children }: TermProps) {
             title={term.text ?? (typeof term.meaning === 'string' ? term.meaning : undefined)}
             className={cn(
                 'docs-term font-semibold text-docs-ink underline decoration-slate-500 decoration-dotted underline-offset-[3px] hover:decoration-solid',
-                RING,
+                FOCUS.ring,
             )}
             data-term={name}
         >
@@ -371,7 +371,7 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                             visibility: place ? 'visible' : 'hidden',
                         }}
                         // The card is the docs' own, not the article's, though it sits in the article.
-                        className="not-prose absolute z-50 block w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border border-docs-line bg-white px-4 py-3.5 text-left font-sans font-normal whitespace-normal not-italic shadow-[0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
+                        className="not-prose absolute z-50 block w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-4 py-3.5 text-left font-sans font-normal whitespace-normal not-italic shadow-[0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
                     >
                         <p className="font-mono text-[11px] tracking-wide text-slate-500 uppercase">Term</p>
                         <p className="mt-1 font-docs-heading text-[18px] leading-tight font-medium tracking-[-0.01em] text-docs-ink">
@@ -380,13 +380,13 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                         <div className="mt-1.5 text-[14.5px] leading-[1.6] text-docs-body [&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink">
                             {term.meaning}
                         </div>
-                        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-docs-line pt-2.5 text-[13px]">
+                        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 [border-top-style:solid] [border-top-width:1px] border-docs-line pt-2.5 text-[13px]">
                             {page && (
                                 <DocsLink
                                     href={page.url}
                                     className={cn(
                                         'inline-flex items-center gap-1 rounded-[2px] font-medium text-docs-accent hover:underline',
-                                        RING,
+                                        FOCUS.ring,
                                     )}
                                 >
                                     {page.title}
@@ -395,7 +395,7 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                             )}
                             <DocsLink
                                 href={glossary}
-                                className={cn('rounded-[2px] text-slate-500 hover:text-docs-ink hover:underline', RING)}
+                                className={cn('rounded-[2px] text-slate-500 hover:text-docs-ink hover:underline', FOCUS.ring)}
                             >
                                 All terms
                             </DocsLink>
