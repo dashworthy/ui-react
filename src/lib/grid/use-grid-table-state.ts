@@ -16,6 +16,12 @@ type Options = {
      * search's and quick filter's), which a view applied keeps.
      */
     addedOperators?: ReadonlyMap<string, readonly FilterOperator[]>;
+    /**
+     * The page's own filter sets, such as a chip pressed at start: read once.
+     * The grid opens with them, a view that leaves its filters null keeps
+     * them, and Default (no view) goes back to them.
+     */
+    openingFilterSets?: FilterSetPayload[];
 };
 
 /**
@@ -35,9 +41,10 @@ export function useGridTableState({
     pageSize,
     baseFilterKey,
     addedOperators,
+    openingFilterSets = [],
 }: Options) {
     const [opening] = useState(() => {
-        const state = tableStateOf(schema, null, pageSize);
+        const state = tableStateOf(schema, null, pageSize, addedOperators, openingFilterSets);
 
         return { state, viewState: viewStateOf(schema, state) };
     });
@@ -77,7 +84,7 @@ export function useGridTableState({
 
     /** Lays a view (null: the page's own setup) over the grid and answers the state it then shows. */
     const applyView = (view: DatagridView | null): GridViewState => {
-        const next = tableStateOf(schema, view, pageSize, addedOperators);
+        const next = tableStateOf(schema, view, pageSize, addedOperators, opening.state.filterSets);
 
         setSorting(next.sorting);
         setColumnVisibility(next.columnVisibility);

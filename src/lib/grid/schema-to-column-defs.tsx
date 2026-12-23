@@ -22,16 +22,32 @@ export type ColumnDefOptions = {
     timeZone?: string;
 };
 
+/** A column's `meta.empty_text`, when it is text that is not blank. */
+function emptyTextOf(meta: GridColumnSchema['meta']): string | null {
+    const text = meta.empty_text;
+
+    return typeof text === 'string' && text.trim() !== '' ? text : null;
+}
+
 /**
  * Render a cell value by column type. Booleans show Yes/No; a chip is a badge
  * in its value's severity; a date, datetime or time is formatted in
- * `timeZone` (see `formatDateCell`); null shows an em dash.
+ * `timeZone` (see `formatDateCell`). An empty cell (null, undefined or an
+ * empty string) shows the column's `meta.empty_text` in muted text, and
+ * without one, null shows an em dash.
  */
 function renderCell(
     value: unknown,
     column: GridColumnSchema,
     { timeZone }: ColumnDefOptions,
 ): React.ReactNode {
+    const emptyText = emptyTextOf(column.meta);
+
+    if (emptyText !== null && (value === null || value === undefined || value === '')) {
+        // Muted, but darker than text-muted-foreground, which falls under 4.5:1 on a hovered or selected row.
+        return <span className="text-foreground/70">{emptyText}</span>;
+    }
+
     if (value === null || value === undefined) {
         return '—';
     }
