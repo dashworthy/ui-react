@@ -95,6 +95,13 @@ export const RELAY_CARD_BUDGET = CARD_BUDGET;
 /** The card budget a relay under it draws with: `RELAY_CARD_BUDGET`, or a smaller one a test sets. Not in the entry. */
 export const RelayCardBudgetContext = createContext(RELAY_CARD_BUDGET);
 
+/**
+ * A card's list item, which "Show more" moves focus to: its outline, 4 px
+ * out, stands apart from the card's own selection outline inside it.
+ */
+const CARD_FOCUS =
+    'rounded-lg outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-4 focus-visible:outline-foreground';
+
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
 
@@ -178,8 +185,11 @@ function MoreFade({ side }: { side: 'left' | 'right' }) {
             data-part="more"
             data-side={side}
             className={cn(
-                'pointer-events-none absolute inset-y-0 w-10 from-background to-transparent',
-                side === 'left' ? 'left-0 bg-gradient-to-r' : 'right-0 bg-gradient-to-l',
+                'pointer-events-none absolute inset-y-0 w-10',
+                /* Written out: a gradient's stops read variables a shadow root leaves unset. */
+                side === 'left'
+                    ? 'left-0 [background-image:linear-gradient(to_right,var(--color-background),transparent)]'
+                    : 'right-0 [background-image:linear-gradient(to_left,var(--color-background),transparent)]',
             )}
         />
     );
@@ -666,12 +676,17 @@ export function HandoffRelay({
             card += 1;
 
             return (
-                <li key={entry.key} aria-current={selected ? 'true' : undefined}>
+                <li
+                    key={entry.key}
+                    data-card={number}
+                    tabIndex={-1}
+                    aria-current={selected ? 'true' : undefined}
+                    className={CARD_FOCUS}
+                >
                     <HandoffCard
                         entry={entry}
                         fromName={nameOf(entry.from)}
                         toName={nameOf(entry.to)}
-                        cardNumber={number}
                         selectKey={key}
                         onSelectKey={select}
                         selected={selected}
@@ -701,15 +716,16 @@ export function HandoffRelay({
                     key={key}
                     data-part="step"
                     data-step-id={entry.id}
+                    data-card={number}
+                    tabIndex={-1}
                     aria-current={selected ? 'true' : undefined}
-                    className="flex @2xl:w-60 @2xl:shrink-0"
+                    className={cn('flex @2xl:w-60 @2xl:shrink-0', CARD_FOCUS)}
                 >
                     <RelayStepCard
                         step={entry.step}
                         stepId={entry.id}
                         position={position + 1}
                         count={index.counts.steps}
-                        cardNumber={number}
                         timeZone={zone}
                         formatCost={formatCost}
                         selectKey={key}
@@ -808,7 +824,7 @@ export function HandoffRelay({
                         <RelayClock live={live} clock={clock} zone={zone}>
                             <ol
                                 onKeyDown={onKeyDown}
-                                className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
+                                className="flex flex-col items-stretch p-2 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
                             >
                                 {drawn}
                             </ol>

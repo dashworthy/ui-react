@@ -702,7 +702,7 @@ describe('HandoffRelay arrivals', () => {
     });
 
     /* An inset ring, so a selected handoff keeps its own ring; the arrow pulses no fainter than 3:1. */
-    it('lights a handoff with an inset ring that leaves a selected one its ring, and pulses the arrow in the line colour', () => {
+    it('lights a handoff with an inset ring that leaves a selected one its outline, and pulses the arrow in the line colour', () => {
         const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} selectedId="h3" />);
 
         rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, third] })} now={NOW} selectedId="h3" />);
@@ -710,8 +710,8 @@ describe('HandoffRelay arrivals', () => {
         const card = handoffCard('Handoff from Edit to Publish');
         const arrow = card.closest('li[data-part="gap"]')!.querySelector('[data-part="arrow"]')!;
 
-        expect(card.className).toContain('inset-ring-info-line');
-        expect(card.className).toContain('ring-primary');
+        expect(card).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
+        expect(card).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
         expect(card.className).not.toContain('animate-pulse');
         expect(arrow.className).toContain('text-info-line');
         expect(arrow.className).toContain('motion-safe:animate-lit-pulse');
@@ -827,7 +827,7 @@ describe('HandoffRelay focus', () => {
         expect(outlined(screen.getByRole('button', { name: 'Handoff from Collect to Draft' }))).toBe(true);
         expect(outlined(screen.getByRole('button', { name: 'Show 2 more files' }))).toBe(true);
         expect(outlined(screen.getByRole('region'))).toBe(true);
-        expect(stepCard('Collect').className).toContain('ring-primary');
+        expect(stepCard('Collect')).toHaveClass('outline-primary');
     });
 });
 
@@ -1017,6 +1017,7 @@ describe('HandoffRelay keys', () => {
 
 /* Show more moves focus to what it shows, rather than drop it to the page (#30 code L2). */
 describe('HandoffRelay Show more', () => {
+
     it('moves focus to the first item that Show more shows', async () => {
         const files = Array.from({ length: 8 }, (_, index) => ({ label: `file-${index}.md`, kind: 'file' as const }));
 

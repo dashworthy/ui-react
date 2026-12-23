@@ -88,6 +88,19 @@ function utilityColour(classes: Iterable<string>, utility: string): { token: str
     return found;
 }
 
+/** The token of a written-out value, such as `[box-shadow:inset_0_0_0_2px_var(--color-info-line)]`, which a shadow root draws. */
+function writtenOutColour(classes: Iterable<string>, property: string): { token: string; opacity: number } | null {
+    for (const name of classes) {
+        const token = new RegExp(`^\\[${property}:.*var\\(--color-([a-z-]+)\\)`).exec(name)?.[1];
+
+        if (token !== undefined && MODES.light.has(token)) {
+            return { token, opacity: 1 };
+        }
+    }
+
+    return null;
+}
+
 const ratio = (mode: Mode, found: { token: string; opacity: number }) =>
     contrast(colour(mode, found.token, found.opacity), colour(mode, 'background'));
 
@@ -234,8 +247,8 @@ describe.each(['light', 'dark'] as const)('HandoffRelay’s colours in %s', (mod
         const card = document.querySelector<HTMLElement>('[data-slot="handoff-card"][data-lit]')!;
         const lines = [
             ...arrows.map((arrow) => [`arrow${arrow.dataset.lit ? ' lit' : ''}`, utilityColour(arrow.classList, 'text'), lowestOpacity(arrow.classList)] as const),
-            ['lit ring', utilityColour(card.classList, 'inset-ring'), 1] as const,
-            ['selection ring', utilityColour(card.classList, 'ring'), 1] as const,
+            ['lit ring', writtenOutColour(card.classList, 'box-shadow'), 1] as const,
+            ['selection outline', utilityColour(card.classList, 'outline'), 1] as const,
         ];
 
         expect(arrows.some((arrow) => arrow.dataset.lit)).toBe(true);
@@ -260,8 +273,8 @@ describe.each(['light', 'dark'] as const)('HandoffRelay’s colours in %s', (mod
             screen.getByRole('button', { name: 'Collect' }),
             screen.getByRole('button', { name: 'Show 2 more files' }),
             screen.getByRole('region'),
-            document.querySelector<HTMLElement>('[data-slot="handoff-relay-step"]')!,
-            document.querySelector<HTMLElement>('[data-slot="handoff-card"]')!,
+            document.querySelector<HTMLElement>('[data-slot="handoff-relay-step"]')!.closest('li')!,
+            document.querySelector<HTMLElement>('[data-slot="handoff-card"]')!.closest('li')!,
         ];
         const low = focusable
             .map((element) => {

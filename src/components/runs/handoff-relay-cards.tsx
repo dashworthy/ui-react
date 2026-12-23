@@ -25,6 +25,22 @@ import { BUTTON_FOCUS, NotTaken, opensReason, ReasonStatus, SteerButtons } from 
 /** Items of one kind shown before a "Show more" button. */
 const ITEMS_SHOWN = 5;
 
+/*
+ | A host may draw the relay inside a shadow root, where Tailwind's
+ | `@property` rules are not registered: a utility that reads a `--tw-*`
+ | variable (a border with no style, `ring-2`, `shadow-xs`, `inset-ring-2`)
+ | draws nothing there. Each is written out, as #26's cards write theirs.
+ */
+
+/** A card's shadow: Tailwind's shadow-xs written out, as #26's card has it. */
+const CARD_SHADOW = '[box-shadow:0_1px_2px_0_rgb(0_0_0/0.05)]';
+
+/** A selected card's mark: a 2 px outline in the primary colour, apart from the focus outline its list item draws. */
+const SELECTED = 'outline-solid [outline-width:2px] outline-primary';
+
+/** A handoff just arrived: an inset ring in the line colour, written out. */
+const LIT_RING = '[box-shadow:inset_0_0_0_2px_var(--color-info-line)]';
+
 /**
  * Now, for a live step's time: null while there is none (see `useNow`).
  * Only a live step's time reads it, so a tick draws nothing else.
@@ -184,8 +200,6 @@ export type RelayStepCardProps = {
     /** Its place in the relay, from 1, and how many steps there are. */
     position: number;
     count: number;
-    /** Its place among the cards in reading order, from 0, which "Show more" moves focus to. */
-    cardNumber: number;
     timeZone?: string;
     formatCost: (amount: number) => string;
     /** What the relay selects it by, and the call that selects it; no call when the relay is not selectable. */
@@ -227,7 +241,6 @@ export const RelayStepCard = memo(function RelayStepCard({
     stepId,
     position,
     count: steps,
-    cardNumber,
     timeZone,
     formatCost,
     selectKey,
@@ -266,16 +279,13 @@ export const RelayStepCard = memo(function RelayStepCard({
             data-slot="handoff-relay-step"
             data-status={step.status}
             data-selected={selected || undefined}
-            data-card={cardNumber}
-            tabIndex={-1}
             onClick={selectOnClick(select)}
             className={cn(
-                'relative w-full rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground shadow-xs',
-                BUTTON_FOCUS,
+                'relative w-full rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground',
                 statusAccentClass(step.status),
-                muted && 'border-dashed bg-muted/40 shadow-none',
+                muted ? 'border-dashed bg-muted/40' : ['border-solid', CARD_SHADOW],
                 select && 'cursor-pointer',
-                selected && 'ring-2 ring-primary',
+                selected && SELECTED,
             )}
         >
             <p className="text-xs text-muted-foreground">
@@ -301,7 +311,7 @@ export const RelayStepCard = memo(function RelayStepCard({
                     ) : null}
                 </div>
                 {visit !== null ? (
-                    <Badge data-part="visit" variant="outline">
+                    <Badge data-part="visit" variant="outline" className="border-solid">
                         {visit}
                     </Badge>
                 ) : null}
@@ -466,8 +476,6 @@ export type HandoffCardProps = {
     /** The names of the steps it came from and went to, when they are in the relay. */
     fromName: string | null;
     toName: string | null;
-    /** Its place among the cards in reading order, from 0, which "Show more" moves focus to. */
-    cardNumber: number;
     /** What the relay selects it by, and the call that selects it; no call when the relay is not selectable. */
     selectKey: string;
     onSelectKey?: (key: string) => void;
@@ -490,7 +498,6 @@ export const HandoffCard = memo(function HandoffCard({
     entry,
     fromName,
     toName,
-    cardNumber,
     selectKey,
     onSelectKey,
     selected,
@@ -507,15 +514,12 @@ export const HandoffCard = memo(function HandoffCard({
             data-slot="handoff-card"
             data-lit={lit || undefined}
             data-selected={selected || undefined}
-            data-card={cardNumber}
-            tabIndex={-1}
             onClick={selectOnClick(select)}
             className={cn(
-                'w-full rounded-lg border bg-card p-3 text-left text-sm text-card-foreground shadow-xs transition-[box-shadow]',
-                BUTTON_FOCUS,
+                'w-full rounded-lg border border-solid bg-card p-3 text-left text-sm text-card-foreground transition-[box-shadow]',
+                lit ? LIT_RING : CARD_SHADOW,
                 select && 'cursor-pointer',
-                selected && 'ring-2 ring-primary',
-                lit && 'inset-ring-2 inset-ring-info-line',
+                selected && SELECTED,
             )}
         >
             <div className="flex items-start justify-between gap-2">
@@ -553,7 +557,7 @@ export const HandoffCard = memo(function HandoffCard({
                     <span className="sr-only">{handoffName(fromName, toName)}</span>
                 </Title>
                 {lost > 0 ? (
-                    <Badge data-part="lost" variant="destructive">
+                    <Badge data-part="lost" variant="destructive" className="border-solid">
                         {lost} lost
                     </Badge>
                 ) : null}
