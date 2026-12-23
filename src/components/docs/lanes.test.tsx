@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { below, colourOf, compileDocsCss, onDocsBackgrounds, rulesFor } from '../../lib/docs/css-checks';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseLanes } from '../../lib/docs/lanes-spec';
+import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
 import { Lanes } from './lanes';
 import * as stories from './lanes.stories';
 
@@ -24,6 +25,7 @@ const agentRun = [
 
 describe('Lanes', () => {
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
@@ -239,6 +241,48 @@ describe('Lanes', () => {
 
         expect(calls.length).toBeGreaterThan(1);
         expect(calls.map((step) => step.querySelector('code')?.textContent ?? 'not code')).toEqual(calls.map((step) => (step.textContent ?? '').replace(/^.*?: /, '').replaceAll('-', '\u2011')));
+    });
+
+    it('plays lanes of many steps whole within the longest play', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        stubIntersectionObserver();
+
+        // 60 calls, 230ms apart, would take 14s.
+        const source = ['lanes: agent | loom', ...Array.from({ length: 60 }, (_, n) => `agent -> loom: call ${n + 1}`)].join('\n');
+
+        render(<Lanes source={source} />);
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 1 });
+        act(() => vi.advanceTimersByTime(16));
+
+        const last = () => screen.getByText('call 60').closest('li')?.firstElementChild as HTMLElement;
+
+        expect(last().style.opacity).toBe('0');
+
+        // Before the longest play is up, and the figure is drawn whole anyway, the last call has played in.
+        act(() => vi.advanceTimersByTime(LONGEST_PLAY_MS - 100));
+
+        expect(last().style.opacity).toBe('1');
+        expect((last().nextElementSibling as HTMLElement).style.clipPath).toBe('');
+    });
+
+    it('draws each border with a style and width of its own, so it shows in a shadow root', async () => {
+        const readsTailwindBorderStyle = async (root: Element) => {
+            const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
+            const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+
+            // Only Tailwind's @property rules set --tw-border-style, and a shadow root does not register them.
+            return rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector);
+        };
+        const { container, unmount } = render(<Lanes source={'lanes: agent | loom\nagent -> agent: plans\nnote loom: waits\nagent -> loom: next'} />);
+
+        expect(await readsTailwindBorderStyle(container)).toEqual([]);
+        unmount();
+
+        const plain = render(<Lanes source={'lanes: agent | loom\nagent -> git: commit'} />);
+
+        expect(plain.container.querySelector('pre')).not.toBeNull();
+        expect(await readsTailwindBorderStyle(plain.container)).toEqual([]);
     });
 
     it('takes a spec the host read itself', () => {

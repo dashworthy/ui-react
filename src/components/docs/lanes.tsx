@@ -3,7 +3,7 @@ import { Fragment, useRef } from 'react';
 
 import { parseLanes } from '../../lib/docs/lanes-spec';
 import type { LanesSpec } from '../../lib/docs/lanes-spec';
-import { progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
+import { LONGEST_PLAY_MS, progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
 import { cn } from '../../lib/utils';
 import { FigureFrame } from './figure-frame';
 
@@ -63,9 +63,14 @@ function LaneText({
     );
 }
 
-/** When the first step plays in, and the ms between one step and the next. */
+/**
+ * When the first step plays in, the ms between one step and the next for
+ * lanes that play in LONGEST_PLAY_MS, and the ms the play lasts after the
+ * last step begins.
+ */
 const LANE_START = 150;
 const LANE_GAP = 230;
+const LANE_TAIL = 300;
 
 /** The px a call's label keeps clear of the lifelines at its ends, which its background would hide. */
 const LABEL_CLEAR = 6;
@@ -117,14 +122,18 @@ function LanesFigure({
     const n = spec.lanes.length;
     const centre = (i: number) => ((i + 0.5) / n) * 100;
     const ref = useRef<HTMLElement>(null);
+    // Lanes too long to play in LONGEST_PLAY_MS at LANE_GAP play their steps closer together.
+    const gap = Math.min(
+        LANE_GAP,
+        (LONGEST_PLAY_MS - LANE_START - LANE_TAIL) / Math.max(spec.steps.length, 1),
+    );
     const { time, replay, canPlay } = useScrollIn(
         ref,
-        LANE_START + spec.steps.length * LANE_GAP + 300,
+        LANE_START + spec.steps.length * gap + LANE_TAIL,
     );
-    const stepIn = (i: number) =>
-        progress(time, LANE_START + i * LANE_GAP, 240);
+    const stepIn = (i: number) => progress(time, LANE_START + i * gap, 240);
     const drawnIn = (i: number) =>
-        progress(time, LANE_START + i * LANE_GAP + 60, 220);
+        progress(time, LANE_START + i * gap + 60, 220);
 
     return (
         <FigureFrame
@@ -152,7 +161,7 @@ function LanesFigure({
                 >
                     {spec.lanes.map((label, i) => (
                         <div key={i} className="flex justify-center px-1">
-                            <div className="max-w-full rounded-[2px] border border-docs-ink bg-docs-ink px-2 py-1.5 text-center font-mono text-[11px] leading-snug text-white">
+                            <div className="max-w-full rounded-[2px] border-solid [border-width:1px] border-docs-ink bg-docs-ink px-2 py-1.5 text-center font-mono text-[11px] leading-snug text-white">
                                 {label}
                             </div>
                         </div>
@@ -171,7 +180,7 @@ function LanesFigure({
                                     }}
                                 >
                                     <span
-                                        className="mx-1 rounded-[2px] border border-docs-accent bg-white px-2 py-1.5 text-center text-[12.5px] leading-snug text-docs-accent"
+                                        className="mx-1 rounded-[2px] border-solid [border-width:1px] border-docs-accent bg-white px-2 py-1.5 text-center text-[12.5px] leading-snug text-docs-accent"
                                         style={{ gridColumn: step.lane + 1 }}
                                     >
                                         <span className="sr-only">{`Note, ${spec.lanes[step.lane]}: `}</span>
@@ -224,7 +233,7 @@ function LanesFigure({
                                     // A loop out of the lane's lifeline and back, its head pointing at the lane.
                                     <div
                                         aria-hidden="true"
-                                        className="absolute top-2 bottom-1.5 w-5 rounded-r-[4px] border border-l-0 border-slate-500"
+                                        className="absolute top-2 bottom-1.5 w-5 rounded-r-[4px] border-solid [border-width:1px_1px_1px_0] border-slate-500"
                                         style={{
                                             left: `${centre(step.from)}%`,
                                             opacity: drawnIn(i),
@@ -275,7 +284,7 @@ function LanesFigure({
 /** A spec that does not parse, shown as it is in a plain code block. */
 function LanesSource({ source }: { source: string }) {
     return (
-        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
             <code>{source}</code>
         </pre>
     );
