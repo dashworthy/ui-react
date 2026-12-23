@@ -162,6 +162,15 @@ describe('problemsFromErrors', () => {
             }
         });
 
+        it('keeps an array of messages 32 segments deep, as it keeps one message there', () => {
+            expect(problemsFromErrors(nest(31, { m: ['A.'] }), none).map((problem) => problem.path?.split('.').length)).toEqual([32]);
+            expect(problemsFromErrors(nest(31, { m: ['A.', { n: 'B.' }, 'C.'] }), none).map((problem) => [problem.path?.split('.').length, problem.message])).toEqual([
+                [32, 'A.'],
+                [32, 'C.'],
+                [undefined, '1 more error is nested too deep to show.'],
+            ]);
+        });
+
         it('walks 32 levels deep, and counts the messages deeper than that in one problem', () => {
             const tooDeep = (message: string) => [{ id: '["too-deep"]', severity: 'error', message }];
 

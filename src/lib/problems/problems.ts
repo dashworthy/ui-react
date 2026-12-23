@@ -61,7 +61,8 @@ const isMessage = (value: unknown): value is string => typeof value === 'string'
  *
  * So that a failed save never says No problems, two more problems, about the whole, can follow:
  * - the bag is walked 32 levels deep; the messages deeper than that are counted in one problem,
- *   "3 more errors are nested too deep to show.", with the id `["too-deep"]`;
+ *   "3 more errors are nested too deep to show.", with the id `["too-deep"]`. An array 32 levels
+ *   deep is still read for its messages, which are at its own path; only what is inside it is too deep;
  * - a bag that gives no problem, but is or holds a value that is not a message (a number, `true` or
  *   `false`, an empty string, a date, or a bag that is a string), gives "The server refused this,
  *   with errors that cannot be shown.", with the id `["refused"]`. A bag that is or holds nothing but
@@ -132,8 +133,23 @@ export function problemsFromErrors(
         if (isContainer(value)) {
             if (walked.has(value)) continue;
 
-            if (depth < MAX_DEPTH) walk(value, path, depth + 1);
-            else count(value);
+            if (depth < MAX_DEPTH) {
+                walk(value, path, depth + 1);
+            } else if (Array.isArray(value)) {
+                // An array's messages are at its own path, no deeper than it, so they are kept; only the
+                // objects and arrays inside it are too deep.
+                walked.add(value);
+
+                for (let index = value.length - 1; index >= 0; index -= 1) {
+                    const item: unknown = value[index];
+
+                    if (isContainer(item)) count(item);
+                    else stack.push({ path, value: item, depth });
+                }
+            } else {
+                count(value);
+            }
+
             continue;
         }
 
