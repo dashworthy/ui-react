@@ -1,13 +1,24 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
-import { planMarkers } from '../../lib/code/hidden-characters';
+import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
-import type { CodeLanguage } from '../../lib/code/tokens';
+import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
 import { Toggle } from '../toggle';
-import { CarriageReturnMarker, CodeTokens, HiddenCharactersNotice, Visible, codeLines } from './code-tokens';
+import {
+    CodeTokens,
+    HiddenCharactersNotice,
+    LINES_PER_PAGE,
+    ShowMoreLines,
+    Visible,
+    codeLines,
+    firstHiddenInCode,
+    keyRanges,
+    lineText,
+    textsDrawnAsText,
+} from './code-tokens';
 import { useCopy } from './use-copy';
 
 export type CodeMarkerSeverity = 'error' | 'warning' | 'info';
@@ -153,10 +164,32 @@ function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: st
     return rows;
 }
 
+/** The messages a view draws: at most MAX_MESSAGES_PER_LINE of each drawn line's, errors first, and of those outside the code. */
+function drawnMessages(markersByLine: Map<number, CodeMarker[]>, outside: CodeMarker[], drawnLines: number): string[] {
+    const out: string[] = [];
+    const take = (list: CodeMarker[]) => {
+        for (const marker of bySeverity(list).slice(0, MAX_MESSAGES_PER_LINE)) {
+            out.push(marker.message);
+        }
+    };
+
+    for (const [line, list] of markersByLine) {
+        if (line <= drawnLines) {
+            take(list);
+        }
+    }
+
+    take(outside);
+
+    return out;
+}
+
+const count = (value: number) => value.toLocaleString('en-US');
+
 /**
  * Read-only code with line numbers, coloured for its language: a Copy button that says how it
  * went, an optional wrap toggle, highlighted lines, a line to scroll to, and messages pinned to
- * lines.
+ * lines. It draws the first LINES_PER_PAGE lines, and a button draws as many more each time.
  */
 export function CodeView({
     code,
@@ -172,8 +205,17 @@ export function CodeView({
 }: CodeViewProps) {
     const labelId = useId();
     const lines = useMemo(() => codeLines(code, language), [code, language]);
-    // Past the view's cap on markers, each line with hidden characters gets one marker that counts them.
-    const plan = useMemo(() => planMarkers(lines.map((tokens) => tokens.map((token) => token.text).join(''))), [lines]);
+    const carriageReturns = useMemo(() => linesEndingInCarriageReturn(code), [code]);
+    // The lines drawn: a page of them, more for each press of the button after them, and at least up to the line to scroll to.
+    const [pages, setPages] = useState<{ for: CodeToken[][]; lines: number }>({ for: lines, lines: LINES_PER_PAGE });
+    const asked = pages.for === lines ? pages.lines : LINES_PER_PAGE;
+    const drawnCount = Math.min(lines.length, Math.max(asked, Number.isFinite(scrollToLine) ? Math.floor(scrollToLine!) : 0));
+    // The view draws at most MAX_MARKERS_PER_VIEW markers over the lines it draws, in order, and plain text after them.
+    const plan = useMemo(() => {
+        const drawn = lines.slice(0, drawnCount).map((tokens, index) => (carriageReturns.has(index + 1) ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens));
+
+        return planMarkers(drawn.map(lineText), { keys: (index) => keyRanges(drawn[index]) });
+    }, [lines, drawnCount, carriageReturns]);
     const [wrap, setWrap] = useState(defaultWrap);
     const root = useRef<HTMLDivElement>(null);
     const { state, copy } = useCopy(code, root);
@@ -186,7 +228,8 @@ export function CodeView({
     const region = useRef<HTMLDivElement>(null);
     const scrolledTo = useRef<number | undefined>(undefined);
     const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
-    const carriageReturns = useMemo(() => linesEndingInCarriageReturn(code), [code]);
+    // The first line the button drew takes focus, as the button has moved past it. Each press is a new request.
+    const [focusRequest, setFocusRequest] = useState<{ line: number } | null>(null);
     const { markersByLine, outside } = useMemo(() => {
         const byLine = new Map<number, CodeMarker[]>();
         const after: CodeMarker[] = [];
@@ -210,6 +253,51 @@ export function CodeView({
 
         return { markersByLine: byLine, outside: after };
     }, [markers, lines.length]);
+    const messages = useMemo(
+        () => (lines.length === 0 ? bySeverity(markers ?? []).slice(0, MAX_MESSAGES_PER_LINE).map((marker) => marker.message) : drawnMessages(markersByLine, outside, drawnCount)),
+        [lines.length, markers, markersByLine, outside, drawnCount],
+    );
+    // The warning's first marker: in the code (a joiner in a YAML key included), then in the label and the messages.
+    const first = useMemo(() => {
+        const found = firstHiddenInCode(code, lines) ?? firstHiddenMarker(label);
+
+        if (found) {
+            return found;
+        }
+
+        for (const marker of markers ?? []) {
+            const inMessage = firstHiddenMarker(marker.message);
+
+            if (inMessage) {
+                return inMessage;
+            }
+        }
+
+        return undefined;
+    }, [code, lines, label, markers]);
+    // What the view draws as plain text past its budgets: in the lines it draws, its label and the messages it draws.
+    const asText = useMemo(() => {
+        const texts = textsDrawnAsText([label, ...messages]);
+
+        return { count: plan.asText + texts.count, sample: plan.sample ?? texts.sample };
+    }, [label, messages, plan]);
+    // Messages on lines not drawn yet: the note above the code counts them.
+    let messagesLeft = 0;
+
+    for (const [line, list] of markersByLine) {
+        messagesLeft += line > drawnCount ? list.length : 0;
+    }
+
+    useEffect(() => {
+        if (focusRequest) {
+            rowsByLine.current.get(focusRequest.line)?.focus();
+        }
+    }, [focusRequest]);
+
+    const showMore = () => {
+        setPages({ for: lines, lines: drawnCount + LINES_PER_PAGE });
+        setFocusRequest({ line: drawnCount + 1 });
+    };
 
     // Scrolls the code's own region (never the page) to centre the line: once when scrollToLine
     // changes, or when its line first appears, and not again each time the code changes. A view
@@ -312,7 +400,18 @@ export function CodeView({
                     {status}
                 </span>
             </div>
-            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} plan={plan} />
+            <HiddenCharactersNotice first={first} asText={asText} />
+            {drawnCount < lines.length && (
+                <p className="border-b px-3 py-1 text-xs">
+                    Only the first {count(drawnCount)} of {count(lines.length)} lines are drawn, so the page stays quick: the button after them shows more.
+                    {messagesLeft > 0 && (
+                        <>
+                            {' '}
+                            {count(messagesLeft)} {messagesLeft === 1 ? 'message is on a line' : 'messages are on lines'} not drawn yet.
+                        </>
+                    )}
+                </p>
+            )}
             {byHand > 0 && (
                 <div className="flex flex-col gap-1 border-b px-3 py-2">
                     <p id={byHandNoteId} className="text-xs text-code-line-number">
@@ -365,10 +464,11 @@ export function CodeView({
                             </tr>
                         </thead>
                         <tbody>
-                            {lines.map((tokens, index) => {
+                            {lines.slice(0, drawnCount).map((tokens, index) => {
                                 const number = index + 1;
                                 const isHighlighted = highlighted.has(number);
                                 const isCurrent = number === scrollToLine;
+                                const isFocusTarget = number === focusRequest?.line;
                                 const lineMarkers = markersByLine.get(number) ?? [];
                                 const severity = SEVERITY_ORDER.find((level) => lineMarkers.some((marker) => marker.severity === level));
 
@@ -386,16 +486,18 @@ export function CodeView({
                                             data-highlighted={isHighlighted || undefined}
                                             data-severity={severity}
                                             aria-current={isCurrent ? 'location' : undefined}
+                                            tabIndex={isFocusTarget ? -1 : undefined}
                                             className={cn(
                                                 (isHighlighted || isCurrent) && 'bg-code-highlight',
                                                 // A bar in the gutter, as the tint alone is too faint to see: wider on the current line.
                                                 isCurrent ? 'shadow-[inset_5px_0_0] shadow-code-key' : isHighlighted && 'shadow-[inset_3px_0_0] shadow-code-line-number',
+                                                isFocusTarget &&
+                                                    'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground',
                                             )}
                                         >
                                             <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
-                                                <CodeTokens tokens={tokens} summarize={plan.summarized.has(index)} />
-                                                {carriageReturns.has(number) && <CarriageReturnMarker />}
+                                                <CodeTokens tokens={tokens} budget={plan.budgets[index]} carriageReturn={carriageReturns.has(number)} />
                                                 {isHighlighted && <span className="sr-only select-none"> (highlighted)</span>}
                                             </td>
                                         </tr>
@@ -403,6 +505,13 @@ export function CodeView({
                                     </Fragment>
                                 );
                             })}
+                            {drawnCount < lines.length && (
+                                <tr className="select-none bg-muted/50">
+                                    <td colSpan={2} className="px-3 py-0.5">
+                                        <ShowMoreLines count={Math.min(LINES_PER_PAGE, lines.length - drawnCount)} onShow={showMore} />
+                                    </td>
+                                </tr>
+                            )}
                             {markerRows(outside, wrap, 'outside the code', 'outside', true)}
                         </tbody>
                     </table>

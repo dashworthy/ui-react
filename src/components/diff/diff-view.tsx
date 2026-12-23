@@ -1,11 +1,22 @@
 import { UnfoldVertical } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
-import { planMarkers } from '../../lib/code/hidden-characters';
+import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
-import type { DiffLine, FoldedRow, LineEnding, PairedRow, WordSegment } from '../../lib/diff/line-diff';
+import type { DiffLine, FoldedRow, LineEnding, PairedRow, ShownRow, WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';
-import { CarriageReturnMarker, CodeTokens, HiddenCharactersNotice, Visible, codeLines } from '../code/code-tokens';
+import {
+    CodeTokens,
+    HiddenCharactersNotice,
+    LINES_PER_PAGE,
+    ShowMoreLines,
+    Visible,
+    codeLines,
+    firstHiddenInCode,
+    keyRanges,
+    lineText,
+    textsDrawnAsText,
+} from '../code/code-tokens';
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 
 export type DiffViewMode = 'unified' | 'split';
@@ -84,13 +95,105 @@ const CODE_CELL = 'whitespace-pre pr-4 align-top';
 // Side by side, each side keeps half the width, so a long line wraps inside its own side.
 const SPLIT_CODE_CELL = 'whitespace-pre-wrap [overflow-wrap:anywhere] pr-4 align-top';
 
+type Tokens = { old: CodeToken[][]; new: CodeToken[][] };
+
 type Sides = {
-    oldTokens: CodeToken[][];
-    newTokens: CodeToken[][];
+    tokens: Tokens;
     marks: Map<DiffLine, WordSegment[]>;
-    /** The lines past the view's cap on markers, each drawn with one marker that counts its hidden characters. */
-    summarized: Set<DiffLine>;
+    /** How many markers each drawn line may draw: its share of the view's, in the order the rows are drawn. */
+    budgets: Map<DiffLine, number>;
 };
+
+/** A line's tokens: a removed line's as the old version reads, an unchanged or added line's as the new version reads. */
+const tokensOf = (line: DiffLine, tokens: Tokens): CodeToken[] =>
+    (line.kind === 'removed' ? tokens.old[line.oldNumber - 1] : tokens.new[line.newNumber - 1]) ?? [{ kind: 'text', text: line.text }];
+
+/** A row as drawn: a line in one column, a pair of lines side by side, or a closed fold. */
+type Row = { kind: 'line'; line: DiffLine } | { kind: 'pair'; row: PairedRow } | { kind: 'fold'; id: number; lines: DiffLine[] };
+
+/** The rows of a diff in a layout, after folding. */
+function rowsOf(shown: ShownRow[], mode: DiffViewMode): Row[] {
+    const rows: Row[] = [];
+
+    for (const run of shown) {
+        if (run.kind === 'fold') {
+            rows.push(run);
+        } else if (mode === 'unified') {
+            for (const line of run.lines) {
+                rows.push({ kind: 'line', line });
+            }
+        } else {
+            for (const row of pairChanges(run.lines)) {
+                rows.push({ kind: 'pair', row });
+            }
+        }
+    }
+
+    return rows;
+}
+
+/** The lines a row draws, each once. */
+const linesOf = (row: Row): DiffLine[] =>
+    row.kind === 'line' ? [row.line] : row.kind === 'fold' ? [] : row.row.old === row.row.new ? [row.row.old!] : [row.row.old, row.row.new].filter((line) => line !== undefined);
+
+/**
+ * The rows drawn: the first `limit` rows of lines, with the folds among them. Also how many rows
+ * there are in all, how many are left, how many changed lines those hold, and the first line left.
+ */
+function cutRows(rows: Row[], limit: number) {
+    let drawnRows = 0;
+    let at = 0;
+
+    for (; at < rows.length; at++) {
+        if (rows[at].kind !== 'fold') {
+            if (drawnRows === limit) {
+                break;
+            }
+
+            drawnRows++;
+        }
+    }
+
+    let left = 0;
+    let changedLeft = 0;
+    let firstLeft: DiffLine | undefined;
+
+    for (let index = at; index < rows.length; index++) {
+        const lines = linesOf(rows[index]);
+
+        if (lines.length > 0) {
+            left++;
+            firstLeft ??= lines[0];
+            changedLeft += lines.filter((line) => line.kind !== 'equal').length;
+        }
+    }
+
+    return { drawn: rows.slice(0, at), all: drawnRows + left, left, changedLeft, firstLeft };
+}
+
+/**
+ * Plans the markers of the rows drawn, in order: one column draws each line once, and side by side
+ * draws an unchanged line twice, so it takes its markers twice. Folded lines and rows not drawn yet
+ * take none.
+ */
+function planRows(rows: Row[], tokens: Tokens) {
+    const order: DiffLine[] = [];
+    const weights: number[] = [];
+
+    for (const row of rows) {
+        for (const line of linesOf(row)) {
+            order.push(line);
+            weights.push(row.kind === 'pair' && line.kind === 'equal' ? 2 : 1);
+        }
+    }
+
+    const drawn = order.map((line) => (line.carriageReturn ? [...tokensOf(line, tokens), { kind: 'text' as const, text: '\r' }] : tokensOf(line, tokens)));
+    const plan = planMarkers(drawn.map(lineText), { weight: (index) => weights[index], keys: (index) => keyRanges(drawn[index]) });
+
+    return { budgets: new Map(order.map((line, index) => [line, plan.budgets[index]])), asText: plan.asText, sample: plan.sample };
+}
+
+const count = (value: number) => value.toLocaleString('en-US');
 
 /**
  * A line's code: its tokens, its changed words, and a note when it has no final newline. A removed
@@ -100,17 +203,15 @@ function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side?: 
     // Side by side, a lone CR is marked only on the side whose line it ends; in one column, once.
     const carriageReturn = line.carriageReturn !== undefined && (side === undefined || line.carriageReturn === 'both' || line.carriageReturn === side);
 
-    const tokens = line.kind === 'removed' ? sides.oldTokens[line.oldNumber - 1] : sides.newTokens[line.newNumber - 1];
-
     return (
         <>
             <CodeTokens
-                tokens={tokens ?? [{ kind: 'text', text: line.text }]}
+                tokens={tokensOf(line, sides.tokens)}
                 marks={sides.marks.get(line)}
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
-                summarize={sides.summarized.has(line)}
+                budget={sides.budgets.get(line) ?? 0}
+                carriageReturn={carriageReturn}
             />
-            {carriageReturn && <CarriageReturnMarker />}
             {line.kind !== 'equal' && line.noNewline && (
                 <>
                     {' '}
@@ -143,7 +244,8 @@ function FoldRow({ count, columns, onShow }: { count: number; columns: number; o
  * Two versions of a text compared line by line: unified or side by side, with line numbers for
  * both sides, changed words marked inside changed lines, and long unchanged runs folded. Change is
  * never shown by colour alone: each changed line has a + or − and says "added" or "removed" to a
- * screen reader.
+ * screen reader. It draws the first LINES_PER_PAGE rows after folding, and a button draws as many
+ * more each time.
  */
 export function DiffView({
     oldText,
@@ -167,20 +269,27 @@ export function DiffView({
     const diff = useMemo(() => diffLines(oldText, newText), [oldText, newText]);
     const folded = useMemo(() => foldUnchanged(diff.lines, context), [diff, context]);
     const [expanded, setExpanded] = useState<{ for: FoldedRow[]; ids: Set<number> }>({ for: folded, ids: new Set() });
-    const expandedIds = expanded.for === folded ? expanded.ids : new Set<number>();
+    const expandedIds = useMemo(() => (expanded.for === folded ? expanded.ids : new Set<number>()), [expanded, folded]);
     // One word-mark budget for the whole diff, so a big rewrite can't stall the render.
     const words = useMemo(() => markChangedWords(diff.lines), [diff]);
-    // The cap on markers counts an unchanged line twice, as side by side draws it on both sides.
-    const plan = useMemo(() => planMarkers(diff.lines.map((line) => line.text), (index) => (diff.lines[index].kind === 'equal' ? 2 : 1)), [diff]);
-    const sides = useMemo<Sides>(
-        () => ({
-            oldTokens: codeLines(oldText, language),
-            newTokens: codeLines(newText, language),
-            marks: words.marks,
-            summarized: new Set([...plan.summarized].map((index) => diff.lines[index])),
-        }),
-        [words, plan, diff, oldText, newText, language],
-    );
+    const tokens = useMemo<Tokens>(() => ({ old: codeLines(oldText, language), new: codeLines(newText, language) }), [oldText, newText, language]);
+    // The rows drawn: a page of them after folding, and another for each press of the button after them.
+    const rows = useMemo(() => rowsOf(openFolds(folded, expandedIds), shown), [folded, expandedIds, shown]);
+    const [pages, setPages] = useState<{ for: FoldedRow[]; rows: number }>({ for: folded, rows: LINES_PER_PAGE });
+    const rowLimit = pages.for === folded ? pages.rows : LINES_PER_PAGE;
+    const cut = useMemo(() => cutRows(rows, rowLimit), [rows, rowLimit]);
+    // The view draws at most MAX_MARKERS_PER_VIEW markers over the rows it draws, and plain text after them.
+    const plan = useMemo(() => planRows(cut.drawn, tokens), [cut, tokens]);
+    const sides = useMemo<Sides>(() => ({ tokens, marks: words.marks, budgets: plan.budgets }), [tokens, words, plan]);
+    const notice = useMemo(() => {
+        const labels = [oldLabel, newLabel, label ?? ''];
+        const texts = textsDrawnAsText(labels);
+
+        return {
+            first: firstHiddenInCode(oldText, tokens.old) ?? firstHiddenInCode(newText, tokens.new) ?? labels.map((text) => firstHiddenMarker(text)).find(Boolean),
+            asText: { count: plan.asText + texts.count, sample: plan.sample ?? texts.sample },
+        };
+    }, [oldText, newText, tokens, oldLabel, newLabel, label, plan]);
     // The first line an opened fold shows takes focus, as the button that was focused has gone. Each
     // opening is a new request, and the effect focuses once for it: a later render that moves the
     // line to another row (a new layout, a narrower view, a new context) leaves focus alone.
@@ -194,7 +303,7 @@ export function DiffView({
         }
     }, [focusRequest]);
 
-    const numberWidth = `calc(${String(Math.max(sides.oldTokens.length, sides.newTokens.length)).length}ch + 1rem)`;
+    const numberWidth = `calc(${String(Math.max(tokens.old.length, tokens.new.length)).length}ch + 1rem)`;
 
     // Two sides that mix their line endings in the same way can still end the same lines differently.
     const { old: oldEnding, new: newEnding, differOn } = diff.endings;
@@ -227,6 +336,13 @@ export function DiffView({
         setExpanded({ for: folded, ids: new Set(expandedIds).add(id) });
         setFocusRequest({ line: first });
     };
+    const showMore = () => {
+        setPages({ for: folded, rows: rowLimit + LINES_PER_PAGE });
+
+        if (cut.firstLeft) {
+            setFocusRequest({ line: cut.firstLeft });
+        }
+    };
     /**
      * Makes the row of the line to focus reachable by script, marks it for the effect that focuses it, and shows its focus.
      * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
@@ -236,19 +352,18 @@ export function DiffView({
         ...(target ? { tabIndex: -1, 'data-focus-target': '' } : {}),
     });
 
-    const unifiedRows = (lines: DiffLine[]) =>
-        lines.map((line, index) => (
-            <tr key={index} data-kind={line.kind} {...focusProps(line === focusLine, ROW_BACKGROUND[line.kind])}>
-                <td className={NUMBER_CELL}>{line.oldNumber}</td>
-                <td className={NUMBER_CELL}>{line.newNumber}</td>
-                <td className={MARK_CELL}>
-                    <ChangeMark line={line} />
-                </td>
-                <td className={CODE_CELL}>
-                    <LineCode line={line} sides={sides} />
-                </td>
-            </tr>
-        ));
+    const unifiedRow = (line: DiffLine) => (
+        <tr key={`line-${line.oldNumber ?? ''}-${line.newNumber ?? ''}`} data-kind={line.kind} {...focusProps(line === focusLine, ROW_BACKGROUND[line.kind])}>
+            <td className={NUMBER_CELL}>{line.oldNumber}</td>
+            <td className={NUMBER_CELL}>{line.newNumber}</td>
+            <td className={MARK_CELL}>
+                <ChangeMark line={line} />
+            </td>
+            <td className={CODE_CELL}>
+                <LineCode line={line} sides={sides} />
+            </td>
+        </tr>
+    );
 
     const splitSide = (line: DiffLine | undefined, side: 'old' | 'new') => {
         // A side with no line here (the other side added or removed one) is greyed across its cells.
@@ -265,13 +380,12 @@ export function DiffView({
         );
     };
 
-    const splitRows = (lines: DiffLine[]) =>
-        pairChanges(lines).map((row: PairedRow, index) => (
-            <tr key={index} {...focusProps(focusLine !== null && (row.old === focusLine || row.new === focusLine))}>
-                {splitSide(row.old, 'old')}
-                {splitSide(row.new, 'new')}
-            </tr>
-        ));
+    const splitRow = (row: PairedRow) => (
+        <tr key={`pair-${row.old?.oldNumber ?? ''}-${row.new?.newNumber ?? ''}`} {...focusProps(focusLine !== null && (row.old === focusLine || row.new === focusLine))}>
+            {splitSide(row.old, 'old')}
+            {splitSide(row.new, 'new')}
+        </tr>
+    );
 
     return (
         <div ref={rootRef} className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
@@ -320,7 +434,7 @@ export function DiffView({
                     </span>
                 )}
             </div>
-            <HiddenCharactersNotice texts={[oldText, newText, oldLabel, newLabel, label ?? '']} plan={plan} />
+            <HiddenCharactersNotice first={notice.first} asText={notice.asText} />
             {diff.identical ? (
                 <p className="px-3 py-2">{endingsDiffer ? <>No changes. Only the line endings differ: {endingsNote}</> : 'No changes.'}</p>
             ) : (
@@ -334,6 +448,15 @@ export function DiffView({
                     )}
                     {words.approximate && (
                         <p className="border-b px-3 py-1 text-xs">Some changed lines are marked whole: marking their changed words would take too long.</p>
+                    )}
+                    {cut.left > 0 && (
+                        <p className="border-b px-3 py-1 text-xs">
+                            Only the first {count(cut.all - cut.left)} of {count(cut.all)} rows are drawn, so the page stays quick: the button after them shows
+                            more.{' '}
+                            {cut.changedLeft > 0
+                                ? `${count(cut.changedLeft)} changed ${cut.changedLeft === 1 ? 'line is' : 'lines are'} not drawn yet.`
+                                : 'Every changed line is drawn.'}
+                        </p>
                     )}
                     <div
                         role="region"
@@ -391,9 +514,11 @@ export function DiffView({
                                 )}
                             </thead>
                             <tbody>
-                                {openFolds(folded, expandedIds).map((row, index) =>
-                                    row.kind === 'lines' ? (
-                                        <Fragment key={`run-${index}`}>{shown === 'unified' ? unifiedRows(row.lines) : splitRows(row.lines)}</Fragment>
+                                {cut.drawn.map((row) =>
+                                    row.kind === 'line' ? (
+                                        unifiedRow(row.line)
+                                    ) : row.kind === 'pair' ? (
+                                        splitRow(row.row)
                                     ) : (
                                         <FoldRow
                                             key={`fold-${row.id}`}
@@ -402,6 +527,13 @@ export function DiffView({
                                             onShow={() => expand(row.id, row.lines[0])}
                                         />
                                     ),
+                                )}
+                                {cut.left > 0 && (
+                                    <tr className="select-none bg-muted/50">
+                                        <td colSpan={shown === 'unified' ? 4 : 6} className="px-2 py-0.5">
+                                            <ShowMoreLines count={Math.min(LINES_PER_PAGE, cut.left)} onShow={showMore} />
+                                        </td>
+                                    </tr>
                                 )}
                             </tbody>
                         </table>

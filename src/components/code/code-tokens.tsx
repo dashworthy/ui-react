@@ -1,8 +1,18 @@
-import { TriangleAlert } from 'lucide-react';
+import { ChevronsDown, TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
 import type { ReactNode } from 'react';
-import { MAX_MARKERS_PER_LINE, MAX_MARKERS_PER_VIEW, firstHiddenMarker, hiddenRuns, markerSpoken, markerText, markerTitle } from '../../lib/code/hidden-characters';
-import type { HiddenMarker, HiddenRun, MarkerPlan } from '../../lib/code/hidden-characters';
+import {
+    MAX_MARKERS_PER_TEXT,
+    MAX_MARKERS_PER_VIEW,
+    firstHiddenMarker,
+    fromHereOn,
+    hiddenRuns,
+    markerPlainText,
+    markerSpoken,
+    markerText,
+    markerTitle,
+} from '../../lib/code/hidden-characters';
+import type { HiddenMarker, HiddenRun, KeyRanges } from '../../lib/code/hidden-characters';
 import { tokenizePlain } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken, CodeTokenKind } from '../../lib/code/tokens';
 import { tokenizeYaml } from '../../lib/code/yaml-tokens';
@@ -40,6 +50,71 @@ export function codeLines(code: string, language?: CodeLanguage): CodeToken[][] 
     return /[\r\n]$/.test(code) ? lines.slice(0, -1) : lines;
 }
 
+/** At most this many lines (or diff rows) are drawn at first; a button draws as many more each time. */
+export const LINES_PER_PAGE = 5000;
+
+/** A line's text: its tokens joined. */
+export const lineText = (tokens: CodeToken[]) => tokens.map((token) => token.text).join('');
+
+/** Where a line's YAML keys are, as [start, end) offsets into its text. */
+export function keyRanges(tokens: CodeToken[]): KeyRanges | undefined {
+    let at = 0;
+    let keys: [number, number][] | undefined;
+
+    for (const token of tokens) {
+        if (token.kind === 'key') {
+            (keys ??= []).push([at, at + token.text.length]);
+        }
+
+        at += token.text.length;
+    }
+
+    return keys;
+}
+
+const JOINER = /[‌‍]/;
+
+/**
+ * The marker for the first hidden character (or wide run of whitespace) in a text the view draws as
+ * `lines`, for the warning. A joiner inside a YAML key counts, whatever its script.
+ */
+export function firstHiddenInCode(code: string, lines: CodeToken[][]): HiddenMarker | undefined {
+    const found = firstHiddenMarker(code);
+
+    if (found || !JOINER.test(code)) {
+        return found;
+    }
+
+    for (const tokens of lines) {
+        if (tokens.some((token) => token.kind === 'key' && JOINER.test(token.text))) {
+            const marker = firstHiddenMarker(lineText(tokens), keyRanges(tokens));
+
+            if (marker) {
+                return marker;
+            }
+        }
+    }
+
+    return undefined;
+}
+
+/** How many runs labels and messages draw as plain text, past their 20 markers each, and the first of them. */
+export function textsDrawnAsText(texts: readonly string[]): { count: number; sample?: HiddenMarker } {
+    let count = 0;
+    let sample: HiddenMarker | undefined;
+
+    for (const text of texts) {
+        for (const run of hiddenRuns(text, { budget: MAX_MARKERS_PER_TEXT })) {
+            if (run.asText) {
+                count++;
+                sample ??= run.marker;
+            }
+        }
+    }
+
+    return { count, sample };
+}
+
 const CHIP =
     'mx-px inline-block select-none rounded-xs border border-code-marker-warning bg-code-marker-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic';
 
@@ -64,33 +139,42 @@ function MarkerChip({ marker, still }: { marker: HiddenMarker; still?: boolean }
 }
 
 /**
- * A run of tag characters, as a button. The chip shows the first 60 characters they spell, and
- * its popover the whole text, which is drawn only while the popover is open.
+ * A run of tag characters, as a button. The chip shows the first 60 characters they spell, its
+ * screen-reader name the first 200, and its popover the whole text, which is drawn only while the
+ * popover is open. It has no title, which would read the text again as its description.
  */
 function TagsChip({ marker }: { marker: Extract<HiddenMarker, { kind: 'tags' }> }) {
     return (
         <Popover>
             <PopoverTrigger
                 data-hidden-character="tags"
-                title={markerTitle(marker)}
                 className={cn(CHIP, 'cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground')}
             >
                 <span aria-hidden="true">{markerText(marker)}</span>
                 <span className="sr-only">{markerSpoken(marker)}</span>
             </PopoverTrigger>
             <PopoverContent aria-label="Text spelled in tag characters" className="w-96 max-w-[calc(100vw-2rem)] p-3 font-sans text-xs">
-                <p className="mb-1.5 text-muted-foreground">{marker.count.toLocaleString('en-US')} tag characters, which draw as nothing, spell:</p>
+                <p className="mb-1.5 text-muted-foreground">
+                    {marker.count.toLocaleString('en-US')} tag characters{fromHereOn(marker)}, which draw as nothing, spell:
+                </p>
                 <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted px-2 py-1 font-mono">{marker.spells}</p>
             </PopoverContent>
         </Popover>
     );
 }
 
-const CARRIAGE_RETURN: HiddenMarker = { kind: 'character', code: 'U+000D', name: 'carriage return', count: 1 };
-
-/** The marker at the end of a line that a lone CR ends: YAML breaks the line there, but it draws as nothing. */
-export function CarriageReturnMarker(): ReactNode {
-    return <MarkerChip marker={CARRIAGE_RETURN} />;
+/** The button, in a row of its own, that draws more lines: "Show 5,000 more lines". */
+export function ShowMoreLines({ count, onShow }: { count: number; onShow: () => void }): ReactNode {
+    return (
+        <button
+            type="button"
+            onClick={onShow}
+            className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-foreground"
+        >
+            <ChevronsDown aria-hidden className="size-3.5" />
+            Show {count.toLocaleString('en-US')} more {count === 1 ? 'line' : 'lines'}
+        </button>
+    );
 }
 
 /** A piece of a line as drawn: plain text, or a marker. */
@@ -99,8 +183,9 @@ type Drawn = string | HiddenMarker;
 /**
  * Cuts the pieces of one line into plain text and markers, from the line's hidden runs (found on
  * the whole line, so a joiner between two pieces is judged by both its neighbours). A marker is
- * drawn in the piece its run starts in. Characters past the line's cap are left out, and the plain
- * text on either side of them is joined, so a long line can't turn into thousands of text nodes.
+ * drawn in the piece its run starts in. A run past the budget is drawn there as plain text, joined
+ * to the text around it. Characters past the line's cap are left out, and the plain text on either
+ * side of them is joined, so a long line can't turn into thousands of text nodes.
  */
 function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
     if (runs.length === 0) {
@@ -125,12 +210,16 @@ function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
             }
 
             if (run.marker && run.start >= start) {
-                if (plain !== '') {
-                    drawn.push(plain);
-                    plain = '';
-                }
+                if (run.asText) {
+                    plain += markerPlainText(run.marker);
+                } else {
+                    if (plain !== '') {
+                        drawn.push(plain);
+                        plain = '';
+                    }
 
-                drawn.push(run.marker);
+                    drawn.push(run.marker);
+                }
             }
 
             at = Math.min(run.end, end);
@@ -162,21 +251,27 @@ const drawParts = (parts: Drawn[], still?: boolean) =>
 
 /**
  * Text with its hidden characters drawn as markers: for a label or a message as much as for code.
- * `still` draws a run of tag characters as a plain marker, not a button, for text only a screen
- * reader reads.
+ * It draws at most MAX_MARKERS_PER_TEXT markers, and plain text past them. `still` draws a run of
+ * tag characters as a plain marker, not a button, for text only a screen reader reads.
  */
 export function Visible({ text, still }: { text: string; still?: boolean }): ReactNode {
-    return drawParts(cutPieces([text], hiddenRuns(text))[0], still);
+    return drawParts(cutPieces([text], hiddenRuns(text, { budget: MAX_MARKERS_PER_TEXT }))[0], still);
+}
+
+const MAX_SAMPLE = 60;
+
+/** A short plain-text sample of a run drawn past a budget, for the warning. */
+function plainSample(marker: HiddenMarker): string {
+    return marker.kind === 'tags' && marker.spells.length > MAX_SAMPLE ? `⟨tags: ${marker.spells.slice(0, MAX_SAMPLE)}…⟩` : markerPlainText(marker);
 }
 
 /**
  * The warning above a view whose text (or label, or message) has hidden or bidirectional
- * characters; nothing when it has none. A CRLF line break is not one, and a lone CR is. With a
- * `plan` that summarizes lines past the view's cap on markers, it counts what those lines hold.
+ * characters, or a run of whitespace wide enough to push text out of view; nothing when it has
+ * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
+ * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
  */
-export function HiddenCharactersNotice({ texts, plan }: { texts: string[]; plan?: MarkerPlan }): ReactNode {
-    const first = texts.map(firstHiddenMarker).find((found) => found !== undefined);
-
+export function HiddenCharactersNotice({ first, asText }: { first: HiddenMarker | undefined; asText?: { count: number; sample?: HiddenMarker } }): ReactNode {
     if (!first) {
         return null;
     }
@@ -185,13 +280,14 @@ export function HiddenCharactersNotice({ texts, plan }: { texts: string[]; plan?
         <p className="flex items-start gap-1.5 border-b bg-code-marker-warning/15 px-3 py-1.5 text-xs text-foreground">
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
             <span>
-                This text has hidden or bidirectional Unicode characters, which can make it read differently from what it holds. Each is
-                shown as a marker, such as {markerText(first)}.
-                {plan && plan.lines > 0 && (
+                This text has hidden or bidirectional Unicode characters, or long runs of whitespace, which can make it read differently from what
+                it holds. Each is shown as a marker, such as {markerText(first)}.
+                {asText && asText.count > 0 && (
                     <>
                         {' '}
-                        Past the first {MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers, each line has one marker that counts its hidden characters (
-                        {plan.hidden.toLocaleString('en-US')} on {plan.lines.toLocaleString('en-US')} {plan.lines === 1 ? 'line' : 'lines'}).
+                        Past the first {MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the view, or {MAX_MARKERS_PER_TEXT} in a label or a message,{' '}
+                        {asText.count.toLocaleString('en-US')} more {asText.count === 1 ? 'is' : 'are'} drawn as plain text in their place
+                        {asText.sample && <>, such as {plainSample(asText.sample)}</>}.
                     </>
                 )}
             </span>
@@ -233,21 +329,25 @@ function pieces(tokens: CodeToken[], marks: WordSegment[] | undefined): Piece[] 
 
 /**
  * Draws one line's tokens in their colours. With `marks` from a word diff, the changed words sit
- * in `<del>` (removed) or `<ins>` (added) on a stronger background. With `summarize` (a line past
- * the view's cap on markers), one marker counts the line's hidden characters.
+ * in `<del>` (removed) or `<ins>` (added) on a stronger background. The line draws at most `budget`
+ * markers (its share of the view's), and its other runs as plain text. A joiner inside a YAML key
+ * is always marked. With `carriageReturn`, a lone CR ends the line, and is marked at its end.
  */
 export function CodeTokens({
     tokens,
     marks,
     markAs,
-    summarize = false,
+    budget = Infinity,
+    carriageReturn = false,
 }: {
     tokens: CodeToken[];
     marks?: WordSegment[];
     markAs?: 'added' | 'removed';
-    summarize?: boolean;
+    budget?: number;
+    carriageReturn?: boolean;
 }): ReactNode {
-    const all = pieces(tokens, marks);
+    const line = carriageReturn ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens;
+    const all = pieces(line, marks);
     const runs: Piece[][] = [];
 
     for (const piece of all) {
@@ -261,7 +361,7 @@ export function CodeTokens({
     }
 
     const texts = all.map((piece) => piece.text);
-    const drawn = cutPieces(texts, hiddenRuns(texts.join(''), MAX_MARKERS_PER_LINE, summarize));
+    const drawn = cutPieces(texts, hiddenRuns(texts.join(''), { budget, keys: keyRanges(tokens) }));
     const drawnOf = new Map(all.map((piece, index) => [piece, drawn[index]]));
 
     const draw = (piece: Piece, index: number) => {
