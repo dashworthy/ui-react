@@ -14,7 +14,7 @@ import { formatClockRange, formatClockTime, formatDuration, formatTokens } from 
 import { Isolated } from '../../lib/runs/isolated';
 import type { HandoffItemGroup, RelayHandoff } from '../../lib/runs/relay';
 import { RunStatusBadge, statusAccentClass } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { runsToNow, spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunPart, RunSteer } from '../../lib/runs/types';
@@ -128,14 +128,14 @@ function visitText(step: RunPart): string | null {
     return parts.length > 0 ? parts.join(' · ') : null;
 }
 
-/** A step's title button's name: its name, and its visit and attempt, so two visits never read the same. */
+/** A step's title button's name: its name (or its id), and its visit and attempt, so two visits never read the same. */
 function stepLabel(step: RunPart): string {
     const visit = [
         (step.visit ?? 1) > 1 ? `visit ${step.visit}` : null,
         (step.attempt ?? 1) > 1 ? `attempt ${step.attempt}` : null,
     ].filter((part): part is string => part !== null);
 
-    return [plainText(step.name), ...visit].join(', ');
+    return [plainText(nodeName(step)), ...visit].join(', ');
 }
 
 /** A time's title: its start and end, dated when they fall on different days in `timeZone`. */
@@ -211,9 +211,11 @@ export type RelayStepCardProps = {
  * One step of a relay, its column's head: its number, name and caption, a
  * visit or attempt badge, its status and time, ticking while live (and not
  * shown while there is no now), when it started and ended, and its
- * activity, cost and tokens when it has them. Its name, caption and
- * activity are the host's text, each isolated, so a bidirectional control
- * in one does not reorder the words after it, and left out of its titles.
+ * activity, cost and tokens when it has them. Its name (its id without
+ * one), caption and activity are the host's text, read through #26's guard
+ * (`dataText`, `nodeName`), so a null or an object draws nothing rather
+ * than throw. Each is isolated, so a bidirectional control in one does not
+ * reorder the words after it, and left out of its titles.
  * Memoised: a tick draws only a live step's time (see `RelayNowContext`).
  */
 export const RelayStepCard = memo(function RelayStepCard({
@@ -233,6 +235,9 @@ export const RelayStepCard = memo(function RelayStepCard({
 }: RelayStepCardProps) {
     const idBase = useId();
     const moment = useContext(RelayMomentContext);
+    const name = nodeName(step);
+    const caption = dataText(step.caption);
+    const activity = dataText(step.activity);
     const live = runsToNow(step);
     const span = spanOf(step, Number.NEGATIVE_INFINITY);
     const visit = visitText(step);
@@ -274,13 +279,13 @@ export const RelayStepCard = memo(function RelayStepCard({
                         describedBy={span !== null ? `${idBase}-span ${idBase}-time` : undefined}
                         className="block max-w-full"
                     >
-                        <span data-part="name" className="block truncate font-medium" title={plainText(step.name)}>
-                            <Isolated>{step.name}</Isolated>
+                        <span data-part="name" className="block truncate font-medium" title={plainText(name)}>
+                            <Isolated>{name}</Isolated>
                         </span>
                     </Title>
-                    {step.caption ? (
+                    {caption ? (
                         <p data-part="caption" className="truncate text-xs text-muted-foreground">
-                            <Isolated>{step.caption}</Isolated>
+                            <Isolated>{caption}</Isolated>
                         </p>
                     ) : null}
                 </div>
@@ -321,13 +326,9 @@ export const RelayStepCard = memo(function RelayStepCard({
                 </p>
             ) : null}
 
-            {step.activity ? (
-                <p
-                    data-part="activity"
-                    title={plainText(step.activity)}
-                    className="mt-2 truncate text-xs text-muted-foreground"
-                >
-                    <Isolated>{step.activity}</Isolated>
+            {activity ? (
+                <p data-part="activity" title={plainText(activity)} className="mt-2 truncate text-xs text-muted-foreground">
+                    <Isolated>{activity}</Isolated>
                 </p>
             ) : null}
 
@@ -346,7 +347,7 @@ export const RelayStepCard = memo(function RelayStepCard({
  * A handoff's items of one kind: the first few, and the rest on request,
  * focus going to the first item the button shows, as the button goes. A
  * lost item is struck through, and says so. Each label and reason is
- * isolated.
+ * read through #26's guard (`dataText`), and isolated.
  */
 function ItemGroup({ group }: { group: HandoffItemGroup }) {
     const [open, setOpen] = useState(false);
@@ -370,7 +371,11 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                 {count(group.items.length, group.kind)}
             </p>
             <ul className="mt-1 flex flex-col gap-0.5 pl-4">
-                {shown.map((item, index) => (
+                {shown.map((item, index) => {
+                    const label = dataText(item.label);
+                    const reason = dataText(item.reason);
+
+                    return (
                     <li
                         key={index}
                         ref={index === ITEMS_SHOWN ? firstShown : undefined}
@@ -383,7 +388,7 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                             data-part="label"
                             className={cn('[overflow-wrap:anywhere]', item.lost && 'text-muted-foreground line-through')}
                         >
-                            <Isolated>{item.label}</Isolated>
+                            <Isolated>{label}</Isolated>
                         </span>
                         {item.lost ? (
                             <span
@@ -391,15 +396,16 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                                 className="block text-destructive-foreground [overflow-wrap:anywhere]"
                             >
                                 Lost
-                                {item.reason ? (
+                                {reason ? (
                                     <>
-                                        : <Isolated>{item.reason}</Isolated>
+                                        : <Isolated>{reason}</Isolated>
                                     </>
                                 ) : null}
                             </span>
                         ) : null}
                     </li>
-                ))}
+                    );
+                })}
             </ul>
             {more > 0 ? (
                 <button
@@ -452,8 +458,10 @@ export type HandoffCardProps = {
  * said, and what it passed on by kind, a lost item struck through with its
  * reason. A handoff just arrived shows an inset ring, so a selected one
  * keeps its own ring outside it. The steps' names and what it said are the
- * host's text, each isolated. Memoised: it draws again only when its own
- * data, names, selection or light change.
+ * host's text, read through #26's guard and each isolated; its title, which
+ * joins the names with an arrow, isolates each (FSI…PDI), as #26's titles
+ * do. Memoised: it draws again only when its own data, names, selection or
+ * light change.
  */
 export const HandoffCard = memo(function HandoffCard({
     entry,
@@ -467,6 +475,7 @@ export const HandoffCard = memo(function HandoffCard({
 }: HandoffCardProps) {
     const { handoff, groups, lost } = entry;
     const moment = useContext(RelayMomentContext);
+    const text = dataText(handoff.text);
     const at = toMs(handoff.at);
     const select = onSelectKey ? () => onSelectKey(selectKey) : undefined;
 
@@ -490,7 +499,14 @@ export const HandoffCard = memo(function HandoffCard({
                 <Title select={select} selected={selected} className="min-w-0 flex-1">
                     <span
                         aria-hidden="true"
-                        title={fromName || toName ? plainText([fromName, toName].filter(Boolean).join(' → ')) : undefined}
+                        title={
+                            fromName || toName
+                                ? [fromName, toName]
+                                      .filter((name): name is string => Boolean(name))
+                                      .map((name) => isolate(plainText(name)))
+                                      .join(' → ')
+                                : undefined
+                        }
                         className="flex min-w-0 items-center gap-1 font-medium"
                     >
                         {fromName || toName ? (
@@ -524,9 +540,9 @@ export const HandoffCard = memo(function HandoffCard({
                     {moment(at)}
                 </p>
             ) : null}
-            {handoff.text ? (
+            {text ? (
                 <p data-part="text" className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    <Isolated>{handoff.text}</Isolated>
+                    <Isolated>{text}</Isolated>
                 </p>
             ) : null}
             {groups.map((group) => (

@@ -1,13 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { useMemo } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HANDOFF_LIGHT_MS } from './handoffs';
+import { HANDOFF_LIGHT_MS, handoffKey, HANDOFFS_LIT } from './handoffs';
 import {
     countRelay,
     groupHandoffItems,
     indexRelay,
     placeHandoffs,
-    RELAY_LIT,
     relayHandoffKey,
     useRelayArrivals,
     useRelayRun,
@@ -175,6 +174,14 @@ describe('relayHandoffKey', () => {
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey(base, 1));
         // A giver that writes its handoff as it goes sends a longer text each time: the same handoff.
         expect(relayHandoffKey(base)).toBe(relayHandoffKey({ ...base, text: 'Go on, and on' }));
+    });
+
+    /* #26's handoffKey takes the receiver and the occurrence: the relay's key is the same key, with its taker as the receiver. */
+    it('keys a handoff with no id as #26’s handoffKey does, its taker the receiver', () => {
+        const base = { from: 'plan', to: 'build', at: '2026-12-22T14:00:00Z', text: 'Go' };
+
+        expect(relayHandoffKey(base, 2)).toBe(handoffKey(base, 'build', 2));
+        expect(relayHandoffKey({ ...base, id: 'h1' })).toBe(handoffKey({ ...base, id: 'h1' }));
     });
 
     it('counts two handoffs alike in giver, taker and moment apart by their order', () => {
@@ -404,7 +411,7 @@ describe('useRelayArrivals', () => {
         }
     });
 
-    it(`lights at most ${RELAY_LIT} of the handoffs that arrive together, the most recent`, () => {
+    it(`lights at most ${HANDOFFS_LIT} of the handoffs that arrive together, the most recent`, () => {
         const many = (ids: string) =>
             Array.from({ length: 300 }, (_, i): RunHandoff => ({
                 id: `${ids}-${i}`,
@@ -418,9 +425,9 @@ describe('useRelayArrivals', () => {
 
         rerender({ data: relay(many('b'), { id: 'r' }) });
 
-        expect(result.current).toHaveLength(RELAY_LIT);
+        expect(result.current).toHaveLength(HANDOFFS_LIT);
         // The handoffs are listed newest first: the hundred most recent are the first hundred.
-        expect(result.current).toEqual(Array.from({ length: RELAY_LIT }, (_, i) => `id:b-${i}`));
+        expect(result.current).toEqual(Array.from({ length: HANDOFFS_LIT }, (_, i) => `id:b-${i}`));
     });
 
     it('clears its timer when the view goes', () => {

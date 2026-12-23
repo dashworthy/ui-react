@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { HANDOFF_LIGHT_MS } from './handoffs';
+import { HANDOFF_LIGHT_MS, handoffKey, HANDOFFS_LIT } from './handoffs';
+import { dataText } from './text';
 import { toMs } from './time';
 import type { RunHandoff, RunHandoffItem, RunHandoffItemKind, RunPart, RunRelay } from './types';
 
@@ -11,9 +12,6 @@ import type { RunHandoff, RunHandoffItem, RunHandoffItemKind, RunPart, RunRelay 
  | first entry. Keys are built from ids and moments only, never from the
  | host's objects or text.
  */
-
-/** How many of the handoffs that arrive together the relay lights: the most recent. */
-export const RELAY_LIT = 100;
 
 /** True for something a relay's data can hold as an entry: an object, not a list. */
 function isEntry(value: unknown): value is Record<string, unknown> {
@@ -76,21 +74,22 @@ export function groupHandoffItems(items: unknown): HandoffItemGroup[] {
 }
 
 /**
- * What tells one handoff of a relay from another: its id, or without one
- * (none, or null) its giver, its taker, its moment and its `occurrence`
- * among handoffs alike in those (from 0). Never its text: a giver that
- * writes its handoff as it goes sends a longer text in each update, and
- * that is the same handoff. The taker counts, as a fan-out hands work to
- * each branch at once.
+ * What tells one handoff of a relay from another: #26's `handoffKey`, with
+ * the handoff's taker as its receiver. Its id, or without one (none, or
+ * null) its giver, its taker, its moment and its `occurrence` among
+ * handoffs alike in those (from 0). Never its text: a giver that writes its
+ * handoff as it goes sends a longer text in each update, and that is the
+ * same handoff. The taker counts, as a fan-out hands work to each branch at
+ * once.
  */
 export function relayHandoffKey(handoff: RunHandoff, occurrence = 0): string {
     const id = idText(handoff.id);
 
     if (id !== null) {
-        return `id:${id}`;
+        return handoffKey({ id });
     }
 
-    return JSON.stringify([idText(handoff.from), idText(handoff.to), toMs(handoff.at), occurrence]);
+    return handoffKey({ from: handoff.from, at: handoff.at }, dataText(handoff.to), occurrence);
 }
 
 /** A handoff as the relay draws it: the handoff, its key, its ends' ids, and its items, grouped and counted once. */
@@ -278,7 +277,7 @@ export function useRelayRun(index: RelayIndex): number {
 
 /** What arrived: the keys lit, and every key that came in the last update that brought any. */
 export type RelayArrivals = {
-    /** The keys lit for a while: at most `RELAY_LIT`, the most recent by `at`. */
+    /** The keys lit for a while: at most `HANDOFFS_LIT`, the most recent by `at`. */
     readonly lit: ReadonlySet<string>;
     /** Every key that arrived in the last update that brought any, in the relay's order, for the announcer. */
     readonly fresh: readonly string[];
@@ -303,7 +302,7 @@ function mostRecent(arrived: readonly RelayHandoff[], limit: number): Set<string
 
 /**
  * The handoffs that arrived since the relay last changed, the most recent
- * `RELAY_LIT` of them lit for `holdMs`. The first data that holds anything,
+ * `HANDOFFS_LIT` (100) of them lit for `holdMs`, as #26's tree lights its own. The first data that holds anything,
  * at first or once the relay is another run (`run`, see `useRelayRun`), is
  * history, not news: it lights nothing. Data that holds nothing in between
  * leaves what was seen. The same handoff in fresh data, its text grown or
@@ -348,7 +347,7 @@ export function useRelayArrivals(index: RelayIndex, run: number, holdMs: number 
             return;
         }
 
-        setArrived({ lit: mostRecent(fresh, RELAY_LIT), fresh: fresh.map((entry) => entry.key) });
+        setArrived({ lit: mostRecent(fresh, HANDOFFS_LIT), fresh: fresh.map((entry) => entry.key) });
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setArrived((current) => ({ lit: NO_ARRIVALS.lit, fresh: current.fresh })), holdMs);
     }, [index, run, holdMs]);

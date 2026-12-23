@@ -181,7 +181,7 @@ describe('HandoffRelay layout', () => {
             '[data-part="heading"] [aria-hidden="true"]',
         )!;
 
-        expect(face).toHaveAttribute('title', 'Collect → Draft');
+        expect(face).toHaveAttribute('title', '\u2068Collect\u2069 → \u2068Draft\u2069');
         expect([...face.querySelectorAll('[data-part="end"]')].map((end) => end.className)).toEqual([
             expect.stringContaining('truncate'),
             expect.stringContaining('truncate'),
@@ -786,8 +786,9 @@ describe('HandoffRelay text from the data', () => {
 
         const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title'));
 
-        expect(titles).toEqual(expect.arrayContaining(['Collect', 'Listing', 'Collect → Draft']));
-        expect(titles.filter((title) => BIDI.test(title ?? ''))).toEqual([]);
+        expect(titles).toEqual(expect.arrayContaining(['Collect', 'Listing', '\u2068Collect\u2069 → \u2068Draft\u2069']));
+        // A title that joins data with the relay's words wraps each in FSI…PDI (#26): the data's own controls are gone.
+        expect(titles.filter((title) => BIDI.test((title ?? '').replace(/\u2068|\u2069/g, '')))).toEqual([]);
         expect(screen.getByRole('button', { name: 'Handoff from Collect to Draft' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Collect' })).toBeInTheDocument();
     });
@@ -1107,5 +1108,123 @@ describe('HandoffRelay names', () => {
         const region = screen.getByRole('region', { name: 'Handoffs' });
 
         expect(within(region).getAllByRole('list')[0]).not.toHaveAccessibleName();
+    });
+});
+
+/*
+ | Review round 1, after #26's round 2: text goes through #26's guard
+ | (`dataText`, `nodeName`, `plainText`), a title that joins data with the
+ | relay's words isolates the data (FSI…PDI), and ids given twice are named
+ | in a development warning by #26's rules (#30 sec L2, sec N1, sec N2).
+ */
+describe('HandoffRelay text that is not a string', () => {
+    it('draws a step whose name is null, a number or missing by its name or its id, and an activity that is a number', () => {
+        const data = {
+            steps: [
+                { id: 'a', name: null, status: 'done' },
+                { id: 'b', name: 42, status: 'done', activity: 7 },
+                { id: 'c', status: 'done', caption: { text: 'x' } },
+            ],
+            handoffs: [{ from: 'a', to: 'b', text: { said: 'x' } }],
+        } as unknown as RunRelay;
+
+        expect(() => render(<HandoffRelay relay={data} now={NOW} onSelect={vi.fn()} />)).not.toThrow();
+        for (const name of ['a', 'Handoff from a to 42', '42', 'c']) {
+            expect(screen.getByRole('button', { name })).toBeInTheDocument();
+        }
+        expect(stepCard('42')).toHaveTextContent('7');
+    });
+
+    it('draws an item whose label or reason is an object or a symbol as no text', () => {
+        const data = relay({
+            handoffs: [
+                {
+                    ...toDraft,
+                    items: [
+                        { label: { name: 'x' }, kind: 'file', lost: true, reason: { why: 'y' } },
+                        { label: Symbol('s'), kind: 'file' },
+                        { label: 'kept.md', kind: 'file' },
+                    ],
+                },
+            ],
+        } as unknown as Partial<RunRelay>);
+
+        expect(() => render(<HandoffRelay relay={data} now={NOW} />)).not.toThrow();
+        expect(screen.getByText('kept.md')).toBeInTheDocument();
+        expect(screen.getByText('3 files')).toBeInTheDocument();
+    });
+});
+
+describe('HandoffRelay joined titles', () => {
+    it('isolates each name in a handoff’s title, without the marks plainText takes out, and keeps the name’s label plain', () => {
+        const hebrew = '\u05D1\u05E0\u05D9\u05D4';
+
+        render(
+            <HandoffRelay
+                relay={relay({ steps: [step('a', `${hebrew}\u200F`, 'done'), step('b', 'Edit', 'done')], handoffs: [{ id: 'h', from: 'a', to: 'b' }] })}
+                now={NOW}
+                onSelect={vi.fn()}
+            />,
+        );
+
+        const card = handoffCard(`Handoff from ${hebrew} to Edit`);
+
+        expect(card.querySelector('[data-part="heading"] [aria-hidden="true"]')).toHaveAttribute(
+            'title',
+            `\u2068${hebrew}\u2069 → \u2068Edit\u2069`,
+        );
+        expect(screen.getByRole('button', { name: `Handoff from ${hebrew} to Edit` })).toBeInTheDocument();
+    });
+});
+
+describe('HandoffRelay ids given twice', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.restoreAllMocks();
+    });
+
+    const twice = (ids: readonly string[]): RunRelay => ({
+        steps: ids.flatMap((id) => [step(id, id, 'done'), step(id, `${id} again`, 'done')]),
+        handoffs: [
+            { id: 'h1', from: ids[0], to: ids[0] },
+            { id: 'h1', from: ids[0], to: ids[0] },
+        ],
+    });
+
+    it('warns once in development for each set of ids given twice, naming the steps’ and the handoffs’', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { rerender } = render(<HandoffRelay relay={twice(['edit'])} now={NOW} />);
+
+        rerender(<HandoffRelay relay={twice(['edit'])} now={NOW} />);
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"edit" is the id of more than one step');
+        expect(warn.mock.calls[0][0]).toContain('"h1" is the id of more than one handoff');
+
+        rerender(<HandoffRelay relay={twice(['edit', 'verify'])} now={NOW} />);
+        expect(warn).toHaveBeenCalledTimes(2);
+    });
+
+    it('names at most 20 ids, then how many more, with controls written as escapes', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const ids = Array.from({ length: 25 }, (_, i) => (i === 0 ? 'a\u202Eb' : `s${i}`));
+
+        render(<HandoffRelay relay={twice(ids)} now={NOW} />);
+
+        const said = String(warn.mock.calls[0][0]);
+
+        expect(said).toContain('"a\\u{202E}b"');
+        expect(said).toContain('and 5 more,');
+        expect(said).not.toContain('"s24"');
+        expect(said).not.toMatch(/[\u202A-\u202E]/);
+    });
+
+    it('warns of nothing in a production build', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        vi.stubEnv('NODE_ENV', 'production');
+        render(<HandoffRelay relay={twice(['edit'])} now={NOW} />);
+
+        expect(warn).not.toHaveBeenCalled();
     });
 });

@@ -4,7 +4,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { formatClockRange, formatClockTime, formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
 import { idText, indexRelay, useRelayArrivals, useRelayRun } from '../../lib/runs/relay';
 import type { RelayHandoff, RelayIndex, RelayStep } from '../../lib/runs/relay';
-import { cutText, plainText } from '../../lib/runs/text';
+import { cutText, dataText, nodeName, plainText } from '../../lib/runs/text';
 import { isMomentMs, runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
@@ -17,6 +17,7 @@ import {
     RelayNowContext,
     RelayStepCard,
 } from './handoff-relay-cards';
+import { CARD_BUDGET } from './run-tree';
 
 /** What the person selected: a step, or a handoff between two. */
 export type HandoffRelaySelection = { type: 'step'; step: RunPart } | { type: 'handoff'; handoff: RunHandoff };
@@ -75,8 +76,8 @@ const ANNOUNCED_LENGTH = 200;
 /** How long the relay gathers arrivals before it tells a screen reader of them, as the run timeline does. */
 export const TELL_MS = 1_000;
 
-/** How many cards (steps and handoffs) the relay draws at first, and how many more each "Show more" adds. */
-export const RELAY_CARD_BUDGET = 2_000;
+/** How many cards (steps and handoffs) the relay draws at first, and how many more each "Show more" adds: #26's `CARD_BUDGET`. */
+export const RELAY_CARD_BUDGET = CARD_BUDGET;
 
 /** The card budget a relay under it draws with: `RELAY_CARD_BUDGET`, or a smaller one a test sets. Not in the entry. */
 export const RelayCardBudgetContext = createContext(RELAY_CARD_BUDGET);
@@ -84,9 +85,37 @@ export const RelayCardBudgetContext = createContext(RELAY_CARD_BUDGET);
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
 
-/** Text from the data for a sentence: a string or a number as written, anything else nothing. */
-const textOf = (value: unknown): string =>
-    typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+/** True outside a production build, as #26's tree reads it: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
+function isDevelopment(): boolean {
+    try {
+        return process.env.NODE_ENV !== 'production';
+    } catch {
+        return true;
+    }
+}
+
+/** How many of the ids given twice the development warning names, as #26's does. */
+const DUPLICATES_NAMED = 20;
+
+/** The controls and the bidirectional characters, which the warning writes as escapes. */
+const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
+function quotedId(id: string): string {
+    const escaped = id
+        .replace(/["\\]/g, '\\$&')
+        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    return `"${escaped}"`;
+}
+
+/** The warning's sentence for the ids of one kind given twice: the first 20, and how many more. */
+function duplicatesSaid(ids: readonly string[], kind: 'step' | 'handoff'): string {
+    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
+    const more = ids.length - named.length;
+
+    return `${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is the id' : 'are ids'} of more than one ${kind}.`;
+}
 
 /** The bar over the relay: how many steps and handoffs, how many items passed on, and how many were lost. */
 function Summary({ counts }: { counts: RelayIndex['counts'] }) {
@@ -294,7 +323,7 @@ function useAnnouncer(index: RelayIndex, run: number, fresh: readonly string[], 
             const { index: now, nameOf: name } = latest.current;
             const arrived = [...new Set(pending.current)].flatMap((key) => now.byKey.get(key) ?? []);
             const said = arrived.slice(0, ANNOUNCED).map(({ handoff, from, to }) => {
-                const text = textOf(handoff.text);
+                const text = dataText(handoff.text);
 
                 return cutText(plainText(`${handoffName(name(from), name(to))}${text ? `: ${text}` : ''}.`), ANNOUNCED_LENGTH);
             });
@@ -386,7 +415,40 @@ export function HandoffRelay({
         },
         [scroller.ref],
     );
-    const names = useMemo(() => new Map(index.steps.map(({ id, step }) => [id, step.name] as const)), [index]);
+    const names = useMemo(() => new Map(index.steps.map(({ id, step }) => [id, nodeName(step)] as const)), [index]);
+    const warned = useRef('');
+
+    /*
+     | A development warning, once for each set of ids given twice, by #26's
+     | rules: it names the first 20, its controls written as escapes, and
+     | counts the rest. A production build does none of this work.
+     */
+    useEffect(() => {
+        const { steps, handoffs } = index.duplicates;
+
+        if ((steps.length === 0 && handoffs.length === 0) || !isDevelopment()) {
+            return;
+        }
+
+        const [stepIds, handoffIds] = [[...new Set(steps)], [...new Set(handoffs)]];
+        const key = JSON.stringify([stepIds, handoffIds]);
+
+        if (key === warned.current) {
+            return;
+        }
+
+        warned.current = key;
+        console.warn(
+            [
+                'HandoffRelay:',
+                stepIds.length > 0 ? duplicatesSaid(stepIds, 'step') : null,
+                handoffIds.length > 0 ? duplicatesSaid(handoffIds, 'handoff') : null,
+                'Each id keeps its first; the later ones are left out.',
+            ]
+                .filter(Boolean)
+                .join(' '),
+        );
+    }, [index]);
     const nameOf = useCallback((id: string | null) => (id === null ? null : (names.get(id) ?? null)), [names]);
     const arrivals = useRelayArrivals(index, run);
     const heard = useAnnouncer(index, run, arrivals.fresh, nameOf);

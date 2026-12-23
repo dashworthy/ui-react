@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { RunHandoff, RunPart, RunRelay } from '../../lib/runs/types';
 import { HandoffRelay, RELAY_CARD_BUDGET, RelayCardBudgetContext } from './handoff-relay';
+import { CARD_BUDGET } from './run-tree';
 
 /*
  | A host's relay may hold any number of steps and handoffs. The relay draws
@@ -33,6 +34,10 @@ describe('HandoffRelay at size', () => {
         expect(cards()).toHaveLength(2_000);
         expect(RELAY_CARD_BUDGET).toBe(2_000);
         expect(screen.getByRole('button', { name: 'Show 1 more of 1' })).toBeInTheDocument();
+    });
+
+    it('takes its budget from #26’s CARD_BUDGET, as the run tree draws its cards', () => {
+        expect(RELAY_CARD_BUDGET).toBe(CARD_BUDGET);
     });
 
     it('shows the next cards on "Show more", with focus on the first, says what it added, and stays while more remain', () => {
