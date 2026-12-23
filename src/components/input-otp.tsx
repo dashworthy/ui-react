@@ -11,7 +11,7 @@ const InputOTP = React.forwardRef<
   <OTPInput
     ref={ref}
     containerClassName={cn(
-      "flex items-center gap-2 has-[:disabled]:opacity-50",
+      "flex items-center gap-2 has-[:disabled]:cursor-not-allowed",
       containerClassName
     )}
     className={cn("disabled:cursor-not-allowed", className)}
@@ -38,9 +38,13 @@ const InputOTPSlot = React.forwardRef<
   return (
     <div
       ref={ref}
+      data-slot="input-otp-slot"
       className={cn(
-        "relative flex h-9 w-9 items-center justify-center border-y border-r border-input text-sm shadow-sm transition-all first:rounded-l-md first:border-l last:rounded-r-md",
-        isActive && "z-10 ring-1 ring-ring",
+        "relative flex h-9 w-9 items-center justify-center border-y border-r border-control text-sm shadow-sm transition-all first:rounded-l-md first:border-l last:rounded-r-md",
+        // Disabled through the container that holds the input: filled rather than faded, so the border keeps 3:1.
+        "[[data-input-otp-container]:has(input:disabled)_&]:bg-muted [[data-input-otp-container]:has(input:disabled)_&]:text-muted-foreground",
+        // The active slot takes the next key: framed in the primary colour, as a focused field is.
+        isActive && "z-10 border-primary ring-2 ring-primary",
         className
       )}
       {...props}

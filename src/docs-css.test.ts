@@ -1,4 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { compile, optimize } from '@tailwindcss/node';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /*
@@ -52,6 +55,41 @@ function rules(css: string): Rule[] {
     return found;
 }
 
+/** The docs entry's components, stories and helpers, tests left out. */
+function docsSources(): string[] {
+    return ['components/docs', 'lib/docs'].flatMap((folder) =>
+        readdirSync(resolve(__dirname, folder))
+            .filter((name) => /\.tsx?$/.test(name) && !/\.test(?:-d)?\./.test(name))
+            .map((name) => resolve(__dirname, folder, name)),
+    );
+}
+
+/** Each word in the string literals of the docs sources: every class they may draw, and words Tailwind ignores. */
+function docsCandidates(): string[] {
+    const words = new Set<string>();
+
+    for (const path of docsSources()) {
+        const visit = (node: ts.Node): void => {
+            if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+                node.text.split(/\s+/).filter(Boolean).forEach((word) => words.add(word));
+            }
+
+            ts.forEachChild(node, visit);
+        };
+
+        visit(ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    }
+
+    return [...words];
+}
+
+/** The custom properties named `--docs-*` that the rules for a selector, such as `:root`, set. */
+function docsVariablesOn(all: Rule[], selector: string): string[] {
+    return all
+        .filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes(selector))
+        .flatMap((rule) => [...rule.body.matchAll(/(?:^|[;\s])(--docs-[\w-]+)\s*:/g)].map((match) => match[1]));
+}
+
 const ARTICLE = ['prose', 'docs-prose', 'not-prose', 'mt-0', 'mb-0', 'no-underline', 'font-normal', 'text-sm'];
 
 describe('docs.css', () => {
@@ -80,6 +118,19 @@ describe('docs.css', () => {
         }
     });
 
+    it("puts m-0, mx-auto and my-0 before it, where they lose, and p-0 after it, as its header says", async () => {
+        const all = rules(await build([...ARTICLE, 'm-0', 'mx-auto', 'my-0', 'p-0']));
+        const at = (selector: string) => all.findIndex((rule) => rule.selector === selector);
+        const first = all.findIndex((rule) => rule.selector.startsWith('.docs-prose'));
+
+        for (const before of ['.m-0', '.mx-auto', '.my-0']) {
+            expect(at(before), before).toBeGreaterThan(-1);
+            expect(at(before), before).toBeLessThan(first);
+        }
+
+        expect(at('.p-0')).toBeGreaterThan(first);
+    });
+
     it('underlines an article link at all times, not only on hover', async () => {
         const links = rules(await build(ARTICLE)).filter(
             (rule) => rule.selector === `.docs-prose :where(a)${NOT_PROSE}` || rule.selector === '.docs-prose :where(a)',
@@ -88,6 +139,42 @@ describe('docs.css', () => {
         expect(links.length).toBeGreaterThan(0);
         expect(links.some((rule) => /text-decoration-line:\s*underline/.test(rule.body))).toBe(true);
         expect(links.some((rule) => /text-decoration-line:\s*none/.test(rule.body))).toBe(false);
+    });
+
+    it('outlines a table frame that has the keyboard focus, as a frame given tabindex="0" can', async () => {
+        const focus = rules(await build(ARTICLE)).filter(
+            (rule) => rule.selector.startsWith('.docs-prose :where(.table-wrap)') && rule.selector.includes(':focus-visible'),
+        );
+
+        expect(focus.map((rule) => rule.selector)).toEqual([`.docs-prose :where(.table-wrap)${NOT_PROSE}:focus-visible`]);
+        expect(focus[0]?.body).toMatch(/outline-width:\s*2px/);
+        expect(focus[0]?.body).toMatch(/outline-color:\s*var\(--color-docs-accent\)/);
+    });
+
+    it("draws a table frame's focus solid, from no Tailwind variable that only an @property rule sets, so it shows in a shadow root", async () => {
+        const focus = rules(await build(ARTICLE)).filter(
+            (rule) => rule.selector.startsWith('.docs-prose :where(.table-wrap)') && rule.selector.includes(':focus-visible'),
+        );
+        const declarations = focus.flatMap((rule) => rule.body.split(';').map((declaration) => declaration.trim()));
+
+        expect(focus).toHaveLength(1);
+        expect(declarations).toContain('outline-style: solid');
+        // A stylesheet in a shadow root does not register Tailwind's @property rules, so a --tw-* variable with no fallback has no value there.
+        expect(declarations.filter((declaration) => /var\(\s*--tw-[\w-]+\s*\)/.test(declaration))).toEqual([]);
+    });
+
+    it('sets the --docs-* variables on :host as on :root, so a shadow root that holds the CSS has them', async () => {
+        const all = rules(await build([]));
+        const onRoot = docsVariablesOn(all, ':root');
+
+        expect(onRoot.length).toBeGreaterThan(5);
+        expect(onRoot.filter((name) => !docsVariablesOn(all, ':host').includes(name))).toEqual([]);
+    });
+
+    it('draws every border of the docs components from no Tailwind variable that only an @property rule sets, so it shows in a shadow root', async () => {
+        const reads = rules(await build(docsCandidates())).filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body));
+
+        expect(reads.map((rule) => rule.selector)).toEqual([]);
     });
 
     it('paints the terminal from the --docs-terminal tokens, so a site can set its own', async () => {

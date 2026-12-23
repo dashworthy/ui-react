@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { compile, optimize } from '@tailwindcss/node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { below, LIGHT, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
+import { below, classColours, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
+import { FOCUS } from '../../lib/docs/tokens';
 import { CodeBlock } from './code-block';
 import type { CodeTab } from './code-block';
 import * as stories from './code-block.stories';
@@ -163,9 +165,39 @@ const focusables = (container: HTMLElement) => [
     ...container.querySelectorAll<HTMLElement>('button, [role="tab"], [role="tabpanel"]'),
 ];
 
+/** A tab panel's focus: a solid 2px outline inside its edge, as #4's TerminalWindow story draws its panel's. */
+const PANEL_FOCUS = [
+    'outline-none',
+    'focus-visible:outline-solid',
+    'focus-visible:[outline-width:2px]',
+    'focus-visible:-outline-offset-2',
+    'focus-visible:outline-sky-400',
+];
+
+/**
+ * The declarations of the `:focus-visible` rules Tailwind builds for a class
+ * list that read a `--tw-*` variable with no fallback. Only Tailwind's
+ * @property rules give those variables a value, and a stylesheet in a shadow
+ * root does not register them, so there such a declaration draws nothing.
+ */
+async function focusTailwindReads(classes: string[]): Promise<string[]> {
+    const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n", {
+        base: resolve(__dirname, '../..'),
+        onDependency: () => {},
+    });
+    const css = optimize(compiler.build(classes)).code;
+
+    return [...css.matchAll(/[^{}]*:focus-visible[^{}]*\{([^}]*)\}/g)].flatMap((rule) =>
+        rule[1]
+            .split(';')
+            .map((declaration) => declaration.trim())
+            .filter((declaration) => /var\(\s*--tw-[\w-]+\s*\)/.test(declaration)),
+    );
+}
+
 describe('CodeBlock focus', () => {
-    it("rings a tab panel's block when the panel has focus, in the accent, on the page", () => {
-        const { container } = render(
+    it('draws a tab panel\'s focus inside its edge, as the block clips what draws outside the panel', () => {
+        render(
             <>
                 <CodeBlock tabs={listener} />
                 <CodeBlock tabs={shellTabs} />
@@ -177,19 +209,11 @@ describe('CodeBlock focus', () => {
 
         for (const panel of panels) {
             expect(panel).toHaveAttribute('tabindex', '0');
-            // The panel fills its dark block, so the ring goes round the block, outside it.
-            const block = panel.closest('[class*="has-[[role=tabpanel]:focus-visible]"]');
-
-            expect(block).not.toBeNull();
-            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-docs-accent');
-            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-offset-2');
-            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-solid');
+            expect(panel).toHaveClass(...PANEL_FOCUS);
         }
-
-        expect(container).toBeTruthy();
     });
 
-    it('rings every tab and button with the one solid accent ring, on white where the block is dark', () => {
+    it('draws every tab and button in the docs focus style, FOCUS.ring, and no other outline or ring', () => {
         const { container } = render(
             <>
                 <CodeBlock tabs={listener} />
@@ -200,25 +224,47 @@ describe('CodeBlock focus', () => {
             </>,
         );
         const controls = focusables(container).filter((element) => element.getAttribute('role') !== 'tabpanel');
+        const ring = FOCUS.ring.split(' ');
 
         expect(controls.length).toBeGreaterThan(8);
 
         for (const control of controls) {
             const classes = control.className.split(/\s+/);
 
-            expect(classes, control.textContent ?? '').toEqual(
-                expect.arrayContaining([
-                    'focus-visible:outline-2',
-                    'focus-visible:outline-solid',
-                    'focus-visible:outline-docs-accent',
-                    // On the dark bar the accent is under 3:1, so the control turns white and the ring sits inside it.
-                    'focus-visible:bg-white!',
-                    'focus-visible:text-docs-ink!',
-                    'focus-visible:-outline-offset-2',
-                ]),
-            );
-            expect(classes.filter((name) => /ring|outline-(?!2$|solid$|docs-accent$|offset)/.test(name.split(':').at(-1) ?? ''))).toEqual([]);
+            expect(control).toHaveClass(...ring);
+            expect(
+                classes.filter((name) => !ring.includes(name) && /^(?:ring|outline|shadow)/.test(name.split(':').at(-1) ?? '')),
+                control.textContent ?? '',
+            ).toEqual([]);
         }
+    });
+
+    it('draws its focus from no Tailwind variable that only an @property rule sets, so it shows in a shadow root', async () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock lang="yaml" code="name: change" />
+            </>,
+        );
+        const classes = [...new Set(focusables(container).flatMap((element) => element.className.split(/\s+/)))];
+
+        expect(await focusTailwindReads(classes)).toEqual([]);
+    });
+});
+
+describe('CodeBlock in a terminal window', () => {
+    it("draws an untabbed shell block's title in the bar's flow, between the dots and Copy, not across the whole bar", () => {
+        render(<CodeBlock lang="sh" code="loom init" />);
+
+        const window = screen.getByRole('group', { name: 'terminal' });
+        const copy = within(window).getByRole('button', { name: 'Copy' });
+        const title = within(window).getByText('terminal');
+
+        expect(title).not.toHaveClass('absolute');
+        // Hidden while its slot is under 2rem wide, as on a phone, rather than cut to a sliver.
+        expect(title.parentElement).toHaveClass('flex-1');
+        expect(title.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 });
 
@@ -331,25 +377,27 @@ describe('CodeBlock colours', () => {
             </>,
         );
         const bars = [...container.querySelectorAll('.bg-docs-terminal-bar')];
-
-        // A focused tab or Copy turns white, so its focused text sits on white, not on the bar.
-        const pairs = bars
-            .flatMap((bar) => textPairs(bar, ['docs-terminal-bar']))
-            .map((pair) => (pair.name.endsWith('(focus-visible)') ? { ...pair, on: 'white' as const } : pair));
+        const pairs = bars.flatMap((bar) => textPairs(bar, ['docs-terminal-bar']));
 
         expect(bars).toHaveLength(2);
-        expect(pairs.some((pair) => pair.on === 'white')).toBe(true);
+        expect(pairs.length).toBeGreaterThan(4);
         expect(below(4.5, pairs)).toEqual([]);
     });
 
-    it('keeps the focus ring at 3:1 on the page, the surface and white, and its text on white at 4.5:1', () => {
+    it("draws a tab panel's focus at 3:1 on the terminal and its bar", () => {
+        const outlines = classColours(PANEL_FOCUS.join(' '), 'outline').filter((each) => each.variant === 'focus-visible');
+
+        expect(outlines).toHaveLength(1);
         expect(
             below(
                 3,
-                LIGHT.map((on) => ({ name: 'outline-docs-accent', colour: 'var(--docs-accent)', on })),
+                (['docs-terminal', 'docs-terminal-bar'] as const).map((on) => ({
+                    name: 'focus-visible:outline-sky-400',
+                    colour: outlines[0]!.colour,
+                    on,
+                })),
             ),
         ).toEqual([]);
-        expect(below(4.5, [{ name: 'focused control', colour: 'var(--docs-ink)', on: 'white' }])).toEqual([]);
     });
 });
 

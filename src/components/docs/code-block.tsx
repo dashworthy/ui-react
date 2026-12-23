@@ -3,8 +3,8 @@ import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { FOCUS_RING_ON_DARK, PANEL_FOCUS_RING } from '../../lib/docs/focus-ring';
 import { shownTab, useChosenTabs } from '../../lib/docs/tab-choice';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { FigureFrame } from './figure-frame';
 import { HighlightedCode } from './highlighted-code';
@@ -106,8 +106,8 @@ export function CopyButton({
             onClick={copy}
             disabled={disabled}
             className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
-                FOCUS_RING_ON_DARK,
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
+                FOCUS.ring,
                 className,
             )}
         >
@@ -125,7 +125,7 @@ export function CopyButton({
     );
 }
 
-/** A tab in a block's dark bar: light text, white when chosen, and white with the ring inside it when focused. */
+/** A tab in a block's dark bar: light text, white when chosen, and the docs focus ring when focused. */
 const TAB =
     'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 data-[state=active]:bg-white/10 data-[state=active]:text-white';
 
@@ -140,7 +140,7 @@ function TabList({ tabs, className }: { tabs: CodeTab[]; className?: string }) {
                 <TabsPrimitive.Trigger
                     key={n}
                     value={String(n)}
-                    className={cn(TAB, FOCUS_RING_ON_DARK)}
+                    className={cn(TAB, FOCUS.ring)}
                 >
                     {tab.label ?? `Tab ${n + 1}`}
                 </TabsPrimitive.Trigger>
@@ -152,7 +152,10 @@ function TabList({ tabs, className }: { tabs: CodeTab[]; className?: string }) {
 /**
  * A tab's panel. Every panel stays mounted, hidden while another tab shows,
  * so a console tab types once per page load and coloured code stays
- * coloured. Its block draws the ring when it has focus.
+ * coloured. It fills its block, which clips what draws outside it, so its
+ * focus is a solid outline inside its edge, as #4's TerminalWindow story
+ * draws its panel's: sky-400, 3:1 or more on the terminal, from no
+ * Tailwind variable that a shadow root lacks.
  */
 function TabPanel({
     n,
@@ -168,7 +171,7 @@ function TabPanel({
             value={String(n)}
             forceMount
             hidden={active !== String(n)}
-            className="outline-none"
+            className="outline-none focus-visible:outline-solid focus-visible:[outline-width:2px] focus-visible:-outline-offset-2 focus-visible:outline-sky-400"
         >
             {children}
         </TabsPrimitive.Content>
@@ -237,17 +240,18 @@ export function CodeBlock(props: CodeBlockProps) {
         );
     }
 
+    // Each border sets its own style and width: Tailwind's border reads --tw-border-style, which a shadow root never sets.
     const frame =
-        'not-prose my-6 overflow-hidden rounded-[2px] border border-docs-ink/15 bg-docs-terminal';
+        'not-prose my-6 overflow-hidden rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal';
 
     if (tabbed) {
         return (
             <TabsPrimitive.Root
                 value={active}
                 onValueChange={setActive}
-                className={cn(frame, PANEL_FOCUS_RING)}
+                className={frame}
             >
-                <div className="flex items-center gap-2 border-b border-white/10 bg-docs-terminal-bar px-3 py-2">
+                <div className="flex items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-white/10 bg-docs-terminal-bar px-3 py-2">
                     {title && (
                         <span className="mr-2 font-mono text-[11px] text-slate-400">
                             [ {title} ]
@@ -271,7 +275,7 @@ export function CodeBlock(props: CodeBlockProps) {
     if (title) {
         return (
             <div className={frame}>
-                <div className="flex items-center gap-2 border-b border-white/10 bg-docs-terminal-bar py-2 pr-3 pl-4">
+                <div className="flex items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-white/10 bg-docs-terminal-bar py-2 pr-3 pl-4">
                     <span className="truncate font-mono text-[11px] text-slate-400">
                         [ {title} ]
                     </span>
@@ -324,7 +328,6 @@ function ShellBlock({
                 label={current.label ?? 'terminal'}
                 tabs={<TabList tabs={tabs} className="h-7" />}
                 actions={copy}
-                className={PANEL_FOCUS_RING}
             >
                 {tabs.map((tab, n) => (
                     <TabPanel key={n} n={n} active={active}>
