@@ -1378,6 +1378,17 @@ describe('Timeline’s ids and text from the data', () => {
 
         expect(row('One')).toHaveFocus();
     });
+
+    /* A JSON host that holds the selection hands back the id onSelect gave it: a number, read as its text. */
+    it('marks the bar whose numeric id the host holds as selected', () => {
+        const rows = [
+            { id: 1, name: 'One', bars: [{ id: 2, name: 'Two', status: 'done', start: at(0), end: at(5) }] },
+        ] as unknown as TimelineRow[];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" selectedId={2 as never} />);
+
+        expect(screen.getByRole('gridcell', { name: /^Two/ })).toHaveAttribute('aria-selected', 'true');
+    });
 });
 
 /*
@@ -1411,6 +1422,38 @@ describe('Timeline with another run', () => {
         expect(screen.getByRole('button', { name: 'Fit the whole run' })).toBeDisabled();
         expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     });
+
+    /* The header draws the ticks near the view scrolled to: another run's view is its start. */
+    it('draws the header of another run after a zoomed, scrolled view', () => {
+        const { rerender } = render(<Timeline rows={finishedTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        for (let i = 0; i < 3; i += 1) {
+            fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        }
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+
+        scroller.scrollLeft = 6 * TRACK_FALLBACK_PX;
+        fireEvent.scroll(scroller);
+        rerender(<Timeline rows={nightlyTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        expect(labels('tick').length).toBeGreaterThan(0);
+        expect(labels('major').length).toBeGreaterThan(0);
+    });
+
+    /* The same run, zoomed in, whose window shrinks: a live bar that stops with no end becomes a mark at its start. */
+    it('keeps the same run no narrower than its fitted width when its window shrinks', () => {
+        const rows = (status: string): TimelineRow[] => [
+            { id: 'a', name: 'A', bars: [{ id: 'a/1', name: 'a', status: 'done', start: at(0), end: at(60) }] },
+            { id: 'b', name: 'B', bars: [{ id: 'b/1', name: 'b', status: status as never, start: at(30) }] },
+        ];
+        const { rerender } = render(<Timeline rows={rows('running')} now={T0 + 3_600_000} timeZone="UTC" />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        rerender(<Timeline rows={rows('failed')} now={T0 + 3_600_000} timeZone="UTC" />);
+
+        expect(contentWidth()).toBeGreaterThanOrEqual(TRACK_FALLBACK_PX);
+    });
 });
 
 /* Live bars grow into the now line; nothing about them loops for as long as the run is live. */
@@ -1426,6 +1469,29 @@ describe('Timeline’s live bars', () => {
 
         expect(document.querySelectorAll('[data-part="live-edge"]')).toHaveLength(100);
         expect(document.querySelectorAll('[class*="animate-"]')).toHaveLength(0);
+    });
+
+    const liveSince = (seconds: number): TimelineRow[] => [
+        { id: 'a', name: 'A', bars: [{ id: 'a/1', name: 'Build', status: 'done', start: at(-3_600), end: at(-1_800) }] },
+        { id: 'b', name: 'B', bars: [{ id: 'b/1', name: 'Live', status: 'needs-person', start: at(-seconds) }] },
+    ];
+    const edgeOf = (cell: HTMLElement) => cell.querySelector<HTMLElement>('[data-part="live-edge"]')!;
+
+    /* A bar drawn 4px wide has 2px inside its 1px border: the growing end takes at most half of that. */
+    it('leaves at least half of a narrow live bar in its status colour', () => {
+        render(<Timeline rows={liveSince(2)} now={T0} timeZone="UTC" />);
+
+        const cell = bar('Live');
+
+        expect(parseFloat(edgeOf(cell).style.width)).toBeGreaterThan(0);
+        expect(parseFloat(edgeOf(cell).style.width)).toBeLessThanOrEqual((parseFloat(cell.style.width) - 2) / 2);
+    });
+
+    it('draws the growing end of a wide live bar 4px wide', () => {
+        render(<Timeline rows={liveSince(900)} now={T0} timeZone="UTC" />);
+
+        expect(parseFloat(bar('Live').style.width)).toBeGreaterThan(20);
+        expect(edgeOf(bar('Live')).style.width).toBe('4px');
     });
 });
 
@@ -1490,6 +1556,8 @@ describe('Timeline with many rows', () => {
 
         expect(drawnRows()).toBe(2_000);
         expect(more()).toHaveTextContent('Show 2,000 more rows');
+        /* A style of its own: in a shadow root, Tailwind's border style variable is not set. */
+        expect(document.querySelector('[data-part="more-rows"]')).toHaveClass('border-t', 'border-solid');
         expect(document.querySelector('[data-row-id="r1999"]')).not.toBeNull();
         expect(document.querySelector('[data-row-id="r2000"]')).toBeNull();
     });
@@ -1554,6 +1622,90 @@ describe('Timeline with many rows', () => {
 
         expect(moved.length).toBeGreaterThan(0);
         expect(moved.length).toBeLessThanOrEqual(10);
+    });
+
+    /*
+     | A box with no fixed height is as tall as its rows, and the page
+     | scrolls instead: the rows in view are those in the box and on the
+     | screen. Here the box starts at the page's top, runs 300 rows of 33px
+     | down, and the screen is 200px tall.
+     */
+    describe('in a box as tall as its rows', () => {
+        const ROW = 33;
+        const BOX = 49 + 300 * ROW;
+        const screenHeight = window.innerHeight;
+        const rows: TimelineRow[] = Array.from({ length: 300 }, (_, i) => ({
+            id: `r${i}`,
+            name: `Row ${i}`,
+            bars: [done(`b${i}`, 0, 600)],
+        }));
+        let pageScroll = 0;
+        const movedRows = () =>
+            [...document.querySelectorAll<HTMLElement>('[role="gridcell"] [data-part="label"]')]
+                .filter((label) => label.style.transform !== '')
+                .map((label) => label.closest('[role="row"]')!.getAttribute('data-row-id'));
+        const zoomedAndScrolled = () => {
+            const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+
+            Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: BOX });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, value: 200 });
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const id = this.getAttribute('data-row-id');
+                const top = (id === null ? 0 : 49 + Number(id.slice(1)) * ROW) - pageScroll;
+                const height = id === null ? BOX : ROW;
+
+                return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+            });
+            fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+            scroller.scrollLeft = 300;
+            fireEvent.scroll(scroller);
+        };
+
+        afterEach(() => {
+            Object.defineProperty(window, 'innerHeight', { configurable: true, value: screenHeight });
+            pageScroll = 0;
+        });
+
+        it('moves the labels of the rows on the screen only', () => {
+            render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+            zoomedAndScrolled();
+
+            expect(movedRows().length).toBeGreaterThan(0);
+            expect(movedRows().length).toBeLessThanOrEqual(10);
+        });
+
+        it('moves the labels of the rows a scroll of the page brings onto the screen', async () => {
+            render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+            zoomedAndScrolled();
+
+            expect(movedRows()).toContain('r0');
+            expect(movedRows()).not.toContain('r101');
+
+            pageScroll = 100 * ROW;
+            fireEvent.scroll(window);
+            await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+
+            expect(movedRows()).toContain('r101');
+            expect(movedRows()).not.toContain('r0');
+        });
+
+        it('leaves no listener on the window once it is gone', () => {
+            const add = vi.spyOn(window, 'addEventListener');
+            const remove = vi.spyOn(window, 'removeEventListener');
+            const { unmount } = render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+            const added = add.mock.calls.filter(([type]) => type === 'scroll' || type === 'resize');
+            const capture = (options: unknown) => Boolean(typeof options === 'object' && options !== null ? (options as AddEventListenerOptions).capture : options);
+
+            expect(added.map(([type]) => type).sort()).toEqual(['resize', 'scroll']);
+
+            unmount();
+
+            for (const [type, listener, options] of added) {
+                expect(
+                    remove.mock.calls.some(([t, l, o]) => t === type && l === listener && capture(o) === capture(options)),
+                ).toBe(true);
+            }
+        });
     });
 });
 
@@ -1627,10 +1779,10 @@ describe('Timeline with text that is not a string', () => {
  */
 describe('Timeline’s titles', () => {
     it.each([
-        ['שלב', 'שלב'],
-        ['Gate‏', 'Gate'],
-        ['Gate؜', 'Gate'],
-        ['‎Gate', 'Gate'],
+        ['\u05E9\u05DC\u05D1', '\u05E9\u05DC\u05D1'],
+        ['Gate\u200F', 'Gate'],
+        ['Gate\u061C', 'Gate'],
+        ['\u200EGate', 'Gate'],
     ])('isolates the row name %j in its toggle’s title, without marks', (name, plain) => {
         const rows: TimelineRow[] = [
             { id: 'g', name, bars: [done('g/1')], children: [{ id: 's', name: 'S', bars: [done('s/1')] }] },
@@ -1640,8 +1792,8 @@ describe('Timeline’s titles', () => {
 
         const toggle = document.querySelector<HTMLElement>('[data-part="toggle"]')!;
 
-        expect(toggle.title).toBe(`Expand ⁨${plain}⁩, 1 row inside`);
-        expect(toggle.title).not.toMatch(/[‎‏؜]/);
+        expect(toggle.title).toBe(`Expand \u2068${plain}\u2069, 1 row inside`);
+        expect(toggle.title).not.toMatch(/[\u200E\u200F\u061C]/);
         expect(toggle.getAttribute('aria-label')).toBe(`Expand ${plain}, 1 row inside`);
     });
 });
@@ -1650,7 +1802,7 @@ describe('Timeline’s warning of ids used twice', () => {
     /* 100 ids, each ending in a right-to-left override, each used twice. */
     it('names at most 20 of them, writing their controls as escapes, and counts the rest', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const ids = Array.from({ length: 100 }, (_, i) => `d${i}‮`);
+        const ids = Array.from({ length: 100 }, (_, i) => `d${i}\u202E`);
         const rows: TimelineRow[] = [...ids, ...ids].map((id, i) => ({ id, name: `Row ${i}`, bars: [done(`b${i}`)] }));
 
         render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
@@ -1658,7 +1810,7 @@ describe('Timeline’s warning of ids used twice', () => {
         const message = warn.mock.calls.map(([text]) => String(text)).join('\n');
 
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(message).not.toContain('‮');
+        expect(message).not.toContain('\u202E');
         expect(message).toContain('"d0\\u{202E}", "d1\\u{202E}"');
         expect(message).toContain('"d19\\u{202E}", and 80 more, are ids of more than one row.');
         expect(message).not.toContain('"d20');

@@ -103,6 +103,8 @@ const INDENT_PX = 16;
 const STICKY_LABEL_GAP_PX = 6;
 /** The Now marker's width: it is kept this far, halved, inside either end of the axis. */
 const NOW_MARKER_PX = 32;
+/** The widest a live bar's growing end is drawn. */
+const LIVE_EDGE_PX = 4;
 /** The most rows drawn at first, in reading order, and the most a press of "Show more" adds. */
 export const ROW_BUDGET = 2_000;
 /** The most of a reason a tooltip holds; the popover a tap opens, and the bar's description, hold all of it. */
@@ -707,8 +709,16 @@ const Bar = memo(function TimelineBar({
                          | The growing end, in the foreground colour: 3:1 or more against
                          | each live fill and the page, in both themes. It does not
                          | pulse; the bar growing into the now line shows it is live.
+                         | 4px wide at most, and at most half of the box inside the
+                         | bar's 1px border, so a bar just started still shows its
+                         | status colour.
                          */
-                        <span aria-hidden="true" data-part="live-edge" className="absolute inset-y-0 right-0 w-1 bg-foreground" />
+                        <span
+                            aria-hidden="true"
+                            data-part="live-edge"
+                            className="absolute inset-y-0 right-0 bg-foreground"
+                            style={{ width: Math.min(LIVE_EDGE_PX, Math.max(1, (width - 2) / 2)) }}
+                        />
                     ) : null}
                 </div>
             </TooltipTrigger>
@@ -968,10 +978,15 @@ export function Timeline({
     const [budget, setBudget] = useState(ROW_BUDGET);
     /** What the last press of "Show more" did, for a screen reader. */
     const [announcement, setAnnouncement] = useState('');
+    /** The time axis's width and the row panel's, as the box last measured. */
+    const [box, setBox] = useState({ track: TRACK_FALLBACK_PX, panel: ROW_PANEL_PX });
+    /** Which view's width of the axis is scrolled to: ticks are drawn only for it and its neighbours. */
+    const [scrolledTo, setScrolledTo] = useState(0);
     /**
      * Which run is drawn: its first row and its first start, which a live
      * run's growth leaves as they are. Rows of another run start at Fit,
-     * with the first `ROW_BUDGET` rows drawn.
+     * scrolled to its start (as `zoomTo` sets the two together), with the
+     * first `ROW_BUDGET` rows drawn.
      */
     const run = `${index.roots[0] ?? ''} ${index.first}`;
     const [drawnRun, setDrawnRun] = useState(run);
@@ -979,14 +994,10 @@ export function Timeline({
     if (drawnRun !== run) {
         setDrawnRun(run);
         setZoom({ factor: 1, length: 0 });
+        setScrolledTo(0);
         setBudget(ROW_BUDGET);
         setAnnouncement('');
     }
-
-    /** The time axis's width and the row panel's, as the box last measured. */
-    const [box, setBox] = useState({ track: TRACK_FALLBACK_PX, panel: ROW_PANEL_PX });
-    /** Which view's width of the axis is scrolled to: ticks are drawn only for it and its neighbours. */
-    const [scrolledTo, setScrolledTo] = useState(0);
     const scroller = useRef<HTMLDivElement>(null);
     /** Where the view's middle was, as a share of the axis, before a zoom: kept in the middle after it. */
     const pendingCentre = useRef<number | null>(null);
@@ -1157,10 +1168,12 @@ export function Timeline({
 
     /**
      * Moves the label of each bar in view that starts under the row panel,
-     * and runs on past it, to the panel's edge. Only the rows in the box's
-     * height are looked at, found by halving: a scroll or a tick touches the
-     * labels in view, however many rows are drawn. Where nothing is laid out
-     * (the box has no height), every row is looked at.
+     * and runs on past it, to the panel's edge. Only the rows in view are
+     * looked at: those in the part of the box that is on the screen (a box
+     * with no fixed height is as tall as its rows, and the page scrolls
+     * instead), found by halving. A scroll or a tick touches the labels in
+     * view, however many rows are drawn. Where nothing is laid out (the box
+     * has no height), every row is looked at.
      */
     const moveLabels = useCallback(() => {
         const element = scroller.current;
@@ -1178,15 +1191,18 @@ export function Timeline({
 
         if (element.clientHeight > 0 && drawnRows.length > 0) {
             const box = element.getBoundingClientRect();
+            /* The part of the box on the screen; none when it is scrolled off. */
+            const top = Math.max(box.top, 0);
+            const bottom = Math.min(box.bottom, window.innerHeight);
             const place = (i: number) => items.current.get(rowKey(drawnRows[i]))?.getBoundingClientRect();
             let low = 0;
             let high = drawnRows.length;
 
-            /* The first row whose bottom is below the box's top. */
+            /* The first row whose bottom is below that part's top. */
             while (low < high) {
                 const middle = (low + high) >> 1;
 
-                if ((place(middle)?.bottom ?? box.top) <= box.top) {
+                if ((place(middle)?.bottom ?? top) <= top) {
                     low = middle + 1;
                 } else {
                     high = middle;
@@ -1196,7 +1212,7 @@ export function Timeline({
             first = low;
             last = first;
 
-            while (last < drawnRows.length && (place(last)?.top ?? box.bottom) < box.bottom) {
+            while (bottom > top && last < drawnRows.length && (place(last)?.top ?? bottom) < bottom) {
                 last += 1;
             }
         }
@@ -1224,6 +1240,39 @@ export function Timeline({
 
         movedLabels.current = moved;
     }, []);
+
+    /*
+     | A scroll of the page, or of any box the timeline is in, and a resize
+     | of the window bring other rows into view: their labels are moved too,
+     | once a frame. The scroller's own scrolls have their handler.
+     */
+    useEffect(() => {
+        let frame = 0;
+        const schedule = (event: Event) => {
+            if (event.type === 'scroll' && event.target === scroller.current) {
+                return;
+            }
+
+            if (frame === 0) {
+                frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    moveLabels();
+                });
+            }
+        };
+
+        window.addEventListener('scroll', schedule, { capture: true, passive: true });
+        window.addEventListener('resize', schedule, { passive: true });
+
+        return () => {
+            window.removeEventListener('scroll', schedule, { capture: true });
+            window.removeEventListener('resize', schedule);
+
+            if (frame !== 0) {
+                cancelAnimationFrame(frame);
+            }
+        };
+    }, [moveLabels]);
 
     /*
      | Zoomed in, a step of a live window moves its start: the view is
@@ -1352,7 +1401,8 @@ export function Timeline({
         return rowKey(visible[0]);
     })();
     const selectable = onSelect !== undefined || selectedId !== undefined;
-    const currentSelectedId = selectedId !== undefined ? selectedId : ownSelectedId;
+    /* A host's own id read as the timeline reads ids: a JSON host may hold the number onSelect gave it. */
+    const currentSelectedId = selectedId !== undefined ? (selectedId === null ? null : idOf(selectedId)) : ownSelectedId;
     const selectedRow = currentSelectedId === null ? undefined : index.barRows.get(currentSelectedId);
     const tabRow = rowOf(tabKey);
     const tappedId = tappedKey === null ? null : tappedKey.slice(4);
@@ -1633,7 +1683,7 @@ export function Timeline({
                             /* Kept in view as the axis scrolls sideways. A Tab stop of its own, after the grid. */
                             <div
                                 data-part="more-rows"
-                                className="sticky left-0 flex items-center gap-3 border-t px-2 py-1.5"
+                                className="sticky left-0 flex items-center gap-3 border-t border-solid px-2 py-1.5"
                                 style={{ width: panelWidth + trackWidth }}
                             >
                                 <Button type="button" variant="outline" size="sm" onClick={showMore}>
