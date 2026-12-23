@@ -4,6 +4,7 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { compileDocsCss } from '../../lib/docs/css-checks';
 import { lastObserver, stubIntersectionObserver, stubReducedMotion } from '../../lib/docs/fake-intersection-observer';
 import { parseTerminal } from '../../lib/docs/terminal-spec';
 import { TerminalFigure, terminalSteps } from './terminal-figure';
@@ -128,6 +129,35 @@ describe('TerminalFigure', () => {
         expect(container.querySelector('pre')?.textContent).toBe(DoesNotParse.args.source);
         expect(DoesNotParse.args.source?.split('\n').length).toBeGreaterThan(1);
         expect(screen.getByText(/no lines, so it does not parse/)).toBeVisible();
+    });
+
+    it("lines its output up in the terminal's fixed cells: the lead-in, and the indent of each later line", () => {
+        const { container } = render(<TerminalFigure source={'$ loom status\n⎿ r-0001 waits at plan\nr-0002 waits at build\nr-0003 done'} />);
+        const cells = [...container.querySelectorAll('[aria-hidden="true"]')].filter((cell) => /^\s*⎿?\s*$/.test(cell.textContent ?? '') && (cell.textContent ?? '').length === 5);
+
+        // One ⎿ line, then an output of two lines: a lead-in, then an indent.
+        expect(cells.map((cell) => cell.textContent)).toEqual(['  ⎿  ', '  ⎿  ', '     ']);
+
+        for (const cell of cells) {
+            expect(cell).toHaveClass('w-[5ch]', 'flex-none');
+        }
+    });
+
+    it('colours each answer after loom gate, approve and reject alike', () => {
+        render(<TerminalFigure source={'a person answers it in a terminal: loom gate approve|reject r-0001 --reason <text>'} />);
+
+        expect(screen.getByText('approve', { selector: 'span' }).className).toBe(screen.getByText('reject', { selector: 'span' }).className);
+        expect(screen.getByText('reject', { selector: 'span' })).toHaveClass('text-[#38bdf8]');
+    });
+
+    it('draws its border with a style and width of its own, so it shows in a shadow root', async () => {
+        const { container } = render(<TerminalFigure source="caption: none" />);
+        const classes = [...container.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
+        const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+
+        expect(container.querySelector('pre')).not.toBeNull();
+        // Only Tailwind's @property rules set --tw-border-style, and a shadow root does not register them.
+        expect(rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
     });
 
     it('shows every line at once where it cannot play', () => {
