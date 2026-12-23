@@ -185,6 +185,8 @@ const LABELS = [
     'Edge Start',
     // components/docs/steps.stories.tsx, once STOP_WORDS drops its leading "For": a product name
     'Claude Code',
+    // components/code/code-view.stories.tsx: Vitest's summary label, in the test run the PlainText story shows
+    'Test Files',
     // The run tree's labels, each the tree's own word and a sample stage's name, or a sample region and month
     'Fold Draft', // run-tree.test.tsx, run-tree-renders.test.tsx: a fold button's name
     'Unfold Draft', // run-tree.test.tsx: a fold button's name
@@ -195,6 +197,17 @@ const LABELS = [
     'Stop Sign', // run-tree.test.tsx: the Stop button of a stage named Sign-off
     'From Dec', // run-tree.test.tsx: a time's title, from a date in December
     'North America', // run-fixtures.ts: a region in a sample gate's question
+    // The lanes' labels, each the lanes' own word and a sample stage's name
+    'Approve Sign', // lanes.test.tsx, lanes.stories.tsx: the Approve button of a stage named Sign-off
+    'Approving Sign', // lanes.stories.tsx: that button once pressed
+    'Reject Sign', // lanes.test.tsx: the Reject button of a stage named Sign-off
+    // The handoff relay's labels, each the relay's own word and a sample step's name
+    'Retry Collect', // handoff-relay.test.tsx: the Retry button of a step named Collect
+    'Retry Publish', // handoff-relay.test.tsx: the Retry button of a step named Publish
+    'Retry Draft', // handoff-relay.test.tsx: the Retry button of a step named Draft
+    'Retry Agent', // handoff-relay.test.tsx: the Retry button of a step named Agent
+    'Retry Build', // handoff-relay.test.tsx: the Retry button of a step named Build
+    'Retrying Build', // handoff-relay.test.tsx: that button while its retry waits
     // The sequence diagram's labels, each the diagram's own word and a sample message's text
     'Retry Run', // sequence-diagram.test.tsx: the Retry button of a message reading "Run checks"
     'Approve Approve', // sequence-diagram.test.tsx: the Approve button of a message reading "Approve the plan?"

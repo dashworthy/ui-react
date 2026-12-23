@@ -44,11 +44,31 @@
       "types": "./dist/problems.d.ts",
       "import": "./dist/problems.js"
     },
+    "./code": {
+      "types": "./dist/code.d.ts",
+      "import": "./dist/code.js"
+    },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "import": "./dist/diff.js"
+    },
     "./theme.css": "./src/theme.css",
     "./docs.css": "./src/docs.css",
     "./run-tree": {
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
+    },
+    "./time-split": {
+      "types": "./dist/time-split.d.ts",
+      "import": "./dist/time-split.js"
+    },
+    "./lanes": {
+      "types": "./dist/lanes.d.ts",
+      "import": "./dist/lanes.js"
+    },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "import": "./dist/handoff.js"
     },
     "./sequence": {
       "types": "./dist/sequence.d.ts",
@@ -94,12 +114,17 @@
     "@radix-ui/react-select": "^2.1.6",
     "@radix-ui/react-separator": "^1.1.2",
     "@radix-ui/react-slot": "^1.2.3",
+    "@radix-ui/react-tabs": "^1.2.4",
     "@radix-ui/react-toggle": "^1.1.2",
     "@radix-ui/react-toggle-group": "^1.1.2",
     "@radix-ui/react-tooltip": "^1.1.8",
+    "@shikijs/core": "^4.6.1",
+    "@shikijs/engine-javascript": "^4.6.1",
+    "@shikijs/langs": "^4.6.1",
     "@tanstack/react-table": "^8.21.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.475.0",
     "react-day-picker": "^10.0.1",

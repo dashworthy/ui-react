@@ -2712,6 +2712,34 @@ describe('RunTree review fixes, round 3', () => {
             }
         });
 
+        /* R4-2: a scroll of the host's pane that holds the tree takes no move, in the page and out through a shadow host. */
+        it.each(['the page', 'a shadow root'])('takes a scroll of the pane that holds the tree as no move in %s', (where) => {
+            const onSteer = vi.fn();
+            const pane = document.body.appendChild(document.createElement('div'));
+            const root = where === 'the page' ? null : inShadow();
+            const mount = root?.mount ?? pane.appendChild(document.createElement('div'));
+            const scope: ParentNode = root?.shadow ?? document;
+            let down = 0;
+
+            if (root !== null) {
+                pane.append(root.host);
+            }
+
+            placed((element) => (element.getAttribute('aria-label') === 'Stop a' ? { x: 300, y: 400 - down } : null));
+            render(
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />,
+                { container: mount },
+            );
+            ms = 1_000;
+            fireEvent.pointerOver(scope.querySelector('[data-node-id="a"] > [data-slot="run-tree-card"]')!);
+            down = 200;
+            fireEvent.scroll(pane);
+            press(scope.querySelector<HTMLElement>('[aria-label="Stop a"]')!);
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+            pane.remove();
+        });
+
         /* R4-4: a scroll along the tree takes no move, in the page and in a shadow root, where a scroll never reaches the window. */
         it.each(['the page', 'a shadow root'])('takes a scroll along the tree as no move in %s, so a Stop the scroll brings under the pointer counts at once', (where) => {
             const onSteer = vi.fn();
