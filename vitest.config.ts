@@ -17,6 +17,7 @@ export default defineConfig({
       '@dashworthy/ui-react/run-tree': resolve(__dirname, 'src/run-tree.ts'),
       '@dashworthy/ui-react/time-split': resolve(__dirname, 'src/time-split.ts'),
       '@dashworthy/ui-react/lanes': resolve(__dirname, 'src/lanes.ts'),
+      '@dashworthy/ui-react/handoff': resolve(__dirname, 'src/handoff.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },

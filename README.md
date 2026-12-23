@@ -1183,8 +1183,8 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree`, `./time-split` and `./lanes` are built so far. The planned views, each
-its own entry taking the same shapes, are `./timeline` (a Gantt), `./handoff`, `./sequence`,
+one app's. `./run-tree`, `./time-split`, `./lanes` and the `./handoff` relay are built so far. The
+planned views, each its own entry taking the same shapes, are `./timeline` (a Gantt), `./sequence`,
 `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
 shows answer and steering buttons only when the app passes their callbacks.
 
@@ -1205,7 +1205,7 @@ types in every entry, so data built for one view can be passed to another.
 | `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
 | `activity` | `string?` | One line on what it is doing, or its latest event. |
 | `reason` | `string?` | Why it failed or stopped, what it waits on, or what it asks a person. A card with one opens it in a dialog. |
-| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. Give each handoff an `id` or its `at`. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for `./handoff`. Give each handoff an `id` or its `at`. |
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
@@ -1582,6 +1582,122 @@ on at that moment, not at now.
 A host can show a project's runs in flight this way: a lane per run, its stage visits as blocks
 handing on along the lane, a gate waiting as `needs-person` with its question as the `reason`, the
 last half hour as the window, and no `onAnswer` when it does not answer gates.
+
+### Handoff relay
+
+```tsx
+import { HandoffRelay } from '@dashworthy/ui-react/handoff';
+
+<HandoffRelay relay={relay} onSelect={(selection) => openDetail(selection)} />;
+```
+
+A run as a relay: a column for each step, in order, and between two steps a card for each handoff
+the first gave, saying where it came from and went to, when, what it said and what it passed on.
+What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind,
+or of a kind this library does not know, last. A lost item, one that was meant to pass on and did
+not, is struck through and says why. In a box narrower than 42rem the steps stack, each above the
+handoffs it gave; in a wider one they sit side by side, and a relay wider than its box scrolls
+sideways in its own region, fading out at each side there is more on.
+
+A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a stage visit each,
+and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
+when it started and ended (with the date when that is not today), activity, and its cost and
+tokens when it has them. Each handoff names the step that gave it (`from`) and the step it went to
+(`to`) by id, with its `text`, `at` and `items`, each item `{ label, kind?, lost?, reason? }`, and
+its own `id`. A handoff with no id (none, or `null`) is told apart by `from`, `to`, `at` and its
+place among handoffs alike in those, never by its text, so a text that grows is the same handoff.
+Pass the run's `id`, so that a switch to another run is drawn afresh, with nothing lit and nothing
+selected, rather than as news; `null` is no id.
+
+The relay reads its data once. A step or handoff that is not an object is left out, a list that is
+not an array is empty, and each id keeps its first step or handoff, as the run tree keeps its first
+node: give each step and each handoff an id of its own.
+
+| Prop | |
+| --- | --- |
+| `relay` | The `RunRelay`. |
+| `onSelect` | Called with `{ type: 'step', step }` or `{ type: 'handoff', handoff }` when a card is clicked, or on Enter or Space on its title. Without it, cards are not selectable. |
+| `selectedId` | The id of the selected step or handoff, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. Keep step and handoff ids apart. |
+| `onAnswer` | Shows Approve and Reject in a needs-person step's dialog. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `answerError` | Why the host did not take the last answer: shown on the step it was for, or over the relay when nothing was sent in this run. A step takes one answer until the host moves it on, or sets or changes this. |
+| `steerError` | The same for the last Stop or Retry. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A step's time dates its start and end in its tooltip when they fall on different days there. |
+| `formatCost` | How a cost is written; US dollars by default. |
+| `label` | The relay's accessible name; `Handoffs` by default. |
+
+- **Where a handoff sits.** Right after the step that gave it, wherever it went, so the relay
+  reads from left to right; one from outside the relay sits right before the step it went to.
+  Those that name no step of the relay go in one "Unknown step" column at the end. Its card names
+  both ends it knows. "No steps yet" shows only when there are no steps and no handoffs.
+- **Items.** A card shows the first five items of each kind, and 200 more on each press of "Show
+  more", which stays while more remain, with focus on the first item each press shows. A bar over
+  the relay counts its steps, its handoffs, the items passed on and those lost.
+- **Shadow roots.** Every border and outline has a style of its own, and the shadows, the lit
+  ring and the fade are written out, so the relay draws in a shadow root that holds the CSS, as
+  the run tree does. A selected card has a 2 px outline in the primary colour; a card that "Show
+  more" moves focus to has its own outline, 4 px further out.
+- **Size.** The relay draws at most 2,000 cards (steps and handoffs, in reading order), then a
+  "Show more" button that draws 2,000 more, says what it added and moves focus to the first. A
+  tick draws only the live steps' times.
+- **Handoffs arriving.** When a handoff arrives, its card shows an inset ring and the arrow into
+  its gap lights up for a moment: at most 100 of those that arrive together, the most recent. A
+  screen reader hears who handed what to whom, once a second for what arrived in it: the first
+  three, each cut to 200 characters, and how many more. The first data that holds anything is
+  history and lights nothing, so a relay drawn empty while it loads does not light what fills it.
+  Nor do the handoffs of another run: one with another `id` or, without ids, one that shares no
+  step with the relay before.
+- **Answers and steering.** Stop, Retry, Approve and Reject are the run tree's. A pointer's click
+  counts only once the button has stood half a second where it is, in its run and at its place
+  among the cards, so a handoff that arrives before a step and moves its Stop makes it wait again;
+  the second click of a double click never counts, and a key press counts at once. A step takes
+  one answer and one Stop or Retry until the host moves it on or passes a new `answerError` or
+  `steerError`, which shows on the step it was for.
+- **Text from the data.** Step names, captions and activities, what a handoff said and its items
+  are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one
+  does not reorder the words after it, and the bidirectional controls are left out of tooltips,
+  labels and what a screen reader hears. A step with no name shows its id, and a value that is
+  not text (a null, an object) shows as nothing. A tooltip that joins names with the relay's own
+  words sets each name apart (U+2068 … U+2069). Ids given twice are named in a warning in
+  development.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live step
+  shows no time, and without `timeZone` the times are written in UTC, until the page has hydrated;
+  then the browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** Tab reaches the relay's region (to scroll it), each card's title when cards are
+  selectable, and their buttons. On a title, the arrow keys move to the next or previous card in
+  reading order, Home and End go to the first and last, and Enter or Space selects. A focused
+  title, button or region has an outline of its own, apart from a selected card's ring. When an
+  answer, Stop or Retry moves a step on, so the button pressed goes, focus goes back to the step's
+  title, or to the relay's region when cards are not selectable.
+
+Map a workflow's transitions onto it: a stage visit is a step, and a transition is a handoff from
+the visit it left to the visit it entered, its values as facts and the files it saved as files:
+
+```ts
+import type { RunRelay } from '@dashworthy/ui-react/handoff';
+
+const relay: RunRelay = {
+  id: 'run-81',
+  steps: [
+    { id: 'draft/1', name: 'Draft', caption: 'stage', status: 'done',
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:05:38Z' },
+    // Live: no end yet, so its time runs to now.
+    { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'running', start: '2026-12-22T14:05:38Z' },
+  ],
+  handoffs: [
+    { id: 'transition-12', from: 'draft/1', to: 'edit/1', text: 'A first draft, ready to edit',
+      at: '2026-12-22T14:05:38Z',
+      items: [
+        { label: 'notes/release-4.2.md', kind: 'file' },
+        { label: 'sections: 6', kind: 'fact' },
+        { label: 'commit 1a2b3c4', kind: 'source' },
+      ] },
+  ],
+};
+```
+
+Leave `lost` out if your runs hand on everything they record: nothing is then struck through.
 
 ## Develop
 

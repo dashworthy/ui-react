@@ -65,6 +65,10 @@
     "./lanes": {
       "types": "./dist/lanes.d.ts",
       "import": "./dist/lanes.js"
+    },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "import": "./dist/handoff.js"
     }
   },
   "files": [

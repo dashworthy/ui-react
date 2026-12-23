@@ -1,12 +1,12 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Three views are built so far: ./run-tree, which takes `RunNode`
- * and the types it holds, ./time-split, which takes `TimeSlice`s, and ./lanes,
- * which takes `RunLane`s. The other views are planned, and each type below
- * names the planned view it is for: ./timeline (a Gantt), ./handoff and
- * ./sequence are planned, and so are ./branch-graph, ./crew, ./fleet and
- * ./inbox, which take `RunNode` too.
+ * data holds. Four views are built so far: ./run-tree, which takes `RunNode`
+ * and the types it holds, ./time-split, which takes `TimeSlice`s, ./lanes,
+ * which takes `RunLane`s, and ./handoff, which takes a `RunRelay`. The other
+ * views are planned, and each type below names the planned view it is for:
+ * ./timeline (a Gantt) and ./sequence are planned, and so are ./branch-graph,
+ * ./crew, ./fleet and ./inbox, which take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -46,10 +46,10 @@ export type RunContext = {
     limit: number;
 };
 
-/** What a handed-on item is, for the cards of the planned handoff view. */
+/** What a handed-on item is, for ./handoff's cards. */
 export type RunHandoffItemKind = 'file' | 'source' | 'fact' | 'decision' | 'note';
 
-/** One thing a handoff passed on, for the cards of the planned handoff view. A lost item was meant to pass on and did not, for `reason`. */
+/** One thing a handoff passed on, for ./handoff's cards. A lost item was meant to pass on and did not, for `reason`. */
 export type RunHandoffItem = {
     label: string;
     kind?: RunHandoffItemKind;
@@ -74,7 +74,7 @@ export type RunHandoff = {
     /** What it said. */
     text?: string | null;
     at?: RunMoment | null;
-    /** What it passed on, for the cards of the planned handoff view; ./run-tree does not show it. */
+    /** What it passed on, for ./handoff's cards; ./run-tree does not show it. */
     items?: readonly RunHandoffItem[];
 };
 
@@ -160,13 +160,20 @@ export type RunLane = {
     blocks: readonly RunPart[];
 };
 
-/* ./handoff, planned -------------------------------------------------------- */
+/* ./handoff ---------------------------------------------------------------- */
 
 /**
- * A relay, for the planned handoff view: its steps in order, a column each, and the handoffs between them,
- * each from one step's id to a later step's.
+ * A relay, for ./handoff: its steps in order, a column each, and the
+ * handoffs between them, each from one step's id to a later step's.
  */
 export type RunRelay = {
+    /**
+     * The run's id. A relay with another id is another run: it is drawn
+     * afresh, and its handoffs are history, not news. Without one, a relay
+     * that shares no step with the last is another run. Null, as a JSON API
+     * may send it, is no id.
+     */
+    id?: string | null;
     steps: readonly RunPart[];
     handoffs: readonly RunHandoff[];
 };

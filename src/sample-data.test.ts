@@ -201,6 +201,13 @@ const LABELS = [
     'Approve Sign', // lanes.test.tsx, lanes.stories.tsx: the Approve button of a stage named Sign-off
     'Approving Sign', // lanes.stories.tsx: that button once pressed
     'Reject Sign', // lanes.test.tsx: the Reject button of a stage named Sign-off
+    // The handoff relay's labels, each the relay's own word and a sample step's name
+    'Retry Collect', // handoff-relay.test.tsx: the Retry button of a step named Collect
+    'Retry Publish', // handoff-relay.test.tsx: the Retry button of a step named Publish
+    'Retry Draft', // handoff-relay.test.tsx: the Retry button of a step named Draft
+    'Retry Agent', // handoff-relay.test.tsx: the Retry button of a step named Agent
+    'Retry Build', // handoff-relay.test.tsx: the Retry button of a step named Build
+    'Retrying Build', // handoff-relay.test.tsx: that button while its retry waits
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
