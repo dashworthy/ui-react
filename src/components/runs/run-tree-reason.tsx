@@ -2,6 +2,7 @@ import { RotateCcwIcon, SquareIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
+import { useSettledClick } from '../../lib/runs/settled-click';
 import { plainText } from '../../lib/runs/text';
 import type { RunAnswer, RunNode, RunSteer } from '../../lib/runs/types';
 import { Button } from '../button';
@@ -152,7 +153,10 @@ export function ReasonStatus({
 /**
  * One steering button. Stop and Retry are each their own, so a Stop that
  * moves its card on goes, focus going back to `handBackFocus`, and a second
- * press of the same key does not retry what was just stopped.
+ * press of the same key does not retry what was just stopped. A pointer's
+ * click counts only once the button has stood half a second where it is
+ * (see `useSettledClick`), so the second click of a double click on Retry
+ * does not stop what the first retried.
  */
 function SteerButton({
     node,
@@ -160,14 +164,17 @@ function SteerButton({
     onSteer,
     handBackFocus,
     tabIndex,
+    place,
 }: {
     node: RunNode;
     steer: 'stop' | 'retry';
     onSteer: NonNullable<RunCallbacks['onSteer']>;
     handBackFocus?: () => void;
     tabIndex?: number;
+    place?: unknown;
 }) {
     const button = useRef<HTMLButtonElement>(null);
+    const settled = useSettledClick(place);
     const Icon = steer === 'stop' ? SquareIcon : RotateCcwIcon;
     const text = steer === 'stop' ? 'Stop' : 'Retry';
 
@@ -181,7 +188,12 @@ function SteerButton({
             variant="outline"
             aria-label={`${text} ${plainText(node.name)}`}
             className="h-7 gap-1 px-2 text-xs"
-            onClick={() => onSteer(node, { type: steer })}
+            onPointerDown={settled.onPointerDown}
+            onClick={(event) => {
+                if (settled.counts(event)) {
+                    onSteer(node, { type: steer });
+                }
+            }}
         >
             <Icon aria-hidden="true" className="size-3" />
             {text}
@@ -192,17 +204,22 @@ function SteerButton({
 /**
  * A card's steering, when the app passes `onSteer`: Stop while it is live,
  * Retry once it has failed or stopped. A card done or not started has none.
+ * `place` says where the card stands in its list, for a view whose steps
+ * move (the run timeline orders them by start): a move makes a pointer's
+ * click wait half a second again.
  */
 export function SteerButtons({
     node,
     onSteer,
     handBackFocus,
     tabIndex,
+    place,
 }: {
     node: RunNode;
     onSteer?: RunCallbacks['onSteer'];
     handBackFocus?: () => void;
     tabIndex?: number;
+    place?: unknown;
 }) {
     if (!onSteer) {
         return null;
@@ -225,6 +242,7 @@ export function SteerButtons({
                     onSteer={onSteer}
                     handBackFocus={handBackFocus}
                     tabIndex={tabIndex}
+                    place={place}
                 />
             ) : (
                 <SteerButton
@@ -234,6 +252,7 @@ export function SteerButtons({
                     onSteer={onSteer}
                     handBackFocus={handBackFocus}
                     tabIndex={tabIndex}
+                    place={place}
                 />
             )}
         </div>

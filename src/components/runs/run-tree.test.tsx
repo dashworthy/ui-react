@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { RunTree } from './run-tree';
@@ -34,6 +35,17 @@ const childNames = (name: string) =>
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+/*
+ | A pointer's click on Stop or Retry counts only half a second after the
+ | button appeared. The guard's clock moves on a second each time it is
+ | read, so the clicks here count; a test of the guard sets it itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
 });
 
 describe('RunTree layout', () => {
@@ -797,6 +809,26 @@ describe('RunTree focus after answering or steering', () => {
         await settle();
 
         expect(item('gate')).toHaveFocus();
+    });
+
+    /*
+     | The second click of a double click on Retry lands on the Stop that
+     | took its place: a steer button that has just appeared takes no
+     | pointer's click for half a second.
+     */
+    it('does not stop what a double click on Retry just retried', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        ms += 1_000;
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        await user.click(card('gate').querySelector<HTMLElement>('[data-part="steer"] button')!);
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
     });
 
     it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
