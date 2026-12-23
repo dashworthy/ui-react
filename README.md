@@ -854,7 +854,8 @@ on at that moment, not at now.
 | `windowMs` | How much time shows, ending at now while anything is live and at the last end otherwise, held to a second at least and 366 days at most. Without it, all of the lanes' time shows, 366 days of it at most. |
 | `onSelect` | Called with a block and its lane when it is clicked, or on Enter or Space. Without it, blocks are not selectable. |
 | `selectedId` | The selected block's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
-| `onAnswer` | Shows Approve and Reject in a waiting block's decision, called with the block, the answer and its lane. |
+| `onAnswer` | Shows Approve and Reject in a waiting block's decision, called with the block, the answer and its lane. A gate takes one answer: see Decisions below. |
+| `answerError` | Why the last answer sent was not taken: the host's message, shown under the decision it was for, or over the lanes when nothing was sent. A value set or changed after a press lets that gate take an answer again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `timeZone` | The zone the axis and a block's start and end are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A block dates its start and end when they fall on different days there. |
 | `label` | The lanes' accessible name; `Lanes` by default. |
@@ -868,8 +869,12 @@ on at that moment, not at now.
   at most; its hours fall on the hour, its days at midnight and its months on the first, in
   `timeZone`. It labels the right edge Now while anything is live.
 - **Decisions.** A block that needs a person carries its decision under it: what it asks (its
-  `reason`), with Approve and Reject only when the app passes `onAnswer`. Once one is pressed,
-  focus goes back to the block.
+  `reason`), with Approve and Reject only when the app passes `onAnswer`. A pointer's click counts
+  only once the buttons have stood half a second where they are: after the decision appears, moves
+  up in its lane, or drifts as a live window slides. A key press counts at once. Once one is
+  pressed, focus goes back to the block, and both say "Approving…" or "Rejecting…" and take no
+  other until the app passes a new `answerError`, the gate moves on (its status changes, or it comes
+  to another visit or attempt), or another run comes.
 - **Handoffs.** When a block is given a new handoff, its line lights up and the block shows an
   inset ring for a moment, and a screen reader hears who handed what to whom: the first three that
   arrive together, each cut to 200 characters, and how many more. Arrivals within a second are
@@ -891,8 +896,12 @@ on at that moment, not at now.
   on, in light and dark, and text is 4.5:1 or more.
 - **Text from the data.** Lane and block names, captions and what a block asks are each isolated
   (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does not reorder
-  the words after it, and the bidirectional controls are left out of tooltips, labels and what a
-  screen reader hears.
+  the words after it, and the bidirectional controls and marks are left out of tooltips, labels and
+  what a screen reader hears. A block's tooltip sets each part of the host's text apart between
+  U+2068 and U+2069. Text that is not a string is drawn as the run tree draws it: a number as
+  itself, anything else as none, and a block or lane with no name by its id.
+- **Repeated ids.** In development, the lanes warn once for each set of ids given twice, naming the
+  first 20 lane ids and block ids, their controls written as escapes.
 - **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
   block is drawn as a mark at its start, with no running length and no now line, and without
   `timeZone` the axis and the times are written in UTC, until the page has hydrated; then the
