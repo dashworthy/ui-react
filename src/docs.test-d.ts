@@ -9,7 +9,10 @@ import type {
     DocsNavItem,
     DocsPageIcon,
     DocsRouter,
+    DocsSearchPage,
+    DocsSearchProps,
     DocsSidebarProps,
+    DocsVersion,
     FieldTableNested,
     FieldTableProps,
     FieldTableRow,
@@ -18,6 +21,7 @@ import type {
     OpenGroups,
     PageFooterProps,
     ProgressBarProps,
+    ShellCli,
     StepHeadingProps,
     StepProps,
     StepsProps,
@@ -29,6 +33,7 @@ import type {
     TokenColour,
     TutorialIntroProps,
     TutorialProviderProps,
+    VersionSelectProps,
 } from './docs';
 
 // tsc (npm run typecheck) fails here if the docs entry stops exporting one of its public types.
@@ -63,4 +68,9 @@ export type DocsPublicTypes = [
     DocsNavItem,
     DocsPageIcon,
     OpenGroups,
+    DocsSearchProps,
+    DocsSearchPage,
+    DocsVersion,
+    VersionSelectProps,
+    ShellCli,
 ];
