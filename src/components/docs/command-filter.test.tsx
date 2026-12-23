@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { below, colourOf, focusRingFaults } from '../../lib/docs/contrast';
+import { stylesheetFor, winner } from '../../lib/docs/cascade';
 import { serverThenHydrate } from '../../lib/docs/server-render';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
 import { CommandFilter } from './command-filter';
 import type { CommandFilterGroup } from './command-filter';
 import { DocsRouterProvider } from './docs-router';
@@ -260,20 +261,20 @@ describe('CommandFilter', () => {
 
     it('keeps its text at 4.5:1, its placeholder and group names too', async () => {
         const { run, link } = await drawn();
-        const accent: [string, string][] = [['the accent', colourOf(run.className, 'bg')]];
+        const accent = [docsColor(run.className, 'bg')];
 
         expect(
             below(4.5, [
-                ['placeholder', colourOf(field().className, 'placeholder:text')],
-                ['typed filter', colourOf(field().className, 'text')],
-                ['group toggle', colourOf(screen.getByRole('button', { name: 'Check' }).className, 'text')],
-                ['pressed group toggle', colourOf(run.className, 'text'), accent],
-                ['program', colourOf(within(link).getByText('loom').className, 'text')],
-                ['command', colourOf(within(link).getByText('advance').className, 'text')],
-                ['arguments', colourOf(within(link).getByText(/<run>/).parentElement!.className, 'text')],
-                ['about', colourOf(within(link).getByText(/Move a run on/).className, 'text')],
-                ['group', colourOf(within(link).getByText('· Run').className, 'text')],
-                ['matched option', colourOf(within(link).getByText('--record <name>=<value>').className, 'text')],
+                ['placeholder', docsColor(field().className, 'placeholder:text')],
+                ['typed filter', docsColor(field().className, 'text')],
+                ['group toggle', docsColor(screen.getByRole('button', { name: 'Check' }).className, 'text')],
+                ['pressed group toggle', docsColor(run.className, 'text'), accent],
+                ['program', docsColor(within(link).getByText('loom').className, 'text')],
+                ['command', docsColor(within(link).getByText('advance').className, 'text')],
+                ['arguments', docsColor(within(link).getByText(/<run>/).parentElement!.className, 'text')],
+                ['about', docsColor(within(link).getByText(/Move a run on/).className, 'text')],
+                ['group', docsColor(within(link).getByText('· Run').className, 'text')],
+                ['matched option', docsColor(within(link).getByText('--record <name>=<value>').className, 'text')],
             ]),
         ).toEqual([]);
     });
@@ -283,21 +284,54 @@ describe('CommandFilter', () => {
 
         expect(
             below(3, [
-                ['field edge', colourOf(field().className, 'border')],
-                ['pressed group toggle', colourOf(run.className, 'bg')],
+                ['field edge', docsColor(field().className, 'border')],
+                ['pressed group toggle', docsColor(run.className, 'bg')],
             ]),
         ).toEqual([]);
-        expect(below(3, [['focus ring', colourOf(field().className, 'focus-visible:outline')]])).toEqual([]);
+        expect(below(3, [['focus ring', docsColor(field().className, 'focus-visible:outline')]])).toEqual([]);
     });
 
-    it('draws the docs focus ring on its field, its toggles, its commands and its clear button', () => {
+    it('draws the docs focus on its field, its toggles and its clear button, and inside the edge of each command', () => {
         const { container } = render(<CommandFilter groups={groups} />);
+        // A command fills the width of the box, which clips what draws outside it, so its outline is 2px inside its edge.
+        const inset = ['focus-visible:outline-solid', 'focus-visible:[outline-width:2px]', 'focus-visible:-outline-offset-2', 'focus-visible:outline-docs-accent'];
+        const commands = screen.getAllByRole('link');
 
-        expect(focusRingFaults(container)).toEqual([]);
+        expect(focusRingFaults(container, 'li > a')).toEqual([]);
+        expect(commands.length).toBeGreaterThan(0);
+
+        for (const command of commands) {
+            expect(inset.filter((token) => !command.classList.contains(token)), command.textContent!).toEqual([]);
+            expect([...command.classList].filter((token) => /(^|:)(outline-(none|hidden|\d+)|ring(-.+)?|outline-offset-2)$/.test(token))).toEqual([]);
+        }
 
         type('nothing like this');
 
         expect(focusRingFaults(container)).toEqual([]);
+    });
+
+    it('draws every border with a style of its own, so it shows in a shadow root too', async () => {
+        const { container } = render(<CommandFilter groups={groups} />);
+
+        // Tailwind's `border`, `border-b` and `divide-y` read --tw-border-style, which only an @property rule sets, and a shadow root registers none.
+        const faults = async () => {
+            const sheet = await stylesheetFor(container);
+
+            return [container, ...container.querySelectorAll('*')].flatMap((element) =>
+                ['top', 'right', 'bottom', 'left']
+                    .map((side) => winner(element, [`border-${side}-style`, 'border-style'], sheet))
+                    .filter((found) => found?.value.includes('--tw-border-style'))
+                    .map((found) => `<${element.tagName.toLowerCase()}> ${found!.selector}`),
+            );
+        };
+
+        // Every command, so the lines between them are drawn; then a pressed toggle and a filter.
+        const all = await faults();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+        type('record');
+
+        expect([...new Set([...all, ...(await faults())])]).toEqual([]);
     });
 
     it('hydrates the HTML the server drew, with no mismatch', async () => {

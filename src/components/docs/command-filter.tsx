@@ -2,6 +2,7 @@ import { Fragment, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import { argWords, matches, matchingOptions } from '../../lib/docs/command-filter';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { DocsLink } from './docs-router';
 import type { DocsLinkProps } from './docs-router';
@@ -40,8 +41,16 @@ type Row = CommandFilterRow & {
 
 const noSubscribe = () => () => {};
 
-/** The docs focus ring: one solid outline in the accent, 3:1 on every docs background. */
-const RING = 'focus-visible:outline-2 focus-visible:outline-docs-accent';
+/**
+ * A command's focus: a solid accent outline 2px inside its edge, as the box
+ * clips what draws outside a command, which fills its width. Not FOCUS.ring,
+ * whose outline and white ring draw outside. No outline-2: its style is a
+ * --tw-* variable, which a shadow root never gets.
+ */
+const INSET_FOCUS =
+    'focus-visible:outline-solid focus-visible:[outline-width:2px] focus-visible:-outline-offset-2 focus-visible:outline-docs-accent';
+
+/* Each border sets its own style and width: `border` and `border-b` read a variable that a shadow root never gets. */
 
 /** Every row of the groups, each with a key of its own, which stays as the filter hides rows. */
 function rowsOf(groups: CommandFilterGroup[]): Row[] {
@@ -141,8 +150,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
     };
 
     return (
-        <div className="not-prose my-6 overflow-hidden rounded-[2px] border border-docs-line bg-white font-docs-heading">
-            <div className="flex flex-wrap items-center gap-2 border-b border-docs-line p-3">
+        <div className="not-prose my-6 overflow-hidden rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white font-docs-heading">
+            <div className="flex flex-wrap items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line p-3">
                 <label htmlFor={`${id}-q`} className="sr-only">
                     Filter commands or options
                 </label>
@@ -161,8 +170,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                     aria-describedby={`${id}-count`}
                     // The placeholder is the only visible label, so it is text at 4.5:1; the edge marks the field at 3:1.
                     className={cn(
-                        'h-9 min-w-0 flex-[1_1_240px] rounded-[2px] border border-slate-500 bg-white px-2.5 text-[14px] text-docs-ink placeholder:text-slate-500 disabled:bg-docs-surface',
-                        RING,
+                        'h-9 min-w-0 flex-[1_1_240px] rounded-[2px] border-solid [border-width:1px] border-slate-500 bg-white px-2.5 text-[14px] text-docs-ink placeholder:text-slate-500 disabled:bg-docs-surface',
+                        FOCUS.ring,
                     )}
                 />
                 <div role="group" aria-label="Groups" className="flex flex-wrap gap-2">
@@ -177,8 +186,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                                 disabled={!ready}
                                 onClick={() => toggle(group.name)}
                                 className={cn(
-                                    'h-9 rounded-[2px] border px-2.5 text-[13px] focus-visible:outline-offset-2',
-                                    RING,
+                                    'h-9 rounded-[2px] border-solid [border-width:1px] px-2.5 text-[13px]',
+                                    FOCUS.ring,
                                     on
                                         ? 'border-docs-accent bg-docs-accent text-white'
                                         : 'border-docs-line bg-white text-docs-ink hover:border-slate-300 hover:bg-docs-surface',
@@ -204,8 +213,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                         type="button"
                         onClick={clear}
                         className={cn(
-                            'h-8 rounded-[2px] border border-docs-line bg-white px-2.5 text-[13px] text-docs-ink hover:bg-docs-surface focus-visible:outline-offset-2',
-                            RING,
+                            'h-8 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-2.5 text-[13px] text-docs-ink hover:bg-docs-surface',
+                            FOCUS.ring,
                         )}
                     >
                         Clear filter
@@ -218,7 +227,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                 id={`${id}-list`}
                 hidden={shown.length === 0}
                 onKeyDown={onListKey}
-                className="divide-y divide-[#f1f2f4]"
+                // A line between commands, each with its own style and width, as `divide-y` reads a variable that a shadow root never gets.
+                className="[&>li+li]:[border-top-style:solid] [&>li+li]:[border-top-width:1px] [&>li+li]:border-[#f1f2f4]"
             >
                 {shown.map((row) => {
                     // The options it matched on, when the usage does not show them.
@@ -228,10 +238,9 @@ export function CommandFilter({ groups }: CommandFilterProps) {
                         <li key={row.key}>
                             <RowLink
                                 href={row.href}
-                                // No outline-none: in Tailwind 4 it sets the outline style that outline-2 reads, and hides the ring.
                                 className={cn(
-                                    'group/row grid gap-x-4 gap-y-1 px-3.5 py-2.5 no-underline! hover:bg-docs-surface focus-visible:bg-docs-surface focus-visible:-outline-offset-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:items-baseline',
-                                    RING,
+                                    'group/row grid gap-x-4 gap-y-1 px-3.5 py-2.5 no-underline! hover:bg-docs-surface focus-visible:bg-docs-surface sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:items-baseline',
+                                    INSET_FOCUS,
                                 )}
                             >
                                 <span className="min-w-0 pl-[2ch] -indent-[2ch] font-mono text-[13px] leading-[1.6] break-words">
