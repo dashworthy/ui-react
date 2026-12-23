@@ -262,6 +262,17 @@ describe('ProblemsList', () => {
             expect(container.textContent!.length).toBeLessThan(400 + 500 * 40);
         });
 
+        it('keeps the colon after the label inline and drawn at no size, so a browser puts no space before it in a name', () => {
+            render(<ProblemsList problems={[problems[0]]} onSelect={vi.fn()} />);
+
+            const colon = screen.getByText('review → ship').closest('p')!.lastElementChild!;
+
+            // Chromium puts a space before an element that is not inline, such as sr-only's absolute one: `ship : To: …`.
+            expect(colon).toHaveTextContent(/^:$/);
+            expect(colon).toHaveClass('text-[0px]');
+            expect(colon).not.toHaveClass('sr-only');
+        });
+
         it('keeps the name of a button whose problem has a field, and of one whose target has no kind or no label', () => {
             render(
                 <ProblemsList

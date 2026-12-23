@@ -262,7 +262,9 @@ function ProblemGroupItem({
                                 <Data>{label}</Data>
                             </span>
                         )}
-                        {(kind || label) && <span className="sr-only">:</span>}
+                        {/* For the buttons' names, `Stage review: To: …`. Drawn at no size, not sr-only: Chromium puts a
+                            space before an element that is not inline in a name, as sr-only's absolute one is. */}
+                        {(kind || label) && <span className="text-[0px]">:</span>}
                     </>
                 ) : (
                     wholeLabel
