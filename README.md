@@ -1052,9 +1052,10 @@ on at that moment, not at now.
   at most; its hours fall on the hour, its days at midnight and its months on the first, in
   `timeZone`. It labels the right edge Now while anything is live.
 - **Decisions.** A block that needs a person carries its decision under it: what it asks (its
-  `reason`), with Approve and Reject only when the app passes `onAnswer`. A pointer's click counts
-  only once the buttons have stood half a second where they are: after the decision appears, moves
-  up in its lane, or drifts as a live window slides. A key press counts at once. Once one is
+  `reason`), with the run views' Approve and Reject only when the app passes `onAnswer`. A pointer's
+  click counts only once the buttons have stood half a second where they are: after the decision
+  appears, moves up in its lane, or moves under the pointer. A key press counts at once, but not a
+  key held down past its repeat. Once one is
   pressed, focus goes back to the block, and both say "Approving…" or "Rejecting…" and take no
   other until the app passes a new `answerError`, the gate moves on (its status changes, or it comes
   to another visit or attempt), or another run comes.
@@ -1067,16 +1068,24 @@ on at that moment, not at now.
   `id`. Every block also says in words who handed it work, and from which lane.
 - **Summary.** A bar over the lanes counts them and the blocks running, needing a person and
   failed; a screen reader hears a count change, but not a live block's time as it ticks.
-- **Many blocks.** At most 2,000 blocks are drawn, the latest first, as the run tree draws at most
-  2,000 cards. A "Show 2,000 more blocks" button draws the next ones back in time, tells a screen
-  reader how many it added, and takes focus to the first of them drawn. A tick draws again only the
-  live blocks: the others are placed by time through CSS variables, so only the window's change.
+- **Many lanes and blocks.** At most 2,000 lanes and blocks are drawn together, the latest blocks
+  first, each with its lane, then the lanes with none drawn, as the run tree draws at most 2,000
+  cards. A "Show more" button draws the next 2,000 back in time, tells a screen reader how many it
+  added, and takes focus to the first block of them drawn. A tick draws again only what moves: the
+  lanes with a live block, and their live blocks. The rest are placed by time through CSS
+  variables, so only the window's change.
+- **Held still while aimed at.** While the pointer is over the lanes, or focus is in them, the live
+  window holds still where it was when the person came, so a block or a decision does not slide
+  under the pointer; live blocks still grow, cut at the window's edge, and their times still tick.
+  Once the pointer and focus have gone, the window slides on to now.
 - **Phones and narrow boxes.** The lanes scroll sideways in their own box, which opens at its
   latest time (at now, while live). The lane names stay in view on the left as the lanes scroll,
   in a narrower column in a box under 32rem. The grid sits behind blocks and buttons.
 - **Colour.** Handoff lines and their arrowheads, the now line, the grid, the lanes' edges, the
   end of each block and a live block's growing edge are 3:1 or more against what they are drawn
-  on, in light and dark, and text is 4.5:1 or more.
+  on, in light and dark, and text is 4.5:1 or more. Every border has a style of its own, and the
+  selection, a block's shadow and its lit ring and the axis labels' shifts are written with values
+  of their own, so they draw in a shadow root as well.
 - **Text from the data.** Lane and block names, captions and what a block asks are each isolated
   (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does not reorder
   the words after it, and the bidirectional controls and marks are left out of tooltips, labels and
