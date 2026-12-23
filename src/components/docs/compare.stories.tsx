@@ -45,7 +45,7 @@ export const Yaml: Story = {
                 </>
             ),
             lang: 'yaml',
-            code: ['      gates:', '        plan-ok:', '          prompt: Build to this plan?', '          at: leave'].join('\n'),
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave'].join('\n'),
         },
         right: {
             title: (
@@ -55,11 +55,11 @@ export const Yaml: Story = {
             ),
             lang: 'yaml',
             code: [
-                '      gates:',
-                '        plan-ok:',
-                '          prompt: Build to this plan?',
-                '          at: leave                # stop after the stage',
-                '          onReject: plan           # a rejection goes back to plan',
+                'gates:',
+                '  plan-ok:',
+                '    prompt: Build to this plan?',
+                '    at: leave       # stop after it',
+                '    onReject: plan  # back to plan',
             ].join('\n'),
         },
     },
@@ -70,5 +70,23 @@ export const Untitled: Story = {
     args: {
         wrong: { lang: 'sh', code: 'loom gate approve r-0001' },
         right: { lang: 'sh', code: 'loom gate approve r-0001 --reason "plan looks right"' },
+    },
+};
+
+/** Each side over the file it is from. */
+export const WithFiles: Story = {
+    args: {
+        wrong: {
+            title: 'A gate that ends the run',
+            file: 'loom/flows/default.yaml',
+            lang: 'yaml',
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave'].join('\n'),
+        },
+        right: {
+            title: 'A gate that goes back to plan',
+            file: 'loom/flows/default.yaml',
+            lang: 'yaml',
+            code: ['gates:', '  plan-ok:', '    prompt: Build to this plan?', '    at: leave', '    onReject: plan'].join('\n'),
+        },
     },
 };

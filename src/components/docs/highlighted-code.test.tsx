@@ -32,11 +32,44 @@ describe('HighlightedCode', () => {
         expect(container.querySelector('code')).toHaveTextContent('name: change # the flow');
     });
 
+    it('shows code it coloured before in colour at once, as when a tab or card mounts it again', async () => {
+        const first = render(<HighlightedCode code="name: change # the flow" lang="yaml" />);
+
+        await screen.findByText('name');
+        first.unmount();
+
+        render(<HighlightedCode code="name: change # the flow" lang="yaml" />);
+
+        // No waiting: the first paint is in colour.
+        expect(screen.getByText('name')).toHaveStyle({ color: '#38bdf8' });
+    });
+
+    it('shows text written on Windows without its \\r', () => {
+        const { container } = render(<HighlightedCode code={'{"seq":1}\r\n{"seq":2}'} lang="jsonl" />);
+
+        expect(container.querySelector('code')?.textContent).toBe('{"seq":1}\n{"seq":2}');
+    });
+
     it('keeps a language it does not colour plain', async () => {
         const { container } = render(<HighlightedCode code={'{"seq":1}'} lang="jsonl" />);
 
         await Promise.resolve();
 
         expect(container.querySelector('code')?.innerHTML).toBe('{"seq":1}');
+    });
+});
+
+describe('HighlightedCode, for a line wider than its block', () => {
+    it('shows a scrollbar under the code that the reader can see, not only an overlay that shows on scroll', () => {
+        const { container } = render(<HighlightedCode code="name: change" lang="yaml" />);
+        const classes = container.querySelector('pre')?.className.split(/\s+/) ?? [];
+
+        expect(classes).toEqual(
+            expect.arrayContaining([
+                'overflow-x-auto',
+                '[&::-webkit-scrollbar]:h-2',
+                '[&::-webkit-scrollbar-thumb]:bg-slate-500',
+            ]),
+        );
     });
 });

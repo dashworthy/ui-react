@@ -2,6 +2,8 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
+import { below } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { ArrowMarkers, Connector, DIAGRAM_LINE, DIAGRAM_LOOP, nodeClasses, NodeMark } from './diagram-parts';
 
 function path(element: ReactElement): SVGPathElement {
@@ -75,5 +77,17 @@ describe('NodeMark', () => {
         expect(render(<NodeMark kind="gate" />).container.firstElementChild).toHaveClass('bg-docs-accent');
         expect(render(<NodeMark kind="command" />).container).toHaveTextContent('$');
         expect(render(<NodeMark kind="agent" />).container).toBeEmptyDOMElement();
+    });
+});
+
+describe('the connector colours', () => {
+    it('draw each route and loop at 3:1 on the figure, a group and white, as WCAG asks of a graphic that carries meaning', () => {
+        // Hex colours, as test-contrast names them: `[#rrggbb]`.
+        const pairs: ContrastPair[] = [
+            ['route', `[${DIAGRAM_LINE}]`, ['docs-surface', 'docs-page', 'white']],
+            ['loop', `[${DIAGRAM_LOOP}]`, ['docs-surface', 'docs-page', 'white']],
+        ];
+
+        expect(below(3, pairs)).toEqual([]);
     });
 });

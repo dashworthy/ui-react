@@ -10,8 +10,13 @@
  * Options in the same brackets, as in `[--quiet --log <file>]`, go
  * together. A word of choices, as in `gate approve|reject`, is an argument to
  * pick. Several lines of one command are its forms: the builder keeps to
- * options that at least one form allows together.
+ * the options and arguments that at least one form allows together.
  */
+
+/** A record's own entry, never one it inherits: `constructor` is no entry of `{}`. */
+export function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+    return Object.hasOwn(record, key) ? record[key] : undefined;
+}
 
 export type Value = {
     /** The placeholder without its brackets, such as `title` or `name=value`. */
@@ -159,9 +164,26 @@ function parseAlts(tokens: Token[], from: number): [Node[][], number] | null {
     return [alts, i];
 }
 
+/**
+ * Whether a placeholder is a choice of values, as `<passed|failed>`: one
+ * `<…>` with a bar inside, between other characters, and no `=`. Found by
+ * index, in time linear in the placeholder; a pattern took time quadratic in
+ * its bars.
+ */
+function isChoice(text: string): boolean {
+    if (!text.startsWith('<') || !text.endsWith('>') || text.length < 2) {
+        return false;
+    }
+
+    const inner = text.slice(1, -1);
+    const bar = inner.indexOf('|', 1);
+
+    return !/[<>=]/.test(inner) && bar !== -1 && bar <= inner.length - 2;
+}
+
 function valueOf(text: string, optional: boolean): Value {
     const name = text.replace(/[<>]/g, '');
-    const choices = /^<[^<>=]+\|[^<>=]+>$/.test(text) ? name.split('|') : null;
+    const choices = isChoice(text) ? name.split('|') : null;
 
     return { name, optional, choices };
 }
@@ -359,7 +381,7 @@ export function parseLine(
  */
 export function parseUsage(code: string): CommandUsage | null {
     const lines = code
-        .split('\n')
+        .split(/\r\n?|\n/)
         .map((line) => line.trim())
         .filter((line) => line !== '' && !line.startsWith('#'));
     const parsed = lines.map(parseLine);
@@ -424,27 +446,44 @@ export function allArgs(usage: CommandUsage): ArgSpec[] {
     return [...seen.values()];
 }
 
-/** The forms that allow every one of these options together. */
-export function formsFor(usage: CommandUsage, flags: string[]): UsageForm[] {
+/**
+ * The forms that allow every one of these options together, and have every
+ * one of these arguments: `loom status --all` has no `<run>`.
+ */
+export function formsFor(
+    usage: CommandUsage,
+    flags: string[],
+    args: string[] = [],
+): UsageForm[] {
     return usage.forms.filter((form) => {
         const options = flags.map((flag) =>
             form.options.find((o) => o.flag === flag),
         );
 
-        return options.every(
-            (option) =>
-                option !== undefined &&
-                !option.excludes.some((other) => flags.includes(other)),
+        return (
+            options.every(
+                (option) =>
+                    option !== undefined &&
+                    !option.excludes.some((other) => flags.includes(other)),
+            ) && args.every((name) => form.args.some((arg) => arg.name === name))
         );
     });
+}
+
+/** The arguments given a value, by name. */
+export function filledArgs(state: Pick<BuildState, 'args'>): string[] {
+    return Object.keys(state.args).filter((name) =>
+        (own(state.args, name) ?? []).some((value) => value.trim() !== ''),
+    );
 }
 
 /** The options that every form still open needs. */
 export function requiredOptions(
     usage: CommandUsage,
     flags: string[],
+    args: string[] = [],
 ): string[] {
-    const forms = formsFor(usage, flags);
+    const forms = formsFor(usage, flags, args);
 
     return allOptions(usage)
         .map((option) => option.flag)
@@ -508,20 +547,53 @@ export function canAdd(
     flag: string,
 ): { ok: true; adds: string[] } | { ok: false; reason: string } {
     const chosen = Object.keys(state.options);
+    const args = filledArgs(state);
     const adds = withNeeds(usage, flag).filter((f) => !chosen.includes(f));
 
-    if (formsFor(usage, [...chosen, ...adds]).length > 0) {
+    if (formsFor(usage, [...chosen, ...adds], args).length > 0) {
         return { ok: true, adds };
     }
 
-    const clash = chosen.find(
-        (other) => formsFor(usage, [other, ...adds]).length === 0,
-    );
+    const clash =
+        chosen.find((other) => formsFor(usage, [other, ...adds]).length === 0) ??
+        args
+            .filter((name) => formsFor(usage, adds, [name]).length === 0)
+            .map((name) => `<${name}>`)[0];
 
     return {
         ok: false,
         reason: clash ? `Not with ${clash}` : 'Not with these options',
     };
+}
+
+/**
+ * How an argument's field stands, or null when it is free: off, with why,
+ * when the options and other arguments put in leave no form that has it,
+ * as `--all` leaves `loom status` without a `<run>`. A field with a value
+ * is never off, so the reader can always take the value back.
+ */
+export function argNote(
+    usage: CommandUsage,
+    form: FormState,
+    name: string,
+): { off: true; note: string } | null {
+    const chosen = Object.keys(stateOf(usage, form).options);
+    const others = filledArgs(form).filter((other) => other !== name);
+
+    if (
+        filledArgs(form).includes(name) ||
+        formsFor(usage, chosen, [...others, name]).length > 0
+    ) {
+        return null;
+    }
+
+    const clash =
+        chosen.find((flag) => formsFor(usage, [flag], [name]).length === 0) ??
+        others
+            .filter((other) => formsFor(usage, [], [other, name]).length === 0)
+            .map((other) => `<${other}>`)[0];
+
+    return { off: true, note: clash ? `Not with ${clash}` : 'Not with these options' };
 }
 
 /* The form: every option is a field, in the command once filled in or ticked. */
@@ -560,9 +632,9 @@ function putIn(usage: CommandUsage, form: FormState): string[] {
     return allOptions(usage)
         .filter((option) =>
             option.value && !option.value.optional
-                ? filled(form.values[option.flag]).length > 0
-                : form.ticked[option.flag] === true ||
-                  filled(form.values[option.flag]).length > 0,
+                ? filled(own(form.values, option.flag)).length > 0
+                : own(form.ticked, option.flag) === true ||
+                  filled(own(form.values, option.flag)).length > 0,
         )
         .map((option) => option.flag);
 }
@@ -576,7 +648,7 @@ export function chosenOptions(usage: CommandUsage, form: FormState): string[] {
         putIn(usage, form).flatMap((flag) => withNeeds(usage, flag)),
     );
 
-    for (const flag of requiredOptions(usage, [...chosen])) {
+    for (const flag of requiredOptions(usage, [...chosen], filledArgs(form))) {
         for (const needed of withNeeds(usage, flag)) {
             chosen.add(needed);
         }
@@ -593,7 +665,7 @@ export function stateOf(usage: CommandUsage, form: FormState): BuildState {
         args: form.args,
         options: Object.fromEntries(
             chosenOptions(usage, form).map((flag) => {
-                const values = filled(form.values[flag]);
+                const values = filled(own(form.values, flag));
 
                 return [flag, values.length > 0 ? values : ['']];
             }),
@@ -613,7 +685,7 @@ export function fieldNote(
     const state = stateOf(usage, form);
     const mine = putIn(usage, form);
 
-    if (!state.options[flag]) {
+    if (!own(state.options, flag)) {
         const check = canAdd(usage, state, flag);
 
         return check.ok ? null : { off: true, note: check.reason };
@@ -656,9 +728,32 @@ export function valueProblem(
         return /^[^=\s]+=/.test(value) ? null : `Write it as ${name}`;
     }
 
-    const check = Object.hasOwn(checks, name) ? checks[name] : undefined;
+    const check = own(checks, name);
 
-    return check && !check.test.test(value) ? `Give ${check.want}` : null;
+    if (!check) {
+        return null;
+    }
+
+    // A pattern with the g or y flag keeps where it last matched, and would
+    // answer the same value differently each time: start it from 0.
+    check.test.lastIndex = 0;
+
+    return check.test.test(value) ? null : `Give ${check.want}`;
+}
+
+/**
+ * Why a value of an argument does not fit, or null when it fits: as a value
+ * of its placeholder, and not starting with `-`, which the command would
+ * read as an option, as it would `--help`.
+ */
+export function argProblem(
+    name: string,
+    value: string,
+    checks: Readonly<Record<string, ValueCheck>> = VALUE_CHECKS,
+): string | null {
+    return value.startsWith('-')
+        ? 'Give a value that does not start with -'
+        : valueProblem(name, value, checks);
 }
 
 /** Everything that stops the command from running as built, in order. */
@@ -669,11 +764,17 @@ export function problems(
 ): string[] {
     const found: string[] = [];
     const chosen = Object.keys(state.options);
+    const args = filledArgs(state);
+    const fitting = formsFor(usage, chosen, args);
+    // The line the command is built from: its arguments are the ones needed.
+    const form = formOf(usage, state);
 
     for (const arg of allArgs(usage)) {
-        const values = state.args[arg.name] ?? [];
+        const values = own(state.args, arg.name) ?? [];
+        const given = values.some((v) => v.trim() !== '');
+        const required = form.args.some((each) => each.name === arg.name && each.required);
 
-        if (arg.required && values.every((v) => v.trim() === '')) {
+        if (required && !given) {
             found.push(
                 arg.word
                     ? `Choose ${arg.choices!.join(' or ')}.`
@@ -681,8 +782,22 @@ export function problems(
             );
         }
 
+        if (given && fitting.length === 0) {
+            const clash =
+                chosen.find((flag) => formsFor(usage, [flag], [arg.name]).length === 0) ??
+                args
+                    .filter((other) => other !== arg.name && formsFor(usage, [], [other, arg.name]).length === 0)
+                    .map((other) => `<${other}>`)[0];
+
+            if (clash !== undefined && !found.some((each) => each.startsWith(`${clash} does not go with <${arg.name}>`))) {
+                found.push(`<${arg.name}> does not go with ${clash}.`);
+            }
+        }
+
         for (const value of values) {
-            const problem = valueProblem(arg.name, value.trim(), checks);
+            const problem = arg.word
+                ? valueProblem(arg.name, value.trim(), checks)
+                : argProblem(arg.name, value.trim(), checks);
 
             if (problem) {
                 found.push(`<${arg.name}>: ${problem}.`);
@@ -690,14 +805,14 @@ export function problems(
         }
     }
 
-    for (const flag of requiredOptions(usage, chosen)) {
+    for (const flag of requiredOptions(usage, chosen, args)) {
         if (!chosen.includes(flag)) {
             found.push(`Add ${flag}.`);
         }
     }
 
     for (const option of allOptions(usage)) {
-        const values = state.options[option.flag];
+        const values = own(state.options, option.flag);
 
         if (!values || !option.value) {
             continue;
@@ -723,24 +838,43 @@ export function problems(
     return found;
 }
 
-/** A value as a shell reads it: as it is when it is safe, else in double quotes. */
+/**
+ * A value as a shell reads it: as it is when it is safe, else in single
+ * quotes, with a `'` in it written `'\''`. Inside single quotes nothing
+ * expands, `!` too, which bash and zsh read for history even inside double
+ * quotes. A value that starts with `=` is quoted, as zsh would expand it.
+ */
 export function shellQuote(value: string): string {
-    if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
+    if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value) && !value.startsWith('=')) {
         return value;
     }
 
-    return `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
+    return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-/** The command as built, in the order of the first form that allows it. */
-export function commandLine(usage: CommandUsage, state: BuildState): string {
+/**
+ * The usage line a command is built from: the first that allows the options
+ * and has the arguments given; else the first that allows the options; else
+ * the first.
+ */
+export function formOf(usage: CommandUsage, state: BuildState): UsageForm {
     const chosen = Object.keys(state.options);
-    const form = formsFor(usage, chosen)[0] ?? usage.forms[0]!;
+
+    return (
+        formsFor(usage, chosen, filledArgs(state))[0] ??
+        formsFor(usage, chosen)[0] ??
+        usage.forms[0]!
+    );
+}
+
+/** The command as built, in the order of the form it is built from (see formOf). */
+export function commandLine(usage: CommandUsage, state: BuildState): string {
+    const form = formOf(usage, state);
     const words = [usage.program, usage.command];
 
     for (const part of form.parts) {
         if (part.kind === 'arg') {
-            const values = (state.args[part.name] ?? [])
+            const values = (own(state.args, part.name) ?? [])
                 .map((value) => value.trim())
                 .filter((value) => value !== '');
             const arg = form.args.find((a) => a.name === part.name);
@@ -757,7 +891,7 @@ export function commandLine(usage: CommandUsage, state: BuildState): string {
 
         const option = form.options.find((o) => o.flag === part.flag);
 
-        for (const value of state.options[part.flag] ?? []) {
+        for (const value of own(state.options, part.flag) ?? []) {
             words.push(part.flag);
 
             if (option?.value && value.trim() !== '') {
@@ -765,6 +899,19 @@ export function commandLine(usage: CommandUsage, state: BuildState): string {
             } else if (option?.value && !option.value.optional) {
                 words.push(`<${option.value.name}>`);
             }
+        }
+    }
+
+    // An argument given that this form has no place for still shows, at the
+    // end, so nothing typed is dropped: problems() says it does not fit.
+    for (const name of filledArgs(state)) {
+        if (!form.parts.some((part) => part.kind === 'arg' && part.name === name)) {
+            words.push(
+                ...(own(state.args, name) ?? [])
+                    .map((value) => value.trim())
+                    .filter((value) => value !== '')
+                    .map(shellQuote),
+            );
         }
     }
 

@@ -74,7 +74,7 @@ export const Script: Story = {
     args: {
         code: [
             'git clone https://github.com/workflowable/loom.git && cd loom',
-            'npm ci                                        # also builds Loom',
+            'npm ci                                            # also builds Loom',
             'ln -s "$PWD/dist/bin/cli.js" ~/.local/bin/loom    # any folder on your PATH',
         ].join('\n'),
     },
