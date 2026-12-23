@@ -1,6 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { below, colourOf, compileDocsCss, onDocsBackgrounds, rulesFor } from '../../lib/docs/css-checks';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseLanes } from '../../lib/docs/lanes-spec';
 import { Lanes } from './lanes';
@@ -17,6 +20,7 @@ const agentRun = [
 
 describe('Lanes', () => {
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
@@ -33,18 +37,19 @@ describe('Lanes', () => {
         }
     });
 
-    it('draws each call and note as a step, in turn', () => {
+    it('draws each call and note as a step, in turn, telling a screen reader who calls whom', () => {
         render(<Lanes source={agentRun} />);
 
         const steps = within(screen.getByRole('list')).getAllByRole('listitem');
 
         expect(steps.map((step) => step.textContent)).toEqual([
-            'Run the factory on "Add a --version flag"',
-            'loom start --title "Add a --version flag"',
-            'the stage, its prompt and its routes',
-            'a subagent does the stage',
-            'r-0001 ended: done',
+            'You to Your coding agent: Run the factory on "Add a --version flag"',
+            'Your coding agent to Loom: loom start --title "Add a --version flag"',
+            'Loom to Your coding agent: the stage, its prompt and its routes',
+            'Note, Your coding agent: a subagent does the stage',
+            'Loom to Your coding agent: r-0001 ended: done',
         ]);
+        expect(screen.getByText('Note, Your coding agent:')).toHaveClass('sr-only');
     });
 
     it('spans a call between its lanes, with its arrow pointing the way it goes', () => {
@@ -78,6 +83,7 @@ describe('Lanes', () => {
 
         expect(step.querySelector('svg')).toBeNull();
         expect((step.firstElementChild as HTMLElement).style.textAlign).toBe('left');
+        expect(step).toHaveTextContent('r-0001, to itself: plan, build, then open-pr');
     });
 
     it('marks code in backticks, and keeps its hyphens from breaking', () => {
@@ -87,6 +93,89 @@ describe('Lanes', () => {
 
         expect(code.tagName).toBe('CODE');
         expect(code.parentElement).toHaveTextContent('runs loom next r\u20110001 again');
+    });
+
+    it('shows a backtick with no partner as it is, and eats no character', () => {
+        render(<Lanes source={'lanes: agent | loom\nagent -> loom: `loom next\nloom -> agent: runs `loom next` then `x'} />);
+
+        const [open, partnered] = screen.getAllByRole('listitem');
+
+        expect(open).toHaveTextContent(/: `loom next$/);
+        expect(open.querySelector('code')).toBeNull();
+        expect(partnered).toHaveTextContent(/: runs loom next then `x$/);
+        expect(partnered.querySelector('code')).toHaveTextContent('loom next');
+    });
+
+    it("keeps the article's code style off a label's code", async () => {
+        render(
+            <article className="prose docs-prose">
+                <Lanes source={'lanes: agent | loom\nagent -> loom: runs `loom next` again'} />
+            </article>,
+        );
+
+        const code = screen.getByText('loom next');
+        const rules = await compileDocsCss(['prose', 'docs-prose', 'not-prose', ...code.className.split(' ')]);
+
+        expect(code.tagName).toBe('CODE');
+        expect(rulesFor(code, rules).filter((rule) => rule.selector.includes('prose')).map((rule) => rule.selector)).toEqual([]);
+    });
+
+    it('draws its arrows at 3:1 and its text at 4.5:1 on the light backgrounds', () => {
+        render(<Lanes source={'lanes: agent | loom\nagent -> loom: runs `loom next`\nnote loom: waits'} />);
+
+        const [call, note] = within(screen.getByRole('list')).getAllByRole('listitem');
+        const line = call.lastElementChild as HTMLElement;
+        const head = line.querySelector('svg') as SVGElement;
+        const label = call.firstElementChild as HTMLElement;
+
+        expect(
+            below(3, [
+                ...onDocsBackgrounds('arrow', colourOf(line.className, 'bg')),
+                ...onDocsBackgrounds('arrowhead', colourOf(head.getAttribute('class') ?? '', 'text')),
+            ]),
+        ).toEqual([]);
+        expect(
+            below(4.5, [
+                ...onDocsBackgrounds('label', colourOf(label.className, 'text')),
+                ...onDocsBackgrounds('code', colourOf(screen.getByText('loom next').className, 'text')),
+                ...onDocsBackgrounds('note', colourOf((note.firstElementChild as HTMLElement).className, 'text')),
+            ]),
+        ).toEqual([]);
+        expect(below(4.5, [['lane head', colourOf(screen.getByText('agent').className, 'text'), 'docs-ink', colourOf(screen.getByText('agent').className, 'bg')]])).toEqual([]);
+    });
+
+    it('gives each lane head its own key, so lanes with one label draw without a warning', () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        render(<Lanes source={'lanes: a=run | b=run\na -> b: waits'} />);
+
+        expect(screen.getAllByText('run')).toHaveLength(2);
+        expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('draws the same lanes on the server and in the page', async () => {
+        const html = renderToString(<Lanes source={agentRun} />);
+        const container = document.createElement('div');
+        const errors: unknown[] = [];
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        expect(html).toContain('a subagent does the stage');
+
+        container.innerHTML = html;
+        document.body.append(container);
+
+        const root = await act(async () =>
+            hydrateRoot(container, <Lanes source={agentRun} />, { onRecoverableError: (error) => errors.push(error) }),
+        );
+
+        try {
+            expect(errors).toEqual([]);
+            expect(consoleError).not.toHaveBeenCalled();
+            expect(within(container).getByText('r-0001 ended: done')).toBeInTheDocument();
+        } finally {
+            act(() => root.unmount());
+            container.remove();
+        }
     });
 
     it('shows a whole label in mono when it starts with one of the commands', () => {
