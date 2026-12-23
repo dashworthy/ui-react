@@ -3,7 +3,7 @@ import { useMemo, useRef } from 'react';
 
 import { parseTree } from '../../lib/docs/tree-spec';
 import type { TreeRowSpec, TreeSpec } from '../../lib/docs/tree-spec';
-import { progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
+import { LONGEST_PLAY_MS, progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
 import { cn } from '../../lib/utils';
 import { FigureFrame } from './figure-frame';
 
@@ -14,8 +14,11 @@ import { FigureFrame } from './figure-frame';
  * holds each file, and how deep.
  */
 
-/** The ms between one row's scroll-in and the next's. */
+/** The ms between one row's scroll-in and the next's, for a tree that plays in LONGEST_PLAY_MS. */
 const TREE_GAP = 70;
+/** The ms a row takes to play in, and the ms the play lasts after the last row begins. */
+const ROW_PLAY = 260;
+const TREE_TAIL = 320;
 
 export type FolderTreeProps =
     | {
@@ -95,7 +98,9 @@ function treeNodes(rows: readonly TreeRowSpec[]): TreeNode[] {
 function TreeFigure({ spec }: { spec: TreeSpec }) {
     const { rows } = spec;
     const ref = useRef<HTMLElement>(null);
-    const { time, replay, canPlay } = useScrollIn(ref, rows.length * TREE_GAP + 320);
+    // A tree too long to play in LONGEST_PLAY_MS at TREE_GAP plays its rows closer together.
+    const gap = Math.min(TREE_GAP, (LONGEST_PLAY_MS - TREE_TAIL) / Math.max(rows.length, 1));
+    const { time, replay, canPlay } = useScrollIn(ref, rows.length * gap + TREE_TAIL);
     // Worked out once a spec, not on every frame of the scroll-in.
     const nodes = useMemo(() => treeNodes(rows), [rows]);
 
@@ -108,10 +113,10 @@ function TreeFigure({ spec }: { spec: TreeSpec }) {
         >
             <ul
                 role="list"
-                className="mx-auto max-w-xl list-none rounded-[2px] border border-docs-line bg-white py-2 pl-0 font-mono text-[12px]"
+                className="mx-auto max-w-xl list-none rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white py-2 pl-0 font-mono text-[12px]"
             >
                 {nodes.map((node) => (
-                    <TreeItem key={node.at} node={node} time={time} />
+                    <TreeItem key={node.at} node={node} time={time} gap={gap} />
                 ))}
             </ul>
         </FigureFrame>
@@ -119,11 +124,11 @@ function TreeFigure({ spec }: { spec: TreeSpec }) {
 }
 
 /** A row, and the list of the rows in it when it is a folder that holds any. */
-function TreeItem({ node, time }: { node: TreeNode; time: number }) {
+function TreeItem({ node, time, gap }: { node: TreeNode; time: number; gap: number }) {
     const { at, row, guides, children } = node;
     const folder = row.name.endsWith('/');
     const Icon = folder ? Folder : FileText;
-    const shown = progress(time, at * TREE_GAP, 260);
+    const shown = progress(time, at * gap, ROW_PLAY);
 
     return (
         <li>
@@ -162,7 +167,7 @@ function TreeItem({ node, time }: { node: TreeNode; time: number }) {
             {children.length > 0 && (
                 <ul role="list" className="m-0 list-none p-0">
                     {children.map((child) => (
-                        <TreeItem key={child.at} node={child} time={time} />
+                        <TreeItem key={child.at} node={child} time={time} gap={gap} />
                     ))}
                 </ul>
             )}
@@ -173,7 +178,7 @@ function TreeItem({ node, time }: { node: TreeNode; time: number }) {
 /** A spec that does not parse, shown as it is in a plain code block. */
 function TreeSource({ source }: { source: string }) {
     return (
-        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
             <code>{source}</code>
         </pre>
     );

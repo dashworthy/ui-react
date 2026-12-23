@@ -56,4 +56,33 @@ describe('FigureFrame', () => {
             '[ fig. figures of a run ]',
         ]);
     });
+
+    it('takes a caption that starts with Figure as it is', () => {
+        render(
+            <>
+                <FigureFrame caption="Figure 2 — the run" label="A">
+                    <p>A</p>
+                </FigureFrame>
+                <FigureFrame caption="FIGURE 3: the gate" label="B">
+                    <p>B</p>
+                </FigureFrame>
+            </>,
+        );
+
+        expect(screen.getAllByRole('figure').map((figure) => figure.querySelector('figcaption')?.textContent)).toEqual([
+            '[ Figure 2 — the run ]',
+            '[ FIGURE 3: the gate ]',
+        ]);
+    });
+
+    it('draws the replay control above what the figure holds, such as a terminal bar', () => {
+        render(
+            <FigureFrame caption={null} label="A flow" onReplay={() => {}}>
+                <p>x</p>
+            </FigureFrame>,
+        );
+
+        // The control and a terminal's bar are both positioned; with no z-index, the bar, later in the tree, paints over it.
+        expect(screen.getByRole('button', { name: 'Play the figure again' }).className).toMatch(/(?:^|\s)z-(?:\d+|\[\d+\])(?:\s|$)/);
+    });
 });

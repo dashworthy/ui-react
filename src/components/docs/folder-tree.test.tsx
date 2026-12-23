@@ -1,3 +1,4 @@
+import { compile, optimize } from '@tailwindcss/node';
 import { act, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseTree } from '../../lib/docs/tree-spec';
+import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
 import { FolderTree } from './folder-tree';
 
 const loomFolder = [
@@ -28,6 +30,19 @@ function folderOf(name: string): string | null {
     const folder = screen.getByText(name).closest('li')?.parentElement?.closest('li');
 
     return folder?.querySelector(':scope > .flex.items-stretch .flex.items-center')?.textContent ?? null;
+}
+
+/**
+ * The rules of the CSS Tailwind builds for every class in an element that
+ * read --tw-border-style: only Tailwind's @property rules set it, and a
+ * shadow root does not register them, so such a border does not show there.
+ */
+async function bordersOnATailwindVariable(root: Element): Promise<string[]> {
+    const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
+    const compiler = await compile("@import 'tailwindcss';\n@import '../../theme.css';\n", { base: __dirname, onDependency: () => {} });
+    const css = optimize(compiler.build([...new Set(classes)].filter(Boolean))).code;
+
+    return [...css.matchAll(/([^{};]+)\{[^{}]*var\(\s*--tw-border-style\s*\)/g)].map((match) => match[1].trim());
 }
 
 describe('FolderTree', () => {
@@ -93,6 +108,38 @@ describe('FolderTree', () => {
         // A frame may read each row once; working the guides out again reads them about rows² times.
         expect(reads).toBeLessThanOrEqual(rows.length);
         expect(row('f1').style.opacity).not.toBe('1');
+    });
+
+    it('plays a tree of many rows whole within the longest play', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        stubIntersectionObserver();
+
+        // 160 rows, 70ms apart, would take 11.5s.
+        const rows = Array.from({ length: 160 }, (_, n) => ({ depth: n === 0 ? 0 : 1, name: n === 0 ? 'loom/' : `f${n}` }));
+
+        render(<FolderTree spec={{ caption: null, rows }} />);
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 1 });
+        act(() => vi.advanceTimersByTime(16));
+
+        expect(row('f159').style.opacity).toBe('0');
+
+        // Before the longest play is up, and the figure is drawn whole anyway, the last row has played in.
+        act(() => vi.advanceTimersByTime(LONGEST_PLAY_MS - 100));
+
+        expect(row('f159').style.opacity).toBe('1');
+    });
+
+    it('draws each border with a style and width of its own, so it shows in a shadow root', async () => {
+        const { container, unmount } = render(<FolderTree source={loomFolder} />);
+
+        expect(await bordersOnATailwindVariable(container)).toEqual([]);
+        unmount();
+
+        const plain = render(<FolderTree source={'loom/\n   flows/'} />);
+
+        expect(plain.container.querySelector('pre')).not.toBeNull();
+        expect(await bordersOnATailwindVariable(plain.container)).toEqual([]);
     });
 
     it('draws the same tree on the server and in the page', async () => {
