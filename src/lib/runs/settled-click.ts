@@ -35,16 +35,16 @@ export type SettledClick = {
  * was on, and goes back to the step when that button goes.
  */
 export function useSettledClick(place?: unknown): SettledClick {
-    const times = useRef({ since: Number.POSITIVE_INFINITY, pressed: Number.NEGATIVE_INFINITY });
+    const times = useRef({ since: Number.POSITIVE_INFINITY, pressed: false });
 
     useLayoutEffect(() => {
-        times.current.since = clickClock.now();
+        times.current = { since: clickClock.now(), pressed: false };
     }, [place]);
 
     return useMemo(
         () => ({
             onPointerDown: () => {
-                times.current.pressed = clickClock.now();
+                times.current.pressed = true;
             },
             counts: (event) => {
                 if (event.detail === 0) {
@@ -53,7 +53,7 @@ export function useSettledClick(place?: unknown): SettledClick {
 
                 const { since, pressed } = times.current;
 
-                return pressed >= since && clickClock.now() - since >= SETTLE_MS;
+                return pressed && clickClock.now() - since >= SETTLE_MS;
             },
         }),
         [],

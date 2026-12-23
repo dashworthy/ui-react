@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock } from '../../lib/runs/settled-click';
 import { RUN_STATUSES, statusLabel } from '../../lib/runs/status';
-import type { RunStatus, RunTimelineStep } from '../../lib/runs/types';
+import type { RunAnswer, RunStatus, RunTimelineStep } from '../../lib/runs/types';
 import { notStartedRun } from './run-fixtures';
 import { RunTimeline } from './run-timeline';
 import {
@@ -59,6 +60,19 @@ const announcer = () => document.querySelector<HTMLElement>('[data-slot="run-tim
 
 afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
+});
+
+/*
+ | A pointer's click on Approve, Reject, Stop or Retry counts only half a
+ | second after the button appeared or moved (see run-timeline-gates.test).
+ | The guard's clock moves on a second each time it is read, so the clicks
+ | here count.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
 });
 
 describe('RunTimeline order', () => {
@@ -346,18 +360,18 @@ describe('RunTimeline gates', () => {
         expect(within(gate).queryByRole('button')).toBeNull();
     });
 
-    it('answers a waiting gate through the app, when it passes onAnswer', async () => {
+    /* One answer to a gate: a second press, of either button, sends nothing more. */
+    it('answers a waiting gate through the app, once, when it passes onAnswer', async () => {
         const onAnswer = vi.fn();
 
         render(<RunTimeline run={releaseTimeline(T0)} now={T0} onAnswer={onAnswer} />);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Sign-off' }));
-        await userEvent.click(screen.getByRole('button', { name: 'Reject Sign-off' }));
+        const reject = screen.getByRole('button', { name: 'Reject Sign-off' });
 
-        expect(onAnswer.mock.calls.map(([gate, answer]) => [gate.id, answer])).toEqual([
-            ['sign-off', 'approve'],
-            ['sign-off', 'reject'],
-        ]);
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Sign-off' }));
+        await userEvent.click(reject);
+
+        expect(onAnswer.mock.calls.map(([gate, answer]) => [gate.id, answer])).toEqual([['sign-off', 'approve']]);
     });
 
     /* The buttons go with the wait they answered, so focus goes back to the step rather than to the page. */
@@ -766,5 +780,350 @@ describe('RunTimeline at length', () => {
 
         expect(fireEvent.keyDown(name, { key: 'a' })).toBe(true);
         expect(fireEvent.keyDown(name, { key: 'ArrowDown' })).toBe(false);
+    });
+});
+
+describe('RunTimeline across runs', () => {
+    const runA = () => run([node('test', 'running', { start: at(0), children: [node('test/unit', 'running', { start: at(1) })] })]);
+    const runB = () =>
+        node('Run 82', 'failed', {
+            start: at(0),
+            end: at(9),
+            children: [
+                node('build', 'done', { start: at(0), end: at(1) }),
+                node('test', 'failed', { start: at(1), end: at(9), children: [node('test/unit', 'failed', { start: at(1), end: at(9) })] }),
+            ],
+        });
+
+    /* Runs of one workflow reuse their steps' ids: what the reader did in one run is not the next run's. */
+    it('starts afresh on a run with another id: its failed branch opens though the run before had it closed', async () => {
+        const { rerender } = render(<RunTimeline run={runA()} now={T0 + 5_000} />);
+
+        await userEvent.click(screen.getByRole('button', { name: '1 sub-step of test' }));
+
+        expect(queryStep('test/unit')).toBeNull();
+
+        rerender(<RunTimeline run={runB()} now={T0 + 10_000} />);
+
+        expect(queryStep('test/unit')).not.toBeNull();
+    });
+
+    it('forgets the step selected in the run before', async () => {
+        const { rerender } = render(<RunTimeline run={runA()} now={T0 + 5_000} onSelect={() => {}} />);
+
+        await userEvent.click(within(step('test')).getByRole('button', { name: 'test' }));
+        rerender(<RunTimeline run={runB()} now={T0 + 10_000} onSelect={() => {}} />);
+
+        expect(step('test')).not.toHaveAttribute('aria-current');
+    });
+
+    /* A screen reader is told of a run's changes, not read a whole other run. */
+    it('announces nothing on a switch to a run with another id', () => {
+        const { rerender } = render(<RunTimeline run={runA()} now={T0 + 5_000} />);
+
+        rerender(<RunTimeline run={runB()} now={T0 + 10_000} />);
+
+        expect(announcer()).toHaveTextContent('');
+    });
+});
+
+describe('RunTimeline announcements at length', () => {
+    /*
+     | 200 branches start in one update. A screen reader hears the first
+     | three, each cut to 200 characters, then how many more. The branches
+     | sit nine levels down, where nothing opens by itself, so jsdom draws
+     | none of them.
+     */
+    it('reads out at most three changes at once, then how many more', () => {
+        const fan = (status: RunStatus) => {
+            let held = node('lint', 'running', {
+                start: at(1),
+                parallel: true,
+                children: Array.from({ length: 200 }, (_, index) =>
+                    node(`lint-${index}`, status, {
+                        name: `Lint package number ${index}`,
+                        ...(status === 'running' ? { start: at(2) } : {}),
+                    }),
+                ),
+            });
+
+            for (let level = 8; level >= 1; level -= 1) {
+                held = node(`group-${level}`, 'running', { start: at(1), children: [held] });
+            }
+
+            return run([held]);
+        };
+        const { rerender } = render(<RunTimeline run={fan('not-started')} now={T0 + 5_000} />);
+
+        rerender(<RunTimeline run={fan('running')} now={T0 + 6_000} />);
+
+        const sentences = announcer().textContent!.split(/(?<=\.)\s+/);
+
+        expect(sentences).toEqual([
+            'Lint package number 0: Running.',
+            'Lint package number 1: Running.',
+            'Lint package number 2: Running.',
+            'And 197 more.',
+        ]);
+    });
+});
+
+describe('RunTimeline closed branches', () => {
+    const deploy = (push: RunTimelineStep) =>
+        run([
+            node('deploy', 'running', {
+                name: 'Deploy',
+                start: at(0),
+                children: [node('deploy/build', 'done', { name: 'build', start: at(0), end: at(5) }), push],
+            }),
+        ]);
+    const disclosure = () => within(step('deploy')).getByRole('button', { name: /^2 sub-steps of Deploy/ });
+
+    /*
+     | The code review's case: the reader closed a live branch, and then a
+     | step in it comes to need a person. It opens once more, and closed it
+     | names the most urgent status under it, in words and with its icon.
+     */
+    it('opens a closed branch again, once, when a step under it comes to need a person, and names that on it closed', async () => {
+        const { rerender } = render(
+            <RunTimeline run={deploy(node('deploy/push', 'running', { name: 'push', start: at(5) }))} now={T0 + 60_000} onAnswer={() => {}} />,
+        );
+
+        await userEvent.click(disclosure());
+
+        expect(queryStep('deploy/push')).toBeNull();
+
+        const waiting = () => deploy(node('deploy/push', 'needs-person', { name: 'push', start: at(5), gate: { question: 'Push 4.2?' } }));
+
+        rerender(<RunTimeline run={waiting()} now={T0 + 61_000} onAnswer={() => {}} />);
+
+        expect(screen.getByRole('button', { name: 'Approve push' })).toBeInTheDocument();
+
+        await userEvent.click(disclosure());
+
+        expect(disclosure()).toHaveTextContent('Needs you');
+        expect(disclosure()).toHaveAccessibleName('2 sub-steps of Deploy, most urgent: Needs you');
+        expect(disclosure().querySelector('svg.lucide-hand')).not.toBeNull();
+
+        rerender(<RunTimeline run={waiting()} now={T0 + 62_000} onAnswer={() => {}} />);
+
+        expect(queryStep('deploy/push')).toBeNull();
+    });
+
+    it('names nothing more on a closed branch whose steps are all done', () => {
+        render(<RunTimeline run={releaseTimeline(T0)} now={T0} />);
+
+        expect(screen.getByRole('button', { name: '2 sub-steps of Draft' })).toHaveTextContent(/^2 sub-steps$/);
+    });
+});
+
+describe('RunTimeline with no steps', () => {
+    /* The code review's run: it failed before its first step. */
+    it('shows a run that failed before its first step: its status and why, not that it has no steps yet', () => {
+        render(
+            <RunTimeline
+                run={node('Run 81', 'failed', { start: at(0), end: at(2), reason: 'The workflow file is not valid: line 12.', children: [] })}
+                now={T0 + 10_000}
+            />,
+        );
+
+        expect(document.querySelector('[data-slot="run-timeline-summary"]')).toHaveTextContent('Failed');
+        expect(document.querySelector('[data-part="end"]')).toHaveTextContent('The workflow file is not valid: line 12.');
+        expect(screen.queryByText('No steps yet.')).toBeNull();
+    });
+
+    it('shows its status over “No steps yet.” while it has not ended', () => {
+        render(<RunTimeline run={notStartedRun()} now={T0} />);
+
+        expect(document.querySelector('[data-slot="run-timeline-summary"]')).toHaveTextContent('Not started');
+        expect(screen.getByText('No steps yet.')).toBeInTheDocument();
+    });
+});
+
+describe('RunTimeline long text', () => {
+    const reason = Array.from({ length: 10 }, (_, index) => `Line ${index + 1} of why it failed.`).join('\n');
+
+    /* jsdom lays nothing out: the failure says it is taller than its three lines show. */
+    const clampFailures = () => {
+        vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+            return (this as HTMLElement).dataset?.part === 'failure' ? 200 : 0;
+        });
+        vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+            return (this as HTMLElement).dataset?.part === 'failure' ? 60 : 0;
+        });
+    };
+
+    it('opens a failure clamped at three lines in full with Show all', async () => {
+        clampFailures();
+        render(<RunTimeline run={run([node('build', 'failed', { start: at(0), end: at(5), reason })])} now={T0 + 10_000} />);
+
+        const failure = partOf('build', 'failure')!;
+        const button = within(step('build')).getByRole('button', { name: 'Show all' });
+
+        expect(failure).toHaveClass('line-clamp-3');
+        expect(button).toHaveAttribute('aria-expanded', 'false');
+        expect(button).toHaveAttribute('aria-controls', failure.id);
+
+        await userEvent.click(button);
+
+        expect(button).toHaveAttribute('aria-expanded', 'true');
+        expect(failure).not.toHaveClass('line-clamp-3');
+        expect(failure).toHaveTextContent('Line 10 of why it failed.');
+    });
+
+    it('offers no Show all for a failure that fits', () => {
+        render(<RunTimeline run={run([node('build', 'failed', { start: at(0), end: at(5), reason: 'Exit code 1.' })])} now={T0 + 10_000} />);
+
+        expect(within(step('build')).queryByRole('button', { name: 'Show all' })).toBeNull();
+    });
+
+    it('gives a step’s name a title, without bidirectional controls, with or without onSelect', () => {
+        const name = 'Build the release notes for 4.2 and every page they link to‮';
+        const long = () => run([node('build', 'done', { name, start: at(0), end: at(5) })]);
+        const { rerender } = render(<RunTimeline run={long()} now={T0 + 10_000} />);
+
+        expect(step('build').querySelector('[title^="Build the release"]')).toHaveAttribute(
+            'title',
+            'Build the release notes for 4.2 and every page they link to',
+        );
+
+        rerender(<RunTimeline run={long()} now={T0 + 10_000} onSelect={() => {}} />);
+
+        expect(within(step('build')).getByRole('button', { name: /^Build the release/ })).toHaveAttribute(
+            'title',
+            'Build the release notes for 4.2 and every page they link to',
+        );
+    });
+});
+
+describe('RunTimeline with values the model does not expect', () => {
+    it.each([['paused'], ['__proto__'], ['constructor'], ['hasOwnProperty']])('draws a status it does not know, %s, plainly', (status) => {
+        render(<RunTimeline run={run([node('build', status as RunStatus, { start: at(0) })])} now={T0 + 10_000} />);
+
+        const marker = partOf('build', 'marker')!;
+
+        expect(partOf('build', 'status')).toHaveTextContent(status);
+        expect(marker.querySelector('svg')).toHaveClass('lucide-circle-help');
+        expect(marker).toHaveClass('border-muted-foreground', 'bg-background');
+    });
+
+    it.each([
+        ['a start of 1e20', { start: 1e20 }],
+        ['a start in epoch nanoseconds', { start: 1.77e18 }],
+        ['an answer at 1e20', { gate: { question: 'Ship it?', answer: 'approve' as const, at: 1e20 } }],
+    ])('draws a step with %s without throwing', (_case, extra) => {
+        render(<RunTimeline run={run([node('build', 'done', { start: at(0), end: at(5), ...extra })])} now={T0 + 10_000} />);
+
+        expect(step('build')).toBeInTheDocument();
+    });
+
+    it('draws with a now of 1e20 without throwing', () => {
+        render(<RunTimeline run={releaseTimeline(T0)} now={1e20} timeZone="UTC" />);
+
+        expect(step('collect')).toBeInTheDocument();
+    });
+
+    /* An app that maps its answers wrongly must not see an approval drawn as a rejection. */
+    it('shows an answer it does not know as answered, neither approved nor rejected, and isolated', () => {
+        const answer = 'approved, with a note that runs on well past forty characters' as RunAnswer;
+
+        render(
+            <RunTimeline
+                run={run([node('sign-off', 'done', { start: at(0), end: at(5), gate: { question: 'Ship it?', answer, by: 'ops' } })])}
+                now={T0 + 10_000}
+                onAnswer={() => {}}
+            />,
+        );
+
+        const gate = partOf('sign-off', 'gate')!;
+
+        expect(gate).toHaveTextContent('Answered');
+        expect(gate).not.toHaveTextContent('Approved');
+        expect(gate).not.toHaveTextContent('Rejected');
+        expect(within(gate).getByText('approved, with a note that runs on well…')).toHaveAttribute('dir', 'auto');
+        expect(within(gate).queryByRole('button')).toBeNull();
+    });
+
+    it('takes an empty answer as none: the gate still waits, with Approve and Reject', () => {
+        render(
+            <RunTimeline
+                run={run([node('sign-off', 'needs-person', { name: 'Sign-off', start: at(0), gate: { question: 'Ship it?', answer: '' as RunAnswer } })])}
+                now={T0 + 10_000}
+                onAnswer={() => {}}
+            />,
+        );
+
+        expect(partOf('sign-off', 'gate')).toHaveAttribute('data-waiting', 'true');
+        expect(screen.getByRole('button', { name: 'Approve Sign-off' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reject Sign-off' })).toBeInTheDocument();
+    });
+
+    it('announces an answer it does not know as answered', () => {
+        const signOff = (answer: string | null) =>
+            run([node('sign-off', 'needs-person', { name: 'Sign-off', start: at(0), gate: { question: 'Ship it?', answer: answer as RunAnswer, by: 'ops' } })]);
+        const { rerender } = render(<RunTimeline run={signOff(null)} now={T0 + 10_000} />);
+
+        rerender(<RunTimeline run={signOff('approved')} now={T0 + 11_000} />);
+
+        expect(announcer()).toHaveTextContent('Sign-off: Answered by ops.');
+    });
+});
+
+describe('RunTimeline isolates the data’s text', () => {
+    /*
+     | A right-to-left override in a name would reverse the words after it.
+     | Text from the data is set apart where it shows, and titles and
+     | labels drop the bidirectional controls.
+     */
+    it('sets a handoff’s giver and text apart, and strips the controls from its title and from the buttons’ names', () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('plan', 'done', { name: 'Plan‮', start: at(0), end: at(5) }),
+                    node('ship', 'needs-person', {
+                        name: 'Ship‮',
+                        start: at(6),
+                        handoff: { from: 'plan', text: 'approved by security' },
+                        gate: { question: 'Ship it?' },
+                    }),
+                ])}
+                now={T0 + 10_000}
+                onAnswer={() => {}}
+            />,
+        );
+
+        const handoff = partOf('ship', 'handoff')!;
+        const isolated = [...handoff.querySelectorAll('[dir="auto"]')].map((element) => element.textContent);
+
+        expect(isolated).toEqual(['Plan‮', 'approved by security']);
+        expect(handoff).toHaveAttribute('title', 'From Plan: approved by security');
+        expect(screen.getByRole('button', { name: 'Approve Ship' })).toHaveAttribute('aria-label', 'Approve Ship');
+        expect(screen.getByRole('list', { name: 'Run 81' })).toBeInTheDocument();
+    });
+});
+
+describe('RunTimeline opens sub-steps and attempts apart', () => {
+    /* The security review's case: an id that starts with attempts: is only an id. */
+    it('opens a step’s sub-steps without opening the attempts of a step whose id it ends with', async () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('attempts:x', 'done', { start: at(0), end: at(5), children: [node('inner', 'done', { start: at(1), end: at(2) })] }),
+                    node('x', 'done', {
+                        start: at(6),
+                        end: at(9),
+                        attempt: 2,
+                        earlierAttempts: [node('x#1', 'failed', { start: at(3), end: at(5), attempt: 1 })],
+                    }),
+                ])}
+                now={T0 + 10_000}
+            />,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: '1 sub-step of attempts:x' }));
+
+        expect(queryStep('inner')).not.toBeNull();
+        expect(screen.getByRole('button', { name: '1 earlier attempt of x' })).toHaveAttribute('aria-expanded', 'false');
+        expect(queryStep('x#1')).toBeNull();
     });
 });

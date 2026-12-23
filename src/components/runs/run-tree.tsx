@@ -18,7 +18,7 @@ import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
 import { statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { cutText, plainText } from '../../lib/runs/text';
-import { indexRun } from '../../lib/runs/tree';
+import { FOLD_DEPTH, indexRun } from '../../lib/runs/tree';
 import type { RunIndex, RunIndexEntry } from '../../lib/runs/tree';
 import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
@@ -78,16 +78,8 @@ export type RunTreeProps = {
     className?: string;
 };
 
-/**
- * How deep a branch draws open: a card this many levels under the root, or
- * deeper, starts folded, as a stub that counts what is nested in it and
- * opens one level at a time. React commits nested elements by recursion of
- * its own, so a chain drawn open overflows the stack, however the tree
- * walks its data, a few hundred levels down: past about 500 in Chromium,
- * where the tab can crash, and 460 in jsdom. 64 is well under that, and
- * deeper than a reader follows.
- */
-export const FOLD_DEPTH = 64;
+/** How deep a branch draws open (see `FOLD_DEPTH` in lib/runs/tree), shared with the run timeline. */
+export { FOLD_DEPTH };
 
 /**
  * What changes as a person moves about the tree: what is folded, what is

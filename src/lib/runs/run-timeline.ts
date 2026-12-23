@@ -1,16 +1,32 @@
-import { statusLabel } from './status';
+import { isKnownStatus, statusLabel } from './status';
+import { cutText, plainText } from './text';
 import { spanOf, toMs } from './time';
 import type { RunSpan } from './time';
-import { flattenRun, rollUpSpan } from './tree';
+import { flattenRun, indexRun, rollUpSpan } from './tree';
+import type { RunIndex, SpanParts } from './tree';
 import type { RunAnswer, RunStatus, RunTimelineStep } from './types';
 
 /**
  * When a step ran, as of `now`: its whole branch's time for a step with
  * steps under it (first start to last end, as the run tree's cards show
- * it), else its own. Null for a step not started.
+ * it), else its own. Null for a step not started. It walks the step's
+ * branch: a view reads each step's span from `indexTimeline` instead.
  */
 export function stepSpan(step: RunTimelineStep, now: number): RunSpan | null {
     return (step.children?.length ?? 0) > 0 ? rollUpSpan(step, now) : spanOf(step, now);
+}
+
+/** Sorts in place by start, those with none last, keeping the order given among equals (sort is stable). */
+function sortByStart<Item>(items: Item[], startOf: (item: Item) => number | null): Item[] {
+    return items.sort((a, b) => {
+        const [first, second] = [startOf(a), startOf(b)];
+
+        if (first === null || second === null) {
+            return (first === null ? 1 : 0) - (second === null ? 1 : 0);
+        }
+
+        return first - second;
+    });
 }
 
 /**
@@ -22,20 +38,12 @@ export function stepSpan(step: RunTimelineStep, now: number): RunSpan | null {
 export function orderSteps<Step extends RunTimelineStep>(steps: readonly Step[]): Step[] {
     const starts = new Map(steps.map((step) => [step, stepSpan(step, 0)?.start ?? null] as const));
 
-    return [...steps].sort((a, b) => {
-        const [first, second] = [starts.get(a)!, starts.get(b)!];
-
-        if (first === null || second === null) {
-            return (first === null ? 1 : 0) - (second === null ? 1 : 0);
-        }
-
-        return first - second;
-    });
+    return sortByStart([...steps], (step) => starts.get(step)!);
 }
 
 /** The attempt a step is on: its own `attempt`, else the one after its earlier attempts. */
 export function attemptNumber(step: RunTimelineStep): number {
-    return step.attempt ?? (step.earlierAttempts?.length ?? 0) + 1;
+    return step.attempt ?? (Array.isArray(step.earlierAttempts) ? step.earlierAttempts.length : 0) + 1;
 }
 
 /** `Attempt 2 of 3`, or `Attempt 2` when it does not say how many it may take; null on a first attempt. */
@@ -49,10 +57,42 @@ export function attemptText(step: RunTimelineStep): string | null {
     return typeof step.maxAttempts === 'number' ? `Attempt ${attempt} of ${step.maxAttempts}` : `Attempt ${attempt}`;
 }
 
+/*
+ | The answers a gate knows, in a table with no prototype, read with
+ | Object.hasOwn: an answer comes from a host's data, and one named
+ | `__proto__` or `constructor` must find nothing.
+ */
+const ANSWERS: Readonly<Record<string, RunAnswer>> = Object.freeze(
+    Object.assign(Object.create(null) as Record<string, RunAnswer>, { approve: 'approve', reject: 'reject' }),
+);
+
+/** The words a person reads for each answer a gate knows. */
+const ANSWER_WORDS: Readonly<Record<RunAnswer, string>> = { approve: 'Approved', reject: 'Rejected' };
+
+/** The most characters of an answer the view does not know that it shows. */
+const OTHER_ANSWER_LENGTH = 40;
+
+/** A gate's answer as given: null for none (left out, null or empty), else the answer as text. */
+function givenAnswer(answer: unknown): string | null {
+    if (answer === null || answer === undefined || answer === '') {
+        return null;
+    }
+
+    return typeof answer === 'string' ? answer : String(answer);
+}
+
+/** An answer the gate knows, `approve` or `reject`, or null for any other or none. */
+function knownAnswer(given: string | null): RunAnswer | null {
+    return given !== null && Object.hasOwn(ANSWERS, given) ? ANSWERS[given] : null;
+}
+
 /** A gate as the timeline shows it, its moment read. */
 export type ShownGate = {
     question: string | null;
+    /** `approve` or `reject`; null when nobody has answered, or the answer is one the view does not know. */
     answer: RunAnswer | null;
+    /** An answer the view does not know, as given, cut at 40 characters: it was answered, in other words. */
+    otherAnswer: string | null;
     by: string | null;
     /** When it was answered, in epoch milliseconds. */
     at: number | null;
@@ -64,36 +104,47 @@ export type ShownGate = {
 /**
  * The gate a step waits at or waited at: its own `gate`, or for a step that
  * needs a person and carries none, as a run tree's gate does, a gate asking
- * the step's `reason`. Null for a step with neither.
+ * the step's `reason`. Null for a step with neither. Only `approve` and
+ * `reject` are answers it knows; an empty answer is none, so the gate still
+ * waits, and any other was answered in words the view shows as they are.
  */
 export function gateOf(step: RunTimelineStep): ShownGate | null {
-    const gate = step.gate;
+    const gate = typeof step.gate === 'object' && step.gate !== null ? step.gate : null;
 
     if (!gate && step.status !== 'needs-person') {
         return null;
     }
 
-    const answer = gate?.answer ?? null;
+    const given = givenAnswer(gate?.answer);
+    const answer = knownAnswer(given);
 
     return {
         question: gate?.question ?? (step.status === 'needs-person' ? (step.reason ?? null) : null),
         answer,
+        otherAnswer: given !== null && answer === null ? cutText(given, OTHER_ANSWER_LENGTH) : null,
         by: gate?.by ?? null,
         at: toMs(gate?.at),
         reason: gate?.reason ?? null,
-        waiting: step.status === 'needs-person' && answer === null,
+        waiting: step.status === 'needs-person' && given === null,
     };
 }
 
-/** The statuses that open a branch: work under way, a wait, or a failure, so the reader sees where the run is. */
-const OPENING: ReadonlySet<RunStatus> = new Set(['running', 'needs-person', 'waiting', 'failed']);
+/**
+ * The statuses that open a branch: work under way, a wait, or a failure, so
+ * the reader sees where the run is. Read for a status the library knows
+ * (#26's normalised status): one it does not know opens nothing.
+ */
+const OPENING: ReadonlySet<string> = new Set<RunStatus>(['running', 'needs-person', 'waiting', 'failed']);
+
+const isOpening = (status: RunStatus | null): boolean => status !== null && isKnownStatus(status) && OPENING.has(status);
 
 /**
  * True when a step's sub-steps show at first: when it, or a step anywhere
  * under it, is live or failed. A step with no sub-steps has none to show.
+ * It walks the step's branch: a view reads `TimelineEntry.opens` instead.
  */
 export function opensByDefault(step: RunTimelineStep): boolean {
-    return (step.children?.length ?? 0) > 0 && flattenRun(step).some((part) => OPENING.has(part.status));
+    return (step.children?.length ?? 0) > 0 && flattenRun(step).some((part) => isOpening(part.status));
 }
 
 /**
@@ -102,18 +153,15 @@ export function opensByDefault(step: RunTimelineStep): boolean {
  * (the run is over). The connector under a step is drawn by it.
  */
 export function passedSteps(steps: readonly RunTimelineStep[], ended: boolean): boolean[] {
+    const passed: boolean[] = new Array<boolean>(steps.length);
     let laterStarted = ended;
 
-    return [...steps]
-        .reverse()
-        .map((step) => {
-            const passed = laterStarted;
+    for (let i = steps.length - 1; i >= 0; i -= 1) {
+        passed[i] = laterStarted;
+        laterStarted ||= steps[i].status !== 'not-started';
+    }
 
-            laterStarted ||= step.status !== 'not-started';
-
-            return passed;
-        })
-        .reverse();
+    return passed;
 }
 
 /** What a screen reader is told of a step when it changes. */
@@ -122,32 +170,39 @@ export type StepState = {
     status: RunStatus;
     attempt: number;
     maxAttempts: number | null;
-    answer: RunAnswer | null;
+    /** Its gate's answer as given, null for none. */
+    answer: string | null;
     answeredBy: string | null;
 };
 
+function stateOf(step: RunTimelineStep): StepState {
+    const gate = typeof step.gate === 'object' && step.gate !== null ? step.gate : null;
+
+    return {
+        name: step.name,
+        status: step.status,
+        attempt: attemptNumber(step),
+        maxAttempts: step.maxAttempts ?? null,
+        answer: givenAnswer(gate?.answer),
+        answeredBy: gate?.by ?? null,
+    };
+}
+
 /** The state of the run and of every step under it (not their earlier attempts), by id, the run first. */
 export function stepStates(run: RunTimelineStep): Map<string, StepState> {
-    return new Map(
-        flattenRun(run).map((step: RunTimelineStep) => [
-            step.id,
-            {
-                name: step.name,
-                status: step.status,
-                attempt: attemptNumber(step),
-                maxAttempts: step.maxAttempts ?? null,
-                answer: step.gate?.answer ?? null,
-                answeredBy: step.gate?.by ?? null,
-            },
-        ]),
-    );
+    return new Map(flattenRun(run).map((step: RunTimelineStep) => [step.id, stateOf(step)]));
 }
 
 function answerText(state: StepState): string {
-    const answer = state.answer === 'approve' ? 'Approved' : 'Rejected';
+    const known = knownAnswer(state.answer);
+    const answer = known === null ? 'Answered' : ANSWER_WORDS[known];
 
     return state.answeredBy ? `${answer} by ${state.answeredBy}` : answer;
 }
+
+/** How many changes the live region reads out at once, and how long each may be (#26's S7). */
+const ANNOUNCED = 3;
+const ANNOUNCED_LENGTH = 200;
 
 /**
  * What changed between two of a run's states, in words, for a polite live
@@ -155,6 +210,9 @@ function answerText(state: StepState): string {
  * answered, with the answer and who gave it; a step tried again, with its
  * attempt; and a step that arrived already under way. A step that arrives
  * only queued, and a clock's tick, say nothing. Empty when nothing changed.
+ * It reads out the first three changes, each cut to 200 characters and
+ * without bidirectional controls, then how many more, so one update cannot
+ * flood a screen reader.
  */
 export function describeChanges(before: ReadonlyMap<string, StepState>, after: ReadonlyMap<string, StepState>): string {
     const sentences: string[] = [];
@@ -174,5 +232,222 @@ export function describeChanges(before: ReadonlyMap<string, StepState>, after: R
         }
     });
 
-    return sentences.join(' ');
+    const more = sentences.length - ANNOUNCED;
+    const said = sentences.slice(0, ANNOUNCED).map((sentence) => cutText(plainText(sentence), ANNOUNCED_LENGTH));
+
+    return [...said, ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
+}
+
+/**
+ * How deep a step opens its sub-steps by itself: one this many levels under
+ * the run (its own steps are 1), or less, opens when something under it
+ * runs, waits or failed, and again when a step under it comes to need a
+ * person or fail. Deeper, a reader opens it. A live chain otherwise opens
+ * every level down to its live leaf.
+ */
+export const AUTO_OPEN_DEPTH = 8;
+
+/** A step of a timeline's index: the step, where it sits, and what its branch adds up to. */
+export type TimelineEntry = {
+    readonly step: RunTimelineStep;
+    /**
+     * What the view opens it by: its id among the run's own steps; under an
+     * earlier attempt, its id with that attempt's, as an attempt's steps
+     * often keep the ids of the live attempt's.
+     */
+    readonly key: string;
+    /** How far under the run it sits: 1 for the run's own steps; an earlier attempt sits one under its step. */
+    readonly depth: number;
+    /** The key of the run's own step it is under, its own for one of those; null for the run. */
+    readonly top: string | null;
+    /** True for an earlier attempt and every step under one: history, which the view does not act on. */
+    readonly history: boolean;
+    /** Its sub-steps the index keeps (the first of any that share an id), in the order they started. */
+    readonly children: readonly TimelineEntry[];
+    /** Its earlier attempts, oldest first: none for an earlier attempt itself, nor for the run. */
+    readonly attempts: readonly TimelineEntry[];
+    /** For an earlier attempt: which attempt it was. */
+    readonly attempt: number | null;
+    /** How many steps are under it. */
+    readonly size: number;
+    /** The most urgent status under it, not its own, or null with nothing under it. */
+    readonly urgent: RunStatus | null;
+    /** What its branch's time is made of: `spanAt(entry.span, now)` is its span as of now. */
+    readonly span: SpanParts;
+    /** True when its sub-steps show at first: it, or a step under it, runs, waits or failed. */
+    readonly opens: boolean;
+    /** The keys of the steps over it, down to `AUTO_OPEN_DEPTH`, that open again when it comes to need a person or fail. */
+    readonly openers: readonly string[];
+};
+
+/**
+ * A run in one pass, for the timeline: each step and each earlier attempt,
+ * with where it sits and what its branch adds up to, and each list of
+ * steps in the order they started, so a view reads a step's span, whether
+ * it opens and its top-level step in one step, and orders each list once
+ * per run, never on a tick.
+ */
+export type TimelineIndex = {
+    /** The run's own index (#26's `indexRun`): its steps, without their earlier attempts, and their counts. */
+    readonly run: RunIndex;
+    readonly root: TimelineEntry;
+    /** Every entry by key: the run's own steps first, then the earlier attempts'. */
+    readonly entries: ReadonlyMap<string, TimelineEntry>;
+    /** The keys of the steps that open by themselves, down to `AUTO_OPEN_DEPTH`. */
+    readonly autoOpen: readonly string[];
+    /** The run's own steps that need a person or failed, by key, with that status. */
+    readonly alerts: ReadonlyMap<string, RunStatus>;
+    /** Each step's name by id, the first of any that share one, for the step that gave a handoff. */
+    readonly names: ReadonlyMap<string, string>;
+    /** By step id, the first of any that share one: the key of the run's own step it is under. */
+    readonly tops: ReadonlyMap<string, string>;
+    /** The state of the run and of each of its own steps, for the announcer (see `describeChanges`). */
+    readonly states: ReadonlyMap<string, StepState>;
+    /** True while the run's time runs to now. */
+    readonly live: boolean;
+};
+
+type MutableEntry = {
+    -readonly [K in keyof TimelineEntry]: K extends 'children' | 'attempts' ? TimelineEntry[] : TimelineEntry[K];
+};
+
+const NO_OPENERS: readonly string[] = [];
+
+const hasAttempts = (step: RunTimelineStep) => Array.isArray(step.earlierAttempts) && step.earlierAttempts.length > 0;
+
+const isStep = (step: unknown): step is RunTimelineStep => typeof step === 'object' && step !== null;
+
+/**
+ * Indexes a run for the timeline in one walk, with no recursion: the run's
+ * own steps through #26's `indexRun`, and then each earlier attempt, with
+ * what is under it, the same way, each in a scope of its own. Each id keeps
+ * its first step in its scope, and each earlier attempt's id its first
+ * attempt; a later one is left out, with what is under it.
+ */
+export function indexTimeline(run: RunTimelineStep): TimelineIndex {
+    const main = indexRun(run);
+    const entries = new Map<string, MutableEntry>();
+    const names = new Map<string, string>();
+    const tops = new Map<string, string>();
+    const states = new Map<string, StepState>();
+    const autoOpen: string[] = [];
+    const alerts = new Map<string, RunStatus>();
+    const owners: MutableEntry[] = [];
+    const lists: MutableEntry[][] = [];
+
+    /*
+     | Takes one scope in: the run, or an earlier attempt and what is under
+     | it. Its index lists each node after its parent, so each entry finds
+     | its parent made.
+     */
+    const take = (index: RunIndex, scope: string | null, owner: MutableEntry | null, attempt: number | null): MutableEntry => {
+        const made = new Map<string, MutableEntry>();
+        let first: MutableEntry | null = null;
+
+        for (const [id, indexed] of index.nodes) {
+            const step = indexed.node as RunTimelineStep;
+            const parent = indexed.parent === null ? null : made.get(indexed.parent)!;
+            const key = scope === null ? id : JSON.stringify([scope, id]);
+            const depth = (owner === null ? 0 : owner.depth + 1) + indexed.depth;
+            const history = owner !== null;
+            const opens = indexed.children.length > 0 && (isOpening(step.status) || isOpening(indexed.urgent));
+            const top = history ? owner.top : depth === 0 ? null : depth === 1 ? key : parent!.top;
+            const openers =
+                history || parent === null
+                    ? NO_OPENERS
+                    : parent.depth >= 1 && parent.depth <= AUTO_OPEN_DEPTH
+                      ? [...parent.openers, parent.key]
+                      : parent.openers;
+            const entry: MutableEntry = {
+                step,
+                key,
+                depth,
+                top,
+                history,
+                children: [],
+                attempts: [],
+                attempt: parent === null ? attempt : null,
+                size: indexed.size,
+                urgent: indexed.urgent,
+                span: indexed.span,
+                opens,
+                openers,
+            };
+
+            made.set(id, entry);
+            first ??= entry;
+            parent?.children.push(entry);
+
+            if (!entries.has(key)) {
+                entries.set(key, entry);
+            }
+
+            if (!names.has(id)) {
+                names.set(id, step.name);
+            }
+
+            if (top !== null && !tops.has(id)) {
+                tops.set(id, top);
+            }
+
+            if (indexed.children.length > 1) {
+                lists.push(entry.children);
+            }
+
+            if (!history) {
+                states.set(id, stateOf(step));
+
+                if (depth >= 1 && depth <= AUTO_OPEN_DEPTH && opens) {
+                    autoOpen.push(key);
+                }
+
+                if (depth >= 1 && (step.status === 'needs-person' || step.status === 'failed')) {
+                    alerts.set(key, step.status);
+                }
+            }
+
+            if (parent !== null && hasAttempts(step)) {
+                owners.push(entry);
+            }
+        }
+
+        return first!;
+    };
+
+    const root = take(main, null, null, null);
+    const seenAttempts = new Set<string>();
+
+    for (let i = 0; i < owners.length; i += 1) {
+        const owner = owners[i];
+        const earlier = owner.step.earlierAttempts!;
+
+        for (let position = 0; position < earlier.length; position += 1) {
+            const each = earlier[position];
+
+            if (!isStep(each) || seenAttempts.has(each.id)) {
+                continue;
+            }
+
+            seenAttempts.add(each.id);
+            owner.attempts.push(take(indexRun(each), each.id, owner, typeof each.attempt === 'number' ? each.attempt : position + 1));
+        }
+    }
+
+    for (const list of lists) {
+        sortByStart(list, (entry) => entry.span.start);
+    }
+
+    const rootSpan = root.span;
+
+    return {
+        run: main,
+        root,
+        entries,
+        autoOpen,
+        alerts,
+        names,
+        tops,
+        states,
+        live: rootSpan.start !== null && rootSpan.live,
+    };
 }

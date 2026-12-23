@@ -9,7 +9,7 @@ import {
     stepSpan,
     stepStates,
 } from './run-timeline';
-import type { RunStatus, RunTimelineStep } from './types';
+import type { RunAnswer, RunStatus, RunTimelineStep } from './types';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
@@ -137,6 +137,7 @@ describe('gateOf', () => {
         expect(gateOf(step('sign-off', 'needs-person', { reason: 'Publish 4.2?' }))).toEqual({
             question: 'Publish 4.2?',
             answer: null,
+            otherAnswer: null,
             by: null,
             at: null,
             reason: null,
@@ -154,6 +155,7 @@ describe('gateOf', () => {
         expect(gate).toEqual({
             question: 'Publish 4.2?',
             answer: 'approve',
+            otherAnswer: null,
             by: 'Release lead',
             at: T0 + 90_000,
             reason: 'Reads well.',
@@ -227,6 +229,57 @@ describe('passedSteps', () => {
 
         expect(passedSteps(steps, true)).toEqual([true, true]);
         expect(passedSteps(steps, false)).toEqual([true, false]);
+    });
+});
+
+/*
+ | An answer comes from a host's data: only approve and reject are
+ | answers, an empty one is none, and anything else was answered in words
+ | the view does not know, which it shows as they are.
+ */
+describe('gateOf with answers it does not know', () => {
+    it('reads anything but approve or reject as answered, in its own words', () => {
+        expect(gateOf(step('sign-off', 'needs-person', { gate: { answer: 'approved' as RunAnswer } }))).toMatchObject({
+            answer: null,
+            otherAnswer: 'approved',
+            waiting: false,
+        });
+    });
+
+    it('takes an empty answer as none, so the gate still waits', () => {
+        expect(gateOf(step('sign-off', 'needs-person', { gate: { question: 'Go?', answer: '' as RunAnswer } }))).toMatchObject({
+            answer: null,
+            otherAnswer: null,
+            waiting: true,
+        });
+    });
+
+    it.each([['__proto__'], ['constructor'], ['toString']])('reads %s as an answer it does not know', (answer) => {
+        expect(gateOf(step('sign-off', 'done', { gate: { answer: answer as RunAnswer } }))).toMatchObject({
+            answer: null,
+            otherAnswer: answer,
+        });
+    });
+});
+
+describe('describeChanges at length', () => {
+    const run = (children: RunTimelineStep[]) => step('Run 81', 'running', { start: at(0), children });
+
+    it('reads out the first three changes, then how many more', () => {
+        const fan = (status: RunStatus) => run(Array.from({ length: 200 }, (_, index) => step(`b${index}`, status)));
+
+        expect(describeChanges(stepStates(fan('not-started')), stepStates(fan('running')))).toBe(
+            'b0: Running. b1: Running. b2: Running. And 197 more.',
+        );
+    });
+
+    it('cuts each change to 200 characters, without bidirectional controls', () => {
+        const name = `${'x'.repeat(300)}‮`;
+        const said = describeChanges(stepStates(run([step('long', 'not-started', { name })])), stepStates(run([step('long', 'running', { name })])));
+
+        expect(Array.from(said)).toHaveLength(200);
+        expect(said.endsWith('…')).toBe(true);
+        expect(said).not.toContain('‮');
     });
 });
 

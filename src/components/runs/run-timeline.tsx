@@ -1,26 +1,21 @@
 import { CircleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import {
-    describeChanges,
-    opensByDefault,
-    orderSteps,
-    passedSteps,
-    stepSpan,
-    stepStates,
-} from '../../lib/runs/run-timeline';
-import type { StepState } from '../../lib/runs/run-timeline';
+import { Isolated } from '../../lib/runs/isolated';
+import { describeChanges, indexTimeline, passedSteps } from '../../lib/runs/run-timeline';
+import type { TimelineIndex } from '../../lib/runs/run-timeline';
 import { isEnded, RunStatusBadge, statusLabel } from '../../lib/runs/status';
+import { plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
-import { countStatuses, flattenRun, runsLive } from '../../lib/runs/tree';
-import type { RunAnswer, RunMoment, RunSteer, RunTimelineStep } from '../../lib/runs/types';
+import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
+import type { RunAnswer, RunMoment, RunStatus, RunSteer, RunTimelineStep } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Alert, AlertTitle } from '../alert';
 import { Button } from '../button';
 import { Skeleton } from '../skeleton';
-import { Duration, Facts, Marker, Moment, Started, StepItem, TimelineContext } from './run-timeline-step';
-import type { TimelineClock, TimelineContextValue } from './run-timeline-step';
+import { Duration, Facts, Marker, Moment, NOTHING_OPEN, Started, StepItem, TimelineContext } from './run-timeline-step';
+import type { OpenKind, OpenSets, TimelineClock, TimelineContextValue } from './run-timeline-step';
 
 export type RunTimelineProps = {
     /**
@@ -51,7 +46,12 @@ export type RunTimelineProps = {
      * otherwise, to move on how long ago each step started.
      */
     now?: RunMoment | null;
-    /** Answers a gate that waits. Approve and Reject show on it only when this is given. */
+    /**
+     * Answers a gate that waits. Approve and Reject show on it only when this
+     * is given. A gate takes one answer: after a press its buttons say what is
+     * being sent, and take another only once the app passes the gate still
+     * waiting after an `error` or a reload.
+     */
     onAnswer?: (step: RunTimelineStep, answer: RunAnswer) => void;
     /**
      * Steers a step: Stop on a live step, Retry on a failed or stopped one.
@@ -84,8 +84,6 @@ export type RunTimelineProps = {
 
 /** How often a run that is not live moves on how long ago its steps started. */
 export const IDLE_TICK_MS = 30_000;
-
-const NOTHING: ReadonlySet<string> = new Set();
 
 /**
  * The timeline's clock: `now` (from `useNow`, ticking each second while the
@@ -130,75 +128,124 @@ function useTimelineClock(now: number, idle: boolean): TimelineClock & { set: (n
     return clock;
 }
 
-/** Every id in a step's branch: its own, its sub-steps' and its earlier attempts', at any depth. */
-function branchIds(step: RunTimelineStep): string[] {
-    return [
-        step.id,
-        ...(step.children ?? []).flatMap(branchIds),
-        ...(step.earlierAttempts ?? []).flatMap(branchIds),
-    ];
-}
+/**
+ * What the timeline remembers of the run it draws: what is open, what
+ * opened by itself, what a screen reader was last told, and the step
+ * selected. A run with another id is another run, and starts afresh.
+ */
+type TimelineView = {
+    /** The id of the run it holds, null before the first. */
+    runId: string | null;
+    /** The index it last took in. */
+    index: TimelineIndex | null;
+    /** The keys of the steps whose sub-steps show. */
+    steps: ReadonlySet<string>;
+    /** The keys of the steps whose earlier attempts show: apart from the sub-steps, so no id can open both. */
+    attempts: ReadonlySet<string>;
+    /** The steps that opened by themselves already, which a reader may since have closed. */
+    opened: ReadonlySet<string>;
+    /** What a screen reader was told of the last change. */
+    heard: string;
+    /** The step last selected, when the app does not hold the selection. */
+    ownSelectedId: string | null;
+};
 
-/** Every step of a run, its earlier attempts' included, by id, for the names of the steps that gave handoffs. */
-function stepNames(run: RunTimelineStep | null): Map<string, string> {
-    const names = new Map<string, string>();
-    const visit = (step: RunTimelineStep) => {
-        names.set(step.id, step.name);
-        step.children?.forEach(visit);
-        step.earlierAttempts?.forEach(visit);
-    };
+/** The view of a run as it first comes: the app's `defaultExpanded` (above `FOLD_DEPTH`) and what opens by itself. */
+function freshView(index: TimelineIndex | null, defaultExpanded: readonly string[] | undefined): TimelineView {
+    const steps = new Set<string>();
 
-    if (run) {
-        visit(run);
+    for (const id of defaultExpanded ?? []) {
+        const entry = index?.entries.get(id);
+
+        if (entry === undefined ? index === null : !entry.history && entry.depth < FOLD_DEPTH) {
+            steps.add(id);
+        }
     }
 
-    return names;
+    index?.autoOpen.forEach((key) => steps.add(key));
+
+    return {
+        runId: index?.root.step.id ?? null,
+        index,
+        steps,
+        attempts: new Set(),
+        opened: new Set(index?.autoOpen),
+        heard: '',
+        ownSelectedId: null,
+    };
 }
 
-/** The ids of the steps under the run whose sub-steps show at first. */
-function opening(run: RunTimelineStep | null): string[] {
-    return run === null
-        ? []
-        : flattenRun(run)
-              .slice(1)
-              .filter((step: RunTimelineStep) => opensByDefault(step))
-              .map((step) => step.id);
+/**
+ * The view as the same run moves on: a branch that starts to run, wait or
+ * fail opens once, and one with a step under it that newly needs a person
+ * or fails opens once more, each down to `AUTO_OPEN_DEPTH`; a screen
+ * reader is told what changed.
+ */
+function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
+    const before = view.index!;
+    const newlyOpening = index.autoOpen.filter((key) => !view.opened.has(key));
+    const reopening: string[] = [];
+
+    index.alerts.forEach((status: RunStatus, key) => {
+        if (before.alerts.get(key) !== status) {
+            reopening.push(...index.entries.get(key)!.openers);
+        }
+    });
+
+    const changed = newlyOpening.length > 0 || reopening.length > 0;
+
+    return {
+        ...view,
+        index,
+        steps: changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps,
+        opened: newlyOpening.length > 0 ? new Set([...view.opened, ...newlyOpening]) : view.opened,
+        heard: describeChanges(before.states, index.states),
+    };
 }
 
 /** The bar over the steps: the run's status, how many steps it has, when it started and how long it has taken. */
-function Summary({ run }: { run: RunTimelineStep }) {
-    const steps = countStatuses(run).total;
-    const start = stepSpan(run, 0)?.start ?? null;
+function Summary({ index }: { index: TimelineIndex }) {
+    const steps = index.run.counts.total;
+    const { root } = index;
+    const start = root.span.start;
 
     return (
         <Facts data-slot="run-timeline-summary" className="[&>p]:gap-y-1">
             <span className="inline-flex items-center gap-2.5">
-                <RunStatusBadge status={run.status} />
+                <RunStatusBadge status={root.step.status} />
                 <span className="font-medium text-foreground">
                     {steps} {steps === 1 ? 'step' : 'steps'}
                 </span>
             </span>
             {start !== null ? <Started at={start} visible /> : null}
-            {start !== null ? <Duration step={run} /> : null}
+            {start !== null ? <Duration entry={root} /> : null}
         </Facts>
     );
 }
 
-/** The run's end, after its last step: its status, and when it ended. */
-function End({ run }: { run: RunTimelineStep }) {
-    const end = toMs(run.end) ?? stepSpan(run, 0)?.end ?? null;
+/** The run's end, after its last step: its status, when it ended, and why, when it says. */
+function End({ index }: { index: TimelineIndex }) {
+    const run = index.root.step;
+    const end = toMs(run.end) ?? spanAt(index.root.span, 0)?.end ?? null;
 
     return (
         <div data-part="end" className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-x-3">
             <Marker status={run.status} />
             <Facts>
-                <span className="font-medium text-foreground">{statusLabel(run.status)}</span>
+                <span className="font-medium text-foreground">
+                    <Isolated>{statusLabel(run.status)}</Isolated>
+                </span>
                 {end !== null ? (
                     <span>
                         ended <Moment at={end} />
                     </span>
                 ) : null}
             </Facts>
+            {run.reason ? (
+                <p data-part="end-reason" className="col-start-2 mt-1 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    <Isolated>{run.reason}</Isolated>
+                </p>
+            ) : null}
         </div>
     );
 }
@@ -221,6 +268,9 @@ function Loading() {
     );
 }
 
+/** Errors and reloads so far, and the run the timeline held at the last of them. */
+type Failures = { count: number; error: string | null; run: RunTimelineStep | null };
+
 /**
  * A run told in order, step by step: an ordered list of its steps in the
  * order they started, each with a status marker on a rail whose connector
@@ -229,10 +279,16 @@ function Loading() {
  * long ago, and the time of day in the zone), how long it took, ticking
  * while live, and what it came to or why it failed. A gate shows its
  * question and how it was answered, and is marked while it waits; earlier
- * attempts fold under their step, and sub-steps under theirs, opening at
- * first where something runs, waits or failed. New steps append in place,
- * keeping what the reader opened, and a screen reader hears each change of
- * status, never a clock's tick.
+ * attempts fold under their step, as history with nothing to press, and
+ * sub-steps under theirs, opening at first where something runs, waits or
+ * failed, down to eight levels. A step that arrives goes where its start
+ * puts it, keeping what the reader opened, and a screen reader hears each
+ * change of status, three at a time, never a clock's tick.
+ *
+ * The run is indexed once each time it changes, with no recursion over it:
+ * ids are meant to be unique, and each id keeps its first step, depth
+ * first; a later step with the same id is left out, with what is under it.
+ * A run with another id is another run, drawn afresh.
  */
 export function RunTimeline({
     run = null,
@@ -249,59 +305,62 @@ export function RunTimeline({
     onReload,
     className,
 }: RunTimelineProps) {
-    const live = useMemo(() => run !== null && runsLive(run), [run]);
+    const index = useMemo(() => (run === null ? null : indexTimeline(run)), [run]);
+    const live = index !== null && index.live;
     const now = useNow(live, appClock);
     const clock = useTimelineClock(now ?? Date.now(), !live && toMs(appClock) === null);
 
     /* What shows: the reader's own choices, and once each the branches that start to run, wait or fail. */
-    const autoOpen = useMemo(() => opening(run), [run]);
-    const [open, setOpen] = useState(() => ({
-        expanded: new Set([...(defaultExpanded ?? []), ...autoOpen]) as ReadonlySet<string>,
-        opened: new Set(autoOpen) as ReadonlySet<string>,
-    }));
-    const newlyOpening = autoOpen.filter((id) => !open.opened.has(id));
+    const [stored, setView] = useState(() => freshView(index, defaultExpanded));
+    let view = stored;
 
-    if (newlyOpening.length > 0) {
-        setOpen({
-            expanded: new Set([...open.expanded, ...newlyOpening]),
-            opened: new Set([...open.opened, ...newlyOpening]),
-        });
+    if (index !== null && view.index !== index) {
+        view = view.runId !== index.root.step.id ? freshView(index, defaultExpanded) : nextView(view, index);
+        setView(view);
     }
 
-    /* What a screen reader hears: what changed since the run before, never on a first load. */
-    const states = useMemo(() => (run === null ? null : stepStates(run)), [run]);
-    const [heard, setHeard] = useState<{ states: Map<string, StepState> | null; text: string }>({ states, text: '' });
+    /* An answer sent may be sent again once the app passes the run after an error or a reload. */
+    const [failures, setFailures] = useState<Failures>({ count: 0, error: null, run: null });
+    let failed = failures;
 
-    if (heard.states !== states) {
-        setHeard({ states, text: heard.states !== null && states !== null ? describeChanges(heard.states, states) : '' });
+    if ((error || null) !== failures.error) {
+        failed = error ? { count: failures.count + 1, error, run } : { ...failures, error: null };
+        setFailures(failed);
     }
 
-    const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
+    const round = Math.max(0, failed.run === run ? failed.count - 1 : failed.count);
+    const answerRound = `${view.runId ?? ''}|${round}`;
+
     const [settled, setSettled] = useState(false);
-    const latest = useRef({ onSelect, onAnswer, onSteer, names: new Map<string, string>() });
-    const names = useMemo(() => stepNames(run), [run]);
+    const latest = useRef({ onSelect, onAnswer, onSteer, onReload, run });
 
-    latest.current = { onSelect, onAnswer, onSteer, names };
+    useLayoutEffect(() => {
+        latest.current = { onSelect, onAnswer, onSteer, onReload, run };
+    });
 
     useEffect(() => setSettled(true), []);
 
     const select = useCallback((step: RunTimelineStep) => {
-        setOwnSelectedId(step.id);
+        setView((current) => ({ ...current, ownSelectedId: step.id }));
         latest.current.onSelect?.(step);
     }, []);
     const answer = useCallback((step: RunTimelineStep, given: RunAnswer) => latest.current.onAnswer?.(step, given), []);
     const steer = useCallback((step: RunTimelineStep, given: RunSteer) => latest.current.onSteer?.(step, given), []);
-    const nameOf = useCallback((id: string) => latest.current.names.get(id) ?? null, []);
+    const nameOf = useCallback((id: string) => index?.names.get(id) ?? null, [index]);
+    const reload = useCallback(() => {
+        setFailures((current) => ({ ...current, count: current.count + 1, run: latest.current.run }));
+        latest.current.onReload?.();
+    }, []);
     const toggle = useCallback(
-        (key: string) =>
-            setOpen((current) => {
-                const expanded = new Set(current.expanded);
+        (kind: OpenKind, key: string) =>
+            setView((current) => {
+                const keys = new Set(current[kind]);
 
-                if (!expanded.delete(key)) {
-                    expanded.add(key);
+                if (!keys.delete(key)) {
+                    keys.add(key);
                 }
 
-                return { ...current, expanded };
+                return kind === 'steps' ? { ...current, steps: keys } : { ...current, attempts: keys };
             }),
         [],
     );
@@ -318,25 +377,29 @@ export function RunTimeline({
             steer: steers ? steer : undefined,
             nameOf,
             settled,
+            answerRound,
         }),
-        [clock, timeZone, selectable, select, toggle, answers, answer, steers, steer, nameOf, settled],
+        [clock, timeZone, selectable, select, toggle, answers, answer, steers, steer, nameOf, settled, answerRound],
     );
 
-    const steps = run?.children;
-    const ordered = useMemo(() => orderSteps(steps ?? []), [steps]);
+    const tops = index?.root.children ?? [];
     const ended = run !== null && isEnded(run.status);
-    const passed = useMemo(() => passedSteps(ordered, ended), [ordered, ended]);
-    /** Each id in the run, its branch's own included, by the id of the step at the top of the branch. */
-    const tops = useMemo(
-        () => new Map(ordered.flatMap((top) => branchIds(top).map((id) => [id, top.id] as const))),
-        [ordered],
-    );
-    const openTops = useMemo(
-        () => new Set([...open.expanded].map((key) => tops.get(key.replace(/^attempts:/, '')))),
-        [open.expanded, tops],
-    );
-    const currentSelectedId = selectedId !== undefined ? selectedId : ownSelectedId;
-    const selectedTop = currentSelectedId !== null ? tops.get(currentSelectedId) : undefined;
+    const passed = useMemo(() => passedSteps(tops.map((top) => top.step), ended), [tops, ended]);
+    const open = useMemo<OpenSets>(() => ({ steps: view.steps, attempts: view.attempts }), [view.steps, view.attempts]);
+    /** The run's own steps with something open in their branch, which alone take the open keys. */
+    const openTops = useMemo(() => {
+        const found = new Set<string | null>();
+
+        if (index !== null) {
+            for (const key of [...open.steps, ...open.attempts]) {
+                found.add(index.entries.get(key)?.top ?? null);
+            }
+        }
+
+        return found;
+    }, [index, open]);
+    const currentSelectedId = selectedId !== undefined ? selectedId : view.ownSelectedId;
+    const selectedTop = currentSelectedId !== null ? index?.tops.get(currentSelectedId) : undefined;
 
     /** The arrow keys move between the steps' names, in reading order; Home and End go to the first and last. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
@@ -347,8 +410,8 @@ export function RunTimeline({
         }
 
         const names = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-timeline-focus]')];
-        const index = names.indexOf(target);
-        const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: names.length - 1 }[event.key];
+        const position = names.indexOf(target);
+        const next = { ArrowDown: position + 1, ArrowUp: position - 1, Home: 0, End: names.length - 1 }[event.key];
 
         if (next === undefined) {
             return;
@@ -359,7 +422,7 @@ export function RunTimeline({
     };
 
     const showsLoading = loading && run === null;
-    const hasSteps = ordered.length > 0;
+    const hasSteps = tops.length > 0;
 
     return (
         <TimelineContext.Provider value={context}>
@@ -368,7 +431,7 @@ export function RunTimeline({
                 aria-busy={showsLoading || undefined}
                 className={cn('flex min-h-0 min-w-0 flex-col gap-3 text-sm', className)}
             >
-                {run !== null && hasSteps ? <Summary run={run} /> : null}
+                {index !== null ? <Summary index={index} /> : null}
                 {error ? (
                     <Alert variant="destructive">
                         <CircleAlertIcon aria-hidden="true" />
@@ -376,7 +439,7 @@ export function RunTimeline({
                         <div className="col-start-2 flex flex-col items-start gap-2 text-foreground [overflow-wrap:anywhere]">
                             <p>{error}</p>
                             {onReload ? (
-                                <Button variant="outline" size="sm" onClick={onReload}>
+                                <Button variant="outline" size="sm" onClick={reload}>
                                     Try again
                                 </Button>
                             ) : null}
@@ -386,26 +449,27 @@ export function RunTimeline({
                 {showsLoading ? <Loading /> : null}
                 {run !== null && hasSteps ? (
                     <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-1">
-                        <ol role="list" aria-label={label ?? run.name} onKeyDown={onKeyDown} className="flex flex-col">
-                            {ordered.map((step, index) => (
+                        <ol role="list" aria-label={plainText(label ?? run.name)} onKeyDown={onKeyDown} className="flex flex-col">
+                            {tops.map((top, position) => (
                                 <StepItem
-                                    key={step.id}
-                                    step={step}
-                                    depth={1}
-                                    passed={index < ordered.length - 1 || ended ? passed[index] : null}
-                                    expanded={openTops.has(step.id) ? open.expanded : NOTHING}
-                                    selectedId={selectedTop === step.id ? currentSelectedId : null}
+                                    key={top.key}
+                                    entry={top}
+                                    passed={position < tops.length - 1 || ended ? passed[position] : null}
+                                    open={openTops.has(top.key) ? open : NOTHING_OPEN}
+                                    selectedId={selectedTop === top.key ? currentSelectedId : null}
+                                    place={String(position)}
                                 />
                             ))}
                         </ol>
-                        {ended ? <End run={run} /> : null}
+                        {ended ? <End index={index!} /> : null}
                     </div>
                 ) : null}
-                {!showsLoading && !(error && run === null) && !hasSteps ? (
+                {index !== null && !hasSteps && ended ? <End index={index} /> : null}
+                {!showsLoading && !(error && run === null) && !hasSteps && !ended ? (
                     <p className="text-sm text-muted-foreground">No steps yet.</p>
                 ) : null}
                 <p data-slot="run-timeline-announcer" aria-live="polite" className="sr-only">
-                    {heard.text}
+                    {view.runId === index?.root.step.id ? view.heard : ''}
                 </p>
             </div>
         </TimelineContext.Provider>

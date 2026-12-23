@@ -12,6 +12,17 @@ import type { RunNode, RunStatus } from './types';
  | out with what is under it. A node that holds itself ends that way too.
  */
 
+/**
+ * How deep a branch draws open, in the run tree and the run timeline: a
+ * node this many levels under the root, or deeper, starts folded, as a stub
+ * that counts what is nested in it and opens one level at a time. React
+ * commits nested elements by recursion of its own, so a chain drawn open
+ * overflows the stack, however a view walks its data, a few hundred levels
+ * down: past about 500 in Chromium, where the tab can crash, and 460 in
+ * jsdom. 64 is well under that, and deeper than a reader follows.
+ */
+export const FOLD_DEPTH = 64;
+
 const NO_CHILDREN: readonly RunNode[] = [];
 
 /** A node's children as the data holds them: its array, or none. */
