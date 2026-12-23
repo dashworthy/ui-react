@@ -4,7 +4,9 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { colourClasses, contrast, iconsBelow, outlinesBelow, textBelow, themeColourClasses } from '../../lib/docs/colour-check';
+import { FOCUS } from '../../lib/docs/tokens';
+import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { DocsRouterProvider } from './docs-router';
 import { DocsSearch, docsSearchFilter } from './docs-search';
 import type { DocsSearchPage } from './docs-search';
@@ -316,37 +318,143 @@ describe('the server render', () => {
     });
 });
 
-describe('the colours', () => {
-    /** Draws the search, and opens it with a query that selects a result. */
-    async function drawn() {
-        const user = userEvent.setup();
-        const { container } = render(<DocsSearch pages={pages} version="0.x" />);
-        const closed = { theme: themeColourClasses(container), below: [...textBelow(container), ...iconsBelow(container), ...outlinesBelow(container)] };
+/** A class's variants and its utility: `focus-visible:` and `outline-docs-accent`. A colon inside brackets is the utility's own. */
+function parts(name: string): { variants: string; utility: string } {
+    let depth = 0;
+    let at = -1;
 
+    for (const [index, char] of [...name].entries()) {
+        depth += char === '[' ? 1 : char === ']' ? -1 : 0;
+        at = char === ':' && depth === 0 ? index : at;
+    }
+
+    return { variants: name.slice(0, at + 1), utility: name.slice(at + 1) };
+}
+
+/**
+ * Each class under `root`, and on it, that .dark would change, as the docs
+ * components are drawn light: a `dark:` class; a colour whose light and dark
+ * values differ, as the shadcn theme's do; or an edge with a width but no
+ * colour of its own, which takes the theme's --border.
+ */
+function darkened(root: Element): string[] {
+    const colourOf = (utility: string) => /^(?:bg|text|border(?:-[xytrbl])?|outline|ring|fill|stroke|divide)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
+    const themed = (colour: string | undefined) =>
+        colour !== undefined && colorValue(colour, 'light') !== null && colorValue(colour, 'light') !== colorValue(colour, 'dark');
+
+    return [root, ...root.querySelectorAll('*')].flatMap((element) => {
+        const names = (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+        const width = names.some((name) => /^(?:border(?:-[xytrbl])?(?:-\d+)?|\[border(?:-\w+)?-width:[^\]]+\])$/.test(name));
+        const edgeColour = names.some((name) => {
+            const colour = /^border(?:-[xytrbl])?-(.+?)(?:\/\d+)?$/.exec(name)?.[1];
+
+            return colour !== undefined && (colorValue(colour, 'light') !== null || /^(?:transparent|current|inherit)$/.test(colour));
+        });
+
+        return [
+            ...names.filter((name) => /(?:^|:)dark:/.test(parts(name).variants) || themed(colourOf(parts(name).utility))),
+            ...(width && !edgeColour ? [`<${element.tagName.toLowerCase()}> has an edge with no colour of its own`] : []),
+        ];
+    });
+}
+
+describe('the colours', () => {
+    /** The colour an icon's own class gives it. */
+    const iconColour = (svg: Element) => docsColor(svg.getAttribute('class')!, 'text');
+    const iconName = (svg: Element) => [...svg.classList].find((name) => name.startsWith('lucide-'));
+
+    /** Draws the search, and opens it with a query that picks a result. */
+    async function opened() {
+        const user = userEvent.setup();
+
+        render(<DocsSearch pages={pages} version="0.x" />);
         await user.click(searchButton());
         await user.paste('gate');
 
-        return { closed, dialog: screen.getByRole('dialog') };
+        return screen.getByRole('dialog');
     }
 
     it('draws the button and the dialog in the docs colours, which .dark leaves light', async () => {
-        const { closed, dialog } = await drawn();
+        expect(darkened(render(<DocsSearch pages={pages} version="0.x" />).container)).toEqual([]);
 
-        expect(closed.theme).toEqual([]);
-        expect(themeColourClasses(dialog)).toEqual([]);
+        cleanup();
+
+        expect(darkened(await opened())).toEqual([]);
     });
 
-    it('keeps text and the placeholder at 4.5:1, icons at 3:1, and one solid accent outline on what has focus or is picked', async () => {
-        const { closed, dialog } = await drawn();
+    it("keeps the closed button's text at 4.5:1 and its icon at 3:1", () => {
+        render(<DocsSearch pages={pages} version="0.x" />);
 
-        expect(closed.below).toEqual([]);
-        expect(within(dialog).getAllByRole('option').some((option) => option.getAttribute('aria-selected') === 'true')).toBe(true);
-        expect([...textBelow(dialog), ...iconsBelow(dialog), ...outlinesBelow(dialog)]).toEqual([]);
+        const button = searchButton();
+        const fill = [docsColor(button.className, 'bg')];
+        const hint = button.querySelector('kbd')!;
 
-        const placeholder = colourClasses(within(dialog).getByRole('combobox').className, 'text').filter((paint) => paint.variants.includes('placeholder'));
+        expect(
+            below(4.5, [
+                ['search button', docsColor(button.className, 'text'), fill],
+                ['key hint', docsColor(hint.className, 'text'), [docsColor(hint.className, 'bg')]],
+            ]),
+        ).toEqual([]);
+        // The icon has no colour of its own: it takes the button's.
+        expect(button.querySelector('svg')!.getAttribute('class')).not.toMatch(/(?:^|\s)text-/);
+        expect(below(3, [['search icon', docsColor(button.className, 'text'), fill]])).toEqual([]);
+    });
 
-        expect(placeholder).toHaveLength(1);
-        expect(contrast(placeholder[0]!, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    it("keeps text and the placeholder at 4.5:1, and icons and the picked result's outline at 3:1, in the open dialog", async () => {
+        const dialog = await opened();
+        const panel = [docsColor(dialog.className, 'bg')];
+        const box = within(dialog).getByRole('combobox');
+        const options = within(dialog).getAllByRole('option');
+        const picked = options.find((option) => option.getAttribute('aria-selected') === 'true')!;
+        const behind = (element: Element) => (element.closest('[role="option"]') === picked ? [docsColor(picked.className, 'data-[selected=true]:bg')] : panel);
+        const labels = [...dialog.querySelectorAll<HTMLElement>('[role="option"] span.ml-auto')];
+        const icons = [...dialog.querySelectorAll('svg')].filter((svg) => /(?:^|\s)text-/.test(svg.getAttribute('class')!));
+
+        expect(picked).toBeDefined();
+        expect(labels.length).toBeGreaterThan(0);
+        expect(
+            below(4.5, [
+                ['typed text', docsColor(box.className, 'text'), panel],
+                ['placeholder', docsColor(box.className, 'placeholder:text'), panel],
+                ...[...dialog.querySelectorAll<HTMLElement>('[cmdk-group-heading] > span')].map((heading): ContrastPair => [`heading "${heading.textContent}"`, docsColor(heading.className, 'text'), panel]),
+                ...options.map((option): ContrastPair => [`result "${option.querySelector('span')!.textContent}"`, docsColor(option.className, 'text'), behind(option)]),
+                ...labels.map((label): ContrastPair => [`group "${label.textContent}"`, docsColor(label.className, 'text'), behind(label)]),
+            ]),
+        ).toEqual([]);
+        expect(
+            below(3, [
+                ['close icon', docsColor(within(dialog).getByRole('button', { name: 'Close' }).className, 'text'), panel],
+                ...icons.map((svg): ContrastPair => [`icon ${iconName(svg)}`, iconColour(svg), behind(svg)]),
+                ['picked result outline', docsColor(picked.className, 'data-[selected=true]:outline'), behind(picked)],
+            ]),
+        ).toEqual([]);
+    });
+
+    it("draws the docs focus, FOCUS.ring, on its button and the close button and inside the search box's edge, and marks the picked result with a solid 2px outline", async () => {
+        const { container } = render(<DocsSearch pages={pages} version="0.x" />);
+
+        expect(focusRingFaults(container)).toEqual([]);
+
+        cleanup();
+
+        const dialog = await opened();
+        const box = within(dialog).getByRole('combobox');
+        const inset = FOCUS.ring.replace('focus-visible:outline-offset-2', 'focus-visible:-outline-offset-2').split(' ');
+        const mark = ['outline-solid', '[outline-width:2px]', '-outline-offset-2', 'outline-docs-accent'].map((token) => `data-[selected=true]:${token}`);
+        const options = within(dialog).getAllByRole('option');
+
+        // cmdk's root and list take focus only from script (tabindex -1), to pass it on. The search box keeps
+        // FOCUS.ring's every check but its offset, which is inside the edge here.
+        expect(
+            focusRingFaults(dialog, '[cmdk-root], [cmdk-list]').filter((fault) => !(fault.startsWith('<input>') && fault.endsWith(': no focus-visible:outline-offset-2'))),
+        ).toEqual([]);
+        expect(inset.filter((token) => !box.classList.contains(token))).toEqual([]);
+        expect(options.length).toBeGreaterThan(0);
+
+        for (const option of options) {
+            expect(mark.filter((token) => !option.classList.contains(token)), option.textContent!).toEqual([]);
+            expect([...option.classList].filter((token) => /(?:^|:)(?:outline-\d+|ring(?:-.+)?)$/.test(token))).toEqual([]);
+        }
     });
 
     it('keeps the article styles off its button and its key hint', () => {
