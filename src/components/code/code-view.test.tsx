@@ -251,7 +251,7 @@ describe('CodeView', () => {
             '3|stages:',
             'marker|Warning: No stage reaches end',
             '4|  - name: plan',
-            'marker|Error: The flow ends too soon',
+            'marker|Error: Line 9 (past the end): The flow ends too soon',
         ]);
         expect(screen.getAllByText('Error:')[0]).toHaveClass('sr-only');
     });
@@ -265,6 +265,7 @@ describe('CodeView', () => {
                     { line: 2.7, severity: 'warning', message: 'Pin the version' },
                     { line: 9, severity: 'error', message: 'The flow ends too soon' },
                     { line: 0, severity: 'info', message: 'Before the first line' },
+                    { line: Number.NaN, severity: 'info', message: 'Somewhere' },
                 ]}
             />,
         );
@@ -275,8 +276,9 @@ describe('CodeView', () => {
             'marker|Warning: Pin the version',
             '3|stages:',
             '4|  - name: plan',
-            'marker|Error: The flow ends too soon',
-            'marker|Note: Before the first line',
+            'marker|Error: Line 9 (past the end): The flow ends too soon',
+            'marker|Note: Line 0 (before the start): Before the first line',
+            'marker|Note: No line: Somewhere',
         ]);
         expect(screen.getAllByRole('row').filter((row) => row.hasAttribute('data-severity')).map((row) => row.getAttribute('data-line'))).toEqual(['2']);
     });

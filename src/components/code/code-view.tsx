@@ -50,27 +50,35 @@ const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX;
     info: { word: 'Note', Icon: Info, className: 'border-code-marker-info bg-code-marker-info/10' },
 };
 
-/** A marker's message, with its severity as an icon and, for screen readers, in words. */
-function MarkerNote({ marker, className }: { marker: CodeMarker; className?: string }) {
+/** Where a marker outside the code points: "Line 40 (past the end)", or "No line" for a line that is not a number. */
+function placeOutside(marker: CodeMarker): string {
+    const line = Math.floor(marker.line);
+
+    return Number.isFinite(line) ? `Line ${line} (${line < 1 ? 'before the start' : 'past the end'})` : 'No line';
+}
+
+/** A marker's message, with its severity as an icon and, for screen readers, in words, after where it points when that is not its row's line. */
+function MarkerNote({ marker, place, className }: { marker: CodeMarker; place?: string; className?: string }) {
     const { word, Icon, className: severityClass } = SEVERITY[marker.severity];
 
     return (
         <div className={cn('flex select-none items-start gap-1.5 rounded-sm border-l-2 px-2 py-1 font-sans text-foreground', severityClass, className)}>
             <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             <span>
-                <span className="sr-only">{word}:</span> <Visible text={marker.message} />
+                <span className="sr-only">{word}:</span> {place && `${place}: `}
+                <Visible text={marker.message} />
             </span>
         </div>
     );
 }
 
 /** A marker's message in a row of its own, under the line it is about. */
-function MarkerRow({ marker, wrap }: { marker: CodeMarker; wrap: boolean }) {
+function MarkerRow({ marker, place, wrap }: { marker: CodeMarker; place?: string; wrap: boolean }) {
     return (
         <tr data-marker={marker.severity} className="select-none">
             <td />
             <td className={cn('py-1 pr-4', wrap ? 'whitespace-normal' : 'whitespace-nowrap')}>
-                <MarkerNote marker={marker} />
+                <MarkerNote marker={marker} place={place} />
             </td>
         </tr>
     );
@@ -88,9 +96,14 @@ function MoreMessagesRow({ count, where }: { count: number; where: string }) {
     );
 }
 
-/** A line's messages as rows, at most MAX_MESSAGES_PER_LINE of them, then one row that counts the rest. */
-function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string) {
-    const rows = markers.slice(0, MAX_MESSAGES_PER_LINE).map((marker, index) => <MarkerRow key={`${key}-${index}`} marker={marker} wrap={wrap} />);
+/**
+ * A line's messages as rows, at most MAX_MESSAGES_PER_LINE of them, then one row that counts the
+ * rest. Messages outside the code say where they point, so none reads as one on the last line.
+ */
+function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string, outside = false) {
+    const rows = markers
+        .slice(0, MAX_MESSAGES_PER_LINE)
+        .map((marker, index) => <MarkerRow key={`${key}-${index}`} marker={marker} place={outside ? placeOutside(marker) : undefined} wrap={wrap} />);
 
     if (markers.length > MAX_MESSAGES_PER_LINE) {
         rows.push(<MoreMessagesRow key={`${key}-more`} count={markers.length - MAX_MESSAGES_PER_LINE} where={where} />);
@@ -307,7 +320,7 @@ export function CodeView({
                                     </Fragment>
                                 );
                             })}
-                            {markerRows(outside, wrap, 'outside the code', 'outside')}
+                            {markerRows(outside, wrap, 'outside the code', 'outside', true)}
                         </tbody>
                     </table>
                 )}
