@@ -34,7 +34,7 @@ export const Default: Story = {
                     <DialogTitle>Edit profile</DialogTitle>
                     <DialogDescription>Make changes to your profile here.</DialogDescription>
                 </DialogHeader>
-                <Input defaultValue="Andrew Leach" />
+                <Input defaultValue="Pedro Duarte" />
                 <DialogFooter>
                     <DialogClose asChild>
                         <Button variant="outline">Cancel</Button>
