@@ -2,6 +2,7 @@ import { Loader2Icon } from 'lucide-react';
 import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react';
 import { rejectionFieldMessage, rejectionMessage } from '../lib/rejection-message';
+import { visibleText } from '../lib/visible-text';
 import { Button } from './button';
 import {
     Dialog,
@@ -29,9 +30,16 @@ export type ReasonDialogProps = {
     placeholder?: string;
     /** `destructive` styles the confirm button for an action such as a roll back or an archive. */
     variant?: 'default' | 'destructive';
-    /** The fewest characters a reason has, after trimming; at least 1. Characters are code points, as Laravel's `min:` counts them. */
+    /**
+     * The fewest characters a reason has, after trimming; at least 1. Characters are code points, as
+     * Laravel's `min:` counts them. Characters that draw nothing, such as zero-width spaces, do not
+     * count, and a reason of only those is blank; the reason is still sent as typed.
+     */
     minLength?: number;
-    /** The most characters a reason has, after trimming; shows a counter when set. Counted as `minLength` is. */
+    /**
+     * The most characters a reason has, after trimming; shows a counter when set. Every code point
+     * counts, those that draw nothing too, as Laravel's `max:` counts them.
+     */
     maxLength?: number;
     /**
      * The host's message about the reason, such as Inertia's `errors.reason`.
@@ -45,7 +53,8 @@ export type ReasonDialogProps = {
      *
      * A host that does not abort its request on `signal` drops a late result
      * itself, `if (!signal.aborted) setError(…)`: otherwise an abandoned
-     * send's error can show while a later send is pending.
+     * send's error can show while a later send is pending, or after it is
+     * refused.
      */
     error?: string | null;
     /**
@@ -53,12 +62,15 @@ export type ReasonDialogProps = {
      * the dialog shows it is working, the reason is read-only, and it cannot
      * send again. When it resolves the dialog closes (with `keepOpen`, it
      * empties the reason for another); when it rejects the dialog stays open
-     * with the reason as typed, showing why. Reject a validation failure with
-     * the reason's message: Inertia's errors bag, or a Laravel 422's body
-     * (`{ message, errors: { reason: ['…'] } }`), not an HTTP client's own
-     * `Error`, whose words say only that the request failed. Reject any other
-     * refusal with words: an `Error`, a string, or a body whose `message` says
-     * why.
+     * with the reason as typed, showing why. A press made before the refusal
+     * shows, such as a double-click's second click or a second quick
+     * Ctrl+Enter, sends nothing.
+     *
+     * Reject a validation failure with the reason's message: Inertia's errors
+     * bag, or a Laravel 422's body (`{ message, errors: { reason: ['…'] } }`),
+     * not an HTTP client's own `Error`, whose words say only that the request
+     * failed. Reject any other refusal with words: an `Error`, a string, or a
+     * body whose `message` says why.
      *
      * Settle on every outcome, as in Inertia's `onFinish`: a send that never
      * settles leaves the dialog working until the user abandons it with
@@ -102,6 +114,9 @@ export type ReasonSend = {
 };
 
 const FAILED = "That didn't work. Try again.";
+
+/** After a refusal, how long past its first frame a press still counts as one made before it showed. */
+const SETTLE_MS = 300;
 
 /** A reason's length in characters (code points), as Laravel's `mb_strlen` counts it. */
 const characters = (text: string) => [...text].length;
@@ -315,6 +330,10 @@ function ReasonForm({
     const emptiedFor = useRef(0);
     // The pending send's controller; a send that is no longer it was abandoned, and its result is dropped.
     const active = useRef<AbortController | null>(null);
+    // Set from a refusal until a frame and SETTLE_MS have passed, the reason is edited or Confirm is
+    // clicked anew: a press made before the refusal showed, such as a double-click's second click or a
+    // second quick Ctrl+Enter, sends nothing. Holds the function that cancels its timers.
+    const settling = useRef<(() => void) | null>(null);
 
     if (error !== lastError) {
         setLastError(error);
@@ -350,11 +369,31 @@ function ReasonForm({
         setDismissed(true);
     };
 
+    const endSettling = () => {
+        settling.current?.();
+        settling.current = null;
+    };
+
+    const startSettling = () => {
+        endSettling();
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const frame = requestAnimationFrame(() => {
+            timer = setTimeout(endSettling, SETTLE_MS);
+        });
+
+        settling.current = () => {
+            cancelAnimationFrame(frame);
+            clearTimeout(timer);
+        };
+    };
+
     useEffect(() => {
         dismissRef.current = dismiss;
 
         return () => {
             abandon();
+            endSettling();
             onPendingChange(false);
 
             if (dismissRef.current === dismiss) {
@@ -396,12 +435,14 @@ function ReasonForm({
 
     const trimmed = reason.trim();
     const length = characters(trimmed);
+    // Characters that draw nothing, such as zero-width spaces, neither fill a reason nor count towards its minimum.
+    const visible = characters(visibleText(trimmed));
     const problem =
-        length === 0
+        visible === 0
             ? minLength > 1
                 ? `Give a reason of at least ${minLength} characters.`
                 : 'Give a reason.'
-            : length < minLength
+            : visible < minLength
               ? `Give a reason of at least ${minLength} characters.`
               : maxLength !== undefined && length > maxLength
                 ? `Keep the reason to ${maxLength} characters.`
@@ -422,8 +463,9 @@ function ReasonForm({
 
     const send = async () => {
         // Not while a send is pending or done, nor after Cancel, Escape or Close, nor as the
-        // dialog closes, nor (with keepOpen) before the reason a send emptied is touched.
-        if (sent.current || dismissedNow.current || emptied.current || !open) {
+        // dialog closes, nor (with keepOpen) before the reason a send emptied is touched,
+        // nor with a press made before a refusal showed.
+        if (sent.current || settling.current !== null || dismissedNow.current || emptied.current || !open) {
             return;
         }
 
@@ -472,6 +514,7 @@ function ReasonForm({
         }
 
         if (refused) {
+            startSettling();
             setRefusal({
                 field: rejectionFieldMessage(rejection, 'reason'),
                 words: rejectionMessage(rejection, '') || null,
@@ -529,6 +572,7 @@ function ReasonForm({
                         onChange={(event) => {
                             setReason(event.target.value);
                             emptied.current = false;
+                            endSettling();
                             setAnnounced(false);
                             // A host that kept the dialog open after Cancel lets an edited reason send.
                             setDismissed(false);
@@ -568,6 +612,15 @@ function ReasonForm({
                         type="submit"
                         variant={variant === 'destructive' ? 'destructive' : 'default'}
                         disabled={pending || finished || dismissed}
+                        onClick={(event) => {
+                            // A double-click's second click is not a new press: it sends nothing.
+                            if (event.detail > 1) {
+                                event.preventDefault();
+                            } else if (event.detail === 1) {
+                                // A new click, made after any refusal showed.
+                                endSettling();
+                            }
+                        }}
                     >
                         {pending && <Loader2Icon aria-hidden className="animate-spin" />}
                         {confirmLabel}

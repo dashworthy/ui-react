@@ -1241,4 +1241,162 @@ describe('ReasonDialog', () => {
 
         expect(reason).toHaveAccessibleDescription(message);
     });
+
+    describe('with the delay a browser puts between events', () => {
+        // `delay: null` runs a double-click's two clicks before the first send settles, so it hides
+        // a second click that lands once a refusal has enabled Confirm again. These tests keep
+        // user-event's default delay, a macrotask between events, as a browser has.
+
+        it('sends once on a single click, and closes', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn();
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await user.click(confirmButton());
+
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+
+        it('sends nothing on the second click of a double-click that a refusal answered, and sends on a new click', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await user.dblClick(confirmButton());
+
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
+
+            await user.click(confirmButton());
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends nothing on the second click of a slow double-click, after the refusal has settled', async () => {
+            const user = userEvent.setup();
+            // 400ms between the clicks: still a double-click to the system, but past the frame and
+            // 300ms after the refusal, so only the click's own count tells it from a new press.
+            const slow = userEvent.setup({ delay: 400 });
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await slow.dblClick(confirmButton());
+
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
+        });
+
+        it('sends nothing on a second quick Ctrl+Enter that a refusal answered, and sends once the reason is edited', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            const reason = screen.getByRole('textbox', { name: 'Reason' });
+            await user.type(reason, 'Fixes the gate');
+            // Two presses, not a held key: each keydown has no `repeat`.
+            await user.keyboard('{Control>}{Enter}{Enter}{/Control}');
+
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
+
+            await user.type(reason, '.');
+            await user.keyboard('{Control>}{Enter}{/Control}');
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends on a Ctrl+Enter a moment after a refusal, with the reason unchanged', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
+            await user.keyboard('{Control>}{Enter}{/Control}');
+            await screen.findByRole('alert');
+            // Past the next frame and 300ms, a press is a new one.
+            await act(() => new Promise((done) => setTimeout(done, 500)));
+            await user.keyboard('{Control>}{Enter}{/Control}');
+
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    it('asks for a reason when the reason holds only characters that draw nothing', async () => {
+        const { user, onConfirm, reason } = await openWithTrigger();
+
+        fireEvent.change(reason(), { target: { value: '\u200B\u2060\u3164\u2800' } });
+        await user.click(confirmButton());
+
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(reason()).toHaveAccessibleDescription('Give a reason.');
+    });
+
+    it('treats a reason of only invisible characters as blank', async () => {
+        const { user, onConfirm, reason } = await openWithTrigger({ minLength: 20 });
+
+        fireEvent.change(reason(), { target: { value: '\u200B'.repeat(20) } });
+        await user.click(confirmButton());
+
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(reason()).toHaveAccessibleDescription('Give a reason of at least 20 characters.');
+    });
+
+    it('counts only visible characters towards the minimum, and sends the reason as typed', async () => {
+        const { user, onConfirm, reason } = await openWithTrigger({ minLength: 5 });
+
+        fireEvent.change(reason(), { target: { value: ' Fix\u200B\u200B\u200B ' } });
+        await user.click(confirmButton());
+        expect(onConfirm).not.toHaveBeenCalled();
+        expect(reason()).toHaveAccessibleDescription('Give a reason of at least 5 characters.');
+
+        fireEvent.change(reason(), { target: { value: ' Fixes\u200D the gate ' } });
+        await user.click(confirmButton());
+        expect(onConfirm).toHaveBeenCalledWith('Fixes\u200D the gate', SENT);
+    });
+
+    it('sends nothing after a press outside with nothing pending, while its host has yet to close the dialog', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+        const onOpenChange = vi.fn();
+        const closing = deferred();
+
+        function Host() {
+            const [open, setOpen] = useState(true);
+
+            return (
+                <ReasonDialog
+                    open={open}
+                    onOpenChange={(next) => {
+                        onOpenChange(next);
+                        void closing.promise.then(() => setOpen(next));
+                    }}
+                    title="Publish version 7"
+                    confirmLabel="Publish version 7"
+                    onConfirm={onConfirm}
+                />
+            );
+        }
+
+        render(<Host />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        // Radix starts listening for presses outside a task after the dialog opens. Before then, the
+        // press that types would leave its "inside" flag set, and the next press outside would only clear it.
+        await act(() => new Promise((done) => setTimeout(done, 0)));
+        await user.type(reason, 'Fixes the gate');
+        await act(async () => {
+            fireEvent.pointerDown(document.body);
+        });
+
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        expect(confirmButton()).toBeDisabled();
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        await act(async () => {});
+        expect(onConfirm).not.toHaveBeenCalled();
+
+        await act(async () => closing.resolve());
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
 });
