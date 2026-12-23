@@ -420,7 +420,11 @@ describe('MarkdownEditor', () => {
 
             const content = shadow.querySelector<HTMLElement>('.cm-content')!;
             const view = EditorView.findFromDOM(content)!;
-            const styles = [...shadow.querySelectorAll('style')].map((style) => style.textContent).join('\n');
+            // CodeMirror adopts a style sheet into the root where it can, and puts a <style> in it where it cannot.
+            const styles = [
+                ...[...shadow.querySelectorAll('style')].map((style) => style.textContent),
+                ...(shadow.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)),
+            ].join('\n');
 
             expect(view.root).toBe(shadow);
             expect(styles).toMatch(/\.cm-scroller/);
