@@ -8,6 +8,7 @@ import type {
     GridRow,
     GridSchema,
 } from '../../lib/grid/types';
+import { SAMPLE_PEOPLE } from '../../sample-people';
 import { renderWithAdapter, testAdapter } from '../../test-support';
 import { ManagedDataGrid } from './managed-data-grid';
 import type { ManagedDataGridHandle } from './managed-data-grid';
@@ -60,6 +61,8 @@ function page(
 }
 
 const ada = { column_id: 1, column_name: 'Ada', column_created_at: null };
+/** The name `ada`'s row has once the server renames it. */
+const renamed = SAMPLE_PEOPLE[0];
 
 /**
  * A grid whose requests go through a recording test adapter: the schema url
@@ -149,12 +152,12 @@ describe('ManagedDataGrid refetch', () => {
 
         expect(await screen.findByText('Ada')).toBeInTheDocument();
         grid.answerWith(() =>
-            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+            page([{ ...ada, column_name: renamed }]),
         );
 
         await refetch(grid.ref);
 
-        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+        expect(screen.getByText(renamed)).toBeInTheDocument();
     });
 
     it('repeats the current request when it reloads', async () => {
@@ -190,12 +193,12 @@ describe('ManagedDataGrid refetch', () => {
         await userEvent.click(screen.getByRole('checkbox', { name: 'Select row' }));
         expect(screen.getByText('1 selected')).toBeInTheDocument();
         grid.answerWith(() =>
-            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+            page([{ ...ada, column_name: renamed }]),
         );
 
         await refetch(grid.ref);
 
-        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+        expect(screen.getByText(renamed)).toBeInTheDocument();
         expect(screen.getByText('1 selected')).toBeInTheDocument();
     });
 
@@ -230,13 +233,13 @@ describe('ManagedDataGrid refetch', () => {
 
         await screen.findByText('Ada');
         grid.answerWith(() =>
-            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+            page([{ ...ada, column_name: renamed }]),
         );
         let shownWhenSettled = false;
 
         await act(async () => {
             await grid.ref.current!.refetch();
-            shownWhenSettled = screen.queryByText('Ada Lovelace') !== null;
+            shownWhenSettled = screen.queryByText(renamed) !== null;
         });
 
         expect(shownWhenSettled).toBe(true);
@@ -284,12 +287,12 @@ describe('ManagedDataGrid refetch', () => {
 
         expect(await screen.findByText('Ada')).toBeInTheDocument();
         grid.answerWith(() =>
-            page([{ ...ada, column_name: 'Ada Lovelace' }]),
+            page([{ ...ada, column_name: renamed }]),
         );
 
         await refetch(grid.ref);
 
-        expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+        expect(screen.getByText(renamed)).toBeInTheDocument();
     });
 
     it('settles without a request before its schema arrives', async () => {
