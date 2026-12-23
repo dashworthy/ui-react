@@ -6,6 +6,7 @@ import type { RequestOutcome } from '../../adapter';
 import type { DatagridView, DatagridViewRoutes } from '../../lib/grid/datagrid-views';
 import type { GridDataResponse, GridRequestBody, GridRow, GridSchema } from '../../lib/grid/types';
 import type { FakeAdapterParameters } from '../../../.storybook/fake-adapter';
+import { firstNameOf, SAMPLE_PEOPLE } from '../../sample-people';
 import { ManagedDataGrid } from './managed-data-grid';
 
 const SCHEMA_URL = '/grids/users/schema';
@@ -25,7 +26,7 @@ const schema: GridSchema = {
     default_sorts: [{ field: 'column_id', sort_operator: SortOperator.Asc }],
 };
 
-const NAMES = ['Ada Lovelace', 'Alan Turing', 'Grace Hopper', 'Katherine Johnson', 'Linus Torvalds', 'Margaret Hamilton', 'Tim Berners-Lee', 'Barbara Liskov', 'Edsger Dijkstra', 'Donald Knuth'];
+const NAMES = SAMPLE_PEOPLE;
 const ROLES = ['Owner', 'Admin', 'Member'];
 
 const users: GridRow[] = Array.from({ length: 64 }, (_, index) => {
@@ -34,7 +35,7 @@ const users: GridRow[] = Array.from({ length: 64 }, (_, index) => {
     return {
         column_id: index + 1,
         column_name: name,
-        column_email: `${name.split(' ')[0].toLowerCase()}${index + 1}@example.com`,
+        column_email: `${firstNameOf(name).toLowerCase()}${index + 1}@example.com`,
         column_role: ROLES[index % ROLES.length],
         column_logins: (index * 37) % 211,
     };
@@ -184,13 +185,13 @@ export const WithAdvancedFilters: Story = {
                     {
                         id: 9,
                         grid_key: 'grids.users',
-                        name: 'Active admins or Adas',
+                        name: `Active admins or ${firstNameOf(NAMES[0])}s`,
                         filter_sets: [
                             {
                                 filter_set_operator: FilterSetOperator.Or,
                                 filters: [
                                     { field: 'column_role', value: 'Admin', filter_operator: FilterOperator.Contains },
-                                    { field: 'column_name', value: 'Ada', filter_operator: FilterOperator.Contains },
+                                    { field: 'column_name', value: firstNameOf(NAMES[0]), filter_operator: FilterOperator.Contains },
                                 ],
                             },
                             {
@@ -254,10 +255,10 @@ const cellsSchema: GridSchema = {
 };
 
 const people: GridRow[] = [
-    ['Ada Lovelace', 'Owner', 'Active'],
-    ['Alan Turing', 'Admin', 'Invited'],
-    ['Grace Hopper', 'Member', 'Suspended'],
-    ['Katherine Johnson', 'Guest', 'Active'],
+    [NAMES[0], 'Owner', 'Active'],
+    [NAMES[1], 'Admin', 'Invited'],
+    [NAMES[2], 'Member', 'Suspended'],
+    [NAMES[3], 'Guest', 'Active'],
 ].map(([name, role, status], index) => ({
     column_id: index + 1,
     column_name: name,

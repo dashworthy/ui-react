@@ -69,7 +69,7 @@ export function StepHeading({ id, number, total, children }: StepHeadingProps) {
                         aria-label={`Mark as done, step ${number}`}
                         onClick={() => mark(id, !finished)}
                         className={cn(
-                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] px-2.5 text-[12.5px] font-medium transition-colors',
+                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] px-2.5 text-[12.5px] font-medium transition-[color,background-color,border-color]',
                             FOCUS.ring,
                             finished
                                 ? 'border-[#16a34a]/30 bg-[#f0fdf4] text-[#15803d]'
