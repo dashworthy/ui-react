@@ -11,10 +11,39 @@ describe('markHiddenCharacters', () => {
         expect(markHiddenCharacters(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
     });
 
-    it('marks each one where it stands, however many there are', () => {
+    it('marks each one where it stands', () => {
         expect(markHiddenCharacters('x‮.devas eb nac wolf ehT')).toBe('x⟨U+202E⟩.devas eb nac wolf ehT');
         expect(markHiddenCharacters('re​view')).toBe('re⟨U+200B⟩view');
-        expect(markHiddenCharacters('​​﻿')).toBe('⟨U+200B⟩⟨U+200B⟩⟨U+FEFF⟩');
+    });
+
+    describe('a budget, so a long or hostile text stays short', () => {
+        it('draws a run of one character as one mark with a count', () => {
+            expect(markHiddenCharacters('\u200B\u200B\uFEFF')).toBe('⟨U+200B ×2⟩⟨U+FEFF⟩');
+            expect(markHiddenCharacters('a\u200B\u200B\u200Bb')).toBe('a⟨U+200B ×3⟩b');
+            expect(markHiddenCharacters(`a${'\u200B'.repeat(100_000)}b`)).toBe('a⟨U+200B ×100,000⟩b');
+            expect(markHiddenCharacters('\u{E0041}\u{E0041}')).toBe('⟨U+E0041 ×2⟩');
+        });
+
+        it('draws at most 20 marks, then one that counts the hidden characters left out', () => {
+            expect(markHiddenCharacters('a\u200B'.repeat(25))).toBe(`${'a⟨U+200B⟩'.repeat(20)}a⟨5 more hidden⟩${'a'.repeat(4)}`);
+            expect(markHiddenCharacters(`${'\u200Bx'.repeat(20)}${'\u200C'.repeat(1_500)}y\u202E`)).toBe(`${'⟨U+200B⟩x'.repeat(20)}⟨1,501 more hidden⟩y`);
+        });
+
+        it('leaves a joiner that shapes a word out of the count', () => {
+            expect(markHiddenCharacters(`${'\u200Bx'.repeat(20)}\u200B می\u200Cخواهم`)).toBe(`${'⟨U+200B⟩x'.repeat(20)}⟨1 more hidden⟩ می\u200Cخواهم`);
+        });
+
+        it('cuts the text at 500 characters, the ellipsis included', () => {
+            expect(markHiddenCharacters('x'.repeat(500))).toBe('x'.repeat(500));
+            expect(markHiddenCharacters('x'.repeat(501))).toBe(`${'x'.repeat(499)}…`);
+            expect(markHiddenCharacters('x'.repeat(1_000_000))).toBe(`${'x'.repeat(499)}…`);
+            expect(markHiddenCharacters('\u200Bx'.repeat(1_000_000)).length).toBeLessThanOrEqual(500);
+        });
+
+        it('never cuts a mark or a character in half', () => {
+            expect(markHiddenCharacters(`${'x'.repeat(495)}\u202Ey`)).toBe(`${'x'.repeat(495)}…`);
+            expect(markHiddenCharacters(`${'x'.repeat(498)}\u{1F600}\u{1F600}`)).toBe(`${'x'.repeat(498)}…`);
+        });
     });
 
     it('leaves other text alone, right-to-left letters and arrows included', () => {

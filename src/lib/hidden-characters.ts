@@ -6,7 +6,7 @@
  * visible mark instead. Read by code point, so a character outside the Basic Multilingual Plane is
  * one mark, not two halves.
  */
-const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/gu;
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/u;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
 const LETTER = /[\p{L}\p{M}]/u;
@@ -174,17 +174,117 @@ function isHidden(text: string, index: number, code: number): boolean {
     return true;
 }
 
-const markOf = (code: number) => `⟨U+${code.toString(16).toUpperCase().padStart(4, '0')}⟩`;
+/** At most this many marks are drawn in one text; past it, one mark counts the hidden characters left out. */
+export const MAX_MARKS = 20;
+
+/** A text is cut to at most this many characters, the closing ellipsis included. */
+export const MAX_LENGTH = 500;
+
+/** A run of one hidden character: the same character, repeated, is one match. */
+const HIDDEN_RUN = new RegExp(`(${HIDDEN.source})\\1*`, 'gu');
+
+const counted = (count: number) => count.toLocaleString('en-US');
+
+/** ⟨U+200B⟩ for one character, or ⟨U+200B ×3⟩ for a run of it. */
+function markOf(code: number, count: number): string {
+    const name = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+
+    return count > 1 ? `⟨${name} ×${counted(count)}⟩` : `⟨${name}⟩`;
+}
+
+/** The first `length` UTF-16 units of a text, without the first half of a surrogate pair at the end. */
+function cut(text: string, length: number): string {
+    const last = text.charCodeAt(length - 1);
+
+    return text.slice(0, last >= 0xd800 && last <= 0xdbff ? length - 1 : length);
+}
+
+/** A stretch of the text to draw: plain text, which can be cut anywhere, or a mark, drawn whole or not at all. */
+type Part = { text: string; mark: boolean };
 
 /**
  * Shows each character that draws as nothing (see HIDDEN) as a visible mark, such as ⟨U+202E⟩, so a
  * reader can tell two such names apart, and so a bidirectional control in one name cannot reorder
  * the text drawn after it. Joiners and selectors that shape a word or an emoji are left alone.
+ *
+ * A budget keeps the result short, whatever the text holds:
+ * - a run of one character is one mark with a count, such as ⟨U+200B ×100,000⟩;
+ * - at most MAX_MARKS (20) marks are drawn; where the next would be, one mark such as ⟨5 more hidden⟩
+ *   counts the hidden characters left out after it, up to where the text is cut;
+ * - the result is cut to at most MAX_LENGTH (500) characters, ending in "…", and never inside a mark
+ *   or a character.
+ * It reads the text only up to where it is cut, so a long text costs no more than a short one.
  */
 export function markHiddenCharacters(text: string): string {
-    return text.replace(HIDDEN, (character: string, index: number) => {
-        const code = character.codePointAt(0)!;
+    const pattern = new RegExp(HIDDEN_RUN);
+    const parts: Part[] = [];
+    let length = 0;
+    let marks = 0;
+    let more: Part | undefined;
+    let left = 0;
+    let last = 0;
+    let found: RegExpExecArray | null;
+    const add = (part: Part) => {
+        parts.push(part);
+        length += part.text.length;
+    };
 
-        return isHidden(text, index, code) ? markOf(code) : character;
-    });
+    while (length <= MAX_LENGTH && (found = pattern.exec(text))) {
+        const code = found[1].codePointAt(0)!;
+        const step = found[1].length;
+        const end = found.index + found[0].length;
+        // A character left as it is, such as the joiner in an emoji, starts the run at most: no rule
+        // leaves alone a copy of it right after it.
+        const start = isHidden(text, found.index, code) ? found.index : found.index + step;
+
+        if (start > last) {
+            add({ text: text.slice(last, start), mark: false });
+        }
+
+        last = end;
+
+        if (start === end) {
+            continue;
+        }
+
+        if (marks < MAX_MARKS) {
+            add({ text: markOf(code, (end - start) / step), mark: true });
+            marks++;
+            continue;
+        }
+
+        if (!more) {
+            more = { text: '', mark: true };
+            parts.push(more);
+        }
+
+        left += (end - start) / step;
+    }
+
+    if (length <= MAX_LENGTH && last < text.length) {
+        add({ text: text.slice(last), mark: false });
+    }
+
+    if (more) {
+        more.text = `⟨${counted(left)} more hidden⟩`;
+        length += more.text.length;
+    }
+
+    if (length <= MAX_LENGTH) {
+        return parts.map((part) => part.text).join('');
+    }
+
+    const room = MAX_LENGTH - 1;
+    let shown = '';
+
+    for (const part of parts) {
+        if (shown.length + part.text.length > room) {
+            shown += part.mark ? '' : cut(part.text, room - shown.length);
+            break;
+        }
+
+        shown += part.text;
+    }
+
+    return `${shown}…`;
 }

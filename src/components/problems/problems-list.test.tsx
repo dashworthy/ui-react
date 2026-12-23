@@ -486,6 +486,22 @@ describe('ProblemsList', () => {
             expect(screen.getByRole('list', { name: 'Stage ⟨U+200B⟩⟨U+200C⟩' })).toBeInTheDocument();
         });
 
+        it('draws a label of 100,000 zero-width characters as one mark and a count', () => {
+            render(<ProblemsList problems={[{ severity: 'error', message: 'A.', target: { id: 's', kind: 'Stage', label: '​'.repeat(100_000) } }]} />);
+
+            expect(screen.getByRole('list', { name: 'Stage ⟨U+200B ×100,000⟩' })).toBeInTheDocument();
+        });
+
+        it('draws at most 500 characters of a 1,000,000-character label or message', () => {
+            const { container } = render(
+                <ProblemsList problems={[{ severity: 'error', message: 'm'.repeat(1_000_000), target: { id: 's', kind: 'Stage', label: 'x'.repeat(1_000_000) } }]} />,
+            );
+
+            expect(screen.getByText(`${'x'.repeat(499)}…`)).toBeInTheDocument();
+            expect(screen.getByText(`${'m'.repeat(499)}…`)).toBeInTheDocument();
+            expect(container.textContent!.length).toBeLessThan(2_000);
+        });
+
         it('aligns buttons to the start of the line, so they follow a right-to-left page', () => {
             render(<ProblemsList problems={problems} onSelect={vi.fn()} />);
 
