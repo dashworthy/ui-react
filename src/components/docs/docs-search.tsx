@@ -168,7 +168,7 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
             </DialogPrimitive.Trigger>
             <DialogPrimitive.Portal>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
+                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_10px_15px_-3px_rgb(0_0_0/0.1),0_4px_6px_-4px_rgb(0_0_0/0.1)] duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
                     <DialogPrimitive.Title className="sr-only">Search the docs</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}
