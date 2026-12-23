@@ -4,6 +4,7 @@ import type { ReactNode, Ref } from 'react';
 
 import { readFields, rowMatches } from '../../lib/docs/field-table';
 import type { FieldRead } from '../../lib/docs/field-table';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /*
@@ -15,8 +16,14 @@ import { cn } from '../../lib/utils';
  * A long table can be filtered, by text and to the required fields.
  */
 
+// A link in a cell is underlined, as in the article: the accent alone is too close to the text to mark it.
 const CELL =
-    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent';
+    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline [&_a]:underline-offset-2';
+
+/*
+ * Each border sets its own style and width, as `border` and `border-b` read a
+ * variable that only an @property rule sets, and a shadow root registers none.
+ */
 
 /** A long table gets a filter. */
 const FILTER_FROM = 8;
@@ -69,7 +76,10 @@ function NameCell({ row, read, id }: { row: FieldTableRow; read: FieldRead; id: 
                         // "Link to" and the field's name.
                         aria-label="Link to"
                         aria-labelledby={`${linkId} ${nameId}`}
-                        className="rounded-[2px] p-0.5 text-slate-400 opacity-0 transition-opacity group-hover/row:opacity-100 hover:text-docs-accent focus-visible:opacity-100"
+                        className={cn(
+                            'rounded-[2px] p-0.5 text-slate-500 opacity-0 transition-opacity group-hover/row:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
+                            FOCUS.ring,
+                        )}
                     >
                         <Link2 className="size-3.5" aria-hidden="true" />
                     </a>
@@ -78,7 +88,7 @@ function NameCell({ row, read, id }: { row: FieldTableRow; read: FieldRead; id: 
             {(read.required || read.fallback !== null) && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] whitespace-normal text-slate-500">
                     {read.required && (
-                        <span className="rounded-[2px] border border-docs-ink/15 px-1.5 py-px font-mono text-[10px] tracking-wide text-docs-ink uppercase">
+                        <span className="rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 px-1.5 py-px font-mono text-[10px] tracking-wide text-docs-ink uppercase">
                             Required
                         </span>
                     )}
@@ -104,6 +114,17 @@ type Item = {
     hidden?: boolean;
 };
 
+/** The set with `name` added, or taken out when it is in it. */
+function toggled<T>(set: ReadonlySet<T>, name: T): ReadonlySet<T> {
+    const next = new Set(set);
+
+    if (!next.delete(name)) {
+        next.add(name);
+    }
+
+    return next;
+}
+
 function Rows({
     head,
     columns,
@@ -117,7 +138,8 @@ function Rows({
     compact?: boolean;
     bodyRef?: Ref<HTMLTableSectionElement>;
 }) {
-    const [open, setOpen] = useState<Record<number, boolean>>({});
+    // The open rows, by id, or by place for a row with none, so an open table stays with its row as the rows change.
+    const [open, setOpen] = useState<ReadonlySet<string | number>>(() => new Set());
     const base = useId();
     // Two columns need no labels on a phone: the name, then what it means.
     const labels = columns.length > 2;
@@ -126,6 +148,8 @@ function Rows({
         <tbody ref={bodyRef} className="max-sm:block">
             {items.map(({ key: r, row, read, id, nested: inner, hidden = false }) => {
                 const panel = `${base}-${r}`;
+                const name = id ?? r;
+                const shown = open.has(name);
 
                 return (
                     <Fragment key={r}>
@@ -133,7 +157,7 @@ function Rows({
                             id={id ?? undefined}
                             data-row
                             hidden={hidden}
-                            className="group/row scroll-mt-24 border-b border-docs-line align-top target:bg-[#fffbeb] max-sm:block max-sm:py-3"
+                            className="group/row scroll-mt-24 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line align-top target:bg-[#fffbeb] max-sm:block max-sm:py-3"
                         >
                             {columns.map((c, n) => (
                                 <td
@@ -160,16 +184,19 @@ function Rows({
                                             {inner && n === columns.length - 1 && (
                                                 <button
                                                     type="button"
-                                                    aria-expanded={!!open[r]}
+                                                    aria-expanded={shown}
                                                     aria-controls={panel}
-                                                    onClick={() => setOpen((was) => ({ ...was, [r]: !was[r] }))}
-                                                    className="mt-1 flex items-center gap-1 text-[12.5px] font-medium text-docs-accent hover:underline"
+                                                    onClick={() => setOpen((was) => toggled(was, name))}
+                                                    className={cn(
+                                                        'mt-1 flex items-center gap-1 rounded-[2px] text-[12.5px] font-medium text-docs-accent hover:underline',
+                                                        FOCUS.ring,
+                                                    )}
                                                 >
                                                     <ChevronRight
                                                         aria-hidden="true"
-                                                        className={cn('size-3.5 transition-transform', open[r] && 'rotate-90')}
+                                                        className={cn('size-3.5 transition-transform', shown && 'rotate-90')}
                                                     />
-                                                    {open[r] ? 'Hide' : 'Show'} the fields of {inner.title}
+                                                    {shown ? 'Hide' : 'Show'} the fields of {inner.title}
                                                 </button>
                                             )}
                                         </>
@@ -177,8 +204,8 @@ function Rows({
                                 </td>
                             ))}
                         </tr>
-                        {inner && open[r] && (
-                            <tr id={panel} hidden={hidden} className="border-b border-docs-line max-sm:block">
+                        {inner && shown && (
+                            <tr id={panel} hidden={hidden} className="[border-bottom-style:solid] [border-bottom-width:1px] border-docs-line max-sm:block">
                                 <td colSpan={columns.length} className="pt-1 pb-3 max-sm:block sm:pl-6">
                                     <NestedTable fields={inner} />
                                 </td>
@@ -198,11 +225,16 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
         fields.rows.map((row) => row.cells),
     );
 
+    // It spans every column of the table it opens in, whose columns take their width from what they hold.
+    // Width 0, and at least the row's width, fills the row and widens no column, so the columns keep their width as it opens.
     return (
-        <div className="border-l-2 border-docs-accent/25 pl-3 sm:pl-4">
+        <div className="w-0 min-w-full [border-left-style:solid] [border-left-width:2px] border-docs-accent/25 pl-3 sm:pl-4">
             <p className="mb-1 flex items-center gap-2 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                 {fields.title}
-                <a href={`#${fields.section}`} className="tracking-normal text-docs-accent normal-case hover:underline">
+                <a
+                    href={`#${fields.section}`}
+                    className={cn('rounded-[2px] tracking-normal text-docs-accent normal-case hover:underline', FOCUS.ring)}
+                >
                     Go to the section
                 </a>
             </p>
@@ -228,7 +260,7 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
 function Head({ head, columns }: { head: string[]; columns: number[] }) {
     return (
         <thead className="max-sm:sr-only">
-            <tr className="border-b border-docs-line">
+            <tr className="[border-bottom-style:solid] [border-bottom-width:1px] border-docs-line">
                 {columns.map((c) => (
                     <th key={c} className="py-2 pr-4 text-[12px] font-semibold text-slate-500">
                         {head[c]}
@@ -292,7 +324,11 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                                 value={query}
                                 onChange={(event) => setQuery(event.target.value)}
                                 placeholder={`Filter ${rows.length} ${head[0]?.toLowerCase() ?? 'row'}s`}
-                                className="h-8 w-full max-w-[240px] min-w-0 rounded-[2px] border border-docs-line bg-white px-2.5 text-[13px] text-docs-ink placeholder:text-slate-400 focus-visible:border-docs-accent focus-visible:outline-none"
+                                // The placeholder is the only visible label, so it is text at 4.5:1; the edge marks the field at 3:1.
+                                className={cn(
+                                    'h-8 w-full max-w-[240px] min-w-0 rounded-[2px] border-solid [border-width:1px] border-slate-500 bg-white px-2.5 text-[13px] text-docs-ink placeholder:text-slate-500',
+                                    FOCUS.ring,
+                                )}
                             />
                         </>
                     )}
@@ -300,7 +336,7 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                         <div
                             role="group"
                             aria-label="Show"
-                            className="inline-flex rounded-[2px] border border-docs-line bg-docs-surface p-0.5"
+                            className="inline-flex rounded-[2px] border-solid [border-width:1px] border-docs-line bg-docs-surface p-0.5"
                         >
                             {(
                                 [
@@ -313,10 +349,12 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                                     type="button"
                                     aria-pressed={onlyRequired === value}
                                     onClick={() => setOnlyRequired(value)}
+                                    // The pressed one is filled in the accent, 3:1 on the surface behind it.
                                     className={cn(
                                         'h-6 rounded-[2px] px-2 text-[12px] font-medium transition-colors',
+                                        FOCUS.ring,
                                         onlyRequired === value
-                                            ? 'bg-white text-docs-ink shadow-[0_1px_2px_rgba(10,37,64,0.12)]'
+                                            ? 'bg-docs-accent text-white'
                                             : 'text-slate-500 hover:text-docs-ink',
                                     )}
                                 >
@@ -325,14 +363,13 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                             ))}
                         </div>
                     )}
-                    {(query !== '' || onlyRequired) && (
-                        <span aria-live="polite" className="text-[12px] text-slate-500">
-                            {shown} of {rows.length}
-                        </span>
-                    )}
+                    {/* In the page from the start, empty, so a screen reader reads the first count too. */}
+                    <span aria-live="polite" className="text-[12px] text-slate-500">
+                        {query !== '' || onlyRequired ? `${shown} of ${rows.length}` : ''}
+                    </span>
                 </div>
             )}
-            <table className="w-full border-collapse text-left text-[14px] leading-[1.6] max-sm:block max-sm:border-t max-sm:border-docs-line">
+            <table className="w-full border-collapse text-left text-[14px] leading-[1.6] max-sm:block max-sm:[border-top-style:solid] max-sm:[border-top-width:1px] max-sm:border-docs-line">
                 <Head head={head} columns={read.columns} />
                 <Rows head={head} columns={read.columns} items={items} bodyRef={body} />
             </table>

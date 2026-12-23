@@ -7,6 +7,12 @@ describe('progressKey', () => {
         expect(progressKey('0.x', 'getting-started')).toBe('docs-progress:0.x:getting-started');
         expect(progressKey('1.x', 'getting-started')).not.toBe(progressKey('0.x', 'getting-started'));
     });
+
+    it('keeps two sites on one origin apart when each names itself', () => {
+        expect(progressKey('0.x', 'getting-started', 'loom')).toBe('docs-progress:loom:0.x:getting-started');
+        expect(progressKey('0.x', 'getting-started', 'loom')).not.toBe(progressKey('0.x', 'getting-started', 'weft'));
+        expect(progressKey('0.x', 'getting-started', 'loom')).not.toBe(progressKey('0.x', 'getting-started'));
+    });
 });
 
 describe('parseProgress', () => {

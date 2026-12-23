@@ -1,9 +1,9 @@
-import { compile, optimize } from '@tailwindcss/node';
 import { act, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { stylesheetFor } from '../../lib/docs/cascade';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseTree } from '../../lib/docs/tree-spec';
 import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
@@ -38,11 +38,11 @@ function folderOf(name: string): string | null {
  * shadow root does not register them, so such a border does not show there.
  */
 async function bordersOnATailwindVariable(root: Element): Promise<string[]> {
-    const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
-    const compiler = await compile("@import 'tailwindcss';\n@import '../../theme.css';\n", { base: __dirname, onDependency: () => {} });
-    const css = optimize(compiler.build([...new Set(classes)].filter(Boolean))).code;
+    const { rules } = await stylesheetFor(root);
 
-    return [...css.matchAll(/([^{};]+)\{[^{}]*var\(\s*--tw-border-style\s*\)/g)].map((match) => match[1].trim());
+    return rules
+        .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-border-style\s*\)/.test(declaration.value)))
+        .map((rule) => rule.selector);
 }
 
 describe('FolderTree', () => {
