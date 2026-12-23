@@ -895,9 +895,10 @@ tab; a tab picked on one block shows there until a choice is kept after it, so a
 can be picked too. Every tab's panel stays mounted, so a console tab types once per page load. Copy
 says Copy failed where the browser gives no clipboard, as on plain http.
 
-Each docs control shows the same focus ring: 2px of solid `docs-accent`, outside the control. The
-accent is under 3:1 on the terminal, so a control on a terminal, such as Copy or a tab, turns white
-while it has focus, with the ring inside it; a tab's panel rings its whole block.
+Each control draws the docs focus, `FOCUS.ring`: a 2px white ring inside a 2px solid `docs-accent`
+outline. On the terminal, where the accent is under 3:1, the white ring carries it. A tab's panel
+draws a 2px sky-400 outline inside its edge, as the block clips what is outside it. Tab moves onto
+the shown tab, and the arrow keys, Home and End move between tabs, in a shadow root too.
 
 ## Develop
 
