@@ -374,6 +374,30 @@ describe('tableStateOf', () => {
             ).sorting,
         ).toEqual([{ id: 'column_Created At', desc: true }]);
     });
+
+    it('keeps a saved filter whose operator the page adds for its field, as a quick filter’s chip', () => {
+        const verified = {
+            filters: [
+                {
+                    field: 'column_Is Verified',
+                    value: [null],
+                    filter_operator: FilterOperator.NotIn,
+                },
+            ],
+            filter_set_operator: FilterSetOperator.And,
+        };
+        const saved = view({ filter_sets: [verified] });
+
+        expect(tableStateOf(schema, saved, 25).filterSets).toEqual([]);
+        expect(
+            tableStateOf(
+                schema,
+                saved,
+                25,
+                new Map([['column_Is Verified', [FilterOperator.NotIn]]]),
+            ).filterSets,
+        ).toEqual([verified]);
+    });
 });
 
 describe('viewStateOf', () => {
