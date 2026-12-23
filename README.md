@@ -1476,7 +1476,7 @@ narrow panel of a wide page lays out the same way.
 
 | Prop | |
 | --- | --- |
-| `run` | The crew: the lead, with the members it leads as its `children`, and theirs under them. |
+| `run` | The crew: the lead, with the members it leads as its `children`, and theirs under them. Null, as JSON while it loads, draws "No members yet." |
 | `onSelect` | Called with a member when its card is opened, by a click, Enter or Space. Without it, cards are not selectable; they still open their details. |
 | `selectedId` | The selected member's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject in the details of a member that needs a person. A gate takes one answer until the host moves it on, it asks another question, or the host says it was not taken (see [Buttons](#buttons)). |

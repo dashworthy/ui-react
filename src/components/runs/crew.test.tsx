@@ -1034,3 +1034,17 @@ describe('RunCrew announcements across a reload, and the same words again', () =
         expect(announcer().textContent).toBe('Message sent to Compare. ');
     });
 });
+
+describe('RunCrew on a run that is not there', () => {
+    /* review #38 L3 */
+    it('draws a run passed as null (JSON while it loads) as no members, and does not throw', () => {
+        expect(() => render(<RunCrew run={null as unknown as RunNode} />)).not.toThrow();
+        expect(screen.getByText('No members yet.')).toBeInTheDocument();
+    });
+
+    it('draws a run with no id as no members', () => {
+        render(<RunCrew run={{} as RunNode} />);
+
+        expect(screen.getByText('No members yet.')).toBeInTheDocument();
+    });
+});

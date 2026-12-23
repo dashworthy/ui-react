@@ -37,7 +37,7 @@ import { BUTTON_FOCUS, NotTaken } from './run-tree-reason';
 import { CARD_BUDGET, useTurns } from './run-tree';
 
 export type RunCrewProps = {
-    /** The crew: its lead at the root, with the members it leads under it, and theirs under them. */
+    /** The crew: its lead at the root, with the members it leads under it, and theirs under them. Null, as JSON while it loads, draws no members. */
     run: RunNode;
     /**
      * Called with a member when the person opens its card, by a click or
@@ -686,6 +686,9 @@ const freshView = (runId: unknown): View => ({ runId, limit: CARD_BUDGET, ownSel
 
 const subscribeToNothing = () => () => undefined;
 
+/** What a crew draws for a run that is not there: no lead, so no members. One object, so nothing indexes again. */
+const NO_RUN = {} as RunNode;
+
 /** What an answer's turn follows (see `useTurns`): the question a member asks, while it asks one. */
 const askGroup = (node: RunNode): string | null => (node.status === 'needs-person' ? JSON.stringify(['asks', dataText(node.reason)]) : null);
 
@@ -728,7 +731,7 @@ const SENT: Record<Exclude<CrewSent, 'answer'> | RunAnswer, string> = {
  * id) is another run, drawn afresh.
  */
 export function RunCrew({
-    run,
+    run: given,
     onSelect,
     selectedId,
     onAnswer,
@@ -741,8 +744,10 @@ export function RunCrew({
     label,
     className,
 }: RunCrewProps) {
+    /* A run passed as null or undefined (JSON while it loads) is a crew with no members. */
+    const run = given ?? NO_RUN;
     const index = useMemo(() => indexRun(run), [run]);
-    const rootEntry = index.nodes.get(run?.id);
+    const rootEntry = index.nodes.get(run.id);
     const runId: unknown = rootEntry?.node.id ?? null;
     const now = useNow(rootEntry !== undefined && rootEntry.span.start !== null && rootEntry.span.live, clock);
     const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
