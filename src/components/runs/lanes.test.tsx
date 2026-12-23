@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunLane, RunPart, RunStatus } from '../../lib/runs/types';
@@ -26,6 +26,26 @@ const laneOf = (name: string) => screen.getByRole('group', { name });
 
 /** The block whose id is `id`. */
 const blockOf = (id: string) => document.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"]`)!;
+
+/*
+ | Where a block sits, in percent of the window: from its own style, or,
+ | where the lanes place blocks by time through CSS variables (so a tick
+ | changes only the body's), from the block's and the body's variables.
+ */
+const placeOf = (id: string) => {
+    const element = blockOf(id);
+
+    if (element.style.left.endsWith('%')) {
+        return { left: Number.parseFloat(element.style.left), width: Number.parseFloat(element.style.width) };
+    }
+
+    const body = element.closest<HTMLElement>('[data-slot="run-lanes-body"]')!;
+    const read = (from: HTMLElement, name: string) => Number(from.style.getPropertyValue(name));
+    const [from, span] = [read(body, '--lanes-from'), read(body, '--lanes-span')];
+    const [start, end] = [Math.max(read(element, '--block-start'), from), Math.min(read(element, '--block-end'), from + span)];
+
+    return { left: ((start - from) / span) * 100, width: ((end - start) / span) * 100 };
+};
 
 /** The decision shown under the waiting block whose id is `id`. */
 const decisionOf = (id: string) => document.querySelector<HTMLElement>(`[data-decision-for="${CSS.escape(id)}"]`)!;
@@ -68,10 +88,10 @@ describe('RunLanes layout', () => {
 
         render(<RunLanes lanes={lanes} now={T0 + 200 * SECOND} />);
 
-        expect(blockOf('x').style.left).toBe('0%');
-        expect(blockOf('x').style.width).toBe('25%');
-        expect(blockOf('y').style.left).toBe('50%');
-        expect(blockOf('y').style.width).toBe('50%');
+        expect(placeOf('x').left).toBeCloseTo(0);
+        expect(placeOf('x').width).toBeCloseTo(25);
+        expect(placeOf('y').left).toBeCloseTo(50);
+        expect(placeOf('y').width).toBeCloseTo(50);
     });
 
     it('marks each block with its status, in colour and with its icon', () => {
@@ -206,7 +226,7 @@ describe('RunLanes window', () => {
         expect(before).toHaveClass('sr-only');
         expect(before).toHaveTextContent('Collect. Done. From 1:20:00 PM to 1:26:00 PM, 6m 00s. Before the time shown.');
         expect(crossing).toHaveAttribute('data-clipped', 'start');
-        expect(crossing.style.left).toBe('0%');
+        expect(placeOf('run-81/2').left).toBeCloseTo(0);
         expect(crossing).toHaveTextContent('Began before the time shown.');
     });
 
@@ -272,14 +292,14 @@ describe('RunLanes live', () => {
         render(<RunLanes lanes={lanes} timeZone="UTC" />);
 
         expect(blockOf('y')).toHaveAttribute('data-live', 'true');
-        expect(blockOf('y').style.width).toBe('50%');
+        expect(placeOf('y').width).toBeCloseTo(50);
         expect(blockOf('y')).toHaveTextContent('still going, 30s');
 
         act(() => {
             vi.advanceTimersByTime(60 * SECOND);
         });
 
-        expect(blockOf('y').style.width).toBe('75%');
+        expect(placeOf('y').width).toBeCloseTo(75);
         expect(blockOf('y')).toHaveTextContent('still going, 1m 30s');
     });
 
@@ -312,15 +332,23 @@ describe('RunLanes live', () => {
         expect(regions()).toEqual(before);
     });
 
-    it('grows and slides only where motion is welcome', () => {
+    /*
+     | A running block's icon spins where motion is welcome. Blocks do not
+     | slide as the window moves on: a tick would set every block on the
+     | page moving (code L4).
+     */
+    it('moves only where motion is welcome, and does not slide every block on a tick', () => {
         render(<RunLanes lanes={projectLanes(T0)} now={T0} />);
 
-        const classes = [...document.querySelectorAll('[data-block-id], [data-part="now"], [data-part="growing"]')]
-            .flatMap((element) => [...element.classList])
-            .filter((name) => /(^|:)(transition|animate|duration)/.test(name));
+        const moving = (selector: string) =>
+            [...document.querySelectorAll(selector)]
+                .flatMap((element) => [...element.classList])
+                .filter((name) => /(^|:)(transition|animate|duration)/.test(name));
+        const classes = moving('[data-block-id], [data-block-id] *, [data-part="now"], [data-part="growing"]');
 
-        expect(classes.length).toBeGreaterThan(0);
+        expect(classes).toContain('motion-safe:animate-spin');
         expect(classes.filter((name) => !name.startsWith('motion-safe:'))).toEqual([]);
+        expect(moving('[data-block-id]')).toEqual([]);
     });
 });
 
@@ -404,10 +432,15 @@ describe('RunLanes handoffs', () => {
 
         expect(container.querySelector('[data-part="handoff"][data-to="sign-off"]')).toHaveAttribute('data-lit', 'true');
         expect(blockOf('sign-off')).toHaveAttribute('data-lit', 'true');
+
+        act(() => {
+            vi.advanceTimersByTime(1_100);
+        });
+
         expect(announcer).toHaveTextContent('Handoff from check-links to Sign-off: Notes that pass every check.');
 
         act(() => {
-            vi.advanceTimersByTime(3_000);
+            vi.advanceTimersByTime(2_000);
         });
 
         expect(container.querySelectorAll('[data-lit]')).toHaveLength(0);
@@ -445,9 +478,14 @@ describe('RunLanes handoffs', () => {
                 ),
             ),
         ];
+        vi.useFakeTimers({ now: T0 });
+
         const { container, rerender } = render(<RunLanes lanes={given(false)} now={T0 + 60 * SECOND} />);
 
         rerender(<RunLanes lanes={given(true)} now={T0 + 60 * SECOND} />);
+        act(() => {
+            vi.advanceTimersByTime(1_100);
+        });
 
         expect(container.querySelector('[data-slot="run-lanes-announcer"]')!.textContent).toBe(
             [`Handoff from x to p: ${'y'.repeat(178)}…`, 'Handoff from x to q: Part 1.', 'Handoff from x to r: Part 2.', 'And 2 more.'].join(
@@ -506,9 +544,14 @@ describe('RunLanes text from the data', () => {
 
     it('keeps bidirectional controls out of what a screen reader hears of an arrival', () => {
         const given = (handoff: RunPart['handoff']) => [lane('a', block('x', 'done', 0, 30), block('y', 'running', 30, undefined, { handoff }))];
+        vi.useFakeTimers({ now: T0 });
+
         const { container, rerender } = render(<RunLanes lanes={given(null)} now={T0 + 60 * SECOND} />);
 
         rerender(<RunLanes lanes={given({ from: 'x', text: `${RLO}notes` })} now={T0 + 60 * SECOND} />);
+        act(() => {
+            vi.advanceTimersByTime(1_100);
+        });
 
         expect(container.querySelector('[data-slot="run-lanes-announcer"]')!.textContent).toBe('Handoff from x to y: notes.');
     });
@@ -700,5 +743,269 @@ describe('RunLanes selection and keyboard', () => {
         await userEvent.keyboard('{ArrowLeft}');
 
         expect(screen.getByRole('button', { name: 'Reject Sign-off' })).toHaveFocus();
+    });
+});
+
+/*
+ | The first review's findings (rr/pr31-code.md and rr/pr31-sec.md), each
+ | with the test that failed at 737633f.
+ */
+describe('RunLanes with times at the edges of what a Date holds', () => {
+    const live = block('r', 'running', -10);
+    const ticks = () => document.querySelectorAll('[data-part="tick"]').length;
+    const gridLines = () => document.querySelectorAll('[data-part="grid-line"]').length;
+
+    /* code M1, sec M2: one bad timestamp must neither crash the lanes nor flood the axis. */
+    it.each([
+        ['a block at the last moment a Date holds', [lane('a', { id: 'e', name: 'E', status: 'done', start: 8.64e15 })], undefined],
+        ['the first moment a Date holds, next to a live block', [lane('a', { id: 's', name: 'S', status: 'done', start: -8.64e15, end: -8.64e15 + SECOND }, live)], undefined],
+        ['a windowMs of MAX_SAFE_INTEGER', [lane('a', live)], Number.MAX_SAFE_INTEGER],
+        ['a windowMs of 1e16', [lane('a', live)], 1e16],
+        ['a windowMs of 1e300', [lane('a', live)], 1e300],
+        ['epoch microseconds, next to a live block', [lane('a', { id: 'u', name: 'U', status: 'done', start: T0 * 1_000 }, live)], undefined],
+        ['Go’s zero time, next to a live block', [lane('a', { id: 'g', name: 'G', status: 'done', start: '0001-01-01T00:00:00Z' }, live)], undefined],
+        ['epoch 0, next to a live block', [lane('a', { id: 'z', name: 'Z', status: 'done', start: 0 }, live)], undefined],
+    ] as [string, RunLane[], number | undefined][])('draws %s, with at most 24 ticks', (_name, lanes, windowMs) => {
+        expect(() => render(<RunLanes lanes={lanes} now={T0} windowMs={windowMs} timeZone="UTC" />)).not.toThrow();
+        expect(ticks()).toBeLessThanOrEqual(24);
+        expect(gridLines()).toBeLessThanOrEqual(24);
+    });
+
+    /* A block that began before the window is drawn from its edge, with a mark, and says when it began. */
+    it('marks a block that began before the window, and says when it began', () => {
+        render(<RunLanes lanes={projectLanes(T0)} now={T0} windowMs={30 * MINUTE} timeZone="UTC" />);
+
+        expect(blockOf('run-81/2').querySelector('[data-part="started-earlier"]')).toBeInTheDocument();
+        expect(blockOf('run-81/2')).toHaveTextContent(/From 1:2\d:\d\d PM/);
+        expect(blockOf('run-81/3').querySelector('[data-part="started-earlier"]')).toBeNull();
+    });
+});
+
+describe('RunLanes handoffs from a live giver', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /* code M2: a lead still running hands work on at the handoff's moment, not at now. */
+    it('starts a line at the handoff’s moment inside a giver still live', () => {
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1_000);
+
+        const lanes = [
+            lane('lead', block('l', 'running', 0)),
+            lane('worker', block('w', 'running', 60, undefined, { handoff: { from: 'l', at: at(60) } })),
+        ];
+        const { container } = render(<RunLanes lanes={lanes} now={T0 + 600 * SECOND} />);
+        const [x1, , , , , , x2] = container
+            .querySelector('[data-part="handoff"]')!
+            .getAttribute('d')!
+            .match(/-?[\d.]+/g)!
+            .map(Number);
+
+        expect(x1).toBeLessThanOrEqual(x2);
+        expect(x1).toBeCloseTo(100, 0);
+    });
+});
+
+describe('RunLanes first data and another run', () => {
+    const withoutSignOffHandoff = (lanes: RunLane[]) =>
+        lanes.map((each) => (each.id === 'reviewer' ? { ...each, blocks: each.blocks.map((part) => ({ ...part, handoff: null })) } : each));
+    const announcer = () => document.querySelector('[data-slot="run-lanes-announcer"]')!;
+
+    /* code M3: lanes drawn empty while loading, then filled, light nothing and announce nothing. */
+    it('takes the first data after lanes drawn empty as history', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<RunLanes lanes={[]} now={T0} />);
+
+        rerender(<RunLanes lanes={withoutSignOffHandoff(crewLanes(T0))} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(1_100);
+        });
+
+        expect(document.querySelectorAll('[data-lit]')).toHaveLength(0);
+        expect(announcer()).toBeEmptyDOMElement();
+
+        rerender(<RunLanes lanes={crewLanes(T0)} now={T0} />);
+
+        expect(blockOf('sign-off')).toHaveAttribute('data-lit', 'true');
+    });
+
+    /* code M3: an app names its run with `id`; another run lights nothing and keeps no selection. */
+    it('draws another run afresh, lighting nothing and keeping no selection', async () => {
+        const onSelect = vi.fn();
+        const { rerender } = render(<RunLanes id="run-1" lanes={withoutSignOffHandoff(crewLanes(T0))} now={T0} onSelect={onSelect} />);
+
+        await userEvent.click(blockOf('draft'));
+
+        expect(blockOf('draft')).toHaveAttribute('aria-current', 'true');
+
+        rerender(<RunLanes id="run-2" lanes={crewLanes(T0)} now={T0} onSelect={onSelect} />);
+
+        expect(document.querySelectorAll('[data-lit]')).toHaveLength(0);
+        expect(document.querySelectorAll('[aria-current]')).toHaveLength(0);
+    });
+
+    /* sec N1: a handoff whose text grows is the same handoff, and arrivals within a second are told together. */
+    it('announces a handoff once however often its text grows, and joins arrivals within a second', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const given = (text: string | null, other = false) => [
+            lane(
+                'a',
+                block('x', 'done', 0, 30),
+                block('y', 'running', 30, undefined, { handoff: text === null ? null : { from: 'x', at: at(30), text } }),
+                block('z', 'running', 31, undefined, { handoff: other ? { from: 'x', at: at(31), text: 'more' } : null }),
+            ),
+        ];
+        const told: string[] = [];
+        const { rerender } = render(<RunLanes lanes={given(null)} now={T0 + MINUTE} />);
+        const listen = () => {
+            const text = announcer().textContent ?? '';
+
+            if (text !== '' && text !== told.at(-1)) {
+                told.push(text);
+            }
+        };
+
+        rerender(<RunLanes lanes={given('a')} now={T0 + MINUTE} />);
+        act(() => {
+            vi.advanceTimersByTime(300);
+        });
+        rerender(<RunLanes lanes={given('a', true)} now={T0 + MINUTE} />);
+
+        for (let words = 2; words <= 20; words += 1) {
+            act(() => {
+                vi.advanceTimersByTime(250);
+            });
+            rerender(<RunLanes lanes={given(Array(words).fill('a').join(' '), true)} now={T0 + MINUTE} />);
+            listen();
+        }
+
+        act(() => {
+            vi.advanceTimersByTime(2_000);
+        });
+        listen();
+
+        expect(told).toHaveLength(1);
+        expect(told[0]).toMatch(/^Handoff from x to y: a.*\. Handoff from x to z: more\.$/);
+    });
+});
+
+describe('RunLanes with repeated ids and malformed data', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /* code L1, sec L1: the first block of an id is kept, so React keys, the Tab stop and the arrows each find one block. */
+    it('keeps the first block of a repeated id: one key, one Tab stop, and arrows that work', async () => {
+        const error = vi.spyOn(console, 'error');
+
+        render(
+            <RunLanes
+                lanes={[lane('a', block('task', 'done', 0, 10), block('task', 'done', 20, 30, { attempt: 2 })), lane('b', block('task', 'done', 40, 50), block('v', 'done', 60, 70))]}
+                now={T0}
+            />,
+        );
+
+        expect(error.mock.calls.filter(([message]) => /same key/i.test(String(message)))).toEqual([]);
+        expect(document.querySelectorAll('[data-block-id="task"]')).toHaveLength(1);
+        expect([...document.querySelectorAll('[data-block-id]')].filter((element) => element.getAttribute('tabindex') === '0')).toHaveLength(1);
+        expect(blockIds('b')).toEqual(['v']);
+
+        act(() => blockOf('task').focus());
+        await userEvent.keyboard('{ArrowDown}');
+
+        expect(blockOf('v')).toHaveFocus();
+    });
+
+    it('leaves no ghost block or decision behind a repeated block id', () => {
+        const gate = (visit: number, status: RunStatus) =>
+            block('gate', status, -(10 - visit), status === 'done' ? -1 : undefined, { name: `Visit ${visit}`, visit, reason: `Visit ${visit}?` });
+        const { rerender } = render(<RunLanes now={T0} onAnswer={() => {}} lanes={[lane('a', gate(2, 'needs-person'), gate(1, 'needs-person'))]} />);
+
+        rerender(
+            <RunLanes
+                now={T0}
+                onAnswer={() => {}}
+                lanes={[lane('a', block('other', 'needs-person', -5, undefined, { reason: 'Other?' }), gate(2, 'done'), gate(1, 'done'))]}
+            />,
+        );
+
+        expect([...document.querySelectorAll('[data-part="decision"]')].map((decision) => decision.getAttribute('data-decision-for'))).toEqual(['other']);
+        expect(document.querySelectorAll('[data-block-id="gate"]')).toHaveLength(1);
+    });
+
+    it('leaves no ghost lane behind a repeated lane id', () => {
+        const { rerender } = render(<RunLanes now={T0} lanes={[{ id: 'x', name: 'A', blocks: [] }, { id: 'x', name: 'B', blocks: [] }]} />);
+
+        rerender(<RunLanes now={T0} lanes={[{ id: 'y', name: 'C', blocks: [] }, { id: 'x', name: 'A', blocks: [] }]} />);
+
+        expect(document.querySelectorAll('[data-lane-id]')).toHaveLength(2);
+    });
+
+    /* sec L3: a host's JSON may hold anything; what is not a lane or a block is left out. */
+    it('draws lanes whose entries are not all lanes and blocks', () => {
+        const lanes = [
+            null,
+            { id: 'w', name: 'W', blocks: [null, 7] },
+            { id: 'v', name: 'V', blocks: null },
+            { id: 'u', name: 'U', blocks: 'abc' },
+            lane('t', block('s', 'running', 0, undefined, { visit: Symbol('visit') as unknown as number, attempt: {} as unknown as number })),
+        ] as unknown as RunLane[];
+
+        expect(() => render(<RunLanes lanes={lanes} now={T0 + MINUTE} />)).not.toThrow();
+        expect(document.querySelectorAll('[data-lane-id]')).toHaveLength(4);
+        expect(blockOf('s')).toHaveTextContent('s. Running.');
+    });
+});
+
+describe('RunLanes with many blocks', () => {
+    const many = (count: number) => [
+        lane(
+            'a',
+            ...Array.from({ length: count }, (_, index) => block(`b${index}`, 'done', index * 2, index * 2 + 1)),
+        ),
+    ];
+
+    /* code L4, sec L2: at most 2,000 blocks are drawn, the latest, and the rest on request. */
+    it('draws at most 2,000 blocks, then shows more on request, saying so and taking focus to the first shown', async () => {
+        render(<RunLanes lanes={many(2_500)} now={T0 + 6_000 * SECOND} />);
+
+        expect(document.querySelectorAll('[data-block-id]')).toHaveLength(2_000);
+        expect(blockOf('b2499')).toBeInTheDocument();
+        expect(document.querySelector('[data-block-id="b0"]')).toBeNull();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 500 more blocks' }));
+
+        expect(document.querySelectorAll('[data-block-id]')).toHaveLength(2_500);
+        expect(screen.queryByRole('button', { name: /^Show .* more blocks$/ })).toBeNull();
+        expect(document.querySelector('[data-slot="run-lanes-announcer"]')).toHaveTextContent('500 earlier blocks shown.');
+        expect(blockOf('b0')).toHaveFocus();
+    }, 20_000);
+});
+
+describe('RunLanes keys, edges and phones', () => {
+    /* code N1: Space on a block that cannot be selected does not scroll the page. */
+    it('keeps Space on a block from scrolling the page, selectable or not', () => {
+        render(<RunLanes lanes={crewLanes(T0)} now={T0} />);
+
+        expect(fireEvent.keyDown(blockOf('draft'), { key: ' ' })).toBe(false);
+    });
+
+    /* code L2: no looping pulse; a live block shows it is live by growing into now. */
+    it('grows a live block’s edge without a looping pulse', () => {
+        render(<RunLanes lanes={crewLanes(T0)} now={T0} />);
+
+        const edges = [...document.querySelectorAll('[data-part="growing"]')];
+
+        expect(edges.length).toBeGreaterThan(0);
+        expect(edges.filter((edge) => edge.className.includes('animate-pulse'))).toEqual([]);
+    });
+
+    /* code L3: lane names stay in view as the lanes scroll, and the grid sits behind blocks and buttons. */
+    it('keeps lane names on the left as the lanes scroll, and draws the grid behind blocks and buttons', () => {
+        render(<RunLanes lanes={crewLanes(T0)} now={T0} onAnswer={vi.fn()} />);
+
+        const name = laneOf('Writer').querySelector('[data-part="lane-name"]')!.parentElement!;
+
+        expect(name).toHaveClass('sticky', 'left-0', 'bg-background');
+        expect(document.querySelector('[data-part="grid"]')).toHaveClass('-z-10');
+        expect(document.querySelector('[data-slot="run-lanes-body"]')).toHaveClass('isolate');
     });
 });

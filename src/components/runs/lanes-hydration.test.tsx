@@ -92,7 +92,16 @@ describe('RunLanes drawn on a server', () => {
         const signOff = () => container.querySelector<HTMLElement>('[data-block-id="sign-off"]')!;
 
         expect(signOff()).toHaveTextContent('Sign-off. Needs you. From 1:58:50 PM, still going.');
-        expect(signOff().style.width).toBe('0%');
+        // No length: its width is 0%, by its own style or by its start and end variables.
+        const width = signOff().style.width;
+
+        expect(
+            /^[\d.]+%$/.test(width)
+                ? width
+                : signOff().style.getPropertyValue('--block-end') === signOff().style.getPropertyValue('--block-start')
+                  ? '0%'
+                  : width,
+        ).toBe('0%');
         expect(container.querySelector('[data-part="now"]')).toBeNull();
         expect(container.querySelector('[data-block-id="plan"]')).toHaveTextContent('From 1:48:00 PM to 1:49:30 PM, 1m 30s.');
 

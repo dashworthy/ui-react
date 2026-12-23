@@ -1,13 +1,25 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import { ChevronLeftIcon } from 'lucide-react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
 import { formatClockRange, formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { HANDOFF_LIGHT_MS, useHandoffArrivals } from '../../lib/runs/handoffs';
 import { Isolated } from '../../lib/runs/isolated';
-import { axisTicks, formatAxisTime, handoffPath, lanesLive, lanesWindow, nearestBlock, placeSpan } from '../../lib/runs/lanes';
+import {
+    axisTicks,
+    cleanLanes,
+    formatAxisTime,
+    handoffPath,
+    handoffStart,
+    lanesExtent,
+    nearestBlock,
+    placeSpan,
+    tickCount,
+    windowOf,
+} from '../../lib/runs/lanes';
 import type { LanesWindow, SpanPlace } from '../../lib/runs/lanes';
 import { statusAccentClass, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { cutText, plainText } from '../../lib/runs/text';
-import { spanMs, spanOf } from '../../lib/runs/time';
+import { spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
@@ -17,14 +29,26 @@ import { Button } from '../button';
 import { useTreeItems } from './use-tree-items';
 
 export type RunLanesProps = {
-    /** The lanes, top to bottom: a worker or a run each, with its blocks over time. */
+    /**
+     * The lanes, top to bottom: a worker or a run each, with its blocks over
+     * time. Ids are meant to be unique: the first lane of an id, and the
+     * first block of an id across every lane, are drawn, and a later one is
+     * left out, as is an entry that is not a lane or a block.
+     */
     lanes: readonly RunLane[];
     /**
+     * What run, or set of runs, the lanes show. Lanes with another id are
+     * drawn afresh: their handoffs are history, not news, and nothing stays
+     * selected. Without it the lanes are one run however they change.
+     */
+    id?: string;
+    /**
      * How much time shows, in milliseconds, ending at now while anything is
-     * live and at the last end otherwise (a host may show the last half hour).
-     * Without it, all of the lanes' time shows. A block that ran past the
-     * window's start is cut at it; one wholly outside is not drawn, but its
-     * lane still lists it for a screen reader.
+     * live and at the last end otherwise (a host may show the last half hour),
+     * held to a second at least and 366 days at most. Without it, all of the
+     * lanes' time shows, 366 days of it at most. A block that ran past the
+     * window's start is cut at it, and marked; one wholly outside is not
+     * drawn, but its lane still lists it for a screen reader.
      */
     windowMs?: number;
     /**
@@ -62,11 +86,22 @@ export type RunLanesProps = {
     className?: string;
 };
 
-/** A block with where it falls: its span as of now, and its place in the window, or null when not drawn. */
-type Placed = {
+/** A block as the lanes hold it, whatever the time: where it is, who handed it work, and its time without now. */
+type Entry = {
+    /** Its id, as text. */
+    key: string;
     block: RunPart;
     lane: RunLane;
     laneIndex: number;
+    /** Its span with no now: a live block's is an instant at its start. Null when it has no start or has not started. */
+    span: RunSpan | null;
+    /** The block that handed it work, when the lanes hold it. */
+    giver: Entry | null;
+};
+
+/** A block as of now: its span, and its place in the window, or null when not drawn. */
+type Placed = {
+    entry: Entry;
     span: RunSpan | null;
     place: SpanPlace | null;
 };
@@ -77,11 +112,34 @@ type Placed = {
  */
 const LANES_ROOT_ID = '\u0000lanes';
 
-/** The width of the lanes' name column; the tracks start after it. */
-const NAME_COLUMN = 'grid grid-cols-[11rem_minmax(0,1fr)]';
+/** The most blocks drawn at once, the latest first, as the run tree draws at most 2,000 cards (#26's `CARD_BUDGET`). */
+const BLOCK_BUDGET = 2_000;
+
+/** How long the lanes gather arrivals before a screen reader is told of them, as ./run-timeline does. */
+const TELL_MS = 1_000;
+
+/** The width of the lanes' name column, narrower in a narrow box; the tracks start after it. */
+const NAME_COLUMN = 'grid grid-cols-[7.5rem_minmax(0,1fr)] @lg:grid-cols-[11rem_minmax(0,1fr)]';
+
+/** Where the tracks start, as the name column is wide. */
+const TRACKS_LEFT = 'left-30 @lg:left-44';
 
 /** A live view leaves out an axis tick this near its right edge, where the Now label sits. */
 const NOW_LABEL_ROOM = 6;
+
+/** The lanes' lines and edges: 3:1 or more against the page in both themes. */
+const LINE = 'border-muted-foreground/80';
+
+/*
+ | A block's place by time: its start and end are CSS variables in seconds
+ | from the lanes' origin, and the window's start and length are the body's.
+ | A tick changes only the body's, so a block not live is not drawn again.
+ */
+const PLACE_STYLE: CSSProperties = {
+    left: 'calc((max(var(--block-start), var(--lanes-from)) - var(--lanes-from)) / var(--lanes-span) * 100%)',
+    width:
+        'calc((min(var(--block-end), var(--lanes-from) + var(--lanes-span)) - max(var(--block-start), var(--lanes-from))) / var(--lanes-span) * 100%)',
+};
 
 /*
  | Whole class names, so Tailwind finds them in this file. Maps, not
@@ -98,19 +156,16 @@ const TINTS: ReadonlyMap<string, string> = new Map([
     ['stopped', 'border-dashed bg-muted/40'],
 ]);
 
+/* A live block's growing edge: 3:1 or more against its tint in both themes. Only live statuses grow. */
 const GROWING_EDGES: ReadonlyMap<string, string> = new Map([
-    ['not-started', 'bg-border'],
-    ['running', 'bg-info'],
-    ['needs-person', 'bg-warning'],
+    ['running', 'bg-info-line'],
+    ['needs-person', 'bg-warning-foreground dark:bg-warning'],
     ['waiting', 'bg-muted-foreground'],
-    ['done', 'bg-success'],
-    ['failed', 'bg-destructive'],
-    ['stopped', 'bg-muted-foreground'],
 ]);
 
 /** A block's tint: plain card for a status the library does not know, as its badge is plain. */
 const tintOf = (status: RunStatus) => TINTS.get(status) ?? 'bg-card';
-const growingEdgeOf = (status: RunStatus) => GROWING_EDGES.get(status) ?? 'bg-border';
+const growingEdgeOf = (status: RunStatus) => GROWING_EDGES.get(status) ?? 'bg-muted-foreground';
 
 /**
  * A focused block's outline: the foreground's colour, 3:1 or more in both
@@ -158,24 +213,31 @@ function timeText(span: RunSpan, timeZone: string | undefined, hasNow: boolean):
     return `From ${start} to ${end}, ${formatDuration(span.end - span.start)}.`;
 }
 
-/** Where a block falls against the window, when it is cut or not drawn. */
-function windowText(placed: Placed, timeWindow: LanesWindow | null): string | null {
-    const { span, place } = placed;
+/** Where a block falls against the window: cut at an edge, before or after it, or inside it (null). */
+type Clip = 'start' | 'end' | 'both' | 'before' | 'after' | null;
 
+function clipOf(span: RunSpan | null, place: SpanPlace | null, timeWindow: LanesWindow | null): Clip {
     if (span === null || timeWindow === null) {
         return null;
     }
 
     if (place === null) {
-        return (span.end ?? span.start) < timeWindow.start ? 'Before the time shown.' : 'After the time shown.';
+        return (span.end ?? span.start) < timeWindow.start ? 'before' : 'after';
     }
 
-    return (
-        [place.clippedStart ? 'Began before the time shown.' : null, place.clippedEnd ? 'Runs past the time shown.' : null]
-            .filter(Boolean)
-            .join(' ') || null
-    );
+    return place.clippedStart && place.clippedEnd ? 'both' : place.clippedStart ? 'start' : place.clippedEnd ? 'end' : null;
 }
+
+const WINDOW_TEXT: Record<Exclude<Clip, null>, string> = {
+    before: 'Before the time shown.',
+    after: 'After the time shown.',
+    start: 'Began before the time shown.',
+    end: 'Runs past the time shown.',
+    both: 'Began before the time shown. Runs past the time shown.',
+};
+
+/** A visit or attempt from the second, when the data holds a number. */
+const ordinal = (value: unknown): number | null => (typeof value === 'number' && value > 1 ? value : null);
 
 /**
  * What a block says beyond its name, in sentences: its status, its time, how
@@ -184,19 +246,13 @@ function windowText(placed: Placed, timeWindow: LanesWindow | null): string | nu
  * Without bidirectional controls, as it is a title and what a screen
  * reader hears.
  */
-function describeBlock(
-    placed: Placed,
-    timeWindow: LanesWindow | null,
-    givers: ReadonlyMap<string, Placed>,
-    timeZone: string | undefined,
-    hasNow: boolean,
-): string {
-    const { block, lane, span } = placed;
+function describeBlock(entry: Entry, span: RunSpan | null, clip: Clip, timeZone: string | undefined, hasNow: boolean): string {
+    const { block, lane, giver } = entry;
+    const [visitNumber, attemptNumber] = [ordinal(block.visit), ordinal(block.attempt)];
     const visit = [
-        (block.visit ?? 1) > 1 ? `visit ${block.visit}` : null,
-        (block.attempt ?? 1) > 1 ? `attempt ${block.attempt}` : null,
+        visitNumber !== null ? `visit ${visitNumber}` : null,
+        attemptNumber !== null ? `attempt ${attemptNumber}` : null,
     ].filter((part): part is string => part !== null);
-    const giver = block.handoff?.from ? givers.get(block.handoff.from) : undefined;
     const handoffText = block.handoff?.text ? `: ${block.handoff.text}` : '';
     const handoff = block.handoff
         ? giver
@@ -209,7 +265,7 @@ function describeBlock(
     const sentences = [
         `${statusLabel(block.status)}.`,
         span ? timeText(span, timeZone, hasNow) : null,
-        windowText(placed, timeWindow),
+        clip === null ? null : WINDOW_TEXT[clip],
         visit.length > 0 ? sentence(visit.join(', ').replace(/^./, (first) => first.toUpperCase())) : null,
         block.activity ? sentence(block.activity) : null,
         handoff ? sentence(handoff) : null,
@@ -238,9 +294,10 @@ function sameGeometry(a: Geometry, b: Geometry): boolean {
 /**
  * The bar over the lanes: how many lanes there are, and how many blocks are
  * running, need a person and have failed. A polite live region, so a
- * change in a count is announced, and nothing else is.
+ * change in a count is announced, and nothing else is. Drawn again only
+ * when the lanes change, not on a tick.
  */
-function Summary({ lanes }: { lanes: readonly RunLane[] }) {
+const Summary = memo(function RunLanesSummary({ lanes }: { lanes: readonly RunLane[] }) {
     const counts = new Map<RunStatus, number>();
 
     lanes.forEach((lane) => lane.blocks.forEach((block) => counts.set(block.status, (counts.get(block.status) ?? 0) + 1)));
@@ -270,20 +327,22 @@ function Summary({ lanes }: { lanes: readonly RunLane[] }) {
             </div>
         </div>
     );
-}
+});
+
+/** The axis's ticks, as `axisTicks` gives them, worked out once per draw for the labels and the grid. */
+type Axis = { step: number; ticks: number[] };
 
 /** The time axis over the tracks, for sighted people: each block says its own times in words. */
-function Axis({ timeWindow, timeZone }: { timeWindow: LanesWindow; timeZone?: string }) {
-    const { step, ticks } = axisTicks(timeWindow);
+function AxisRow({ timeWindow, axis, timeZone }: { timeWindow: LanesWindow; axis: Axis; timeZone?: string }) {
     const length = timeWindow.end - timeWindow.start;
-    const shown = ticks
+    const shown = axis.ticks
         .map((tick) => ({ tick, left: ((tick - timeWindow.start) / length) * 100 }))
         .filter(({ left }) => !timeWindow.live || left <= 100 - NOW_LABEL_ROOM);
 
     return (
         <div data-slot="run-lanes-axis" aria-hidden="true" className={NAME_COLUMN}>
-            <div />
-            <div className="relative h-6 border-b">
+            <div className="sticky left-0 z-[3] bg-background" />
+            <div data-part="baseline" className={cn('relative h-6 border-b', LINE)}>
                 {shown.map(({ tick, left }) => (
                     <span
                         key={tick}
@@ -291,7 +350,7 @@ function Axis({ timeWindow, timeZone }: { timeWindow: LanesWindow; timeZone?: st
                         className="absolute bottom-1 -translate-x-1/2 text-[11px] whitespace-nowrap tabular-nums text-muted-foreground"
                         style={{ left: `${left}%` }}
                     >
-                        {formatAxisTime(tick, step, timeZone)}
+                        {formatAxisTime(tick, axis.step, timeZone)}
                     </span>
                 ))}
                 {timeWindow.live ? (
@@ -308,76 +367,98 @@ function Axis({ timeWindow, timeZone }: { timeWindow: LanesWindow; timeZone?: st
 }
 
 type BlockProps = {
-    placed: Placed;
-    description: string;
+    entry: Entry;
+    /** Its span as of now: a new one only while it is live. */
+    span: RunSpan | null;
+    /** Its start and end in seconds from the lanes' origin, for its place (see `PLACE_STYLE`); null when not drawn. */
+    from: number | null;
+    to: number | null;
+    clip: Clip;
     tabStop: boolean;
     selected: boolean;
     selectable: boolean;
     lit: boolean;
+    timeZone: string | undefined;
+    hasNow: boolean;
     register: (id: string, element: HTMLElement | null) => (() => void) | undefined;
     onFocus: (id: string) => void;
-    onClick?: (event: MouseEvent<HTMLLIElement>) => void;
+    onSelect?: (id: string) => void;
 };
 
 /**
  * A block on its lane's track, from its start to its end, or to now while
  * live, with its status's icon and colour and its name, isolated. A live
- * block's right edge pulses where motion is welcome. A block just handed
- * work shows an inset ring, so a selected one keeps its ring outside it. A
- * block not drawn (outside the window, or with no start) is in its lane's
- * list for screen readers alone.
+ * block's right edge grows into now, a step each second: blocks do not
+ * slide, as a tick would set every block moving. A block that began before
+ * the window is drawn from its edge with a mark. A block just handed work
+ * shows an inset ring, so a selected one keeps its ring outside it. A block
+ * not drawn (outside the window, or with no start) is in its lane's list
+ * for screen readers alone. Memoised: a tick draws again only the live
+ * blocks, as only their span changes.
  */
-function Block({ placed, description, tabStop, selected, selectable, lit, register, onFocus, onClick }: BlockProps) {
-    const { block, place, span } = placed;
-    const ref = useCallback((element: HTMLElement | null) => register(block.id, element), [register, block.id]);
+const Block = memo(function RunLanesBlock({
+    entry,
+    span,
+    from,
+    to,
+    clip,
+    tabStop,
+    selected,
+    selectable,
+    lit,
+    timeZone,
+    hasNow,
+    register,
+    onFocus,
+    onSelect,
+}: BlockProps) {
+    const { block, key } = entry;
+    const ref = useCallback((element: HTMLElement | null) => register(key, element), [register, key]);
+    const description = describeBlock(entry, span, clip, timeZone, hasNow);
     const Icon = statusIcon(block.status);
     const live = span?.live === true;
-    const clipped = place
-        ? place.clippedStart && place.clippedEnd
-            ? 'both'
-            : place.clippedStart
-              ? 'start'
-              : place.clippedEnd
-                ? 'end'
-                : undefined
-        : undefined;
 
-    if (place === null) {
+    if (from === null || to === null || clip === 'before' || clip === 'after') {
         return (
-            <li data-block-id={block.id} data-status={block.status} data-outside="true" className="sr-only">
+            <li data-block-id={key} data-status={block.status} data-outside="true" className="sr-only">
                 {plainText(block.name)}. {description}
             </li>
         );
     }
 
+    const clippedStart = clip === 'start' || clip === 'both';
+    const clippedEnd = clip === 'end' || clip === 'both';
+
     return (
         <li
             ref={ref}
             tabIndex={tabStop ? 0 : -1}
-            data-block-id={block.id}
+            data-block-id={key}
             data-status={block.status}
             data-live={live || undefined}
-            data-clipped={clipped}
+            data-clipped={clip ?? undefined}
             data-lit={lit || undefined}
             aria-current={selectable && selected ? 'true' : undefined}
-            onFocus={() => onFocus(block.id)}
-            onClick={onClick}
-            style={{ left: `${place.left}%`, width: `${place.width}%` }}
+            onFocus={() => onFocus(key)}
+            onClick={onSelect ? () => onSelect(key) : undefined}
+            style={{ ...PLACE_STYLE, '--block-start': from, '--block-end': to } as CSSProperties}
             className={cn(
-                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 text-card-foreground shadow-xs',
-                'motion-safe:transition-[left,width] motion-safe:duration-1000 motion-safe:ease-linear',
+                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 border-r-muted-foreground text-card-foreground shadow-xs',
                 'hover:z-[2] focus-visible:z-[2]',
                 FOCUS_OUTLINE,
                 statusAccentClass(block.status),
                 tintOf(block.status),
-                place.clippedStart && 'rounded-l-none border-l-0',
-                place.clippedEnd && 'rounded-r-none',
-                onClick && 'cursor-pointer',
+                clippedStart && 'rounded-l-none border-l-0',
+                clippedEnd && 'rounded-r-none',
+                onSelect && 'cursor-pointer',
                 selectable && selected && 'ring-2 ring-primary',
                 lit && 'inset-ring-2 inset-ring-info-line',
             )}
         >
             <div title={`${plainText(block.name)}. ${description}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
+                {clippedStart ? (
+                    <ChevronLeftIcon aria-hidden="true" data-part="started-earlier" className="-ml-1 size-3.5 shrink-0" />
+                ) : null}
                 <Icon
                     aria-hidden="true"
                     className={cn('size-3.5 shrink-0', block.status === 'running' && 'motion-safe:animate-spin')}
@@ -388,15 +469,11 @@ function Block({ placed, description, tabStop, selected, selectable, lit, regist
                 <span className="sr-only">. {description}</span>
             </div>
             {live ? (
-                <span
-                    aria-hidden="true"
-                    data-part="growing"
-                    className={cn('absolute inset-y-0 right-0 w-1 motion-safe:animate-pulse', growingEdgeOf(block.status))}
-                />
+                <span aria-hidden="true" data-part="growing" className={cn('absolute inset-y-0 right-0 w-1', growingEdgeOf(block.status))} />
             ) : null}
         </li>
     );
-}
+});
 
 /**
  * Under a block waiting on a person, what it asks, from where the block
@@ -413,24 +490,25 @@ function Decision({
     onAnswer?: RunLanesProps['onAnswer'];
     onAnswered: (id: string) => void;
 }) {
-    const { block, lane, place } = placed;
+    const { entry, place } = placed;
+    const { block, lane } = entry;
     const answer = (choice: RunAnswer) => {
         onAnswer!(block, choice, lane);
-        onAnswered(block.id);
+        onAnswered(entry.key);
     };
 
     return (
         <div
             data-part="decision"
-            data-decision-for={block.id}
-            className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-warning bg-warning/10 px-2 py-1.5 text-xs"
+            data-decision-for={entry.key}
+            className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-warning-foreground/70 bg-warning/10 px-2 py-1.5 text-xs dark:border-warning"
             style={{ marginLeft: `max(0px, min(${place!.left}%, calc(100% - 22rem)))` }}
         >
             <p aria-hidden="true" className="min-w-0 flex-1">
                 <span className="font-medium">
                     <Isolated>{block.name}</Isolated>
                 </span>{' '}
-                asks: {block.reason ? <Isolated>{block.reason}</Isolated> : 'It does not say what it asks.'}
+                asks: {typeof block.reason === 'string' && block.reason ? <Isolated>{block.reason}</Isolated> : 'It does not say what it asks.'}
             </p>
             {onAnswer ? (
                 <span className="flex gap-1">
@@ -452,18 +530,39 @@ function Decision({
     );
 }
 
+/** What the lanes keep of the person's own doing, for one run: reset when another run comes (see `id`). */
+type View = {
+    runId: string | null;
+    ownSelectedId: string | null;
+    activeId: string | null;
+    /** How many blocks are drawn, the latest first: `BLOCK_BUDGET`, and as many more each time more are asked for. */
+    shown: number;
+};
+
+const freshView = (runId: string | null): View => ({ runId, ownSelectedId: null, activeId: null, shown: BLOCK_BUDGET });
+
+/** Who handed what to whom, for a screen reader: the first three, each cut to 200 characters, and how many more. */
+function tell(said: readonly string[]): string {
+    const more = said.length - ANNOUNCED;
+
+    return [...said.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
+}
+
 /**
  * A live timeline of work, one lane per worker or run: each lane's blocks
  * sit by their time, blocks still live grow into now, and a handoff is
- * drawn from the block that gave it to the block given it, between lanes
- * or along one. A block waiting on a person carries its decision. The view
- * shows the time the app asks for, or all of it, and a wide view scrolls
- * sideways in its own box. With no now (see `useNow`), a live block is
- * drawn as a mark at its start, with no running length and no now line,
- * until the viewer's clock comes.
+ * drawn from the block that gave it, at its moment, to the block given it,
+ * between lanes or along one. A block waiting on a person carries its
+ * decision. The view shows the time the app asks for, or all of it, 366
+ * days at most, and a wide view scrolls sideways in its own box, opening at
+ * its latest time, with the lane names kept in view. With no now (see
+ * `useNow`), a live block is drawn as a mark at its start, with no running
+ * length and no now line, until the viewer's clock comes. At most 2,000
+ * blocks are drawn, the latest first, and more on request.
  */
 export function RunLanes({
-    lanes,
+    lanes: given,
+    id,
     windowMs,
     now: clock,
     onSelect,
@@ -474,109 +573,225 @@ export function RunLanes({
     className,
 }: RunLanesProps) {
     const idBase = useId();
-    const now = useNow(lanesLive(lanes), clock);
+    const { lanes } = useMemo(() => cleanLanes(given), [given]);
+    const extent = useMemo(() => lanesExtent(lanes), [lanes]);
+    const now = useNow(extent.hasLive, clock);
     const hasNow = now !== null;
     const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
     const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     /** The zone times are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
     const zone = resolved ?? (hydrated ? undefined : 'UTC');
-    const timeWindow = lanesWindow(lanes, now, windowMs);
-    const placedLanes: Placed[][] = lanes.map((lane, laneIndex) =>
-        lane.blocks.map((block) => {
-            const span = spanOf(block, now ?? Number.NEGATIVE_INFINITY);
+    const timeWindow = windowOf(extent, now, windowMs);
+    const runId = id ?? null;
+    const [stored, setView] = useState(() => freshView(runId));
+    let view = stored;
 
-            return { block, lane, laneIndex, span, place: span && timeWindow ? placeSpan(span, timeWindow) : null };
-        }),
+    if (view.runId !== runId) {
+        view = freshView(runId);
+        setView(view);
+    }
+
+    /* Each block once per change of the lanes: its lane, its giver, its span without now, and its rank for the budget. */
+    const model = useMemo(() => {
+        const entries: Entry[][] = lanes.map((lane, laneIndex) =>
+            lane.blocks.map((block) => ({ key: String(block.id), block, lane, laneIndex, span: spanOf(block, Number.NEGATIVE_INFINITY), giver: null })),
+        );
+        const byId = new Map<string, Entry>();
+
+        entries.flat().forEach((entry) => byId.set(entry.key, entry));
+        entries.flat().forEach((entry) => {
+            const from = entry.block.handoff?.from;
+
+            entry.giver = typeof from === 'string' || typeof from === 'number' ? (byId.get(String(from)) ?? null) : null;
+        });
+
+        /* The latest first: a block not started yet, then by start, the latest first. */
+        const ranked = entries
+            .flat()
+            .sort((a, b) => (b.span?.start ?? Number.POSITIVE_INFINITY) - (a.span?.start ?? Number.POSITIVE_INFINITY) || 0);
+
+        return { entries, byId, ranked };
+    }, [lanes]);
+    const { entries, byId, ranked } = model;
+    const shownKeys = useMemo(() => new Set(ranked.slice(0, view.shown).map((entry) => entry.key)), [ranked, view.shown]);
+    const hidden = ranked.length - shownKeys.size;
+
+    /* Where blocks sit, in seconds from an origin kept while the lanes do not change, so a tick moves only the window. */
+    const origin = useMemo(() => timeWindow?.start ?? 0, [lanes]); // eslint-disable-line react-hooks/exhaustive-deps
+    const seconds = (ms: number) => (ms - origin) / 1_000;
+
+    const placedLanes: Placed[][] = entries.map((row) =>
+        row
+            .filter((entry) => shownKeys.has(entry.key))
+            .map((entry) => {
+                const span = entry.span?.live && now !== null ? spanOf(entry.block, now) : entry.span;
+
+                return { entry, span, place: span && timeWindow ? placeSpan(span, timeWindow) : null };
+            }),
     );
-    /** Each block by id: the first of any blocks that share one, as the run model keeps it. */
-    const byId = new Map<string, Placed>();
-
-    placedLanes.flat().forEach((placed) => {
-        if (!byId.has(placed.block.id)) {
-            byId.set(placed.block.id, placed);
-        }
-    });
     /** The blocks drawn in each lane, in time order. */
-    const drawn = placedLanes.map((placedBlocks) =>
-        placedBlocks.filter((placed) => placed.place !== null).sort((a, b) => a.span!.start - b.span!.start),
-    );
-    const drawnIds = drawn.flat().map((placed) => placed.block.id);
+    const drawn = placedLanes.map((row) => row.filter((placed) => placed.place !== null).sort((a, b) => a.span!.start - b.span!.start));
+    const drawnKeys = new Set(drawn.flat().map((placed) => placed.entry.key));
+    const placedByKey = new Map(placedLanes.flat().map((placed) => [placed.entry.key, placed] as const));
 
     /*
      | The lanes' blocks as one tree, so the handoff light of ./run-tree
      | serves them as well. The tree keeps the first node of each id, so it
-     | holds the blocks alone, under a root whose id no block has.
+     | holds the blocks alone, under a root whose id no block has, and the
+     | run's own id. A handoff is told apart by its giver and moment, not its
+     | words, so one whose text grows is the same handoff. Lanes that hold
+     | no block are a run of their own, so the first data after them is
+     | history, not news.
      */
+    const hasBlocks = byId.size > 0;
     const root = useMemo<RunNode>(
         () => ({
-            id: LANES_ROOT_ID,
+            id: `${LANES_ROOT_ID}${runId ?? ''}${hasBlocks ? '' : '\u0000empty'}`,
             name: label,
             status: 'done',
-            children: lanes.flatMap((lane) => lane.blocks.map((block) => ({ ...block }))),
+            children: lanes.flatMap((lane) =>
+                lane.blocks.map((block) => ({ ...block, handoff: block.handoff ? { ...block.handoff, text: undefined } : block.handoff })),
+            ),
         }),
-        [lanes, label],
+        [lanes, label, runId, hasBlocks],
     );
     const arrivals = useHandoffArrivals(root, HANDOFF_LIGHT_MS);
+    const lit = useMemo(() => new Set(arrivals), [arrivals]);
+
     /*
-     | Who handed what to whom, for a screen reader: the first three that
-     | arrived, each cut to 200 characters and without bidirectional
-     | controls, and how many more.
+     | What a screen reader is told: the arrivals gathered for a second and
+     | told together, each as it then is, or what "Show more" added.
      */
-    const arrived = arrivals
-        .map((id) => byId.get(id))
-        .filter((placed): placed is Placed => placed !== undefined)
-        .map(({ block }) => {
-            const giver = block.handoff?.from ? byId.get(block.handoff.from)?.block.name : undefined;
-            const text = block.handoff?.text ? `: ${block.handoff.text}` : '';
+    const [told, setTold] = useState('');
+    const gathered = useRef<{ runId: string | null; keys: string[]; timer?: ReturnType<typeof setTimeout> }>({ runId, keys: [] });
+    const latest = useRef({ byId, runId });
 
-            return cutText(plainText(`Handoff ${giver ? `from ${giver} ` : ''}to ${block.name}${text}.`), ANNOUNCED_LENGTH);
-        });
-    const more = arrived.length - ANNOUNCED;
-    const announcement = [...arrived.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
+    latest.current = { byId, runId };
 
-    const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
-    const [activeId, setActiveId] = useState<string | null>(null);
+    useEffect(() => {
+        const gathering = gathered.current;
+
+        if (gathering.runId !== runId) {
+            clearTimeout(gathering.timer);
+            gathered.current = { runId, keys: [] };
+        }
+    }, [runId]);
+
+    useEffect(() => {
+        if (arrivals.length === 0) {
+            return;
+        }
+
+        const gathering = gathered.current;
+
+        gathering.keys = [...gathering.keys.filter((key) => !arrivals.includes(key)), ...arrivals];
+
+        if (gathering.timer !== undefined) {
+            return;
+        }
+
+        gathering.timer = setTimeout(() => {
+            const { byId: current } = latest.current;
+            const said = gathering.keys
+                .map((key) => current.get(key))
+                .filter((entry): entry is Entry => entry !== undefined)
+                .map(({ block, giver }) => {
+                    const text = block.handoff?.text ? `: ${block.handoff.text}` : '';
+
+                    return cutText(
+                        plainText(`Handoff ${giver ? `from ${giver.block.name} ` : ''}to ${block.name}${text}.`),
+                        ANNOUNCED_LENGTH,
+                    );
+                });
+
+            gathering.keys = [];
+            gathering.timer = undefined;
+
+            if (said.length > 0) {
+                setTold(tell(said));
+            }
+        }, TELL_MS);
+    }, [arrivals]);
+
+    useEffect(() => () => clearTimeout(gathered.current.timer), []);
+
     const { register, focus } = useTreeItems();
-    const select = onSelect
-        ? (placed: Placed) => {
-              setOwnSelectedId(placed.block.id);
-              onSelect(placed.block, placed.lane);
-          }
-        : undefined;
-    const selectable = select !== undefined || selectedId !== undefined;
-    const selected = selectedId !== undefined ? selectedId : ownSelectedId;
+    const latestSelect = useRef(onSelect);
+
+    latestSelect.current = onSelect;
+
+    const select = useCallback((key: string) => {
+        const entry = latest.current.byId.get(key);
+
+        if (entry && latestSelect.current) {
+            setView((current) => ({ ...current, ownSelectedId: key }));
+            latestSelect.current(entry.block, entry.lane);
+        }
+    }, []);
+    const setActiveId = useCallback((key: string) => setView((current) => ({ ...current, activeId: key })), []);
+    const selectable = onSelect !== undefined || selectedId !== undefined;
+    const selected = selectedId !== undefined ? selectedId : view.ownSelectedId;
+    const firstDrawn = drawn.flat()[0]?.entry.key ?? null;
     const tabStop =
-        activeId !== null && drawnIds.includes(activeId)
-            ? activeId
-            : selected !== null && drawnIds.includes(selected)
+        view.activeId !== null && drawnKeys.has(view.activeId)
+            ? view.activeId
+            : selected !== null && drawnKeys.has(selected)
               ? selected
-              : (drawnIds[0] ?? null);
-    const moveTo = (id: string | undefined) => {
-        if (id !== undefined) {
-            setActiveId(id);
-            focus(id);
+              : firstDrawn;
+    const moveTo = (key: string | undefined) => {
+        if (key !== undefined) {
+            setActiveId(key);
+            focus(key);
         }
     };
 
+    /* "Show more": draw the next blocks back in time, say so, and take focus to the first of them drawn. */
+    const focusAfterMore = useRef<string[] | null>(null);
+    const showMore = () => {
+        const more = ranked.slice(view.shown, view.shown + BLOCK_BUDGET).map((entry) => entry.key);
+
+        focusAfterMore.current = more;
+        setView((current) => ({ ...current, shown: current.shown + BLOCK_BUDGET }));
+        setTold(`${more.length} earlier ${more.length === 1 ? 'block' : 'blocks'} shown.`);
+    };
+
+    useLayoutEffect(() => {
+        const more = focusAfterMore.current;
+
+        if (more === null) {
+            return;
+        }
+
+        focusAfterMore.current = null;
+
+        const added = new Set(more);
+        const first = drawn.flat().length > 0 ? entries.flat().find((entry) => added.has(entry.key) && drawnKeys.has(entry.key)) : undefined;
+
+        if (first) {
+            moveTo(first.key);
+        }
+    });
+
     /* Each lane's track, measured, so a handoff's line meets its blocks. */
+    const scroller = useRef<HTMLDivElement>(null);
     const body = useRef<HTMLDivElement>(null);
     const overlay = useRef<HTMLDivElement>(null);
     const tracks = useRef(new Map<string, HTMLElement>());
     const [geometry, setGeometry] = useState<Geometry>({ width: 0, tracks: new Map() });
     /* One ref per lane, kept across renders, so a live view's tick does not let go of and take back every track. */
     const trackRefs = useRef(new Map<string, (element: HTMLElement | null) => void>());
-    const trackRef = (id: string) => {
-        let ref = trackRefs.current.get(id);
+    const trackRef = (laneId: string) => {
+        let ref = trackRefs.current.get(laneId);
 
         if (!ref) {
             ref = (element: HTMLElement | null) => {
                 if (element) {
-                    tracks.current.set(id, element);
+                    tracks.current.set(laneId, element);
                 } else {
-                    tracks.current.delete(id);
+                    tracks.current.delete(laneId);
                 }
             };
-            trackRefs.current.set(id, ref);
+            trackRefs.current.set(laneId, ref);
         }
 
         return ref;
@@ -587,7 +802,7 @@ export function RunLanes({
             const next: Geometry = {
                 width: overlay.current?.clientWidth ?? 0,
                 tracks: new Map(
-                    [...tracks.current].map(([id, element]) => [id, { top: element.offsetTop, height: element.offsetHeight }]),
+                    [...tracks.current].map(([laneId, element]) => [laneId, { top: element.offsetTop, height: element.offsetHeight }]),
                 ),
             };
 
@@ -607,56 +822,71 @@ export function RunLanes({
         return () => observer.disconnect();
     }, [lanes]);
 
-    const handoffs = placedLanes.flat().flatMap((receiver) => {
-        const giver = receiver.block.handoff?.from ? byId.get(receiver.block.handoff.from) : undefined;
+    /* A view opens at its latest time: on a phone, where now is, rather than its first minutes. */
+    const scrolledFor = useRef<string | null | undefined>(undefined);
 
-        if (!giver || !receiver.place || !giver.span) {
-            return [];
+    useLayoutEffect(() => {
+        const box = scroller.current;
+
+        if (!hasBlocks || box === null || scrolledFor.current === runId) {
+            return;
         }
 
-        const giverEnd = giver.place
-            ? giver.place.left + giver.place.width
-            : (giver.span.end ?? giver.span.start) < timeWindow!.start
-              ? 0
-              : null;
+        scrolledFor.current = runId;
+        box.scrollLeft = box.scrollWidth - box.clientWidth;
+    }, [hasBlocks, runId]);
 
-        if (giverEnd === null) {
-            return [];
-        }
+    const axis = timeWindow ? axisTicks(timeWindow, zone, tickCount(geometry.width)) : null;
 
-        const from = geometry.tracks.get(giver.lane.id) ?? { top: 0, height: 0 };
-        const to = geometry.tracks.get(receiver.lane.id) ?? { top: 0, height: 0 };
-        const x = (percent: number) => (percent / 100) * geometry.width;
+    const handoffs = timeWindow
+        ? placedLanes.flat().flatMap((receiver) => {
+              const giver = receiver.entry.giver === null ? undefined : placedByKey.get(receiver.entry.giver.key);
 
-        return [
-            {
-                from: giver.block.id,
-                to: receiver.block.id,
-                lit: arrivals.includes(receiver.block.id),
-                d: handoffPath(
-                    { x: x(giverEnd), ...from },
-                    { x: x(receiver.place.left), ...to },
-                    giver.lane.id === receiver.lane.id,
-                ),
-            },
-        ];
-    });
+              if (!giver || !receiver.place || !giver.span || !receiver.span) {
+                  return [];
+              }
+
+              const startMs = handoffStart(giver.span, toMs(receiver.entry.block.handoff?.at), receiver.span.start);
+
+              if (startMs > timeWindow.end) {
+                  return [];
+              }
+
+              const from = geometry.tracks.get(giver.entry.lane.id) ?? { top: 0, height: 0 };
+              const to = geometry.tracks.get(receiver.entry.lane.id) ?? { top: 0, height: 0 };
+              const length = timeWindow.end - timeWindow.start;
+              const x = (ms: number) => Math.min(Math.max((ms - timeWindow.start) / length, 0), 1) * geometry.width;
+
+              return [
+                  {
+                      from: giver.entry.key,
+                      to: receiver.entry.key,
+                      lit: lit.has(receiver.entry.key),
+                      d: handoffPath(
+                          { x: x(startMs), ...from },
+                          { x: x(Math.max(receiver.span.start, timeWindow.start)), ...to },
+                          giver.entry.lane.id === receiver.entry.lane.id,
+                      ),
+                  },
+              ];
+          })
+        : [];
 
     /** The keys of the lanes, on a block only: a key pressed on a decision's button is the button's. */
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         const target = event.target as HTMLElement;
-        const current = target.dataset.blockId ? byId.get(target.dataset.blockId) : undefined;
+        const current = target.dataset.blockId ? placedByKey.get(target.dataset.blockId) : undefined;
 
         if (!current || current.place === null) {
             return;
         }
 
-        const row = drawn[current.laneIndex];
-        const index = row.findIndex((placed) => placed.block.id === current.block.id);
+        const row = drawn[current.entry.laneIndex];
+        const index = row.findIndex((placed) => placed.entry.key === current.entry.key);
         const across = (direction: 1 | -1) => {
-            for (let laneIndex = current.laneIndex + direction; laneIndex >= 0 && laneIndex < drawn.length; laneIndex += direction) {
+            for (let laneIndex = current.entry.laneIndex + direction; laneIndex >= 0 && laneIndex < drawn.length; laneIndex += direction) {
                 const candidates = drawn[laneIndex].map((placed) => ({
-                    id: placed.block.id,
+                    id: placed.entry.key,
                     start: placed.span!.start,
                     end: placed.span!.end ?? placed.span!.start,
                 }));
@@ -674,16 +904,16 @@ export function RunLanes({
 
         switch (event.key) {
             case 'ArrowRight':
-                moveTo(row[index + 1]?.block.id);
+                moveTo(row[index + 1]?.entry.key);
                 break;
             case 'ArrowLeft':
-                moveTo(row[index - 1]?.block.id);
+                moveTo(row[index - 1]?.entry.key);
                 break;
             case 'Home':
-                moveTo(row[0].block.id);
+                moveTo(row[0].entry.key);
                 break;
             case 'End':
-                moveTo(row[row.length - 1].block.id);
+                moveTo(row[row.length - 1].entry.key);
                 break;
             case 'ArrowDown':
                 moveTo(across(1));
@@ -692,11 +922,16 @@ export function RunLanes({
                 moveTo(across(-1));
                 break;
             case 'Enter':
-            case ' ':
-                if (!select) {
+                if (!onSelect) {
                     return;
                 }
-                select(current);
+                select(current.entry.key);
+                break;
+            case ' ':
+                // Space on a focused block never scrolls the page, whether or not it selects.
+                if (onSelect) {
+                    select(current.entry.key);
+                }
                 break;
             default:
                 return;
@@ -706,22 +941,49 @@ export function RunLanes({
     };
 
     const markerId = `${idBase}-arrow`;
+    const bodyStyle = timeWindow
+        ? ({
+              '--lanes-from': seconds(timeWindow.start),
+              '--lanes-span': (timeWindow.end - timeWindow.start) / 1_000,
+          } as CSSProperties)
+        : undefined;
+    const windowLength = timeWindow ? timeWindow.end - timeWindow.start : 1;
 
     return (
-        <div data-slot="run-lanes" className={cn('flex min-w-0 flex-col gap-3', className)}>
+        <div data-slot="run-lanes" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
             <Summary lanes={lanes} />
-            <div data-slot="run-lanes-scroller" className="overflow-x-auto pb-2">
+            <div ref={scroller} data-slot="run-lanes-scroller" className="overflow-x-auto pb-2">
                 <div className="min-w-[40rem] pr-6">
-                    {timeWindow ? <Axis timeWindow={timeWindow} timeZone={zone} /> : null}
-                    <div ref={body} role="group" aria-label={label} onKeyDown={onKeyDown} className="relative">
+                    {timeWindow && axis ? <AxisRow timeWindow={timeWindow} axis={axis} timeZone={zone} /> : null}
+                    <div
+                        ref={body}
+                        role="group"
+                        aria-label={label}
+                        data-slot="run-lanes-body"
+                        onKeyDown={onKeyDown}
+                        style={bodyStyle}
+                        className="relative isolate"
+                    >
+                        {timeWindow && axis ? (
+                            <div aria-hidden="true" data-part="grid" className={cn('pointer-events-none absolute inset-y-0 right-0 -z-10', TRACKS_LEFT)}>
+                                {axis.ticks.map((tick) => (
+                                    <span
+                                        key={tick}
+                                        data-part="grid-line"
+                                        className={cn('absolute inset-y-0 border-l border-dashed', LINE)}
+                                        style={{ left: `${((tick - timeWindow.start) / windowLength) * 100}%` }}
+                                    />
+                                ))}
+                            </div>
+                        ) : null}
                         {lanes.length === 0 ? <p className="py-3 text-sm text-muted-foreground">No lanes yet.</p> : null}
                         {lanes.map((lane, laneIndex) => {
                             const nameId = `${idBase}-lane-${laneIndex}`;
                             const decisions = placedLanes[laneIndex].filter(
                                 (placed) =>
-                                    placed.block.status === 'needs-person' &&
+                                    placed.entry.block.status === 'needs-person' &&
                                     placed.place !== null &&
-                                    (Boolean(placed.block.reason) || onAnswer !== undefined),
+                                    (Boolean(placed.entry.block.reason) || onAnswer !== undefined),
                             );
 
                             return (
@@ -731,14 +993,10 @@ export function RunLanes({
                                     aria-label={plainText(lane.name)}
                                     aria-describedby={lane.caption ? `${nameId}-caption` : undefined}
                                     data-lane-id={lane.id}
-                                    className={cn(NAME_COLUMN, 'border-b border-border/60')}
+                                    className={cn(NAME_COLUMN, 'border-b', LINE)}
                                 >
-                                    <div className="flex min-w-0 flex-col justify-center py-1.5 pr-3">
-                                        <span
-                                            data-part="lane-name"
-                                            title={plainText(lane.name)}
-                                            className="truncate text-sm font-medium"
-                                        >
+                                    <div className="sticky left-0 z-[3] flex min-w-0 flex-col justify-center bg-background py-1.5 pr-3">
+                                        <span data-part="lane-name" title={plainText(lane.name)} className="truncate text-sm font-medium">
                                             <Isolated>{lane.name}</Isolated>
                                         </span>
                                         {lane.caption ? (
@@ -760,34 +1018,36 @@ export function RunLanes({
                                     <div className="min-w-0">
                                         <ol ref={trackRef(lane.id)} role="list" className="relative h-11">
                                             {lane.blocks.length === 0 ? (
-                                                <li className="flex h-full items-center text-xs text-muted-foreground">
-                                                    Nothing yet.
-                                                </li>
+                                                <li className="flex h-full items-center text-xs text-muted-foreground">Nothing yet.</li>
                                             ) : null}
-                                            {placedLanes[laneIndex].map((placed) => (
-                                                <Block
-                                                    key={placed.block.id}
-                                                    placed={placed}
-                                                    description={describeBlock(placed, timeWindow, byId, zone, hasNow)}
-                                                    tabStop={placed.block.id === tabStop}
-                                                    selected={placed.block.id === selected}
-                                                    selectable={selectable}
-                                                    lit={arrivals.includes(placed.block.id)}
-                                                    register={register}
-                                                    onFocus={setActiveId}
-                                                    onClick={select ? () => select(placed) : undefined}
-                                                />
-                                            ))}
+                                            {placedLanes[laneIndex].map((placed) => {
+                                                const { entry, span, place } = placed;
+
+                                                return (
+                                                    <Block
+                                                        key={entry.key}
+                                                        entry={entry}
+                                                        span={span}
+                                                        from={place && span ? seconds(span.start) : null}
+                                                        to={place && span ? seconds(span.end ?? span.start) : null}
+                                                        clip={clipOf(span, place, timeWindow)}
+                                                        tabStop={entry.key === tabStop}
+                                                        selected={entry.key === selected}
+                                                        selectable={selectable}
+                                                        lit={lit.has(entry.key)}
+                                                        timeZone={zone}
+                                                        hasNow={hasNow}
+                                                        register={register}
+                                                        onFocus={setActiveId}
+                                                        onSelect={onSelect ? select : undefined}
+                                                    />
+                                                );
+                                            })}
                                         </ol>
                                         {decisions.length > 0 ? (
                                             <div className="flex flex-col gap-1 pb-2">
                                                 {decisions.map((placed) => (
-                                                    <Decision
-                                                        key={placed.block.id}
-                                                        placed={placed}
-                                                        onAnswer={onAnswer}
-                                                        onAnswered={moveTo}
-                                                    />
+                                                    <Decision key={placed.entry.key} placed={placed} onAnswer={onAnswer} onAnswered={moveTo} />
                                                 ))}
                                             </div>
                                         ) : null}
@@ -796,22 +1056,11 @@ export function RunLanes({
                             );
                         })}
                         {timeWindow ? (
-                            <div ref={overlay} aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 left-44">
-                                {axisTicks(timeWindow).ticks.map((tick) => (
-                                    <span
-                                        key={tick}
-                                        className="absolute inset-y-0 border-l border-border/50"
-                                        style={{ left: `${((tick - timeWindow.start) / (timeWindow.end - timeWindow.start)) * 100}%` }}
-                                    />
-                                ))}
+                            <div ref={overlay} aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0', TRACKS_LEFT)}>
                                 {timeWindow.live ? (
                                     <span data-part="now" className="absolute inset-y-0 right-0 border-r-2 border-info-line" />
                                 ) : null}
-                                <svg
-                                    data-slot="run-lanes-handoffs"
-                                    aria-hidden="true"
-                                    className="absolute inset-0 h-full w-full overflow-visible"
-                                >
+                                <svg data-slot="run-lanes-handoffs" aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible">
                                     <defs>
                                         <marker
                                             id={markerId}
@@ -849,7 +1098,7 @@ export function RunLanes({
                                             className={cn(
                                                 handoff.lit
                                                     ? 'stroke-info-line stroke-2 motion-safe:animate-lit-pulse'
-                                                    : 'stroke-muted-foreground/60',
+                                                    : 'stroke-muted-foreground stroke-[1.5]',
                                             )}
                                         />
                                     ))}
@@ -859,8 +1108,18 @@ export function RunLanes({
                     </div>
                 </div>
             </div>
+            {hidden > 0 ? (
+                <div data-part="more" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Button size="sm" variant="outline" onClick={showMore}>
+                        Show {Math.min(hidden, BLOCK_BUDGET).toLocaleString('en-US')} more {Math.min(hidden, BLOCK_BUDGET) === 1 ? 'block' : 'blocks'}
+                    </Button>
+                    <span>
+                        {hidden.toLocaleString('en-US')} earlier {hidden === 1 ? 'block is' : 'blocks are'} not drawn.
+                    </span>
+                </div>
+            ) : null}
             <p data-slot="run-lanes-announcer" aria-live="polite" className="sr-only">
-                {announcement}
+                {told}
             </p>
         </div>
     );
