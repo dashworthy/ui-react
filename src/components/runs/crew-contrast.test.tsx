@@ -157,4 +157,20 @@ describe.each(MODES)('RunCrew’s colours in %s', (mode) => {
         expect(contrastOver(colourOf(field, 'border', mode), 'background', mode)).toBeGreaterThanOrEqual(3);
         expect(contrastOver(colourOf(field, 'outline', mode, 'focus-visible:'), 'background', mode)).toBeGreaterThanOrEqual(3);
     });
+
+    /* review #38 L4: the shared dialog's Close, here in the details. */
+    it('draws the details’ Close focused with an outline 3:1 or more against the dialog, at full opacity, that draws in a shadow root', () => {
+        render(<RunCrew run={crewRun(T0)} now={T0} />);
+        fireEvent.click(card('review').querySelector('[data-part="name"]')!);
+
+        const close = within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' });
+        const classes = [...close.classList];
+        const focus = modeColor(classes, 'focus-visible:', 'outline', mode) ?? modeColor(classes, 'focus:', 'ring', mode);
+
+        expect(focus).not.toBeNull();
+        expect(contrastOver(focus!, 'background', mode)).toBeGreaterThanOrEqual(3);
+        // A ring reads variables a shadow root leaves unset, so it draws nothing there: an outline with a style of its own does.
+        expect(classes.filter((name) => /(^|:)ring(-\d+)?$/.test(name) || /^focus(-visible)?:outline-(none|hidden)$/.test(name))).toEqual([]);
+        expect(close).toHaveClass('focus-visible:outline-solid', 'focus-visible:opacity-100');
+    });
 });
