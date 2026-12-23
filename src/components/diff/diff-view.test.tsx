@@ -410,3 +410,109 @@ describe('DiffView side by side', () => {
         expect([fullRow.children[2], fullRow.children[5]].map((cell) => cell.classList.contains('whitespace-pre-wrap'))).toEqual([true, true]);
     });
 });
+
+/** A ResizeObserver whose width the test sets: `resize` reports a new width to every observer. */
+function controlWidth(initial: number) {
+    const original = globalThis.ResizeObserver;
+    const watching = new Map<ResizeObserver, { callback: ResizeObserverCallback; targets: Element[] }>();
+    let width = initial;
+    const report = (observer: ResizeObserver, target: Element) =>
+        watching.get(observer)?.callback([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], observer);
+
+    globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+            watching.set(this as unknown as ResizeObserver, { callback, targets: [] });
+        }
+
+        observe(target: Element) {
+            watching.get(this as unknown as ResizeObserver)?.targets.push(target);
+            report(this as unknown as ResizeObserver, target);
+        }
+
+        unobserve() {}
+
+        disconnect() {
+            watching.delete(this as unknown as ResizeObserver);
+        }
+    } as unknown as typeof ResizeObserver;
+
+    return {
+        resize(next: number) {
+            width = next;
+            act(() => watching.forEach(({ targets }, observer) => targets.forEach((target) => report(observer, target))));
+        },
+        restore() {
+            globalThis.ResizeObserver = original;
+        },
+    };
+}
+
+describe('DiffView focus after a fold opens', () => {
+    /** A DiffView with an input beside it, to hold focus somewhere else. */
+    const WithInput = (props: { context?: number; mode?: 'unified' | 'split' }) => (
+        <>
+            <input aria-label="Elsewhere" />
+            <DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" defaultMode={props.mode} context={props.context} />
+        </>
+    );
+    // Line 14 opens the second fold. It is the eighth row unified and the seventh side by side, as
+    // the change on line 10 takes two rows in one and one in the other.
+    const openSecondFold = async () => {
+        await userEvent.click(screen.getByRole('button', { name: 'Show 7 unchanged lines' }));
+
+        expect(document.activeElement).toHaveTextContent('line 14');
+    };
+
+    it('keeps focus on the layout toggle when the layout changes after a fold opened', async () => {
+        restore = reportWidth(1200);
+        render(<WithInput />);
+
+        await openSecondFold();
+        await userEvent.click(screen.getByRole('radio', { name: 'Side by side' }));
+
+        expect(screen.getByRole('table')).toHaveAttribute('data-mode', 'split');
+        expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Side by side' }));
+
+        await userEvent.click(screen.getByRole('radio', { name: 'Unified' }));
+
+        expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Unified' }));
+    });
+
+    it('keeps focus where it is when the view narrows below side by side after a fold opened', async () => {
+        const width = controlWidth(1200);
+
+        try {
+            render(<WithInput mode="split" />);
+
+            await openSecondFold();
+            await userEvent.click(screen.getByRole('textbox', { name: 'Elsewhere' }));
+            width.resize(480);
+
+            expect(screen.getByRole('table')).toHaveAttribute('data-mode', 'unified');
+            expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Elsewhere' }));
+        } finally {
+            width.restore();
+        }
+    });
+
+    it('keeps focus where it is when the context changes after a fold opened', async () => {
+        const { rerender } = render(<WithInput />);
+
+        await openSecondFold();
+        await userEvent.click(screen.getByRole('textbox', { name: 'Elsewhere' }));
+        rerender(<WithInput context={5} />);
+
+        expect(screen.getByText('line 14')).toBeVisible();
+        expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Elsewhere' }));
+    });
+
+    it('focuses the first line of each fold it opens, once', async () => {
+        render(<WithInput />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 6 unchanged lines' }));
+
+        expect(document.activeElement).toHaveTextContent('line 1');
+
+        await openSecondFold();
+    });
+});

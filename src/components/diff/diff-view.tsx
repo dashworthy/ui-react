@@ -1,5 +1,5 @@
 import { UnfoldVertical } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
 import type { DiffLine, FoldedRow, LineEnding, PairedRow, WordSegment } from '../../lib/diff/line-diff';
@@ -167,9 +167,18 @@ export function DiffView({
         () => ({ oldTokens: codeLines(oldText, language), newTokens: codeLines(newText, language), marks: words.marks }),
         [words, oldText, newText, language],
     );
-    // The first line an opened fold shows takes focus, as the button that was focused has gone.
-    const [focusLine, setFocusLine] = useState<DiffLine | null>(null);
-    const focusRow = useCallback((row: HTMLTableRowElement | null) => row?.focus(), []);
+    // The first line an opened fold shows takes focus, as the button that was focused has gone. Each
+    // opening is a new request, and the effect focuses once for it: a later render that moves the
+    // line to another row (a new layout, a narrower view, a new context) leaves focus alone.
+    const [focusRequest, setFocusRequest] = useState<{ line: DiffLine } | null>(null);
+    const focusLine = focusRequest?.line ?? null;
+    const table = useRef<HTMLTableElement>(null);
+
+    useEffect(() => {
+        if (focusRequest) {
+            table.current?.querySelector<HTMLElement>('tr[data-focus-target]')?.focus();
+        }
+    }, [focusRequest]);
 
     const numberWidth = `calc(${String(Math.max(sides.oldTokens.length, sides.newTokens.length)).length}ch + 1rem)`;
 
@@ -194,15 +203,15 @@ export function DiffView({
 
     const expand = (id: number, first: DiffLine) => {
         setExpanded({ for: folded, ids: new Set(expandedIds).add(id) });
-        setFocusLine(first);
+        setFocusRequest({ line: first });
     };
     /**
-     * Makes the row of the line to focus reachable by script, focuses it as it appears, and shows its focus.
+     * Makes the row of the line to focus reachable by script, marks it for the effect that focuses it, and shows its focus.
      * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
      */
     const focusProps = (target: boolean, className?: string) => ({
         className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground'),
-        ...(target ? { tabIndex: -1, ref: focusRow } : {}),
+        ...(target ? { tabIndex: -1, 'data-focus-target': '' } : {}),
     });
 
     const unifiedRows = (lines: DiffLine[]) =>
@@ -311,6 +320,7 @@ export function DiffView({
                         className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
                     >
                         <table
+                            ref={table}
                             aria-labelledby={nameId}
                             data-mode={shown}
                             className={cn('w-full border-collapse font-mono text-xs leading-5 [tab-size:4]', shown === 'split' && 'table-fixed')}
