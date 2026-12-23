@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { followFragment } from '../../lib/docs/fragment';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { ProgressBar } from './tutorial';
@@ -43,7 +44,9 @@ function atEnd(scroller: Element | null): boolean {
  * The "On this page" list, marking the section in view: the last heading
  * scrolled up past the top, or the last heading once the page is at its
  * end. It follows the page's scroll and that of any element holding the
- * headings, measuring them at most once a frame. On a tutorial, each step
+ * headings, measuring them at most once a frame. In a shadow root it finds
+ * the headings there, follows a scroll there, and scrolls to the heading an
+ * entry links to, which a browser looks for only outside the root. On a tutorial, each step
  * shows its number, or a check when the reader marked it done, under a bar
  * of the steps done. A step's link is named "1. Write the flow", with
  * ", done" after it once it is, so a screen reader hears the number with a
@@ -51,8 +54,12 @@ function atEnd(scroller: Element | null): boolean {
  */
 export function OnThisPage({ toc, done = null }: OnThisPageProps) {
     const [active, setActive] = useState<string | null>(null);
+    const nav = useRef<HTMLElement>(null);
 
     useEffect(() => {
+        // The rail and its headings share a root: the document, or the shadow root a site holds its docs in.
+        const root = nav.current?.getRootNode();
+        const scope: Document | ShadowRoot = root instanceof ShadowRoot ? root : document;
         let frame = 0;
         // The element whose scroll moved the headings last, or null for the page.
         let scroller: Element | null = null;
@@ -63,7 +70,7 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
             let current: string | null = toc[0]?.id ?? null;
 
             for (const entry of toc) {
-                const el = document.getElementById(entry.id);
+                const el = scope.getElementById(entry.id);
 
                 if (el && el.getBoundingClientRect().top < IN_VIEW) {
                     current = entry.id;
@@ -78,15 +85,18 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
         };
 
         const schedule = (event: Event) => {
-            if (event.target instanceof Element) {
-                const first = toc[0] ? document.getElementById(toc[0].id) : null;
+            // The element that scrolled, not a shadow host the event was retargeted to.
+            const target = event.composedPath()[0] ?? event.target;
+
+            if (target instanceof Element) {
+                const first = toc[0] ? scope.getElementById(toc[0].id) : null;
 
                 // Another element's scroll, such as a code block's or the rail's own, moves no heading.
-                if (!first || !event.target.contains(first)) {
+                if (!first || !target.contains(first)) {
                     return;
                 }
 
-                scroller = event.target;
+                scroller = target;
             } else {
                 scroller = null;
             }
@@ -98,13 +108,18 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
 
         update();
         // An element's scroll does not bubble, so the document catches it on the way down; the page's reaches the window.
+        // A scroll is not composed either: one inside a shadow root reaches only that root.
         document.addEventListener('scroll', schedule, { capture: true, passive: true });
+        if (scope !== document) {
+            scope.addEventListener('scroll', schedule, { capture: true, passive: true });
+        }
         window.addEventListener('scroll', schedule, { passive: true });
         window.addEventListener('resize', schedule, { passive: true });
 
         return () => {
             cancelAnimationFrame(frame);
             document.removeEventListener('scroll', schedule, { capture: true });
+            scope.removeEventListener('scroll', schedule, { capture: true });
             window.removeEventListener('scroll', schedule);
             window.removeEventListener('resize', schedule);
         };
@@ -117,7 +132,7 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
     const steps = toc.filter((entry) => entry.step).length;
 
     return (
-        <nav aria-label="On this page" className="not-prose text-sm">
+        <nav ref={nav} aria-label="On this page" className="not-prose text-sm">
             <h2 className="mb-3 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                 On this page
             </h2>
@@ -137,6 +152,8 @@ export function OnThisPage({ toc, done = null }: OnThisPageProps) {
                         <li key={entry.id} className={cn(entry.level === 3 && 'pl-3')}>
                             <a
                                 href={`#${entry.id}`}
+                                // In a shadow root, where the browser does not look for the heading, it scrolls to it itself.
+                                onClick={followFragment}
                                 aria-current={active === entry.id ? 'location' : undefined}
                                 aria-label={step ? `${step}. ${title}${finished ? ', done' : ''}` : undefined}
                                 className={cn(
