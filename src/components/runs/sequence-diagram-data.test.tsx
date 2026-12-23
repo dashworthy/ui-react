@@ -101,14 +101,14 @@ describe('SequenceDiagram titles that join data with its own words', () => {
         render(
             <SequenceDiagram
                 sequence={{
-                    participants: [worker('a', { name: `Name‏`, description: 'Does the work' }), worker('b')],
+                    participants: [worker('a', { name: `Name‏`, description: '3 tasks done' }), worker('b')],
                     messages: [message('m', 'a', 'b')],
                 }}
                 now={T0}
             />,
         );
 
-        expect(head(0).querySelector('[title]')).toHaveAttribute('title', `${FSI}Name${PDI}\n${FSI}Does the work${PDI}`);
+        expect(head(0).querySelector('[title]')).toHaveAttribute('title', `${FSI}Name${PDI}\n${FSI}3 tasks done${PDI}`);
         expect(head(1).querySelector('[title]')).toHaveAttribute('title', 'B');
     });
 
