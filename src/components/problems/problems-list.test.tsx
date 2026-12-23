@@ -1,5 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Problem, ProblemTarget } from '../../lib/problems/types';
 import { ProblemsList } from './problems-list';
@@ -460,11 +462,55 @@ describe('ProblemsList', () => {
     describe('announcing the count', () => {
         const status = () => screen.getByRole('status');
 
-        it('announces the count once the list appears with problems', () => {
+        it('announces nothing on the first render, even with problems, so a page that loads with them is not talked over', () => {
             render(<ProblemsList problems={problems} />);
 
             expect(status()).toHaveAttribute('aria-live', 'polite');
-            expect(status()).toHaveTextContent('4 problems: 3 errors, 1 warning');
+            expect(status()).toHaveTextContent(/^$/);
+        });
+
+        it('announces nothing when it hydrates the server’s HTML with problems', async () => {
+            const host = document.createElement('div');
+            const recoverable = vi.fn();
+            let root: Root | undefined;
+
+            host.innerHTML = renderToString(<ProblemsList problems={problems} />);
+            document.body.append(host);
+
+            try {
+                await act(async () => {
+                    root = hydrateRoot(host, <ProblemsList problems={problems} />, { onRecoverableError: recoverable });
+                });
+
+                expect(host.querySelector('[role="status"]')).toHaveTextContent(/^$/);
+                expect(recoverable).not.toHaveBeenCalled();
+            } finally {
+                act(() => root?.unmount());
+                host.remove();
+            }
+        });
+
+        it('announces the count when problems come after a first render with none, as after a failed save', () => {
+            const { rerender } = render(<ProblemsList problems={[]} empty="hidden" />);
+
+            rerender(<ProblemsList problems={problems.slice(0, 3)} empty="hidden" />);
+
+            expect(status()).toHaveTextContent('3 problems: 2 errors, 1 warning');
+        });
+
+        it('with empty="hidden" and none, draws only the live region, which takes no space and drops the host’s class', () => {
+            const { container, rerender } = render(<ProblemsList problems={[]} empty="hidden" className="mt-6 p-4" />);
+            const root = container.firstElementChild as HTMLElement;
+
+            expect(root.className).not.toMatch(/mt-6|p-4|text-sm/);
+            expect(root).toHaveClass('contents');
+            expect([...root.children]).toEqual([status()]);
+
+            rerender(<ProblemsList problems={problems} empty="hidden" className="mt-6 p-4" />);
+
+            expect(container.firstElementChild).toBe(root);
+            expect(root).toHaveClass('mt-6', 'p-4');
+            expect(root).not.toHaveClass('contents');
         });
 
         it('announces nothing when the list first shows none', () => {

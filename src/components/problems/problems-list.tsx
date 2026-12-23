@@ -88,20 +88,24 @@ function Data({ children }: { children: string }) {
 }
 
 /**
- * Announces `summary` once each time it changes after the first draw, and on the first draw only
- * when there are problems: an unchanged count is never read out again, however often the list draws.
+ * Announces `summary` once each time it changes after the first draw: an unchanged count is never
+ * read out again, however often the list draws. The first summary, on the first render or at
+ * hydration, is only noted, so a page that loads with problems is not talked over.
  */
-function useAnnouncement(summary: string, total: number) {
+function useAnnouncement(summary: string) {
     const [announcement, setAnnouncement] = useState('');
     const last = useRef<string | null>(null);
 
     useEffect(() => {
-        const first = last.current === null;
+        if (last.current === null) {
+            last.current = summary;
+            return;
+        }
 
         if (last.current === summary) return;
         last.current = summary;
-        if (!first || total > 0) setAnnouncement(summary);
-    }, [summary, total]);
+        setAnnouncement(summary);
+    }, [summary]);
 
     return announcement;
 }
@@ -132,11 +136,12 @@ export function ProblemsList({
     const [focusRow, setFocusRow] = useState<number | null>(null);
     const listRef = useRef<HTMLUListElement>(null);
     const summary = problemsSummary(counts);
-    const announcement = useAnnouncement(summary, counts.total);
+    const announcement = useAnnouncement(summary);
     const [localOpen, setLocalOpen] = useState(defaultOpen);
     const isOpen = open ?? localOpen;
     const Heading = `h${headingLevel}` as const;
     const hasProblems = counts.total > 0;
+    const shows = hasProblems || empty === 'message';
     const folds = collapsible && hasProblems;
 
     const setOpen = (next: boolean) => {
@@ -187,8 +192,10 @@ export function ProblemsList({
     );
 
     return (
-        <div data-slot="problems-list" className={cn('text-sm', className)}>
-            {(hasProblems || empty === 'message') && (
+        // With nothing to show, only the live region is drawn, in a box that takes no space and
+        // drops the host's class; the same region stays, so the change to problems is heard.
+        <div data-slot="problems-list" className={shows ? cn('text-sm', className) : 'contents'}>
+            {shows && (
                 <section aria-labelledby={headingId} className="rounded-lg border bg-card text-card-foreground">
                     <Collapsible open={folds ? isOpen : true} onOpenChange={setOpen}>
                         <Heading id={headingId} className="text-sm font-semibold">

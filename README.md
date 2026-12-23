@@ -285,10 +285,13 @@ A `Problem` is `{ severity, message }`, with what else you have:
   `Show 500 more` button under them draws 500 more at each press. The heading still counts every
   problem. Focus stays on the button, or goes to the first new problem when the button goes.
 - **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
-  shows.
-- **Announcing.** A polite live region reads the count out when the list first shows problems and
-  each time the count changes, and never again for a draw that leaves it the same. It stays in the
-  page with `empty="hidden"`, so going to none is heard.
+  shows: only the screen-reader live region is drawn, in a box that takes no space and drops your
+  `className`.
+- **Announcing.** A polite live region reads the count out each time it changes, and never again
+  for a draw that leaves it the same. Nothing is read on the first render or at hydration, so a
+  page that loads with problems is not talked over while the page itself is read. So keep the list
+  mounted, with `empty="hidden"` if you show it only after a failed save: the change from none to
+  the save's problems is then announced, and so is going back to none.
 
 | Prop | |
 | --- | --- |
