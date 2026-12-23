@@ -499,7 +499,12 @@ export function SteerButtons({
     retrying,
 }: {
     node: RunNode;
-    onSteer?: RunCallbacks['onSteer'];
+    /*
+     | Written out, not as RunCallbacks['onSteer']: react-docgen, which
+     | Storybook builds a props table with, gives an indexed type no
+     | signature, and Storybook then fails to type the prop.
+     */
+    onSteer?: (node: RunNode, steer: RunSteer) => void;
     handBackFocus?: () => void;
     tabIndex?: number;
     place?: unknown;
