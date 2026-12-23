@@ -741,8 +741,10 @@ pages.
 The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
 lead to it, and a route back to a stage above is a dashed loop at the right. A route's label goes
 on its line, or beside a loop's, with 6px clear of stages, group borders, arrowheads and other
-labels; a figure too narrow for that wraps it. Screen readers read the flow as text: each stage
-with its kind, and each route with its label.
+labels. In a narrow figure, as on a phone, the drawing moves left to make that room, or a loop's
+label goes over its arrow, on two lines if it must; a drawing wider than the figure scrolls. A
+flow that would play for longer than 10 seconds plays faster. Screen readers read the flow as text:
+each stage with its kind, and each route with its label.
 
 ```tsx
 <FlowDiagram

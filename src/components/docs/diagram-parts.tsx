@@ -88,7 +88,8 @@ export const edgeLabel =
 /** A node's box classes, by kind. */
 export function nodeClasses(kind: NodeKind): string {
     return cn(
-        'rounded-[2px] border bg-white font-mono text-[11.5px]',
+        // A border sets its own style and width: Tailwind's border reads --tw-border-style, which a shadow root never sets.
+        'rounded-[2px] border-solid [border-width:1px] bg-white font-mono text-[11.5px]',
         kind === 'agent' && 'border-docs-ink/25 text-docs-ink',
         kind === 'gate' && 'border-docs-accent text-docs-accent',
         kind === 'command' &&

@@ -6,6 +6,7 @@ import { serverThenHydrate } from '../../lib/docs/server-render';
 import type { FlowSpec } from '../../lib/docs/flow-spec';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseFlow } from '../../lib/docs/flow-spec';
+import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
 import { DIAGRAM_LINE, DIAGRAM_LOOP } from './diagram-parts';
 import { FlowCanvas, FlowDiagram } from './flow-diagram';
 import * as stories from './flow-diagram.stories';
@@ -234,6 +235,40 @@ describe('FlowDiagram layout', () => {
     });
 });
 
+describe('FlowDiagram play length', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('plays a flow of many stages within LONGEST_PLAY_MS: every stage in, and the dot at end before the play stops', () => {
+        const stages = Array.from({ length: 150 }, (_, n) => `s${n}`);
+        const source = ['start -> s0', ...stages.slice(1).map((stage, n) => `${stages[n]} -> ${stage}`), 's149 -> end'].join('\n');
+        const frames: FrameRequestCallback[] = [];
+
+        stubIntersectionObserver();
+        vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+        vi.stubGlobal('cancelAnimationFrame', () => {});
+        vi.spyOn(performance, 'now').mockReturnValue(0);
+
+        const { container } = render(<FlowDiagram source={source} />);
+
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 1 });
+        act(() => frames.splice(0).forEach((frame) => frame(100)));
+
+        // Playing: the last stage is still to come.
+        expect(node('s149').style.opacity).toBe('0');
+
+        // The last frame before the longest play stops.
+        act(() => frames.splice(0).forEach((frame) => frame(LONGEST_PLAY_MS - 50)));
+
+        expect(node('s149').style.opacity).toBe('1');
+        // The dot has reached end: it is drawn only on its way.
+        expect(container.querySelector('svg circle')).toBeNull();
+    });
+});
+
 describe('FlowDiagram on a flow it cannot draw', () => {
     it.each([
         ['a parallel stage inside itself', 'start -> p\nparallel p { p }\np -> end'],
@@ -356,17 +391,20 @@ function apart(a: Box, b: Box): number {
 const LABEL_H = 16;
 
 /**
- * A flow drawn in a figure 600px wide round its 300px canvas, as in the
- * stories: each route label's box, and the boxes it must keep clear of, so
- * that it reads as its own and is not taken for part of what it is near.
+ * A flow drawn in a figure `figure` px wide, as in the stories: inside the
+ * figure's 1px border and 12px padding, its canvas offset by its left margin.
+ * Gives each route label's box, and the boxes it must keep clear of, so that
+ * it reads as its own and is not taken for part of what it is near; where
+ * the canvas sits; and whether it scrolls. Boxes are in the canvas's px.
  */
-function labelSurroundings(source: string) {
+function labelSurroundings(source: string, figure = 600) {
     const rect = (left: number, right: number) =>
         ({ left, right, x: left, width: right - left, top: 0, bottom: 800, y: 0, height: 800, toJSON: () => ({}) }) as DOMRect;
+    // The figure, and inside it the box its 12px padding leaves.
     const measure = vi
         .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
         .mockImplementation(function (this: HTMLElement) {
-            return this.tagName === 'FIGURE' ? rect(0, 600) : rect(150, 450);
+            return this.tagName === 'FIGURE' ? rect(0, figure) : rect(13, figure - 13);
         });
     const spec = parseFlow(source)!;
     const { container, unmount } = render(<FlowDiagram source={source} />);
@@ -429,23 +467,83 @@ function labelSurroundings(source: string) {
 
     const routes = spec.edges.flatMap((edge, n) => (edge.label ? [n] : []));
     const labels = [...canvas.querySelectorAll<HTMLElement>(':scope > span')].map((span, k) => {
+        // A label of two lines has them apart in its text.
         const text = span.textContent ?? '';
-        const width = text.length * 6.3 + 8;
+        const width = Math.max(...text.split('\n').map((line) => line.length)) * 6.3 + 8;
+        const height = text.split('\n').length * LABEL_H;
         const [tx = 0, ty = 0] = (span.style.translate || '-50% -50%').split(' ').map((part) => px(part) / 100);
         const left = px(span.style.left) + tx * width;
-        const top = px(span.style.top) + ty * LABEL_H;
+        const top = px(span.style.top) + ty * height;
 
         return {
-            box: { left, top, right: left + width, bottom: top + LABEL_H, what: `the label ${text}` },
+            box: { left, top, right: left + width, bottom: top + height, what: `the label ${text.replace('\n', ' ')}` },
             route: routes[k]!,
             wraps: span.style.whiteSpace === 'normal',
         };
     });
+    const offset = px(canvas.style.marginLeft);
+    const scrolls = canvas.parentElement?.className.includes('overflow-x-auto') ?? false;
+    const width = px(canvas.style.width);
 
     unmount();
     measure.mockRestore();
 
-    return { labels, others, lines };
+    return { labels, others, lines, canvasLeft: 13 + offset, offset, scrolls, width };
+}
+
+/**
+ * Each label in each story drawn in a figure `figure` px wide that comes
+ * nearer than 6px to a stage, a group's border or name, an arrowhead,
+ * another route or another label, wraps to the room it is given, or leaves
+ * the figure; and each story whose drawing leaves the figure, or that
+ * scrolls though its stages and groups fit in the figure.
+ */
+function crowdedLabels(stories: readonly (readonly [string, string])[], figure: number): string[] {
+    const crowded: string[] = [];
+
+    for (const [name, source] of stories) {
+        const { labels, others, lines, canvasLeft, offset, scrolls, width } = labelSurroundings(source, figure);
+        // What the reader can see, in the canvas's px: 4px inside the figure's border, or the whole canvas where it scrolls.
+        const [from, to] = scrolls ? [-offset, width] : [4 - canvasLeft, figure - 4 - canvasLeft];
+        const drawn = others.filter((box) => !box.what.startsWith('the arrowhead'));
+        const drawing = Math.max(...drawn.map((box) => box.right)) - Math.min(...drawn.map((box) => box.left));
+
+        if (scrolls && drawing <= figure - 16) {
+            crowded.push(`${name} at ${figure}px: scrolls, though its drawing is ${drawing.toFixed(1)}px wide`);
+        }
+
+        for (const box of drawn) {
+            if (box.left < from || box.right > to) {
+                crowded.push(`${name} at ${figure}px: ${box.what} leaves the figure`);
+            }
+        }
+
+        for (const label of labels) {
+            const near = [
+                ...others,
+                ...lines.flatMap((route, n) => (n === label.route ? [] : route)),
+                ...labels.filter((other) => other !== label).map((other) => other.box),
+            ];
+
+            if (label.wraps) {
+                crowded.push(`${name} at ${figure}px: ${label.box.what} wraps`);
+            }
+
+            for (const box of near) {
+                const gap = apart(label.box, box);
+
+                if (gap < 6) {
+                    crowded.push(`${name} at ${figure}px: ${label.box.what} is ${gap.toFixed(1)}px from ${box.what}`);
+                }
+            }
+
+            if (label.box.left < from || label.box.right > to) {
+                crowded.push(`${name} at ${figure}px: ${label.box.what} leaves the figure`);
+            }
+        }
+    }
+
+    return crowded;
 }
 
 describe('FlowDiagram route labels', () => {
@@ -462,36 +560,11 @@ describe('FlowDiagram route labels', () => {
     });
 
     it('keeps 6px clear round each label: of stages, group borders and names, arrowheads, other routes and other labels', () => {
-        const crowded: string[] = [];
+        expect(crowdedLabels(withLabels, 600)).toEqual([]);
+    });
 
-        for (const [name, source] of withLabels) {
-            const { labels, others, lines } = labelSurroundings(source);
-
-            for (const label of labels) {
-                const near = [
-                    ...others,
-                    ...lines.flatMap((route, n) => (n === label.route ? [] : route)),
-                    ...labels.filter((other) => other !== label).map((other) => other.box),
-                ];
-
-                if (label.wraps) {
-                    crowded.push(`${name}: ${label.box.what} wraps`);
-                }
-
-                for (const box of near) {
-                    const gap = apart(label.box, box);
-
-                    if (gap < 6) {
-                        crowded.push(`${name}: ${label.box.what} is ${gap.toFixed(1)}px from ${box.what}`);
-                    }
-                }
-
-                if (label.box.left < 4 - 150 || label.box.right > 600 - 4 - 150) {
-                    crowded.push(`${name}: ${label.box.what} leaves the figure`);
-                }
-            }
-        }
-
-        expect(crowded).toEqual([]);
+    // A figure in a phone's article column: 320, 360 and 375px wide less the page's 24px each side.
+    it.each([272, 312, 327])('keeps 6px clear round each label in a figure %ipx wide, as on a phone', (figure) => {
+        expect(crowdedLabels(withLabels, figure)).toEqual([]);
     });
 });

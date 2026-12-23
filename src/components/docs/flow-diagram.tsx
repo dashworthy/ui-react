@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 
 import { flowProblem, readFlow } from '../../lib/docs/flow-spec';
 import type { FlowEdge, FlowNode, FlowSpec } from '../../lib/docs/flow-spec';
-import { END, progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
+import { END, LONGEST_PLAY_MS, progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
 import { cn } from '../../lib/utils';
 import {
     ArrowMarkers,
@@ -374,13 +374,23 @@ function flowPath(
     return `M${a.x} ${aBottom} V${mid} H${b.x} V${bTop - 2}`;
 }
 
-/** Each route's path, in the spec's order. */
-function flowPaths(spec: FlowSpec, laid: Layout, right: number): string[] {
+/**
+ * Each route's path, in the spec's order, inside `room`. With `besideLabels`,
+ * a loop with a label goes up far enough in from the room's right limit to
+ * leave its label room beside it, as in a figure where the drawing moves
+ * left to make that room.
+ */
+function flowPaths(spec: FlowSpec, laid: Layout, room: Room, besideLabels = false): string[] {
     return spec.edges.map((edge) => {
         const a = laid.placed.get(edge.from)!;
         const b = laid.placed.get(edge.to)!;
+        const back = laid.isBack(edge);
+        const right =
+            besideLabels && back && edge.label
+                ? room.right - BESIDE - labelWidth(edge.label) - 0.5
+                : room.right - 2;
 
-        return flowPath(a, b, laid.isBack(edge), laid.between(a, b), right);
+        return flowPath(a, b, back, laid.between(a, b), right);
     });
 }
 
@@ -501,26 +511,58 @@ function flowSchedule(spec: FlowSpec, laid: Layout) {
 /** A route label's width, in px: 10.5px mono, its brackets and padding. */
 const labelWidth = (label: string) => (label.length + 2) * 6.3 + 8;
 
+/** The width of a label drawn as these lines, brackets in them. */
+const linesWidth = (lines: readonly string[]) => Math.max(...lines.map((line) => line.length)) * 6.3 + 8;
+
+/** A label as two lines, split at the space nearest its middle; null for a label of one word. */
+function twoLines(label: string): [string, string] | null {
+    const text = `[${label}]`;
+    let at = -1;
+
+    for (let i = text.indexOf(' '); i !== -1; i = text.indexOf(' ', i + 1)) {
+        if (at === -1 || Math.max(i, text.length - i - 1) < Math.max(at, text.length - at - 1)) {
+            at = i;
+        }
+    }
+
+    return at === -1 ? null : [text.slice(0, at), text.slice(at + 1)];
+}
+
+/** Where a figure leaves room, in the canvas's px: from its left limit to its right. */
+type Room = { left: number; right: number };
+
+/** The room of a canvas with no figure round it, or not yet measured. */
+const UNBOUNDED: Room = { left: -Infinity, right: Infinity };
+
+/** Where a route's label goes, and its lines: one, or two where it is placed over its arrow in a narrow figure. */
+type LabelPlace = { style: CSSProperties; lines: string[] };
+
 /**
- * Where a canvas's figure leaves room, in the canvas's own px: from its
- * left limit to its right limit, inside the figure's border, as the figure
- * resizes. Unbounded before it is measured.
+ * Where the figure round a canvas leaves room, in px from the left of the
+ * box that holds the canvas (the figure's inside, less its padding): from
+ * 4px inside the figure's border on the left to 4px inside it on the right,
+ * with that box's width, as the figure resizes. Unbounded before it is
+ * measured, and with no figure round it.
  */
-function useFigureRoom(ref: { current: HTMLElement | null }) {
-    const [room, setRoom] = useState({ left: -Infinity, right: Infinity });
+function useFigureRoom(ref: { current: HTMLElement | null }): Room & { width: number } {
+    const [room, setRoom] = useState({ ...UNBOUNDED, width: Number.NaN });
 
     useEffect(() => {
-        const canvas = ref.current;
-        const figure = canvas?.closest('figure');
+        const box = ref.current;
+        const figure = box?.closest('figure');
 
-        if (!canvas || !figure) {
+        if (!box || !figure) {
             return;
         }
 
         const measure = () => {
-            const c = canvas.getBoundingClientRect();
+            const b = box.getBoundingClientRect();
             const f = figure.getBoundingClientRect();
-            setRoom({ left: f.left + 4 - c.left, right: f.right - 4 - c.left });
+            const next = { left: f.left + 4 - b.left, right: f.right - 4 - b.left, width: b.width };
+
+            setRoom((now) =>
+                now.left === next.left && now.right === next.right && now.width === next.width ? now : next,
+            );
         };
         measure();
         const observer = new ResizeObserver(measure);
@@ -533,6 +575,107 @@ function useFigureRoom(ref: { current: HTMLElement | null }) {
 }
 
 /**
+ * How a flow sits in its figure: its canvas's offset from the left of the
+ * box that holds it (once measured), whether that box scrolls, and the
+ * canvas's width, routes and labels.
+ */
+type Fit = {
+    measured: boolean;
+    offset: number;
+    scroll: boolean;
+    width: number;
+    paths: string[];
+    labels: (LabelPlace | null)[];
+};
+
+/**
+ * Fits a flow to the room its figure leaves, so that every label keeps
+ * CLEAR round it. Centred, as in a wide figure, where the labels are clear
+ * there; else the drawing moves left, as little as it needs, for a loop's
+ * label to go beside it on one line; else a loop's label may go over its
+ * arrow on two lines. A drawing wider than the figure, or whose labels find
+ * no clear place in it, scrolls, its labels placed as in a wide figure. The
+ * drawing keeps 8px inside the figure's border, and its labels 4px.
+ */
+function fitFlow(spec: FlowSpec, laid: Layout, room: Room & { width: number }): Fit {
+    const free = flowPaths(spec, laid, UNBOUNDED);
+
+    if (!Number.isFinite(room.left) || !Number.isFinite(room.right)) {
+        return {
+            measured: false,
+            offset: 0,
+            scroll: laid.width > WIDTH,
+            width: laid.width,
+            paths: free,
+            labels: labelPlaces(spec, laid, free, UNBOUNDED).places,
+        };
+    }
+
+    // The drawing's extent, but for the loops, which go up as near as the room needs.
+    const boxes = [
+        ...[...laid.placed.values()].map((n) => ({ left: n.x - n.w / 2, right: n.x + n.w / 2 })),
+        ...laid.groupRows.map((g) => groupBox(g.members.map((m) => laid.placed.get(m)!))),
+    ];
+    const left = Math.min(...boxes.map((box) => box.left), ...free.flatMap(pathPoints).map((point) => point.x));
+    const right = Math.max(...boxes.map((box) => box.right));
+    const lowest = room.left + 4 - left;
+    const highest = room.right - 4 - right;
+
+    if (lowest <= highest) {
+        const start = Math.min(Math.max((room.width - laid.width) / 2, lowest), highest);
+        // Left a pixel at a time, or in as many steps as keep a large flow quick, and as far as the drawing may go.
+        const step = Math.max(1, (start - lowest) / 32);
+        const moved: number[] = [];
+
+        for (let offset = start - step; offset > lowest; offset -= step) {
+            moved.push(offset);
+        }
+
+        if (start > lowest) {
+            moved.push(lowest);
+        }
+
+        const attempt = (offset: number, beside: boolean, twoLine: boolean): Fit | null => {
+            const shifted = { left: room.left - offset, right: room.right - offset };
+            const paths = flowPaths(spec, laid, shifted, beside);
+
+            if (paths.some((d) => pathPoints(d).some((point) => point.x > shifted.right))) {
+                return null;
+            }
+
+            const placed = labelPlaces(spec, laid, paths, shifted, twoLine);
+
+            return placed.clear
+                ? { measured: true, offset, scroll: false, width: laid.width, paths, labels: placed.places }
+                : null;
+        };
+        const tries: [number, boolean, boolean][] = [
+            [start, false, false],
+            ...moved.map((offset): [number, boolean, boolean] => [offset, true, false]),
+            [start, false, true],
+            ...moved.map((offset): [number, boolean, boolean] => [offset, false, true]),
+        ];
+
+        for (const [offset, beside, twoLine] of tries) {
+            const fit = attempt(offset, beside, twoLine);
+
+            if (fit) {
+                return fit;
+            }
+        }
+    }
+
+    // It scrolls: the drawing 4px in from the scrolling box's left, its labels free on the right.
+    const offset = 4 - left;
+    const scrolled = { left: -offset, right: Infinity };
+    const paths = flowPaths(spec, laid, scrolled);
+    const placed = labelPlaces(spec, laid, paths, scrolled);
+    const reach = Math.max(right, ...paths.flatMap(pathPoints).map((point) => point.x), placed.right) + 4;
+
+    return { measured: true, offset, scroll: true, width: Math.max(laid.width, reach), paths, labels: placed.places };
+}
+
+/**
  * Keeps a route label inside its figure: centred on its point when it fits;
  * wrapped to the room on both sides when that is wide enough; otherwise, for
  * a loop at the right (or a long route at the left), beside its line on the
@@ -542,7 +685,7 @@ function placeLabel(
     label: string,
     at: { left: number; top: number },
     side: 'right' | 'left' | null,
-    room: { left: number; right: number },
+    room: Room,
     below: number,
 ): CSSProperties {
     const width = labelWidth(label);
@@ -659,22 +802,28 @@ function labelObstacles(laid: Layout, routes: Point[][]) {
  * Where each route's label goes, so that it keeps CLEAR round it. A route
  * down is labelled on its last line down, clear of its arrowhead, or else
  * beside it; a loop or a long route at the side beside its line on the
- * outside, or else on it, or else on the inside. Each tries the middle of
- * its line first, then a pixel at a time out from it; failing all, it takes
- * the clearest place, and in a figure too narrow for any, it wraps (see
- * placeLabel). Labels are placed in an order their drawing sets, routes
- * down first, so that the spec's order of lines does not move them.
+ * outside, or else on it, or else on the inside, or else over its arrow into
+ * the stage it goes to (on two lines, with `twoLine`, where one is too wide).
+ * Each tries the middle of its line first, then a pixel at a time out from
+ * it; failing all, it takes the clearest place, and in a figure too narrow
+ * for any, it wraps (see placeLabel). Labels are placed in an order their
+ * drawing sets, routes down first, so that the spec's order of lines does
+ * not move them. Says whether every label keeps CLEAR, and how far right the
+ * labels reach.
  */
 function labelPlaces(
     spec: FlowSpec,
     laid: Layout,
     paths: string[],
-    room: { left: number; right: number },
-): (CSSProperties | null)[] {
+    room: Room,
+    twoLine = false,
+): { places: (LabelPlace | null)[]; clear: boolean; right: number } {
     const routes = paths.map(pathPoints);
     const { fixed, lines } = labelObstacles(laid, routes);
     const labelled: Box[] = [];
-    const places: (CSSProperties | null)[] = spec.edges.map(() => null);
+    const places: (LabelPlace | null)[] = spec.edges.map(() => null);
+    let clear = true;
+    let right = -Infinity;
     // A route that goes out sideways first, a loop or a long route, runs down or up its second line.
     const sideways = (route: Point[]) => route[1]!.y === route[0]!.y;
     const order = spec.edges
@@ -696,6 +845,7 @@ function labelPlaces(
     for (const n of order) {
         const edge = spec.edges[n]!;
         const route = routes[n]!;
+        const text = `[${edge.label!}]`;
         const width = labelWidth(edge.label!);
         const side = sideways(route);
         const k = side ? 1 : route.length - 2;
@@ -711,7 +861,7 @@ function labelPlaces(
             ? [outward, 'on', outward === 'right' ? 'left' : 'right']
             : ['on', 'right', 'left'];
         const near = [...fixed, ...lines.flatMap((line, m) => (m === n ? [] : line)), ...labelled];
-        let best: { box: Box; style: CSSProperties; gap: number } | undefined;
+        let best: { box: Box; style: CSSProperties; lines: string[]; gap: number } | undefined;
 
         search: for (const mode of modes) {
             const left = mode === 'on' ? x - width / 2 : mode === 'right' ? x + BESIDE : x - BESIDE - width;
@@ -736,7 +886,7 @@ function labelPlaces(
                           : { left: x - BESIDE, top: top + LABEL_H / 2, translate: '-100% -50%' };
 
                 if (!best || gap > best.gap) {
-                    best = { box, style, gap };
+                    best = { box, style, lines: [text], gap };
                 }
 
                 if (gap >= CLEAR) {
@@ -745,27 +895,76 @@ function labelPlaces(
             }
         }
 
+        // Over its arrow into the stage it goes to: beside the stage, above its last line, clear of its arrowhead.
+        const [last, before] = [route.at(-1)!, route.at(-2)!];
+
+        if ((!best || best.gap < CLEAR) && route.length > 2 && last.y === before.y) {
+            const target = laid.placed.get(edge.to)!;
+            const fromRight = last.x < before.x;
+            const own = lines[n]!.slice(0, -1);
+            const shapes = [[text], ...(twoLine ? [twoLines(edge.label!)].filter((each) => each !== null) : [])];
+
+            for (const shape of shapes) {
+                const across = linesWidth(shape);
+                const height = shape.length * LABEL_H;
+                const left = fromRight ? target.x + target.w / 2 + CLEAR : target.x - target.w / 2 - CLEAR - across;
+                const bottom = last.y - 3 - CLEAR;
+                const box = { left, right: left + across, top: bottom - height, bottom };
+
+                if (box.left < room.left || box.right > room.right) {
+                    continue;
+                }
+
+                const gap = Math.min(Infinity, ...[...near, ...own].map((other) => apart(box, other)));
+
+                if (!best || gap > best.gap) {
+                    best = {
+                        box,
+                        style: {
+                            left: fromRight ? box.left : box.right,
+                            top: bottom - height / 2,
+                            translate: fromRight ? '0 -50%' : '-100% -50%',
+                            textAlign: fromRight ? 'left' : 'right',
+                            ...(shape.length > 1 ? { whiteSpace: 'pre' } : {}),
+                        },
+                        lines: shape,
+                        gap,
+                    };
+                }
+
+                if (gap >= CLEAR) {
+                    break;
+                }
+            }
+        }
+
         if (best) {
             labelled.push(best.box);
-            places[n] = best.style;
+            places[n] = { style: best.style, lines: best.lines };
+            clear &&= best.gap >= CLEAR;
+            right = Math.max(right, best.box.right);
         } else {
             const a = laid.placed.get(edge.from)!;
             const b = laid.placed.get(edge.to)!;
 
-            places[n] = placeLabel(
-                edge.label!,
-                { left: x, top: middle },
-                side ? outward : null,
-                room,
-                laid.isBack(edge)
-                    ? Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15
-                    : // The gap below the higher end of a long line.
-                      Math.min(a.y, b.y) + 18 + 15,
-            );
+            clear = false;
+            places[n] = {
+                style: placeLabel(
+                    edge.label!,
+                    { left: x, top: middle },
+                    side ? outward : null,
+                    room,
+                    laid.isBack(edge)
+                        ? Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15
+                        : // The gap below the higher end of a long line.
+                          Math.min(a.y, b.y) + 18 + 15,
+                ),
+                lines: [text],
+            };
         }
     }
 
-    return places;
+    return { places, clear, right };
 }
 
 /** What a node is, for a screen reader, by kind: the colour and the mark say it to the eye. */
@@ -848,13 +1047,13 @@ export function FlowCanvas({
 
 function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
     const prefix = `flow-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
-    const canvasRef = useRef<HTMLDivElement>(null);
-    const room = useFigureRoom(canvasRef);
+    const boxRef = useRef<HTMLDivElement>(null);
+    const room = useFigureRoom(boxRef);
     // Laid out once for each flow, not for each frame of its scroll-in.
     const laid = useMemo(() => layout(spec), [spec]);
     const plan = useMemo(() => flowSchedule(spec, laid), [spec, laid]);
-    const paths = useMemo(() => flowPaths(spec, laid, room.right - 2), [spec, laid, room.right]);
-    const labels = useMemo(() => labelPlaces(spec, laid, paths, room), [spec, laid, paths, room]);
+    const fit = useMemo(() => fitFlow(spec, laid, room), [spec, laid, room]);
+    const { paths, labels } = fit;
     const { placed, isBack, groupRows, height, width, parallels } = laid;
     const at = (id: string) => placed.get(id)!;
     const shown = (id: string) =>
@@ -885,13 +1084,17 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
         });
 
     return (
-        // A row too wide for the figure scrolls.
-        <div className={width > WIDTH ? 'overflow-x-auto' : undefined}>
+        // A drawing too wide for the figure scrolls (see fitFlow).
+        <div ref={boxRef} className={fit.scroll ? 'overflow-x-auto' : undefined}>
             <div
-                ref={canvasRef}
                 aria-hidden="true"
-                className={cn('relative mx-auto', width > WIDTH ? 'min-w-max' : 'max-w-full')}
-                style={{ width, height }}
+                className={cn('relative', !fit.measured && ['mx-auto', width > WIDTH ? 'min-w-max' : 'max-w-full'])}
+                style={{
+                    // Where it does not scroll, it ends inside the box that holds it, as what it draws keeps inside the figure.
+                    width: fit.measured && !fit.scroll ? Math.min(fit.width, Math.max(0, room.width - fit.offset)) : fit.width,
+                    height,
+                    ...(fit.measured ? { marginLeft: fit.offset } : {}),
+                }}
             >
                 {groupRows.map((g, n) => {
                     const { left, right, top, bottom } = groupBox(
@@ -903,7 +1106,8 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                             // A group and a parallel stage may share a name.
                             key={`${g.parallel ? 'parallel' : 'group'}-${n}`}
                             className={cn(
-                                'absolute rounded-[2px] border bg-white/50',
+                                // A border sets its own style and width: Tailwind's border reads --tw-border-style, which a shadow root never sets.
+                                'absolute rounded-[2px] border-solid [border-width:1px] bg-white/50',
                                 g.parallel
                                     ? 'border-dashed border-docs-ink/35'
                                     : 'border-docs-ink/15',
@@ -936,7 +1140,7 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                 })}
                 <svg
                     className="absolute inset-0 overflow-visible"
-                    width={width}
+                    width={fit.width}
                     height={height}
                     fill="none"
                 >
@@ -966,7 +1170,7 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                             key={i}
                             className={edgeLabel}
                             style={{
-                                ...labels[i],
+                                ...labels[i]?.style,
                                 opacity: progress(
                                     time,
                                     plan.draw[i]!.start + plan.draw[i]!.length - 100,
@@ -974,7 +1178,7 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                                 ),
                             }}
                         >
-                            [{e.label}]
+                            {labels[i]?.lines.join('\n') ?? `[${e.label}]`}
                         </span>
                     );
                 })}
@@ -993,7 +1197,8 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                                 'transition-[border-color,box-shadow,background-color] duration-300',
                                 isReached(n.id) &&
                                     n.kind === 'gate' &&
-                                    'border-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.25)]',
+                                    // A box-shadow of its own: Tailwind's shadow utilities read --tw-* variables, which a shadow root never sets.
+                                    'border-[#f59e0b] [box-shadow:0_0_0_3px_rgba(245,158,11,0.25)]',
                                 isReached(n.id) &&
                                     n.kind === 'command' &&
                                     'border-sky-400 bg-sky-50',
@@ -1066,7 +1271,10 @@ export function FlowDiagram({ source, spec }: FlowDiagramProps) {
 function FlowFigure({ spec }: { spec: FlowSpec }) {
     const ref = useRef<HTMLElement>(null);
     const duration = useMemo(() => flowSchedule(spec, layout(spec)).duration, [spec]);
-    const { time, replay, canPlay } = useScrollIn(ref, duration);
+    // A play lasts at most LONGEST_PLAY_MS: a flow that would take longer plays faster, each part in its turn, so its dot still reaches end.
+    const speed = Math.max(1, duration / LONGEST_PLAY_MS);
+    const { time: played, replay, canPlay } = useScrollIn(ref, duration / speed);
+    const time = played === END ? END : played * speed;
 
     return (
         <FigureFrame
@@ -1093,7 +1301,7 @@ function FlowProblem({ problem, className }: { problem: string; className?: stri
 function FlowSource({ source, problem }: { source: string; problem: string }) {
     return (
         <div className="not-prose my-6">
-            <pre className="overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+            <pre className="overflow-x-auto rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
                 <code>{source}</code>
             </pre>
             <FlowProblem problem={problem} className="mt-2" />
