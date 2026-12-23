@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { crewContext, crewCounts, crewDrawn, crewTarget, crewTools, targetParts, useRetryTurns } from './crew';
+import { useTurns } from '../../components/runs/run-tree';
+import { crewContext, crewCounts, crewDrawn, crewTarget, crewTools, targetParts } from './crew';
 import { indexRun } from './tree';
 import type { RunNode, RunStatus } from './types';
 
@@ -178,12 +179,13 @@ describe('crewTarget and targetParts', () => {
     });
 });
 
-describe('useRetryTurns', () => {
+/* The run tree's turns hook, which the crew shares for Retry's target. */
+describe('useTurns, as the crew counts a Retry’s turns', () => {
     const run = (status: RunStatus, id = 'run') => indexRun(node(id, 'running', { children: [node('chart', status)] }));
     const chartOf = (index: ReturnType<typeof run>) => index.nodes.get('chart')!.node;
 
     it('counts a turn each time a member retried moves from Retry to Stop or back', () => {
-        const { result, rerender } = renderHook(({ index }) => useRetryTurns(index, index.root.id), { initialProps: { index: run('failed') } });
+        const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id), { initialProps: { index: run('failed') } });
 
         let turn = -1;
 
@@ -200,7 +202,7 @@ describe('useRetryTurns', () => {
     });
 
     it('counts no turn between failed and stopped, or running and waiting', () => {
-        const { result, rerender } = renderHook(({ index }) => useRetryTurns(index, index.root.id), { initialProps: { index: run('failed') } });
+        const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id), { initialProps: { index: run('failed') } });
 
         act(() => {
             result.current.note(chartOf(run('failed')));
@@ -210,7 +212,7 @@ describe('useRetryTurns', () => {
     });
 
     it('follows only the members sent to, and starts afresh for another run', () => {
-        const { result, rerender } = renderHook(({ index }) => useRetryTurns(index, index.root.id), { initialProps: { index: run('failed') } });
+        const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id), { initialProps: { index: run('failed') } });
 
         expect(result.current.turnOf(chartOf(run('failed')))).toBe(0);
 
@@ -222,5 +224,16 @@ describe('useRetryTurns', () => {
 
         rerender({ index: run('running', 'other') });
         expect(result.current.turnOf(chartOf(run('running', 'other')))).toBe(0);
+    });
+
+    it('keeps its turns for a lead whose id is NaN, as the same run drawn again', () => {
+        const nan = (status: RunStatus) => indexRun(node(Number.NaN as unknown as string, 'running', { children: [node('chart', status)] }));
+        const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id), { initialProps: { index: nan('failed') } });
+
+        act(() => {
+            result.current.note(chartOf(nan('failed')));
+        });
+        rerender({ index: nan('running') });
+        expect(result.current.turnOf(chartOf(nan('running')))).toBe(1);
     });
 });

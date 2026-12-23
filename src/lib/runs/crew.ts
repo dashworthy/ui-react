@@ -1,5 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { isEnded, isKnownStatus, isLive, RUN_STATUSES } from './status';
+import { isKnownStatus, RUN_STATUSES } from './status';
 import { dataText } from './text';
 import { FOLD_DEPTH } from './tree';
 import type { RunIndex } from './tree';
@@ -138,10 +137,10 @@ export type CrewSent = 'answer' | 'stop' | 'retry' | 'message';
  * A latch's target (see `useActionLatch`) for what is sent to a member:
  * its id as it is (so 5 and "5" stay apart), what is sent, its attempt and
  * visit, and `turn`: for Retry, how often the member has moved on since it
- * was first retried (see `useRetryTurns`); for Stop and a message, the
- * press, as neither is held; for an answer, 0, as a gate takes another
- * only on another visit or attempt. JSON of ids, words and numbers only,
- * never of the host's objects.
+ * was first retried (see the run tree's `useTurns`); for Stop and a
+ * message, the press, as neither is held; for an answer, 0, as a gate
+ * takes another only on another visit or attempt. JSON of ids, words and
+ * numbers only, never of the host's objects.
  */
 export function crewTarget(node: RunNode, sent: CrewSent, turn: number): string {
     const ordinal = (value: unknown) => (finite(value) ? value : 1);
@@ -156,80 +155,3 @@ export function targetParts(target: string): { id: unknown; sent: CrewSent } {
     return { id, sent };
 }
 
-/** Which steering a status takes: Stop while live, Retry once failed or stopped, none otherwise. */
-function steerGroup(status: unknown): 'stop' | 'retry' | null {
-    if (isLive(status as RunStatus)) {
-        return 'stop';
-    }
-
-    return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
-}
-
-type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
-
-type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
-
-/**
- * How many times each member retried has moved on since, for Retry's
- * target: a member that goes from Retry to Stop and back (failed, retried,
- * failed again) with no new attempt or visit takes a press again, while
- * one that flips between failed and stopped, or running and waiting, has
- * not moved on. As the run tree counts its cards' turns. Keyed by the id
- * as it is. Only the members `note` was called for are followed, so each
- * draw looks at a handful, and another run starts with none.
- */
-export function useRetryTurns(index: RunIndex, runId: unknown): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
-    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
-    let turns = stored;
-
-    if (!Object.is(turns.runId, runId)) {
-        turns = { runId, of: new Map() };
-        setTurns(turns);
-    } else {
-        let of: Map<string, Turn> | null = null;
-
-        for (const [key, was] of turns.of) {
-            const group = steerGroup(index.nodes.get(was.id as string)?.node.status);
-
-            if (!Object.is(group, was.group)) {
-                of ??= new Map(turns.of);
-                of.set(key, { ...was, group, turn: was.turn + 1 });
-            }
-        }
-
-        if (of !== null) {
-            turns = { runId, of };
-            setTurns(turns);
-        }
-    }
-
-    /* What a press reads: the latest turns, as a second press may come before the next draw. */
-    const latest = useRef(turns);
-
-    useLayoutEffect(() => {
-        latest.current = turns;
-    });
-
-    const note = useCallback((node: RunNode) => {
-        const key = JSON.stringify([node.id]);
-        const was = latest.current.of.get(key);
-
-        if (was !== undefined) {
-            return was.turn;
-        }
-
-        const next = {
-            ...latest.current,
-            of: new Map(latest.current.of).set(key, { id: node.id, group: steerGroup(node.status), turn: 0 }),
-        };
-
-        latest.current = next;
-        setTurns(next);
-
-        return 0;
-    }, []);
-    const of = turns.of;
-    const turnOf = useCallback((node: RunNode) => of.get(JSON.stringify([node.id]))?.turn ?? 0, [of]);
-
-    return { turnOf, note };
-}

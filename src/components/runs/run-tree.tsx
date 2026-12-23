@@ -412,9 +412,12 @@ function steerGroup(status: unknown): 'stop' | 'retry' | null {
     return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
 }
 
-type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
+type Turn = { id: unknown; group: string | null; turn: number };
 
-type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
+type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
+
+/** What a node's turn follows by default: the steering button its status shows. */
+const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
 
 /**
  * How many times each node a retry went to has moved on since, for the
@@ -422,21 +425,29 @@ type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
  * retried, failed again) with no new attempt or visit takes a press again,
  * while one that flips between running and waiting, or failed and
  * stopped, has not moved on. Keyed by the id as it is. Only nodes sent to
- * are followed, so each draw looks at a handful, and another run starts
- * with none.
+ * are followed, so each draw looks at a handful, and another run (another
+ * `runId`, compared with `Object.is`) starts with none. `groupOf`, a stable
+ * function, says what a node's turn follows: its steering by default, and a
+ * view may follow a gate's question with it too. Shared by the run views
+ * that take a `RunIndex`: no entry exports it.
  */
-function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
+export function useTurns(
+    index: RunIndex,
+    runId: unknown,
+    groupOf: (node: RunNode) => string | null = retryGroup,
+): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
     const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
     let turns = stored;
 
-    if (turns.runId !== runId) {
+    if (!Object.is(turns.runId, runId)) {
         turns = { runId, of: new Map() };
         setTurns(turns);
     } else {
         let of: Map<string, Turn> | null = null;
 
         for (const [key, was] of turns.of) {
-            const group = steerGroup(index.nodes.get(was.id as string)?.node.status);
+            const entry = index.nodes.get(was.id as string);
+            const group = entry === undefined ? null : groupOf(entry.node);
 
             if (!Object.is(group, was.group)) {
                 of ??= new Map(turns.of);
@@ -467,14 +478,14 @@ function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => 
 
         const next = {
             ...latest.current,
-            of: new Map(latest.current.of).set(key, { id: node.id, group: steerGroup(node.status), turn: 0 }),
+            of: new Map(latest.current.of).set(key, { id: node.id, group: groupOf(node), turn: 0 }),
         };
 
         latest.current = next;
         setTurns(next);
 
         return 0;
-    }, []);
+    }, [groupOf]);
     const of = turns.of;
     const turnOf = useCallback((node: RunNode) => of.get(JSON.stringify([node.id]))?.turn ?? 0, [of]);
 
