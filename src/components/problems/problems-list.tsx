@@ -5,7 +5,7 @@ import type { Problem, ProblemGroup, ProblemSeverity, ProblemTarget } from '../.
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
-import { markHiddenCharacters } from './hidden-characters';
+import { markHiddenCharacters } from '../../lib/hidden-characters';
 
 export type ProblemsListProps = {
     /** In the order to show them; groups follow the order each element first appears in. */

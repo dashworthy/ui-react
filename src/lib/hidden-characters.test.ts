@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { markHiddenCharacters } from './hidden-characters';
+
+const bidiControls = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c];
+const zeroWidth = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff];
+
+const mark = (code: number) => `⟨U+${code.toString(16).toUpperCase().padStart(4, '0')}⟩`;
+
+describe('markHiddenCharacters', () => {
+    it.each([...bidiControls, ...zeroWidth].map((code) => [mark(code), code]))('shows %s as a visible mark', (shown, code) => {
+        expect(markHiddenCharacters(`a${String.fromCodePoint(code)}b`)).toBe(`a${shown}b`);
+    });
+
+    it('marks each one where it stands, however many there are', () => {
+        expect(markHiddenCharacters('x‮.devas eb nac wolf ehT')).toBe('x⟨U+202E⟩.devas eb nac wolf ehT');
+        expect(markHiddenCharacters('re​view')).toBe('re⟨U+200B⟩view');
+        expect(markHiddenCharacters('​​﻿')).toBe('⟨U+200B⟩⟨U+200B⟩⟨U+FEFF⟩');
+    });
+
+    it('leaves other text alone, right-to-left letters and arrows included', () => {
+        for (const text of ['', 'review → ship', 'العنوان', 'שלב', 'No stage is named ship.', '{{plan.summary}}', '⟨U+202E⟩']) {
+            expect(markHiddenCharacters(text)).toBe(text);
+        }
+    });
+
+    // Every default-ignorable code point draws as nothing, so two names that differ by one look the same.
+    it.each(['00AD', '034F', '115F', '1160', '17B4', '17B5', '180E', '2061', '2064', '206A', '206F', '3164', 'FE00', 'FE0F', 'FFA0', 'E0001', 'E0041', 'E007F'])(
+        'marks U+%s, which draws as nothing',
+        (hex) => {
+            expect(markHiddenCharacters(`re${String.fromCodePoint(parseInt(hex, 16))}view`)).toBe(`re⟨U+${hex}⟩view`);
+        },
+    );
+
+    describe('joiners', () => {
+        it.each([
+            ['Persian, a ZWNJ after the prefix mi', 'می‌خواهم'],
+            ['Persian, a ZWNJ after the prefix nemi', 'نمی‌شود'],
+            ['Persian, a ZWNJ before the plural ha', 'بررسی‌ها'],
+            ['Sinhala, Sri', 'ශ්‍රී'],
+            ['Devanagari, a half form', 'क्‍ष'],
+            ['Malayalam, an old-style chillu before a space', 'അവന്‍ വന്നു'],
+            ['Malayalam, an old-style chillu at the end', 'അവന്‍'],
+            ['Malayalam, an old-style chillu before a full stop', 'അവന്‍.'],
+            ['Arabic, a ZWNJ after a letter with a fatha', 'مَ‌ن'],
+            ['Persian, a ZWNJ after a letter with a hamza above', 'خانهٔ‌من'],
+            ['an emoji sequence, technologist', '\u{1F469}‍\u{1F4BB}'],
+            ['an emoji sequence, a family', '\u{1F468}‍\u{1F469}‍\u{1F467}'],
+            ['an emoji sequence with VS16, the rainbow flag', '\u{1F3F3}️‍\u{1F308}'],
+            ['an emoji sequence with a skin tone', '\u{1F469}\u{1F3FD}‍\u{1F4BB}'],
+            ['an emoji with VS16', '❤️'],
+            ['a keycap', '1️⃣'],
+        ])('leaves a joiner or selector alone where it shapes the text: %s', (_name, text) => {
+            expect(markHiddenCharacters(text)).toBe(text);
+        });
+
+        it.each([
+            ['between Latin letters', 're‌view', 're⟨U+200C⟩view'],
+            ['after an emoji and before a letter', 'ok \u{1F44D}‍x', 'ok \u{1F44D}⟨U+200D⟩x'],
+            ['between an Arabic letter and a digit', 'می‌1', 'می⟨U+200C⟩1'],
+            ['between a Latin and an Arabic letter', 'a‌ب', 'a⟨U+200C⟩ب'],
+            ['between letters of two joining scripts', 'क‍ന', 'क⟨U+200D⟩ന'],
+            ['after an Arabic letter with a fatha, before a Latin letter', 'مَ‌x', 'مَ⟨U+200C⟩x'],
+            ['after a Malayalam virama, before a Latin letter', 'ന്‍x', 'ന്⟨U+200D⟩x'],
+            ['a ZWNJ after a Malayalam virama at the end', 'ന്‌', 'ന്⟨U+200C⟩'],
+            ['at the start', '‍abc', '⟨U+200D⟩abc'],
+        ])('still marks a joiner %s', (_name, text, shown) => {
+            expect(markHiddenCharacters(text)).toBe(shown);
+        });
+    });
+});

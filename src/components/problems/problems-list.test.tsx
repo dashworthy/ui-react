@@ -456,6 +456,30 @@ describe('ProblemsList', () => {
             expect(screen.getByRole('list', { name: 'Stage re⟨U+200B⟩view' })).toBeInTheDocument();
         });
 
+        it('tells apart two labels that differ only by an invisible operator', () => {
+            render(
+                <ProblemsList
+                    problems={[
+                        { severity: 'error', message: 'A.', target: { id: 's1', kind: 'Stage', label: 'review' } },
+                        { severity: 'warning', message: 'B.', target: { id: 's2', kind: 'Stage', label: 're⁡view' } },
+                    ]}
+                />,
+            );
+
+            expect(screen.getByRole('list', { name: 'Stage review' })).toBeInTheDocument();
+            expect(screen.getByRole('list', { name: 'Stage re⟨U+2061⟩view' })).toBeInTheDocument();
+        });
+
+        it('draws a Persian message and label with their joiners, unmarked', () => {
+            const message = 'این مرحله هرگز اجرا نمی‌شود.';
+            const label = 'بررسی‌ها';
+
+            render(<ProblemsList problems={[{ severity: 'error', message, target: { id: 's', kind: 'Stage', label } }]} />);
+
+            expect(screen.getByText(message)).toBeInTheDocument();
+            expect(screen.getByRole('list', { name: `Stage ${label}` })).toBeInTheDocument();
+        });
+
         it('shows a label of only zero-width characters as marks, not as nothing', () => {
             render(<ProblemsList problems={[{ severity: 'error', message: 'A.', target: { id: 's', kind: 'Stage', label: '​‌' } }]} />);
 
