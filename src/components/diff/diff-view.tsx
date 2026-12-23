@@ -162,9 +162,10 @@ export function DiffView({
     const [expanded, setExpanded] = useState<{ for: FoldedRow[]; ids: Set<number> }>({ for: folded, ids: new Set() });
     const expandedIds = expanded.for === folded ? expanded.ids : new Set<number>();
     // One word-mark budget for the whole diff, so a big rewrite can't stall the render.
+    const words = useMemo(() => markChangedWords(diff.lines), [diff]);
     const sides = useMemo<Sides>(
-        () => ({ oldTokens: codeLines(oldText, language), newTokens: codeLines(newText, language), marks: markChangedWords(diff.lines) }),
-        [diff, oldText, newText, language],
+        () => ({ oldTokens: codeLines(oldText, language), newTokens: codeLines(newText, language), marks: words.marks }),
+        [words, oldText, newText, language],
     );
     // The first line an opened fold shows takes focus, as the button that was focused has gone.
     const [focusLine, setFocusLine] = useState<DiffLine | null>(null);
@@ -294,6 +295,15 @@ export function DiffView({
             ) : (
                 <>
                     {endingsDiffer && <p className="border-b px-3 py-1 text-xs">The line endings differ: {endingsNote}</p>}
+                    {diff.approximate && (
+                        <p className="border-b px-3 py-1 text-xs">
+                            This diff is approximate: the texts were too far apart to compare exactly in time, so some unchanged lines may show as
+                            removed and added.
+                        </p>
+                    )}
+                    {words.approximate && (
+                        <p className="border-b px-3 py-1 text-xs">Some changed lines are marked whole: marking their changed words would take too long.</p>
+                    )}
                     <div
                         role="region"
                         aria-labelledby={nameId}

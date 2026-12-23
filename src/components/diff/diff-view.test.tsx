@@ -95,6 +95,12 @@ describe('DiffView', () => {
         expect(screen.getByText('2 added, 1 removed')).toHaveClass('sr-only');
     });
 
+    it('says nothing of approximations when the diff and its word marks are exact', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.queryByText(/approximate|marked whole/)).not.toBeInTheDocument();
+    });
+
     it('marks the changed words of a changed line', () => {
         const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
 

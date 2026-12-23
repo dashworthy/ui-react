@@ -8,10 +8,9 @@ export type SequenceEdit =
  * How many steps (a diagonal tried, or an element matched along one) a diff may spend searching
  * before it stops and shows what it has not resolved as removed, then added. Myers' search costs
  * about (N + M) × D steps, so without a limit a rewrite of thousands of lines that share a few
- * blank ones would take seconds. Five million steps take about 50 ms, and resolve 5,000 lines
- * with about 1,500 scattered changes exactly.
+ * blank ones would take seconds. Five million steps take about 50 ms on an idle machine.
  */
-export const MAX_DIFF_STEPS = 5_000_000;
+const MAX_DIFF_STEPS = 5_000_000;
 
 /** The steps a search may still take, shared by every part of one diff. `spent` says it ran out. */
 type Budget = { left: number; spent: boolean };
@@ -26,7 +25,8 @@ export function diffSequence<T>(a: readonly T[], b: readonly T[], options: { max
     return searchEdits(a, b, { left: options.maxSteps ?? MAX_DIFF_STEPS, spent: false });
 }
 
-function searchEdits<T>(a: readonly T[], b: readonly T[], budget: Budget): SequenceEdit[] {
+/** Both sides as numbers, equal where their elements are equal, counting up from 0. */
+function numbered<T>(a: readonly T[], b: readonly T[]): { left: Int32Array; right: Int32Array; count: number } {
     const ids = new Map<T, number>();
     const idOf = (value: T) => {
         let id = ids.get(value);
@@ -40,6 +40,12 @@ function searchEdits<T>(a: readonly T[], b: readonly T[], budget: Budget): Seque
     };
     const left = Int32Array.from(a, idOf);
     const right = Int32Array.from(b, idOf);
+
+    return { left, right, count: ids.size };
+}
+
+function searchEdits<T>(a: readonly T[], b: readonly T[], budget: Budget): SequenceEdit[] {
+    const { left, right } = numbered(a, b);
     const raw: SequenceEdit[] = [];
 
     // Two sides with no element in common are one change: skip the search.
@@ -118,6 +124,10 @@ function diffRange(a: Int32Array, b: Int32Array, aLo: number, aHi: number, bLo: 
         }
     } else {
         const split = budget.left > 0 ? bisect(a, b, aLo, aHi, bLo, bHi, budget) : null;
+
+        if (budget.left <= 0) {
+            budget.spent = true;
+        }
 
         if (split === null) {
             for (let index = aLo; index < aHi; index++) {
@@ -235,6 +245,94 @@ function bisect(a: Int32Array, b: Int32Array, aLo: number, aHi: number, bLo: num
 }
 
 /**
+ * The pairs of positions, in order on both sides, of the longest run of elements that each side
+ * holds exactly once, as patience diff anchors on them. O(K log K) for K such elements.
+ */
+function uniqueAnchors(a: Int32Array, b: Int32Array, count: number): [number, number][] {
+    const inA = new Int32Array(count);
+    const inB = new Int32Array(count);
+    const whereB = new Int32Array(count);
+
+    for (const id of a) {
+        inA[id]++;
+    }
+
+    b.forEach((id, index) => {
+        inB[id]++;
+        whereB[id] = index;
+    });
+
+    // The elements found once on each side, in the old side's order, and where the new side has them.
+    const pairs: [number, number][] = [];
+
+    a.forEach((id, index) => {
+        if (inA[id] === 1 && inB[id] === 1) {
+            pairs.push([index, whereB[id]]);
+        }
+    });
+
+    // The longest run of pairs whose new positions also rise: patience sorting, with a link back from each.
+    const tails: number[] = [];
+    const back = new Int32Array(pairs.length).fill(-1);
+
+    pairs.forEach(([, newIndex], at) => {
+        let low = 0;
+        let high = tails.length;
+
+        while (low < high) {
+            const middle = (low + high) >> 1;
+
+            if (pairs[tails[middle]][1] < newIndex) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        back[at] = low > 0 ? tails[low - 1] : -1;
+        tails[low] = at;
+    });
+
+    const anchors: [number, number][] = [];
+
+    for (let at = tails.length > 0 ? tails[tails.length - 1] : -1; at !== -1; at = back[at]) {
+        anchors.push(pairs[at]);
+    }
+
+    return anchors.reverse();
+}
+
+/**
+ * An edit script that keeps the anchors (see uniqueAnchors) and diffs between them, spending from
+ * `budget`. Not always a shortest script, but it keeps lines a search that ran out of steps loses.
+ */
+function anchoredEdits<T>(a: readonly T[], b: readonly T[], budget: Budget): SequenceEdit[] | null {
+    const { left, right, count } = numbered(a, b);
+    const anchors = uniqueAnchors(left, right, count);
+
+    if (anchors.length === 0) {
+        return null;
+    }
+
+    const raw: SequenceEdit[] = [];
+    let aLo = 0;
+    let bLo = 0;
+
+    for (const [oldIndex, newIndex] of anchors) {
+        diffRange(left, right, aLo, oldIndex, bLo, newIndex, raw, budget);
+        raw.push({ kind: 'equal', oldIndex, newIndex });
+        aLo = oldIndex + 1;
+        bLo = newIndex + 1;
+    }
+
+    diffRange(left, right, aLo, left.length, bLo, right.length, raw, budget);
+
+    return groupChanges(raw);
+}
+
+const keptBy = (edits: SequenceEdit[]) => edits.reduce((sum, edit) => sum + (edit.kind === 'equal' ? 1 : 0), 0);
+
+/**
  * A line of a line diff, numbered from 1 on each side it is on. `carriageReturn` is set on a line
  * that a lone CR ends (on either side, for an unchanged line): YAML reads it as a line break, but
  * some tools don't, and it draws as nothing.
@@ -258,6 +356,11 @@ export type LineDiff = {
     identical: boolean;
     /** How each side ends its lines, and how many unchanged lines end differently on the two sides. */
     endings: { old: LineEnding; new: LineEnding; differOn: number };
+    /**
+     * Whether the search ran out of steps, so the diff may show unchanged lines as removed and
+     * added: still a correct diff, but not always one with the fewest changes.
+     */
+    approximate: boolean;
 };
 
 function endingOf(breaks: LineBreak[]): LineEnding {
@@ -296,8 +399,13 @@ function linesOf(text: string): Side {
  * Diffs two texts line by line. LF, CRLF and a lone CR read as the same line break (`endings`
  * says how each side ends its lines). A last line that gains or loses its final newline reads as
  * changed, and the side without one is marked `noNewline`.
+ *
+ * Myers' search finds the fewest changes within `maxSteps` (default 5 million, about 50 ms). Past
+ * them, the diff anchors on the lines found exactly once on each side, as patience diff does, and
+ * searches between them with as many steps again. It keeps whichever result keeps more lines, and
+ * says it is `approximate`.
  */
-export function diffLines(oldText: string, newText: string): LineDiff {
+export function diffLines(oldText: string, newText: string, options: { maxSteps?: number } = {}): LineDiff {
     const old = linesOf(oldText);
     const now = linesOf(newText);
     // Each line text has a number; a last line without a newline takes the negative of its own,
@@ -315,7 +423,20 @@ export function diffLines(oldText: string, newText: string): LineDiff {
     };
     const keys = (side: Side) =>
         side.lines.map((line, index) => (side.noNewline && index === side.lines.length - 1 ? -1 - idOf(line) : idOf(line)));
-    const edits = diffSequence(keys(old), keys(now));
+    const maxSteps = options.maxSteps ?? MAX_DIFF_STEPS;
+    const oldKeys = keys(old);
+    const newKeys = keys(now);
+    const budget: Budget = { left: maxSteps, spent: false };
+    let edits = searchEdits(oldKeys, newKeys, budget);
+    const approximate = budget.spent;
+
+    if (approximate) {
+        const anchored = anchoredEdits(oldKeys, newKeys, { left: maxSteps, spent: false });
+
+        if (anchored && keptBy(anchored) > keptBy(edits)) {
+            edits = anchored;
+        }
+    }
     let differOn = 0;
     const cr = (isCr: boolean) => (isCr ? { carriageReturn: true as const } : {});
     const lines: DiffLine[] = edits.map((edit) => {
@@ -354,7 +475,14 @@ export function diffLines(oldText: string, newText: string): LineDiff {
     const added = lines.filter((line) => line.kind === 'added').length;
     const removed = lines.filter((line) => line.kind === 'removed').length;
 
-    return { lines, added, removed, identical: added === 0 && removed === 0, endings: { old: endingOf(old.breaks), new: endingOf(now.breaks), differOn } };
+    return {
+        lines,
+        added,
+        removed,
+        identical: added === 0 && removed === 0,
+        endings: { old: endingOf(old.breaks), new: endingOf(now.breaks), differOn },
+        approximate,
+    };
 }
 
 /** A stretch of a changed line, and whether it is part of what changed. */
@@ -421,39 +549,49 @@ function sharedAtMost(oldWords: string[], newWords: string[]): number {
  * word diff would cost more than `maxSteps` (default `MAX_WORD_DIFF_STEPS`).
  */
 export function diffWords(oldLine: string, newLine: string, options: { maxSteps?: number } = {}): { old: WordSegment[]; new: WordSegment[] } | null {
-    return wordsWithin(oldLine, newLine, { left: options.maxSteps ?? MAX_WORD_DIFF_STEPS, spent: false });
+    const words = wordsWithin(oldLine, newLine, { left: options.maxSteps ?? MAX_WORD_DIFF_STEPS, spent: false });
+
+    return typeof words === 'string' ? null : words;
 }
 
-/** diffWords, spending its steps (each word read, and each step of the search) from `budget`. */
-function wordsWithin(oldLine: string, newLine: string, budget: Budget): { old: WordSegment[]; new: WordSegment[] } | null {
+/**
+ * diffWords, spending its steps (each word read, and each step of the search) from `budget`.
+ * Answers why there are no marks: `unrelated` when the lines share too little, `limit` when
+ * marking them would cost too much (too long, too many words, or too many steps).
+ */
+function wordsWithin(oldLine: string, newLine: string, budget: Budget): { old: WordSegment[]; new: WordSegment[] } | 'unrelated' | 'limit' {
     if (oldLine.length > MAX_WORD_DIFF_LENGTH || newLine.length > MAX_WORD_DIFF_LENGTH) {
-        return null;
+        return 'limit';
     }
 
     const oldWords = oldLine.match(WORDS) ?? [];
     const newWords = newLine.match(WORDS) ?? [];
 
     if (oldWords.length > MAX_WORD_DIFF_TOKENS || newWords.length > MAX_WORD_DIFF_TOKENS) {
-        return null;
+        return 'limit';
     }
 
     budget.left -= oldWords.length + newWords.length;
 
+    if (budget.left <= 0) {
+        return 'limit';
+    }
+
     // The cheap bound first: if even the shared words fall short, the diff could not reach the share.
-    if (budget.left <= 0 || (2 * sharedAtMost(oldWords, newWords)) / (oldLine.length + newLine.length) < MIN_COMMON_SHARE) {
-        return null;
+    if ((2 * sharedAtMost(oldWords, newWords)) / (oldLine.length + newLine.length) < MIN_COMMON_SHARE) {
+        return 'unrelated';
     }
 
     const edits = searchEdits(oldWords, newWords, budget);
 
     if (budget.spent) {
-        return null;
+        return 'limit';
     }
 
     const common = edits.reduce((sum, edit) => sum + (edit.kind === 'equal' ? oldWords[edit.oldIndex].length : 0), 0);
 
     if ((2 * common) / (oldLine.length + newLine.length) < MIN_COMMON_SHARE) {
-        return null;
+        return 'unrelated';
     }
 
     const old: WordSegment[] = [];
@@ -475,31 +613,39 @@ function wordsWithin(oldLine: string, newLine: string, budget: Budget): { old: W
 /**
  * The changed words of each removed line and the added line beside it, for a whole diff. Every pair
  * spends from one budget of `maxSteps` (default `MAX_WORD_MARK_STEPS`); once it is spent, the
- * remaining pairs get no word marks and are shown as whole changed lines.
+ * remaining pairs get no word marks and are shown as whole changed lines. `approximate` says when
+ * a pair is marked whole for its cost (that budget, a pair's own 20,000 steps, or a line over
+ * 10,000 characters or 2,000 words), not because the two lines share too little.
  */
-export function markChangedWords(lines: DiffLine[], options: { maxSteps?: number } = {}): Map<DiffLine, WordSegment[]> {
+export function markChangedWords(lines: DiffLine[], options: { maxSteps?: number } = {}): { marks: Map<DiffLine, WordSegment[]>; approximate: boolean } {
     const marks = new Map<DiffLine, WordSegment[]>();
     let left = options.maxSteps ?? MAX_WORD_MARK_STEPS;
+    let approximate = false;
 
     for (const row of pairChanges(lines)) {
+        if (row.old?.kind !== 'removed' || row.new?.kind !== 'added') {
+            continue;
+        }
+
         if (left <= 0) {
+            approximate = true;
             break;
         }
 
-        if (row.old?.kind === 'removed' && row.new?.kind === 'added') {
-            const budget = { left: Math.min(left, MAX_WORD_DIFF_STEPS), spent: false };
-            const start = budget.left;
-            const words = wordsWithin(row.old.text, row.new.text, budget);
-            left -= start - budget.left;
+        const budget = { left: Math.min(left, MAX_WORD_DIFF_STEPS), spent: false };
+        const start = budget.left;
+        const words = wordsWithin(row.old.text, row.new.text, budget);
+        left -= start - budget.left;
 
-            if (words) {
-                marks.set(row.old, words.old);
-                marks.set(row.new, words.new);
-            }
+        if (words === 'limit') {
+            approximate = true;
+        } else if (words !== 'unrelated') {
+            marks.set(row.old, words.old);
+            marks.set(row.new, words.new);
         }
     }
 
-    return marks;
+    return { marks, approximate };
 }
 
 /** A row of a side-by-side diff: the old line and the new, either missing where a change has no partner. */

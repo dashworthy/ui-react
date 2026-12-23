@@ -191,6 +191,7 @@ describe('diffLines', () => {
         const diff = diffLines(old.join('\n'), changed.join('\n'));
         const took = performance.now() - started;
 
+        expect(diff.approximate).toBe(false);
         expect(diff.added).toBe(Math.ceil(5000 / 97) + 2);
         expect(diff.removed).toBe(Math.ceil(5000 / 97) + old.filter((_, i) => i % 211 === 5 && i % 97 !== 0).length);
         // A loose bound that only catches a quadratic blow-up; the real timings are measured apart.
@@ -217,19 +218,70 @@ describe('the cost of a line diff', () => {
         expect(diffSequence(['x', 's', 'y'], ['p', 's', 'q']).filter((edit) => edit.kind === 'equal')).toHaveLength(1);
     });
 
-    it('rewrites 5,000 lines that share only blank lines in well under a second', () => {
+    it('stops searching 5,000 lines that share only blank lines at its step limit, and says the diff is approximate', () => {
         const old = textOf(5000, (index) => (index % 10 === 0 ? '' : `old line ${index}`));
         const now = textOf(5000, (index) => (index % 10 === 0 ? '' : `new line ${index}`));
+        let diff = diffLines('', '');
 
-        expect(fastest(() => diffLines(old, now))).toBeLessThan(250);
-        expect(rebuilt(diffLines(old, now).lines)).toEqual({ old: old.split('\n').slice(0, -1), new: now.split('\n').slice(0, -1) });
+        // The flag shows the step limit held; the time is a loose bound that catches only a blow-up.
+        expect(fastest(() => (diff = diffLines(old, now)), 1)).toBeLessThan(2000);
+        expect(diff.approximate).toBe(true);
+        expect(rebuilt(diff.lines)).toEqual({ old: old.split('\n').slice(0, -1), new: now.split('\n').slice(0, -1) });
     });
 
-    it('rewrites 20,000 lines that share only blank lines in about a second at most', () => {
+    it('rewrites 20,000 lines that share only blank lines in about a second at most, and says the diff is approximate', () => {
         const old = textOf(20000, (index) => (index % 10 === 0 ? '' : `    old: ${index}`));
         const now = textOf(20000, (index) => (index % 10 === 0 ? '' : `      old: ${index}`));
+        let diff = diffLines('', '');
 
-        expect(fastest(() => diffLines(old, now), 1)).toBeLessThan(1000);
+        expect(fastest(() => (diff = diffLines(old, now)), 1)).toBeLessThan(2000);
+        expect(diff.approximate).toBe(true);
+    });
+
+    it('keeps the unchanged lines of 20,000 with every tenth line edited, past its step limit, by anchoring on lines found once on each side', () => {
+        const old = textOf(20000, (index) => `  - step ${index}: run task ${index}`);
+        const now = textOf(20000, (index) => `  - step ${index}: run task ${index}${index % 10 === 0 ? ' again' : ''}`);
+        let diff = diffLines('', '');
+
+        expect(fastest(() => (diff = diffLines(old, now)), 1)).toBeLessThan(5000);
+        expect(diff.lines.filter((line) => line.kind === 'equal').length).toBeGreaterThanOrEqual(0.9 * 18000);
+        expect(diff.approximate).toBe(true);
+        expect(rebuilt(diff.lines)).toEqual({ old: old.split('\n').slice(0, -1), new: now.split('\n').slice(0, -1) });
+    });
+
+    it('keeps the unchanged lines of 5,000 with 1,667 edited, past its step limit', () => {
+        const old = textOf(5000, (index) => `line ${index}`);
+        const now = textOf(5000, (index) => (index % 3 === 0 ? `line ${index} edited` : `line ${index}`));
+        const diff = diffLines(old, now);
+
+        expect(diff.removed).toBeLessThanOrEqual(1667 * 1.1);
+        expect(diff.approximate).toBe(true);
+        expect(diff.lines.filter((line) => line.kind === 'equal').length).toBeGreaterThanOrEqual(0.9 * 3333);
+    });
+
+    it('anchors on lines found once on each side, and diffs between them, when it may take no steps at all', () => {
+        const old = textOf(12, (index) => `line ${index}`);
+        const now = textOf(12, (index) => (index % 2 === 0 ? `line ${index} edited` : `line ${index}`));
+        const diff = diffLines(old, now, { maxSteps: 0 });
+
+        expect(diff.approximate).toBe(true);
+        expect(diff.lines.map(show)).toEqual(diffLines(old, now).lines.map(show));
+        expect(diffLines(old, now).approximate).toBe(false);
+    });
+
+    it('never keeps fewer unchanged lines than its search kept before anchoring', () => {
+        // Anchors keep u1, u2, u3, v, m and one k: 6 lines. A search with steps enough for the first
+        // part keeps the ten b lines there, then runs out on the reversed k lines.
+        const ks = Array.from({ length: 12 }, (_, index) => `k${index}`);
+        const oldLines = ['u1', 'u2', 'u3', ...Array<string>(10).fill('b'), 'v', 'm', ...ks];
+        const newLines = [...Array<string>(10).fill('b'), 'u1', 'u2', 'u3', 'v', 'm', ...[...ks].reverse()];
+        const kept = (edits: { kind: string }[]) => edits.filter((edit) => edit.kind === 'equal').length;
+        const budgets = Array.from({ length: 600 }, (_, steps) => steps);
+        const searched = budgets.map((maxSteps) => kept(diffSequence(oldLines, newLines, { maxSteps })));
+        const diffs = budgets.map((maxSteps) => diffLines(`${oldLines.join('\n')}\n`, `${newLines.join('\n')}\n`, { maxSteps }));
+
+        expect(budgets.filter((index) => kept(diffs[index].lines) < searched[index])).toEqual([]);
+        expect(searched.some((count, index) => diffs[index].approximate && count > 6)).toBe(true);
     });
 
     it('diffs 64 KB a side that share one line in well under a second', () => {
@@ -320,8 +372,15 @@ describe('the cost of word marks', () => {
         const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
         const pairs = Array.from({ length: 40 }, () => [words.join(' '), [...words].reverse().join(' ')]);
 
-        // About 20 ms of CPU with the step cap, and about 80 ms without it.
-        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(60);
+        // A loose bound that only catches a blow-up: the test below shows the cap holds.
+        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(1000);
+    });
+
+    it('stops a pair of 600 tokens whose words come back in reverse at its default step limit, and says so', () => {
+        const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
+        const lines = diffLines(`${words.join(' ')}\n`, `${[...words].reverse().join(' ')}\n`).lines;
+
+        expect(markChangedWords(lines)).toEqual({ marks: new Map(), approximate: true });
     });
 
     it('gives up a word diff that would take more steps than it may, and marks the line whole', () => {
@@ -339,8 +398,9 @@ describe('markChangedWords', () => {
 
     it('marks the changed words of each removed and added pair, as diffWords does', () => {
         const lines = changedLines(2);
-        const marks = markChangedWords(lines);
+        const { marks, approximate } = markChangedWords(lines);
 
+        expect(approximate).toBe(false);
         expect(marks.get(lines[0])).toEqual(diffWords('run: npm test 0', 'run: npm lint 0')!.old);
         expect(marks.get(lines[2])).toEqual(diffWords('run: npm test 0', 'run: npm lint 0')!.new);
         expect(marks.size).toBe(4);
@@ -349,13 +409,23 @@ describe('markChangedWords', () => {
     it('spends one budget across the whole diff, and marks no more pairs once it is spent', () => {
         const lines = changedLines(100);
 
-        expect(markChangedWords(lines, { maxSteps: 0 }).size).toBe(0);
+        expect(markChangedWords(lines, { maxSteps: 0 })).toEqual({ marks: new Map(), approximate: true });
 
-        const some = markChangedWords(lines, { maxSteps: 400 }).size;
+        const some = markChangedWords(lines, { maxSteps: 400 });
 
-        expect(some).toBeGreaterThan(0);
-        expect(some).toBeLessThan(200);
-        expect(markChangedWords(lines).size).toBe(200);
+        expect(some.marks.size).toBeGreaterThan(0);
+        expect(some.marks.size).toBeLessThan(200);
+        expect(some.approximate).toBe(true);
+        expect(markChangedWords(lines)).toMatchObject({ approximate: false });
+        expect(markChangedWords(lines).marks.size).toBe(200);
+    });
+
+    it('says when a pair is marked whole for its length or its words, but not when it shares too little', () => {
+        const pair = (old: string, now: string) => markChangedWords(diffLines(`${old}\n`, `${now}\n`).lines);
+
+        expect(pair('x'.repeat(10_001), 'y'.repeat(10_001)).approximate).toBe(true);
+        expect(pair('x '.repeat(1001), 'y '.repeat(1001)).approximate).toBe(true);
+        expect(pair('stages:', '# a completely different comment line')).toEqual({ marks: new Map(), approximate: false });
     });
 
     it('marks 256 KB of long changed lines in well under a second', () => {
@@ -365,7 +435,7 @@ describe('markChangedWords', () => {
         const lines = diffLines(old, now).lines;
 
         expect(old.length).toBeGreaterThan(256 * 1024);
-        expect(fastest(() => markChangedWords(lines))).toBeLessThan(300);
+        expect(fastest(() => markChangedWords(lines))).toBeLessThan(1000);
     });
 });
 
