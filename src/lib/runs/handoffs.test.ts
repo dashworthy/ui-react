@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOFF_LIGHT_MS, handoffKey, lightHandoffs, useHandoffArrivals } from './handoffs';
+import { indexRun } from './tree';
 import type { RunHandoff, RunNode, RunStatus } from './types';
 
 const node = (id: string, extra: Partial<RunNode> = {}, status: RunStatus = 'done'): RunNode => ({
@@ -40,6 +41,17 @@ describe('handoffKey', () => {
         expect(handoffKey(base)).not.toBe(handoffKey({ ...base, from: 'build' }));
         expect(handoffKey(base)).not.toBe(handoffKey({ ...base, at: '2026-12-22T14:00:01Z' }));
     });
+
+    /*
+     | A JSON API often sends `"id": null` for a handoff with no id. That is
+     | no id: it must not make every such handoff the same one.
+     */
+    it('tells handoffs with a null id apart as it does those with none', () => {
+        const base = { id: null, from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' };
+
+        expect(handoffKey(base)).toBe(handoffKey({ from: 'plan', at: '2026-12-22T14:00:00Z', text: 'Go' }));
+        expect(handoffKey(base)).not.toBe(handoffKey({ ...base, text: 'Stop' }));
+    });
 });
 
 describe('lightHandoffs', () => {
@@ -48,7 +60,7 @@ describe('lightHandoffs', () => {
      | the other, and down into both; it does not climb to the parent's card.
      */
     it('lights the bus between siblings and the drops into both', () => {
-        const lights = lightHandoffs(tree({ ship: { from: 'plan' } }), ['ship']);
+        const lights = lightHandoffs(indexRun(tree({ ship: { from: 'plan' } })), ['ship']);
 
         expect([...lights.cards]).toEqual(['ship']);
         expect([...lights.drops].sort()).toEqual(['plan', 'ship']);
@@ -57,7 +69,7 @@ describe('lightHandoffs', () => {
     });
 
     it('lights the stub from a parent down its bus to the child it handed to', () => {
-        const lights = lightHandoffs(tree({ check: { from: 'build' } }), ['check']);
+        const lights = lightHandoffs(indexRun(tree({ check: { from: 'build' } })), ['check']);
 
         expect([...lights.drops]).toEqual(['check']);
         expect([...lights.stubs]).toEqual(['build']);
@@ -65,7 +77,7 @@ describe('lightHandoffs', () => {
     });
 
     it('lights the way up from a child to the parent it handed to', () => {
-        const lights = lightHandoffs(tree({ build: { from: 'write' } }), ['build']);
+        const lights = lightHandoffs(indexRun(tree({ build: { from: 'write' } })), ['build']);
 
         expect([...lights.drops]).toEqual(['write']);
         expect([...lights.stubs]).toEqual(['build']);
@@ -77,7 +89,7 @@ describe('lightHandoffs', () => {
      | the giver's branch through its parent, along the shared bus, and down.
      */
     it('lights the whole way between cousins through the cards between them', () => {
-        const lights = lightHandoffs(tree({ plan: { from: 'check' } }), ['plan']);
+        const lights = lightHandoffs(indexRun(tree({ plan: { from: 'check' } })), ['plan']);
 
         expect([...lights.drops].sort()).toEqual(['build', 'check', 'plan']);
         expect([...lights.stubs]).toEqual(['build']);
@@ -89,7 +101,7 @@ describe('lightHandoffs', () => {
 
     it('lights only the drop into a card whose giver is not in the tree, or not named', () => {
         for (const handoff of [{ from: 'elsewhere' }, { text: 'Go' }]) {
-            const lights = lightHandoffs(tree({ write: handoff }), ['write']);
+            const lights = lightHandoffs(indexRun(tree({ write: handoff })), ['write']);
 
             expect([...lights.cards]).toEqual(['write']);
             expect([...lights.drops]).toEqual(['write']);
@@ -102,22 +114,21 @@ describe('lightHandoffs', () => {
      | connector lights: only the card.
      */
     it('lights only the card for a handoff a node gave itself', () => {
-        const lights = lightHandoffs(tree({ check: { from: 'check' } }), ['check']);
+        const lights = lightHandoffs(indexRun(tree({ check: { from: 'check' } })), ['check']);
 
         expect([...lights.cards]).toEqual(['check']);
         expect(lights.drops.size + lights.buses.size + lights.stubs.size).toBe(0);
     });
 
     it('lights the root card alone when the root is handed work from outside', () => {
-        const lights = lightHandoffs(tree({ run: { from: 'elsewhere' } }), ['run']);
+        const lights = lightHandoffs(indexRun(tree({ run: { from: 'elsewhere' } })), ['run']);
 
         expect([...lights.cards]).toEqual(['run']);
         expect(lights.drops.size + lights.buses.size + lights.stubs.size).toBe(0);
     });
 
     it('lights several arrivals at once, and skips an id not in the tree', () => {
-        const lights = lightHandoffs(
-            tree({ ship: { from: 'plan' }, check: { from: 'write' } }),
+        const lights = lightHandoffs(indexRun(tree({ ship: { from: 'plan' }, check: { from: 'write' } })),
             ['ship', 'check', 'gone'],
         );
 
@@ -129,7 +140,7 @@ describe('lightHandoffs', () => {
     });
 
     it('lights nothing for no arrivals', () => {
-        const lights = lightHandoffs(tree(), []);
+        const lights = lightHandoffs(indexRun(tree()), []);
 
         expect(lights.cards.size + lights.drops.size + lights.stubs.size + lights.buses.size).toBe(0);
     });

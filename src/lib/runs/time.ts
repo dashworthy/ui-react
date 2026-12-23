@@ -35,10 +35,22 @@ function isoOffset(offset: string | undefined): string {
     return `${offset[0]}${digits.slice(0, 2)}:${digits.slice(2) || '00'}`;
 }
 
+/** The furthest a Date holds a moment from the epoch, either way: 8.64e15 ms, a hundred million days. */
+const FURTHEST_MS = 8.64e15;
+
+/** True for epoch milliseconds a Date can hold: finite, and no further than 8.64e15 from the epoch. */
+export function isMomentMs(ms: number): boolean {
+    return Number.isFinite(ms) && Math.abs(ms) <= FURTHEST_MS;
+}
+
 /**
  * Milliseconds since the epoch of a moment, or null when it is missing or
- * cannot be read. A string with no offset is UTC, and one with a space for
- * its T or an hour-only offset is read as its ISO form.
+ * cannot be read. A number is read only as far as a Date holds one, so
+ * epoch nanoseconds are no moment. A string is read only in the ISO or
+ * database form `MOMENT` matches: one with no offset is UTC, and one with
+ * a space for its T or an hour-only offset is read as its ISO form. Any
+ * other string is no moment, as a browser would read it in the viewer's
+ * zone, each browser in its own way.
  */
 export function toMs(moment: RunMoment | null | undefined): number | null {
     if (moment === null || moment === undefined) {
@@ -46,7 +58,7 @@ export function toMs(moment: RunMoment | null | undefined): number | null {
     }
 
     if (typeof moment === 'number') {
-        return Number.isFinite(moment) ? moment : null;
+        return isMomentMs(moment) ? moment : null;
     }
 
     if (moment instanceof Date) {
@@ -55,9 +67,17 @@ export function toMs(moment: RunMoment | null | undefined): number | null {
         return Number.isNaN(ms) ? null : ms;
     }
 
-    const text = moment.trim();
-    const match = MOMENT.exec(text);
-    const ms = Date.parse(match ? isoOf(match) : text);
+    if (typeof moment !== 'string') {
+        return null;
+    }
+
+    const match = MOMENT.exec(moment.trim());
+
+    if (match === null) {
+        return null;
+    }
+
+    const ms = Date.parse(isoOf(match));
 
     return Number.isNaN(ms) ? null : ms;
 }

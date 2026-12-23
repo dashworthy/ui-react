@@ -133,10 +133,14 @@ function shownRows(rows: readonly TimelineRow[], collapsed: ReadonlySet<string>,
     ]);
 }
 
-/** A row's bars that started, as of `now`, in order of start, each in the lane it is drawn in. */
-function barsOf(row: TimelineRow, now: number): RowBars {
+/**
+ * A row's bars that started, as of `now`, in order of start, each in the
+ * lane it is drawn in. With no now (see `useNow`), a live bar is drawn as a
+ * mark at its start, with no running length, until the viewer's clock comes.
+ */
+function barsOf(row: TimelineRow, now: number | null): RowBars {
     const started = row.bars
-        .map((bar) => ({ bar, span: spanOf(bar, now) }))
+        .map((bar) => ({ bar, span: spanOf(bar, now ?? Number.NEGATIVE_INFINITY) }))
         .filter((drawn): drawn is { bar: RunPart; span: RunSpan } => drawn.span !== null)
         .sort((a, b) => a.span.start - b.span.start);
     const { lanes, count } = packLanes(
@@ -160,12 +164,12 @@ function barTitle(bar: RunPart): string {
 /** How a moment is written: its time of day, and its date too on an axis that spans days. */
 type MomentWriter = (ms: number) => string;
 
-/** When a bar ran, in words: `from 2:03:07 PM to 2:05:10 PM, 2m 03s`. */
-function timesText(span: RunSpan, moment: MomentWriter): string {
+/** When a bar ran, in words: `from 2:03:07 PM to 2:05:10 PM, 2m 03s`; a live bar's length only once there is a now. */
+function timesText(span: RunSpan, moment: MomentWriter, hasNow: boolean): string {
     const from = `from ${moment(span.start)}`;
 
     if (span.live) {
-        return `${from}, still going, ${formatDuration(span.end! - span.start)}`;
+        return hasNow ? `${from}, still going, ${formatDuration(span.end! - span.start)}` : `${from}, still going`;
     }
 
     return span.end === null
@@ -174,7 +178,7 @@ function timesText(span: RunSpan, moment: MomentWriter): string {
 }
 
 /** The tooltip's lines on a bar: its name, its status, when it ran and how long, and why it failed or what it asks. */
-function BarTooltip({ drawn, moment }: { drawn: DrawnBar; moment: MomentWriter }) {
+function BarTooltip({ drawn, moment, hasNow }: { drawn: DrawnBar; moment: MomentWriter; hasNow: boolean }) {
     const { bar, span } = drawn;
     const from = `From ${moment(span.start)}`;
     const when = span.live ? `${from}, still going` : span.end === null ? `${from}, end not known` : `${from} to ${moment(span.end)}`;
@@ -184,7 +188,9 @@ function BarTooltip({ drawn, moment }: { drawn: DrawnBar; moment: MomentWriter }
             <p className="font-medium">{barTitle(bar)}</p>
             <p>{statusLabel(bar.status)}</p>
             <p>{when}</p>
-            {span.end !== null ? <p className="tabular-nums">{formatDuration(span.end - span.start)}</p> : null}
+            {span.end !== null && (hasNow || !span.live) ? (
+                <p className="tabular-nums">{formatDuration(span.end - span.start)}</p>
+            ) : null}
             {bar.reason ? <p className="max-w-xs whitespace-normal opacity-80">{bar.reason}</p> : null}
         </div>
     );
@@ -242,7 +248,8 @@ export function Timeline({
     );
     const spans = [...drawn.values()].flatMap((row) => row.bars.map((bar) => bar.span));
     const range = timelineWindow(spans);
-    const live = spans.some((span) => span.live);
+    /** The now line is drawn while a bar is live, once there is a now. */
+    const live = now !== null && spans.some((span) => span.live);
 
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(defaultCollapsed));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
@@ -606,7 +613,7 @@ export function Timeline({
                                     <div
                                         data-part="now-marker"
                                         className="absolute -translate-x-1/2 rounded-sm bg-destructive px-1 text-[10px] leading-4 font-medium text-white"
-                                        style={{ left: x(now), top: 4 }}
+                                        style={{ left: x(now!), top: 4 }}
                                     >
                                         Now
                                     </div>
@@ -628,7 +635,7 @@ export function Timeline({
                                     aria-hidden="true"
                                     data-part="now-line"
                                     className="pointer-events-none absolute inset-y-0 z-[5] w-px bg-destructive"
-                                    style={{ left: ROW_PANEL_PX + x(now) }}
+                                    style={{ left: ROW_PANEL_PX + x(now!) }}
                                 />
                             ) : null}
                             <div role="treegrid" aria-label={label} onKeyDown={onKeyDown} onFocus={onFocus}>
@@ -732,7 +739,7 @@ export function Timeline({
                                                                     data-live={span.live || undefined}
                                                                     data-lane={lane}
                                                                     tabIndex={tabKey === key ? 0 : -1}
-                                                                    aria-label={`${barTitle(bar)}, ${statusLabel(bar.status)}, ${timesText(span, moment)}`}
+                                                                    aria-label={`${barTitle(bar)}, ${statusLabel(bar.status)}, ${timesText(span, moment, now !== null)}`}
                                                                     aria-describedby={bar.reason ? reasonId : undefined}
                                                                     aria-selected={selectable ? selected : undefined}
                                                                     onClick={select ? () => select(bar, row) : undefined}
@@ -773,7 +780,7 @@ export function Timeline({
                                                                 </div>
                                                             </TooltipTrigger>
                                                             <TooltipContent side="top">
-                                                                <BarTooltip drawn={drawnBar} moment={moment} />
+                                                                <BarTooltip drawn={drawnBar} moment={moment} hasNow={now !== null} />
                                                             </TooltipContent>
                                                         </Tooltip>
                                                     );

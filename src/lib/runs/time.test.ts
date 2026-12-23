@@ -86,6 +86,39 @@ describe('toMs', () => {
     ])('has no moment for %s', (_case, moment) => {
         expect(toMs(moment)).toBeNull();
     });
+
+    /*
+     | Only the ISO and database forms are read. Any other string would go to
+     | the browser's own parser, which reads one with no offset in the
+     | viewer's zone, not UTC, and each browser in its own way.
+     */
+    it.each(['2026/12/22 14:03:07', 'Tue, 22 Dec 2026 14:03:07', 'December 22, 2026 14:03:07', '2026-12-22'])(
+        'has no moment for %s, which is neither ISO nor a database moment',
+        (moment) => {
+            setMachineTimeZone('America/New_York');
+
+            expect(toMs(moment)).toBeNull();
+        },
+    );
+
+    /*
+     | A Date holds a moment up to 8.64e15 ms either side of the epoch. A
+     | number past that, such as epoch nanoseconds (OpenTelemetry's
+     | startTimeUnixNano), is no moment, and writing it would throw.
+     */
+    it.each([
+        ['1e20', 1e20],
+        ['9e15', 9e15],
+        ['-1e20', -1e20],
+        ['epoch nanoseconds', 1_766_412_187_000_000_000],
+    ])('has no moment for %s, past what a Date holds', (_case, moment) => {
+        expect(toMs(moment)).toBeNull();
+    });
+
+    it('reads the furthest moments a Date holds', () => {
+        expect(toMs(8.64e15)).toBe(8.64e15);
+        expect(toMs(-8.64e15)).toBe(-8.64e15);
+    });
 });
 
 describe('spanOf', () => {
