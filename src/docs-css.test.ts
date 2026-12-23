@@ -1,0 +1,102 @@
+import { compile, optimize } from '@tailwindcss/node';
+import { describe, expect, it } from 'vitest';
+
+/*
+ * docs.css compiled as a site compiles it, after Tailwind and the theme, and
+ * flattened, so each rule shows its whole selector and the layers it sits in.
+ */
+
+type Rule = { selector: string; layers: string[]; body: string };
+
+const NOT_PROSE = ':not(:where(.not-prose, .not-prose *))';
+
+async function build(candidates: string[]): Promise<string> {
+    const compiler = await compile(
+        "@import 'tailwindcss';\n@import './theme.css';\n@import './docs.css';\n",
+        { base: __dirname, onDependency: () => {} },
+    );
+
+    return optimize(compiler.build(candidates)).code;
+}
+
+/** The style rules of compiled CSS, in order, with the @layer blocks around each. */
+function rules(css: string): Rule[] {
+    const found: Rule[] = [];
+    const open: string[] = [];
+    let text = '';
+
+    for (const char of css.replace(/\/\*[\s\S]*?\*\//g, '')) {
+        if (char === '{') {
+            open.push(text.trim());
+            text = '';
+        } else if (char === '}') {
+            const prelude = open.pop() ?? '';
+
+            if (!prelude.startsWith('@')) {
+                found.push({
+                    selector: prelude.replace(/\s+/g, ' '),
+                    layers: open.filter((block) => block.startsWith('@layer')),
+                    body: text.trim(),
+                });
+            }
+
+            text = '';
+        } else if (char === ';' && (open.length === 0 || open[open.length - 1].startsWith('@'))) {
+            // A statement such as `@layer theme, base;`, or a declaration of an at-rule.
+            text = '';
+        } else {
+            text += char;
+        }
+    }
+
+    return found;
+}
+
+const ARTICLE = ['prose', 'docs-prose', 'not-prose', 'mt-0', 'mb-0', 'no-underline', 'font-normal', 'text-sm'];
+
+describe('docs.css', () => {
+    it('keeps every article rule off a not-prose element and what it holds', async () => {
+        const inside = rules(await build(ARTICLE)).filter((rule) => rule.selector.startsWith('.docs-prose '));
+
+        expect(inside.length).toBeGreaterThan(5);
+        expect(inside.filter((rule) => !rule.selector.includes(NOT_PROSE)).map((rule) => rule.selector)).toEqual([]);
+    });
+
+    it("sits in the utilities layer, after .prose and before a writer's own classes", async () => {
+        const all = rules(await build(ARTICLE));
+        const at = (selector: string) => all.findIndex((rule) => rule.selector === selector);
+        const article = all.filter((rule) => rule.selector.startsWith('.docs-prose'));
+
+        expect(article.filter((rule) => !rule.layers.includes('@layer utilities')).map((rule) => rule.selector)).toEqual([]);
+
+        const first = all.indexOf(article[0]);
+        const last = all.indexOf(article[article.length - 1]);
+
+        expect(at('.prose')).toBeGreaterThan(-1);
+        expect(at('.prose')).toBeLessThan(first);
+
+        for (const own of ['.mt-0', '.mb-0', '.no-underline', '.font-normal', '.text-sm']) {
+            expect(at(own), own).toBeGreaterThan(last);
+        }
+    });
+
+    it('underlines an article link at all times, not only on hover', async () => {
+        const links = rules(await build(ARTICLE)).filter(
+            (rule) => rule.selector === `.docs-prose :where(a)${NOT_PROSE}` || rule.selector === '.docs-prose :where(a)',
+        );
+
+        expect(links.length).toBeGreaterThan(0);
+        expect(links.some((rule) => /text-decoration-line:\s*underline/.test(rule.body))).toBe(true);
+        expect(links.some((rule) => /text-decoration-line:\s*none/.test(rule.body))).toBe(false);
+    });
+
+    it('paints the terminal from the --docs-terminal tokens, so a site can set its own', async () => {
+        const all = rules(await build(['bg-docs-terminal', 'bg-docs-terminal-bar']));
+        const body = (selector: string) => all.find((rule) => rule.selector === selector)?.body ?? '';
+
+        expect(body('.bg-docs-terminal')).toMatch(/background-color:\s*var\(--color-docs-terminal\)/);
+        expect(body('.bg-docs-terminal-bar')).toMatch(/background-color:\s*var\(--color-docs-terminal-bar\)/);
+        expect(body(':root, :host')).toMatch(/--color-docs-terminal:\s*var\(--docs-terminal\)/);
+        expect(body(':root, :host')).toMatch(/--color-docs-terminal-bar:\s*var\(--docs-terminal-bar\)/);
+    });
+});
