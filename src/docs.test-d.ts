@@ -3,6 +3,9 @@ import type {
     CalloutVariant,
     DocsLinkProps,
     DocsRouter,
+    FieldTableNested,
+    FieldTableProps,
+    FieldTableRow,
     LineKind,
     StepProps,
     StepsProps,
@@ -21,4 +24,7 @@ export type DocsPublicTypes = [
     CalloutVariant,
     StepProps,
     StepsProps,
+    FieldTableNested,
+    FieldTableProps,
+    FieldTableRow,
 ];

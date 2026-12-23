@@ -15,6 +15,7 @@ describe('the docs entry', () => {
                 'Callout',
                 'DocsLink',
                 'DocsRouterProvider',
+                'FieldTable',
                 'FigureFrame',
                 'OUTPUT_LEAD',
                 'OutputLine',

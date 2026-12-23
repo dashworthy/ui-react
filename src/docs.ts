@@ -29,3 +29,5 @@ export { Callout } from './components/docs/callout';
 export type { CalloutProps, CalloutVariant } from './components/docs/callout';
 export { Step, Steps } from './components/docs/steps';
 export type { StepProps, StepsProps } from './components/docs/steps';
+export { FieldTable } from './components/docs/field-table';
+export type { FieldTableNested, FieldTableProps, FieldTableRow } from './components/docs/field-table';

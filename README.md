@@ -633,6 +633,26 @@ A reader's choices, such as a code block's tab or a tutorial's finished steps, a
 in this tab and in others. On the server and before hydration a choice reads `null`, so a
 prerendered page first shows the defaults.
 
+### Field tables
+
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
 ## Develop
 
 ```bash
