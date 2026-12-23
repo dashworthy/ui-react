@@ -5,9 +5,9 @@
 // The build that packed the tarball ran dependency code, so the tarball is checked before npm
 // sees it:
 // - Only files, folders and pax headers that set a path, a time in seconds, or the size the
-//   header already has are allowed, with no newline in any value, which tar would read as the end
-//   of a record: no links, no GNU long names, no global pax headers, nothing after the end of the
-//   archive.
+//   header already has are allowed, each record's length in plain decimal digits, as tar reads it,
+//   and no newline in any value, which tar would read as the end of a record: no links, no GNU long
+//   names, no global pax headers, nothing after the end of the archive.
 // - Every name is a plain path under package/, each one once, whatever its case: no ./, no //, no
 //   .., so tar cannot read another package.json than the one checked here.
 // - It holds only package.json, files under dist/, src/theme.css, and a README or LICENSE. npm
@@ -31,6 +31,9 @@ const PAX_KEYS = new Set(['path', 'mtime', 'atime', 'ctime', 'size']);
 const PAX_TIMES = new Set(['mtime', 'atime', 'ctime']);
 // Seconds since 1970, whole or decimal, as tar writes a time.
 const PAX_TIME = /^\d+(\.\d+)?$/;
+// A pax record's length, as tar reads it: parseInt, then the key after the length's own digits. So
+// no sign, no leading zero, no hex, no fraction.
+const PAX_LENGTH = /^[1-9]\d*$/;
 // npm packs README*, LICENSE* and LICENCE* at the root whatever "files" says; a name that ends in ~
 // or $ is a backup, which npm leaves out.
 const ROOT_DOCUMENT = /^(readme|license|licence)(\..*[^~$])?$/i;
@@ -103,7 +106,8 @@ function padding(length) {
 /**
  * Pax records: lines of "<length> <key>=<value>\n". Only a path, times and the size are allowed.
  * tar splits the records on newlines, and this reader by their lengths, so a value with a newline
- * could hide a record that only tar reads.
+ * could hide a record that only tar reads. A length that is not plain decimal digits, such as 0x1c,
+ * 027 or +27, is one that tar reads another way: it drops the record, or reads another key.
  * @param {Buffer} data
  * @returns {Record<string, string>}
  */
@@ -113,9 +117,10 @@ function paxRecords(data) {
 
     for (let offset = 0; offset < data.length; ) {
         const space = data.indexOf(0x20, offset);
-        const length = Number(data.subarray(offset, space).toString('latin1'));
+        const digits = space === -1 ? '' : data.subarray(offset, space).toString('latin1');
+        const length = PAX_LENGTH.test(digits) ? Number(digits) : 0;
 
-        if (space === -1 || !Number.isInteger(length) || length <= 0 || offset + length > data.length || data[offset + length - 1] !== 0x0a) {
+        if (length <= 0 || offset + length > data.length || data[offset + length - 1] !== 0x0a) {
             throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has a pax header that cannot be read.');
         }
 

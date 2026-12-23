@@ -292,6 +292,18 @@ describe('canonicalRelease', () => {
             expectOneSentence(refusalOf(() => canonicalRelease(tarball(...entries), onlyManifest)).message);
         });
 
+        // tar reads a record's length with parseInt and finds its key after the length's digits, so it
+        // drops these records, or reads a key that is not path, and names the entry from its own header.
+        it.each(['0x1c', '0028', '+028', '28.0', '027', '+27'])('with a pax record whose length is written %j, not plain decimal digits', (length) => {
+            const record = `${length} path=package/dist/a.js\n`;
+
+            expect(Buffer.byteLength(record)).toBe(Number(length));
+
+            const refusal = refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), entry('PaxHeader/a.js', record, 'x'), entry('package/binding.gyp', '{}')), onlyManifest));
+
+            expect(refusal.message).toBe('Pack the release with npm pack, as the tarball has a pax header that cannot be read.');
+        });
+
         it('refuses a pax value with a newline in it, before it reads the value', () => {
             const refusal = refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), pax({ path: 'package/dist/a.js\n' }), entry('package/dist/b.js', 'x')), onlyManifest));
 
