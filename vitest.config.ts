@@ -18,5 +18,7 @@ export default defineConfig({
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
     setupFiles: ['./vitest.setup.ts'],
+    // The grid's tests click through popovers and dialogs, up to 2.5s each alone, and passed 5s on a busy machine.
+    testTimeout: 20_000,
   },
 });

@@ -8,7 +8,8 @@ const variants = {
     tip: { label: 'Tip', marker: 'bg-docs-accent', box: 'border-docs-line' },
     warning: {
         label: 'Warning',
-        marker: 'bg-amber-500',
+        // 3:1 on every docs background, as the marker tells a warning from a note.
+        marker: 'bg-amber-600',
         box: 'border-amber-300',
     },
 } as const;
@@ -24,7 +25,8 @@ export type CalloutProps = {
 
 /**
  * A note, tip or warning set off from the article. It sits in the article's
- * `prose docs-prose`, so a list in it takes the article's styles.
+ * `prose docs-prose`, so a list or a link in it takes the article's styles.
+ * Its label is the callout's own, so it is `not-prose`.
  */
 export function Callout({ variant, children }: CalloutProps) {
     const { label, marker, box } = variants[variant];
@@ -37,11 +39,11 @@ export function Callout({ variant, children }: CalloutProps) {
                 box,
             )}
         >
-            <span className="flex items-center gap-2 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
+            <span className="not-prose flex items-center gap-2 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                 <span aria-hidden="true" className={cn('size-2', marker)} />
                 {label}
             </span>
-            <div className="prose-callout min-w-0 text-[15px] leading-[1.65] [&_code]:rounded-[2px] [&_code]:bg-docs-surface [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_p]:m-0">
+            <div className="min-w-0 text-[15px] leading-[1.65] [&_code]:rounded-[2px] [&_code]:bg-docs-surface [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.85em] [&_p]:m-0 [&_p+p]:mt-3">
                 {children}
             </div>
         </div>

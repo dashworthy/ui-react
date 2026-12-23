@@ -63,3 +63,30 @@ describe('rowMatches', () => {
         expect(rowMatches(worker, '  ')).toBe(true);
     });
 });
+
+describe('long or odd input', () => {
+    it('reads cells with Windows line ends, or in a long run of spaces', () => {
+        const spaces = ' '.repeat(100_000);
+        const read = readFields(
+            ['Field', 'Required', 'Default', 'Meaning'],
+            [
+                [code('a'), 'yes\r\n', 'none\r\n', 'A field.'],
+                [code('b'), `${spaces}no${spaces}`, `${spaces}—`, 'Another.'],
+            ],
+        );
+
+        expect(read.rows.map((row) => [row.required, row.fallback])).toEqual([
+            [true, null],
+            [false, null],
+        ]);
+    });
+
+    it('matches a long hostile filter against a long row in linear time', () => {
+        const text = `${'a'.repeat(200_000)}\r\n${'a '.repeat(50_000)}`;
+        const started = performance.now();
+
+        expect(rowMatches(text, `${'a'.repeat(100_000)}b ${'a '.repeat(50_000)}`)).toBe(false);
+        expect(rowMatches(text, ` ${' \t\r\n'.repeat(50_000)} `)).toBe(true);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+});

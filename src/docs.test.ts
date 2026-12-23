@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import * as api from './docs';
+
+describe('the docs entry', () => {
+    it('exports exactly the public values', () => {
+        expect(Object.keys(api).sort()).toEqual(
+            [
+                'Callout',
+                'CommandFilter',
+                'DocsLink',
+                'DocsRouterProvider',
+                'FieldTable',
+                'FigureFrame',
+                'OUTPUT_LEAD',
+                'OutputLine',
+                'TERMINAL_PALETTE',
+                'TERMINAL_TOKEN_CLASSES',
+                'TerminalPrefix',
+                'TerminalWindow',
+                'choiceClass',
+                'choiceText',
+                'isAnimated',
+                'jsonTokens',
+                'lineStyle',
+                'outputTokens',
+                'specLines',
+                'stateOf',
+                'Step',
+                'Steps',
+                'useDocsRouter',
+                'useReveal',
+                'useScrollIn',
+                'useStored',
+                'writeStored',
+            ].sort(),
+        );
+    });
+
+    it('keeps the test helper and the animation helpers out', () => {
+        for (const name of ['resetStored', 'END', 'progress', 'rise', 'paint', 'typed', 'Caret']) {
+            expect(api, name).not.toHaveProperty(name);
+        }
+    });
+});
