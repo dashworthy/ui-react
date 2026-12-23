@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent, RefObject } from 'react';
+import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 
 /** How long a button that answers or steers waits, once it appears or moves, before a pointer's click counts. */
 export const SETTLE_MS = 500;
@@ -141,19 +141,31 @@ export function useSettledClick(place: unknown, measured: RefObject<HTMLElement 
 
                 state.current.press = press;
 
-                /* A release elsewhere makes no click: forget the press, so a later key or screen reader's press is not judged by it. */
+                /*
+                 | A release elsewhere makes no click: forget the press, so a
+                 | later key or screen reader's press is not judged by it. The
+                 | button marks a release on itself, and the window reads the
+                 | mark after it, in the bubble phase: from a shadow root the
+                 | window sees the host as the target, never the button.
+                 */
                 if (typeof window !== 'undefined') {
+                    const element = measured.current;
+                    let onIt = false;
+                    const mark = () => {
+                        onIt = true;
+                    };
+
+                    element?.addEventListener('pointerup', mark, { once: true });
                     window.addEventListener(
                         'pointerup',
-                        (event) => {
-                            const element = measured.current;
-                            const onIt = element !== null && event.target instanceof Node && element.contains(event.target);
+                        () => {
+                            element?.removeEventListener('pointerup', mark);
 
                             if (!onIt && state.current.press === press) {
                                 state.current.press = null;
                             }
                         },
-                        { once: true, capture: true },
+                        { once: true },
                     );
                 }
             },
@@ -189,8 +201,8 @@ export function useSettledClick(place: unknown, measured: RefObject<HTMLElement 
 /** A view's `SettleLayout`, and the handlers for the element that frames it (see `useSettleLayout`). */
 export type SettleSetup = {
     layout: SettleLayout;
-    /** On the frame: the pointer comes in, and each button's place is taken afresh. */
-    onPointerEnter: () => void;
+    /** On the frame: the pointer comes in, and each button's place is taken afresh, or checked when the frame came under a resting mouse. */
+    onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => void;
     /** On the frame: the pointer goes, and the view stops checking after each of its commits. */
     onPointerLeave: () => void;
 };
@@ -205,16 +217,51 @@ export type SettleSetup = {
  * and `onPointerLeave` go on it, as React props, so a dialog the view
  * portals counts as over it): a button cannot move under a pointer that is
  * not there. As the
- * pointer comes in, and on any scroll of the page or in it, each guard
- * takes where its button stands afresh without a wait, so a scroll never
- * makes a button wait, a shift of the layout does, and a tap is judged
- * against what was there when the finger landed. `layout.restart()` makes
- * every guard wait again, for a dialog that closes over the view.
+ * pointer comes in, and on a scroll that can move the frame (of the page,
+ * of an element that holds the frame, out through shadow hosts, or of one
+ * inside it, in the frame's own shadow root too), each guard takes where
+ * its button stands afresh without a wait, so a scroll never makes a
+ * button wait, a shift of the layout does, and a tap is judged against
+ * what was there when the finger landed. A mouse that comes in where it
+ * last moved has not moved: the frame came under it, so each guard checks
+ * instead, and one that moved waits. Another scroll is left to the check
+ * at the press. `layout.restart()` makes every guard wait again, for a
+ * dialog that closes over the view.
  */
+/** Whether a scroll of `target` can move `frame`: the page's, one of an element that holds it (out through shadow hosts), or one inside it. */
+function scrollMoves(target: EventTarget | null, frame: HTMLElement | null): boolean {
+    /* The window itself, which a page's scroll may be sent to. */
+    if (frame !== null && target !== null && (target as Window).window === target) {
+        return true;
+    }
+
+    if (frame === null || !(target instanceof Node)) {
+        return false;
+    }
+
+    if (target.nodeType === Node.DOCUMENT_NODE || frame.contains(target)) {
+        return true;
+    }
+
+    for (let node: Node | null = frame; node !== null; ) {
+        if (node === target) {
+            return true;
+        }
+
+        const parent: Node | null = node.parentNode;
+
+        node = typeof ShadowRoot !== 'undefined' && parent instanceof ShadowRoot ? parent.host : parent;
+    }
+
+    return false;
+}
+
 export function useSettleLayout(frame: RefObject<HTMLElement | null>): SettleSetup {
     const [setup] = useState(() => {
         const guards = new Set<SettleGuard>();
         let inside = false;
+        /* Where the pointer last moved, from the window. */
+        let moved: { x: number; y: number } | null = null;
         const layout: SettleLayout = {
             watch: (guard) => {
                 guards.add(guard);
@@ -234,10 +281,19 @@ export function useSettleLayout(frame: RefObject<HTMLElement | null>): SettleSet
                     guards.forEach((guard) => guard.check());
                 }
             },
-            rebase: () => guards.forEach((guard) => guard.rebase()),
-            onPointerEnter: () => {
+            onScroll: (event: Event) => {
+                if (scrollMoves(event.target, frame.current)) {
+                    guards.forEach((guard) => guard.rebase());
+                }
+            },
+            onPointerMove: (event: PointerEvent) => {
+                moved = { x: event.clientX, y: event.clientY };
+            },
+            onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
+                const resting = event.pointerType === 'mouse' && moved !== null && moved.x === event.clientX && moved.y === event.clientY;
+
                 inside = true;
-                guards.forEach((guard) => guard.rebase());
+                guards.forEach((guard) => (resting ? guard.check() : guard.rebase()));
             },
             onPointerLeave: () => {
                 inside = false;
@@ -253,16 +309,23 @@ export function useSettleLayout(frame: RefObject<HTMLElement | null>): SettleSet
     useEffect(() => {
         const element = frame.current;
         const observer = typeof ResizeObserver === 'undefined' || element === null ? null : new ResizeObserver(() => setup.check());
+        const root = element?.getRootNode();
+        /* A scroll in a shadow root reaches its root, not the window. */
+        const shadow = typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot ? root : null;
 
         if (element !== null) {
             observer?.observe(element);
         }
 
-        window.addEventListener('scroll', setup.rebase, { capture: true, passive: true });
+        window.addEventListener('scroll', setup.onScroll, { capture: true, passive: true });
+        shadow?.addEventListener('scroll', setup.onScroll, { capture: true, passive: true });
+        window.addEventListener('pointermove', setup.onPointerMove, { passive: true });
 
         return () => {
             observer?.disconnect();
-            window.removeEventListener('scroll', setup.rebase, { capture: true });
+            window.removeEventListener('scroll', setup.onScroll, { capture: true });
+            shadow?.removeEventListener('scroll', setup.onScroll, { capture: true });
+            window.removeEventListener('pointermove', setup.onPointerMove);
         };
     }, [setup, frame]);
 
