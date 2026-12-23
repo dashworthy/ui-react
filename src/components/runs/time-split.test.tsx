@@ -488,6 +488,34 @@ describe('TimeSplit', () => {
         }
     });
 
+    /*
+     | A host's JSON may send anything where a name goes. #26's guard reads a
+     | number as text and anything else as none, and a part whose name then
+     | has no text shows its id, as the run tree's cards do.
+     */
+    it('draws a part whose name is missing, null, a number or an object, its id standing in for a name with no text', () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const odd = [
+            { id: 'a', ms: MINUTE },
+            { id: 'b', name: null, ms: MINUTE },
+            { id: 'c', name: 42, ms: MINUTE },
+            { id: 'd', name: {}, ms: MINUTE },
+            { id: 7, name: '‏', ms: MINUTE },
+        ] as unknown as TimeSlice[];
+
+        try {
+            render(<TimeSplit slices={odd} />);
+
+            expect(rows().map(([name]) => name)).toEqual(['a', 'b', '42', 'd', '7']);
+            expect(
+                [...document.querySelectorAll('[data-part="name"]')].map((name) => name.getAttribute('title')),
+            ).toEqual(['a', 'b', '42', 'd', '7']);
+            expect(error).not.toHaveBeenCalled();
+        } finally {
+            error.mockRestore();
+        }
+    });
+
     it('takes the app’s class names', () => {
         const { container } = render(<TimeSplit slices={[]} className="max-w-md" />);
 

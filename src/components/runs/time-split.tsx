@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { formatDuration } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
-import { plainText } from '../../lib/runs/text';
+import { nodeName, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import { apportion, sliceMs, TIME_SLICE_KINDS } from '../../lib/runs/time-split';
 import type { RunMoment, TimeSlice } from '../../lib/runs/types';
@@ -172,7 +172,8 @@ function shareText(part: Part): string {
  * 50 largest parts and sums the rest into one row. A part still growing
  * grows into now each second. A part's name is the host's text, isolated,
  * so a bidirectional control in one does not reorder the words after it,
- * and left out of its title.
+ * and left out of its title. A name with no text (missing, null, or neither
+ * a string nor a number) gives way to the part's id.
  *
  * A server's clock is not the viewer's: without `now`, a growing part
  * shows the time counted so far until the page has hydrated, so the
@@ -196,7 +197,7 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
 
         entries.forEach(({ slice, key, colour }, index) => {
             if (listed === null || listed.has(index)) {
-                shown.push({ key, slice, name: slice.name, colour, ms: times[index]! });
+                shown.push({ key, slice, name: nodeName(slice), colour, ms: times[index]! });
             } else {
                 rest += times[index]!;
                 restCount += 1;
