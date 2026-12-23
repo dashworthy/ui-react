@@ -1083,9 +1083,9 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 | `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable and their names are not buttons. |
 | `selectedId` | The selected step's id, when the app holds the selection (`null` for none). It marks one step: the one the person selected when it has this id, else the run's own step with it, else the first earlier attempt's. Without it, the timeline remembers the last step selected. |
 | `onAnswer` | Shows Approve and Reject on a gate that waits. A gate takes one answer (see Gates below, and [Buttons](#buttons)). |
-| `answerError` | Why the last answer sent was not taken: the host's message. It shows in an alert of its own beside that gate's step, and a value set or changed after the press lets the gate take an answer again. |
-| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…", and neither sends again until the step moves on (its status, attempt or visit changes) or a new `steerError` comes. |
-| `steerError` | Why the last Stop or Retry was not taken: the host's message. It shows in an alert of its own beside that step, and a value set or changed after the press lets the step take a press again. |
+| `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails (see [Buttons](#buttons)). It is for the gate answered last, shows in an alert of its own beside that gate's step, and lets that gate take an answer again. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…" until the host says it was not taken or the step moves on, and Stop says "Stopping…" for 3 s. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken: null as you send, the message when it fails. It is for the step steered last, shows beside that step, and lets its Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
 | `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
@@ -1102,13 +1102,13 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 - **Gates.** A gate that waits is in an amber box that says "Waiting for an answer", with its
   question and, with `onAnswer`, Approve and Reject, named with the attempt from the second
   ("Approve Deploy, attempt 2"). A gate takes one answer: once one is pressed, both buttons are
-  disabled, and the one pressed says "Approving…" or "Rejecting…". They stay so until the app
-  passes a new `answerError` (a value set or changed after the press), or the gate moves on to
-  another visit or attempt, or its step's status changes (it went on, and may come back to wait
-  where it was), or another run comes. A new run object for the same gate does not count, and
-  neither does `error`, Try again, or a change to the step's reason or the question. The host's
-  message stands beside the gate's step, even once the step has moved on, and over the timeline
-  when the step is no longer in the run.
+  disabled, and the one pressed says "Approving…" or "Rejecting…". They stay so until the host
+  says the answer was not taken (see [Buttons](#buttons)), or the gate moves on to another visit
+  or attempt, or another run comes. A new run object for the same gate does not count, and
+  neither does its step going on and coming back to wait, `error`, Try again, or a change to the
+  step's reason or the question. The host's message stands beside the gate's step, even once the
+  step has moved on, and over the timeline when the step is not drawn (in a closed branch, past
+  the budget, above where the timeline is drawn from, or gone).
   An answered gate shows Approved or Rejected, who answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
   "Answered" with its text, cut to 40 characters, and an empty one is no answer, so the gate still
   waits. A `needs-person` step with no `gate` shows its `reason` as the question.
@@ -1143,11 +1143,12 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
   so a step that arrives late with an earlier start goes in by its start, not at the end.
 - **Buttons that just appeared or moved.** Approve, Reject, Stop and Retry share the run tree's
   guards (see [Buttons](#buttons)). A pointer's click counts only when its press began half a
-  second or more after the button appeared, or after it last moved on the screen, measured from
-  the timeline's own box: when a step goes in above it, one above grows or shrinks (sub-steps
-  that go in, a failure that goes, Show all), an alert or the row of levels goes in over the
-  steps, or the steps scroll. A scroll of the page does not count. A press that began before a
-  move never counts, so a click meant for what was there before does not land on it. A click
+  second or more after the button appeared, or after it last moved on the screen: when a step
+  goes in above it, one above grows or shrinks (sub-steps that go in, a failure that goes), an
+  alert or the row of levels goes in over the steps, or the host's page grows above the
+  timeline. A scroll, of the steps or of the page, does not count. The timeline measures its
+  buttons only while the pointer is over it, as the tree does. A press that began before a move
+  never counts, so a click meant for what was there before does not land on it. A click
   with no press on the button before it, from the keyboard or a screen reader (Firefox's has no
   pointer events), counts at once. The second click of a double click on Stop or Retry never
   counts.
