@@ -131,6 +131,41 @@ describe('DiffView', () => {
         expect(screen.getByRole('button', { name: 'Show 7 unchanged lines' })).toBeInTheDocument();
     });
 
+    it('moves focus to the first line a fold shows, so a keyboard user keeps their place', async () => {
+        render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 6 unchanged lines' }));
+
+        expect(document.activeElement).toHaveAttribute('tabindex', '-1');
+        expect(document.activeElement).toHaveTextContent('line 1');
+        expect(document.activeElement?.tagName).toBe('TR');
+    });
+
+    it('colours an unchanged line as it reads in the new version, in both layouts', async () => {
+        const { container } = render(<DiffView oldText={'a: |\n  b: 1\n'} newText={'a: x\n  b: 1\n'} oldLabel="v1" newLabel="v2" language="yaml" />);
+        const keyIn = () => [...container.querySelectorAll('tr')].find((row) => row.textContent?.includes('b: 1'))?.querySelector('.text-code-key')?.textContent;
+
+        expect(keyIn()).toBe('b');
+
+        await userEvent.click(screen.getByRole('radio', { name: 'Side by side' }));
+
+        expect(keyIn()).toBe('b');
+    });
+
+    it('draws the focus ring of the scroll region inside it, where the rounded frame cannot clip it', () => {
+        render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByRole('region', { name: 'Changes from v6 to v7' }).className).toContain('focus-visible:ring-inset');
+    });
+
+    it('shows hidden and bidirectional characters as labelled markers, and warns about them', () => {
+        const { container } = render(<DiffView oldText={'run: npm test\n'} newText={'run: npm test\u202e # tset\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText(/hidden or bidirectional Unicode characters/)).toBeVisible();
+        expect([...container.querySelectorAll('[data-hidden-character]')].map((node) => node.getAttribute('data-hidden-character'))).toEqual(['U+202E']);
+        expect(screen.getByRole('table').textContent).not.toContain('\u202e');
+    });
+
     it('takes the lines of context as a choice', () => {
         render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" context={1} />);
 
