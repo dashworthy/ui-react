@@ -67,4 +67,60 @@ describe('useRetainedSelection', () => {
 
         expect(result.current.selectedRows).toEqual([page1[1]]);
     });
+
+    it('drops the rows it is asked to deselect, by their key, and keeps the others', () => {
+        const { result } = renderHook(
+            ({ rows }) => useRetainedSelection(rows, 'column_id'),
+            { initialProps: { rows: page1 } },
+        );
+
+        act(() => result.current.setRowSelection({ '1': true, '2': true }));
+        act(() => result.current.deselect([{ column_id: 1, column_name: 'Ada (stale)' }]));
+
+        expect(result.current.rowSelection).toEqual({ '2': true });
+        expect(result.current.selectedRows).toEqual([page1[1]]);
+    });
+
+    it('forgets a row selected on an earlier page, and since deleted, once it is deselected', () => {
+        const { result, rerender } = renderHook(
+            ({ rows }) => useRetainedSelection(rows, 'column_id'),
+            { initialProps: { rows: page1 } },
+        );
+
+        act(() => result.current.setRowSelection({ '2': true }));
+        rerender({ rows: page2 });
+        act(() => result.current.deselect([page1[1]]));
+        rerender({ rows: [page1[0]] });
+
+        expect(result.current.rowSelection).toEqual({});
+        expect(result.current.selectedRows).toEqual([]);
+    });
+
+    it('ignores rows that are not selected', () => {
+        const { result } = renderHook(
+            ({ rows }) => useRetainedSelection(rows, 'column_id'),
+            { initialProps: { rows: page1 } },
+        );
+
+        act(() => result.current.setRowSelection({ '1': true }));
+        const before = result.current.rowSelection;
+        act(() => result.current.deselect([page1[1], page2[0]]));
+
+        expect(result.current.rowSelection).toBe(before);
+        expect(result.current.selectedRows).toEqual([page1[0]]);
+    });
+
+    it('keeps one deselect while its key field stays', () => {
+        const { result, rerender } = renderHook(
+            ({ rows }) => useRetainedSelection(rows, 'column_id'),
+            { initialProps: { rows: page1 } },
+        );
+        const deselect = result.current.deselect;
+
+        expect(deselect).toBeTypeOf('function');
+
+        rerender({ rows: page2 });
+
+        expect(result.current.deselect).toBe(deselect);
+    });
 });

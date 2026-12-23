@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DocsLink, DocsRouterProvider, useDocsRouter } from './docs-router';
 import type { DocsLinkProps } from './docs-router';
@@ -71,5 +71,110 @@ describe('useDocsRouter', () => {
         );
 
         expect(screen.getByRole('link', { name: 'Gates' }).tagName).toBe('A');
+    });
+});
+
+describe('an href that is not a web page', () => {
+    const unsafe = [
+        'javascript:alert(1)',
+        'JavaScript:alert(1)',
+        '  javascript:alert(1)',
+        'java\nscript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'vbscript:msgbox(1)',
+    ];
+
+    it.each(unsafe)('draws %j as inert text, not a link', (href) => {
+        render(<DocsLink href={href}>Runs</DocsLink>);
+
+        expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.getByText('Runs')).not.toHaveAttribute('href');
+    });
+
+    it.each(unsafe)("never hands %j to the host's link", (href) => {
+        const Link = vi.fn(({ href: to, children }: DocsLinkProps) => <a href={to}>{children}</a>);
+
+        render(
+            <DocsRouterProvider Link={Link}>
+                <DocsLink href={href} className="text-docs-accent">
+                    Runs
+                </DocsLink>
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+        expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.getByText('Runs')).toHaveClass('text-docs-accent');
+    });
+
+    it.each(unsafe)("never navigates to %j", async (href) => {
+        const navigate = vi.fn();
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <Go to={href} />
+            </DocsRouterProvider>,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it.each(['/docs/runs', 'runs', '../runs', '#gates', '?q=gate', 'https://example.com/docs', 'http://example.com/'])(
+        'links to %j',
+        (href) => {
+            render(<DocsLink href={href}>Runs</DocsLink>);
+
+            expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', href);
+        },
+    );
+});
+
+describe('navigate', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    /** Puts a stand-in for window.location in place, to see what the default navigate loads. */
+    const stubLocation = () => {
+        const assign = vi.fn();
+        vi.stubGlobal('location', { href: 'https://docs.example.com/docs/runs', assign });
+
+        return assign;
+    };
+
+    it.each(['javascript:alert(document.domain)', 'data:text/html,<script>alert(1)</script>'])(
+        'never loads %j without a provider',
+        async (href) => {
+            const assign = stubLocation();
+
+            render(<Go to={href} />);
+            await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+            expect(assign).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(['/docs/gates', 'https://example.com/docs/gates'])('loads %j without a provider', async (href) => {
+        const assign = stubLocation();
+
+        render(<Go to={href} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(assign).toHaveBeenCalledWith(href);
+    });
+
+    it.each(['/docs/gates', 'https://example.com/docs/gates'])("hands %j to the host's navigate", async (href) => {
+        const navigate = vi.fn();
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <Go to={href} />
+            </DocsRouterProvider>,
+        );
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(navigate).toHaveBeenCalledWith(href);
     });
 });
