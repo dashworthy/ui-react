@@ -302,6 +302,7 @@ A `Problem` is `{ severity, message }`, with what else you have:
 | `collapsible`, `defaultOpen`, `open`, `onOpenChange` | Folding, as above. |
 | `headingLevel` | 2 (default) to 6, to fit your page's outline. |
 | `wholeLabel` | The name of the group about the whole. |
+| `className` | Classes for the list's outer box, such as its margin. Dropped while `empty="hidden"` shows nothing. |
 
 ## Develop
 
