@@ -11,6 +11,13 @@
  * alone: they draw as space, and prose uses them.
  */
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
+
+/**
+ * The characters the rule can mark (see HIDDEN), one character long, for a view that draws its own
+ * marks and adds characters of its own to them, such as a code view. Whether one in a text is drawn
+ * as a mark is isHiddenAt's to say.
+ */
+export const HIDDEN_CHARACTER = HIDDEN;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
 const LETTER = /[\p{L}\p{M}]/u;
@@ -179,6 +186,17 @@ function isHidden(text: string, index: number, code: number): boolean {
     }
 
     return true;
+}
+
+/**
+ * Whether the character at `index` of a text is one the rule draws as a mark: one of HIDDEN_CHARACTER,
+ * and not a joiner or selector that shapes a word or an emoji there (see isHidden). The rule
+ * markHiddenCharacters uses, for a view that draws its own marks.
+ */
+export function isHiddenAt(text: string, index: number): boolean {
+    const code = text.codePointAt(index);
+
+    return code !== undefined && HIDDEN.test(String.fromCodePoint(code)) && isHidden(text, index, code);
 }
 
 /** At most this many marks are drawn in one text; past it, one mark counts the hidden characters left out. */
