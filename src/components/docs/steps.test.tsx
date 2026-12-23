@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { stylesheetFor, winner } from '../../lib/docs/cascade';
-import { below, colourOf } from '../../lib/docs/contrast';
+import { below, docsColor } from '../../test-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { Step, Steps } from './steps';
 
@@ -123,10 +123,24 @@ describe('Steps', () => {
 
         expect(
             below(4.5, [
-                ['number', colourOf(item.firstElementChild!.className, 'text')],
-                ['lead', colourOf(item.querySelector('.min-w-0 > div')!.className, 'text')],
+                ['number', docsColor(item.firstElementChild!.className, 'text')],
+                ['lead', docsColor(item.querySelector('.min-w-0 > div')!.className, 'text')],
             ]),
         ).toEqual([]);
+    });
+
+    it("draws a number's circle with a border style of its own, so it shows in a shadow root too", async () => {
+        const { container } = render(
+            <Steps>
+                <Step lead="Edit the flow." />
+            </Steps>,
+        );
+        const number = screen.getByRole('listitem').firstElementChild!;
+        const sheet = await stylesheetFor(container);
+
+        // Tailwind's `border` reads --tw-border-style, which only an @property rule sets, and a shadow root registers none.
+        expect(winner(number, ['border-style'], sheet)?.value).toBe('solid');
+        expect(winner(number, ['border-width'], sheet)?.value).toBe('1px');
     });
 
     it('hydrates the HTML the server drew, with no mismatch', async () => {

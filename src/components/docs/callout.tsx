@@ -35,7 +35,8 @@ export function Callout({ variant, children }: CalloutProps) {
         <div
             role="note"
             className={cn(
-                'my-7 flex flex-col gap-2 rounded-[2px] border bg-white px-5 py-4 text-docs-ink',
+                // Its own border style and width: `border` reads a variable that a shadow root does not set.
+                'my-7 flex flex-col gap-2 rounded-[2px] border-solid [border-width:1px] bg-white px-5 py-4 text-docs-ink',
                 box,
             )}
         >

@@ -1,5 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useId, useState } from 'react';
+import type { ComponentProps, KeyboardEvent } from 'react';
 
+import { FOCUS } from '../../lib/docs/tokens';
+import { cn } from '../../lib/utils';
 import { docsPage, docsStoryParameters } from './docs-story';
 import {
     choiceClass,
@@ -50,16 +54,101 @@ export const Default: Story = {};
 
 export const Untitled: Story = { args: { title: null } };
 
-/** A docs block puts its tabs after the dots and its actions, such as Copy, at the right. */
+/** The package managers the tabs offer, each with its install command. */
+const INSTALLS = [
+    { name: 'npm', verb: 'i' },
+    { name: 'pnpm', verb: 'add' },
+    { name: 'yarn', verb: 'add' },
+] as const;
+
+/**
+ * Tabs such as a code block's: the selected one has white text, a sky
+ * underline (3:1 or more on the bar) and `aria-selected`; the arrow keys move
+ * between them. Each controls the panel below the bar, which the selected
+ * one labels. They and Copy show focus in the docs focus style, FOCUS.ring,
+ * which stands out on the dark bar.
+ */
+function PackageTabs({ id, selected, onSelect }: { id: string; selected: number; onSelect: (n: number) => void }) {
+    const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+
+        if (step !== 0) {
+            const next = (selected + step + INSTALLS.length) % INSTALLS.length;
+            onSelect(next);
+            (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+        }
+    };
+
+    return (
+        <div role="tablist" aria-label="Package manager" className="flex gap-3">
+            {INSTALLS.map(({ name }, n) => (
+                <button
+                    key={name}
+                    id={`${id}-tab-${n}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={n === selected}
+                    aria-controls={`${id}-panel`}
+                    tabIndex={n === selected ? 0 : -1}
+                    onClick={() => onSelect(n)}
+                    onKeyDown={move}
+                    className={cn(
+                        n === selected
+                            ? '[border-bottom-style:solid] [border-bottom-width:2px] border-sky-400 py-1 text-xs text-white'
+                            : '[border-bottom-style:solid] [border-bottom-width:2px] border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200',
+                        FOCUS.ring,
+                    )}
+                >
+                    {name}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/** A window whose tabs choose the package manager, and whose panel shows its install command. */
+function InstallWindow(props: ComponentProps<typeof TerminalWindow>) {
+    const id = useId();
+    const [selected, setSelected] = useState(0);
+    const { name, verb } = INSTALLS[selected];
+
+    return (
+        <TerminalWindow {...props} tabs={<PackageTabs id={id} selected={selected} onSelect={setSelected} />}>
+            <pre
+                id={`${id}-panel`}
+                role="tabpanel"
+                aria-labelledby={`${id}-tab-${selected}`}
+                tabIndex={0}
+                // Its focus is a solid sky-400 outline 2px inside its edge. Not FOCUS.ring: the window clips what draws outside
+                // the panel. An outline, as forced colours drop a box-shadow. No --tw-* variable, which a shadow root never gets.
+                className="px-4 py-3 font-mono text-[13px] leading-[1.75] outline-none focus-visible:outline-solid focus-visible:[outline-width:2px] focus-visible:-outline-offset-2 focus-visible:outline-sky-400"
+            >
+                <span className="block">
+                    <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.prompt}>$ </TerminalPrefix>
+                    <span className={TERMINAL_TOKEN_CLASSES.name}>{name}</span>{' '}
+                    <span className={TERMINAL_TOKEN_CLASSES.subcommand}>{verb}</span>{' '}
+                    <span className={TERMINAL_TOKEN_CLASSES.plain}>@dashworthy/ui-react</span>
+                </span>
+            </pre>
+        </TerminalWindow>
+    );
+}
+
+/**
+ * A docs block puts its tabs after the dots and its actions, such as Copy, at
+ * the right, and the title between them. The window has no tabs of its own:
+ * it draws the ones it is given, and the block that owns them marks the
+ * selected one and shows its panel, as here.
+ */
 export const WithTabsAndActions: Story = {
     args: {
-        tabs: <span className="text-xs text-zinc-300">npm · pnpm</span>,
         actions: (
-            <button type="button" className="h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300">
+            <button type="button" className={cn('h-7 rounded-[2px] border-solid [border-width:1px] border-white/15 px-2.5 text-xs text-slate-300', FOCUS.ring)}>
                 Copy
             </button>
         ),
     },
+    render: (args) => <InstallWindow {...args} />,
 };
 
 /** Each line kind with its prefix, hidden from screen readers, and a prompt box whose ❯ marks the chosen answer. */

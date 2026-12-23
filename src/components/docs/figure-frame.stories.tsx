@@ -12,7 +12,7 @@ const meta = {
         caption: 'a flow, from start to end',
         label: 'A flow, from start to end',
         children: (
-            <div className="flex h-32 items-center justify-center rounded-[2px] border border-dashed border-docs-line text-sm text-docs-body">
+            <div className="flex h-32 items-center justify-center rounded-[2px] border-dashed [border-width:1px] border-docs-line text-sm text-docs-body">
                 The figure&apos;s content
             </div>
         ),
