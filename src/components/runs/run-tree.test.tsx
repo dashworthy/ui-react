@@ -2641,7 +2641,13 @@ describe('RunTree review fixes, round 3', () => {
             placed((element) =>
                 element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 100 + shift } : null,
             );
-            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />);
+            const view = () => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view());
+
+            /* A draw once all is mounted, so every guard has measured its button. */
+            rerender(view());
             ms = 1_000;
             fireEvent.pointerOver(card('a'));
             shift = 160;
