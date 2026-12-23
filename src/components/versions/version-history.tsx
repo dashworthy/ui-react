@@ -39,6 +39,18 @@ export type PointerMove = {
     reason: string;
 };
 
+/** What `onPublish` and `onRollback` get with the version and the reason. */
+export type VersionActionContext = {
+    /**
+     * The published version's number as the dialog opened, null for none.
+     * Send it so the server can refuse the move if the pointer has moved since
+     * (a compare-and-set).
+     */
+    from: number | null;
+    /** Aborts when the user abandons the send with Cancel, Escape or the close button. */
+    signal: AbortSignal;
+};
+
 export type VersionHistoryProps = {
     versions: readonly VersionItem[];
     /** The list's heading; `Versions` when absent. */
@@ -60,11 +72,19 @@ export type VersionHistoryProps = {
     onView?: (version: VersionItem) => void;
     /** Compares two picked versions, the older first. */
     onCompare?: (older: VersionItem, newer: VersionItem) => void;
-    /** Publishes a version newer than the published one; a rejection's message shows in the dialog. */
-    onPublish?: (version: VersionItem, reason: string) => PromiseLike<unknown> | void;
-    /** Rolls the pointer back to an older version; a rejection's message shows in the dialog. */
-    onRollback?: (version: VersionItem, reason: string) => PromiseLike<unknown> | void;
-    /** The host's message about the reason, such as Inertia's `errors.reason`. */
+    /**
+     * Publishes a version newer than the published one. A rejection's message
+     * shows in the dialog, as `ReasonDialog`'s `onConfirm` describes; so does a
+     * confirm the version no longer allows, which sends nothing.
+     */
+    onPublish?: (version: VersionItem, reason: string, context: VersionActionContext) => PromiseLike<unknown> | void;
+    /** Rolls the pointer back to an older version; as `onPublish`. */
+    onRollback?: (version: VersionItem, reason: string, context: VersionActionContext) => PromiseLike<unknown> | void;
+    /**
+     * The host's message about the reason, such as Inertia's `errors.reason`.
+     * A change reaches only the dialog open as it changes: a message set
+     * before an action's dialog opens never shows in it.
+     */
     reasonError?: string | null;
     reasonMinLength?: number;
     reasonMaxLength?: number;
@@ -87,7 +107,10 @@ export type VersionHistoryProps = {
     className?: string;
 };
 
-type Action = { kind: 'publish' | 'rollback'; version: VersionItem };
+/** A publish or roll back whose dialog is open, with the published version as it opened. */
+type Action = { kind: 'publish' | 'rollback'; version: VersionItem; from: number | null };
+
+const LOAD_FAILED = "Couldn't load more versions. Try again.";
 
 /** Whether `value` can be awaited as a promise: a promise from any realm, or any thenable. */
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
@@ -166,6 +189,9 @@ export function VersionHistory({
     const nowMs = useMinuteClock(now);
     const [pickedState, setPicked] = useState<number[]>([]);
     const [action, setAction] = useState<Action | null>(null);
+    // The host's message as last drawn, and the open action's share of it: only a change while it is open.
+    const [errorSeen, setErrorSeen] = useState(reasonError);
+    const [actionError, setActionError] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState<string | null>(null);
     // Counts the loads that have settled; the effect after each one moves focus and forgets the load.
@@ -180,6 +206,48 @@ export function VersionHistory({
     // A pick whose version has left the list is dropped, so it does not come back picked.
     const picked = pickedState.filter((number) => listed.has(number));
     const hasPointer = published !== undefined;
+    // Publish is offered on a draft, roll back on a version older than the published one.
+    const isDraft = (number: number) => hasPointer && (published === null || number > published);
+    const isOlder = (number: number) => hasPointer && published !== null && number < published;
+
+    if (reasonError !== errorSeen) {
+        setErrorSeen(reasonError);
+        setActionError(action === null ? null : reasonError);
+    }
+
+    const startAction = (kind: Action['kind'], version: VersionItem) => {
+        acted.current = false;
+        setActionError(null);
+        setAction({ kind, version, from: published ?? null });
+    };
+
+    /** Sends the open action, if the version still allows it and the host still offers it. */
+    const confirmAction = async ({ kind, version, from }: Action, reason: string, signal: AbortSignal) => {
+        const send = kind === 'publish' ? onPublish : onRollback;
+
+        if (send === undefined) {
+            throw new Error(
+                kind === 'publish'
+                    ? `Version ${version.number} can no longer be published here.`
+                    : `Version ${version.number} can no longer be rolled back to here.`,
+            );
+        }
+
+        if (kind === 'publish' ? !isDraft(version.number) : !isOlder(version.number)) {
+            throw new Error(
+                kind === 'publish'
+                    ? `Version ${version.number} is no longer newer than the published version.`
+                    : `Version ${version.number} is no longer older than the published version.`,
+            );
+        }
+
+        await send(version, reason, { from, signal });
+
+        // An abandoned send's late result moves no focus.
+        if (!signal.aborted) {
+            acted.current = true;
+        }
+    };
     const pickedVersions = sorted.filter((version) => picked.includes(version.number)).reverse();
 
     useEffect(() => {
@@ -207,6 +275,9 @@ export function VersionHistory({
         loadedFrom.current = sorted.length;
         setLoadError(null);
 
+        let refused = false;
+        let rejection: unknown;
+
         try {
             const answer = onLoadMore();
 
@@ -214,11 +285,17 @@ export function VersionHistory({
                 setLoading(true);
                 await answer;
             }
-        } catch (rejection) {
-            setLoadError(rejectionMessage(rejection, "Couldn't load more versions. Try again."));
+        } catch (caught) {
+            refused = true;
+            rejection = caught;
         } finally {
+            // Settled: the list stops loading before anything else.
             setLoading(false);
             setLoadsSettled((count) => count + 1);
+        }
+
+        if (refused) {
+            setLoadError(rejectionMessage(rejection, LOAD_FAILED));
         }
     };
 
@@ -265,10 +342,9 @@ export function VersionHistory({
                 <ol aria-labelledby={listName} aria-busy={loading} className="grid gap-2">
                     {sorted.map((version) => {
                         const isPublished = hasPointer && version.number === published;
-                        const isDraft = hasPointer && (published === null || version.number > published);
-                        const canPublish = onPublish !== undefined && isDraft;
-                        const canRollback =
-                            onRollback !== undefined && hasPointer && published !== null && version.number < published;
+                        const draft = isDraft(version.number);
+                        const canPublish = onPublish !== undefined && draft;
+                        const canRollback = onRollback !== undefined && isOlder(version.number);
                         const isPicked = picked.includes(version.number);
 
                         return (
@@ -282,7 +358,7 @@ export function VersionHistory({
                                     }
                                 }}
                                 tabIndex={-1}
-                                className="grid gap-1 rounded-md border p-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                className="grid gap-1 rounded-md border p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                             >
                                 <div className="flex flex-wrap items-center gap-2">
                                     {onCompare !== undefined && (
@@ -295,15 +371,18 @@ export function VersionHistory({
                                     )}
                                     <span className="font-medium">Version {version.number}</span>
                                     {isPublished && <Badge variant="success">Published</Badge>}
-                                    {isDraft && <Badge variant="outline">Draft</Badge>}
+                                    {draft && <Badge variant="outline">Draft</Badge>}
                                 </div>
                                 <p className="text-sm text-muted-foreground">
-                                    Saved by {version.author}
+                                    {/* Isolated, so a name with a direction mark cannot reorder what follows it. */}
+                                    Saved by <bdi>{version.author}</bdi>
                                     <When at={version.savedAt} now={nowMs} timeZone={timezone} />
                                     {version.runCount !== undefined && ` · ${runs(version.runCount)}`}
                                 </p>
                                 {version.reason.trim() !== '' && (
-                                    <p className="text-sm break-words whitespace-pre-wrap">{version.reason}</p>
+                                    <p className="text-sm break-words whitespace-pre-wrap">
+                                        <bdi>{version.reason}</bdi>
+                                    </p>
                                 )}
                                 {(onView !== undefined || canPublish || canRollback) && (
                                     <div className="flex flex-wrap gap-2 pt-1">
@@ -316,7 +395,7 @@ export function VersionHistory({
                                             <Button
                                                 size="sm"
                                                 variant="outline"
-                                                onClick={() => setAction({ kind: 'publish', version })}
+                                                onClick={() => startAction('publish', version)}
                                             >
                                                 Publish<span className="sr-only"> version {version.number}</span>
                                             </Button>
@@ -325,7 +404,7 @@ export function VersionHistory({
                                             <Button
                                                 size="sm"
                                                 variant="outline"
-                                                onClick={() => setAction({ kind: 'rollback', version })}
+                                                onClick={() => startAction('rollback', version)}
                                             >
                                                 Roll back<span className="sr-only"> to version {version.number}</span>
                                             </Button>
@@ -374,11 +453,13 @@ export function VersionHistory({
                                             {move.from !== null && ` (was version ${move.from})`}
                                         </span>
                                         <span className="text-muted-foreground">
-                                            by {move.by}
+                                            by <bdi>{move.by}</bdi>
                                             <When at={move.at} now={nowMs} timeZone={timezone} />
                                         </span>
                                         {move.reason.trim() !== '' && (
-                                            <span className="break-words whitespace-pre-wrap">{move.reason}</span>
+                                            <span className="break-words whitespace-pre-wrap">
+                                                <bdi>{move.reason}</bdi>
+                                            </span>
                                         )}
                                     </li>
                                 ))}
@@ -393,6 +474,7 @@ export function VersionHistory({
                     onOpenChange={(open) => {
                         if (!open) {
                             setAction(null);
+                            setActionError(null);
                         }
                     }}
                     title={
@@ -413,13 +495,8 @@ export function VersionHistory({
                     variant={action.kind === 'rollback' ? 'destructive' : 'default'}
                     minLength={reasonMinLength}
                     maxLength={reasonMaxLength}
-                    error={reasonError}
-                    onConfirm={async (reason) => {
-                        const send = action.kind === 'publish' ? onPublish : onRollback;
-
-                        await send?.(action.version, reason);
-                        acted.current = true;
-                    }}
+                    error={actionError}
+                    onConfirm={(reason, { signal }) => confirmAction(action, reason, signal)}
                     onCloseAutoFocus={(event) => {
                         // After a publish or roll back the button may be gone: focus goes to the version's row.
                         if (acted.current) {

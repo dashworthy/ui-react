@@ -30,6 +30,9 @@ function renderHistory(props: Partial<VersionHistoryProps> = {}, timezone = 'UTC
     return { user, rerender };
 }
 
+/** What `onPublish` and `onRollback` get after the reason, with the published version seen as the dialog opened. */
+const sentFrom = (from: number | null) => ({ from, signal: expect.any(AbortSignal) });
+
 /** The list item for version `number`. */
 const item = (number: number) =>
     screen.getAllByRole('listitem').find((li) => within(li).queryByText(`Version ${number}`)) as HTMLElement;
@@ -135,7 +138,7 @@ describe('VersionHistory', () => {
         await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
         await user.click(within(dialog).getByRole('button', { name: 'Publish version 3' }));
 
-        expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now');
+        expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now', sentFrom(2));
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(item(3)).toHaveFocus();
     });
@@ -162,7 +165,7 @@ describe('VersionHistory', () => {
         await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Version 2 broke the gate');
         await user.click(confirm);
 
-        expect(onRollback).toHaveBeenCalledWith(v1, 'Version 2 broke the gate');
+        expect(onRollback).toHaveBeenCalledWith(v1, 'Version 2 broke the gate', sentFrom(2));
     });
 
     it('keeps the dialog open with the refusal when a publish fails, and gives focus back to the button on cancel', async () => {
@@ -428,5 +431,139 @@ describe('VersionHistory', () => {
         await user.click(screen.getByRole('button', { name: 'Load more versions' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('The server is busy. Try again in a minute.');
+    });
+
+    it('refuses, and sends nothing, when the version is no longer newer than the published one at confirm', async () => {
+        const onPublish = vi.fn();
+        const { user, rerender } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        // Someone else publishes a newer version, and the host refreshes.
+        rerender({ versions: [...versions, { ...v3, number: 4 }], published: 4, onPublish });
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Version 3 is no longer newer than the published version.',
+        );
+        expect(onPublish).not.toHaveBeenCalled();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('refuses, and sends nothing, when the version is no longer older than the published one at confirm', async () => {
+        const onRollback = vi.fn();
+        const { user, rerender } = renderHistory({ published: 2, onRollback });
+
+        await user.click(screen.getByRole('button', { name: 'Roll back to version 1' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Version 2 broke the gate');
+        rerender({ published: 1, onRollback });
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Roll back to version 1' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Version 1 is no longer older than the published version.',
+        );
+        expect(onRollback).not.toHaveBeenCalled();
+    });
+
+    it('refuses, and stays open, when the host takes its callback away while the dialog is open', async () => {
+        const { user, rerender } = renderHistory({ published: 2, onPublish: vi.fn() });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        rerender({ published: 2, onPublish: undefined });
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Version 3 can no longer be published here.');
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('sends the published version seen as the dialog opened, so the host can refuse a move it did not expect', async () => {
+        const onPublish = vi.fn();
+        const { user, rerender } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        // Version 3 is still newer, so the dialog sends it; the host's server compares 2 with what it holds.
+        rerender({ published: 1, onPublish });
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+
+        expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now', sentFrom(2));
+    });
+
+    it("shows no host message from another action's refusal: a publish's 422, then a roll back's 500", async () => {
+        const refusals: ((reason: unknown) => void)[] = [];
+        const refuse = () => new Promise<void>((_, fail) => refusals.push(fail));
+        const props = { published: 2, onPublish: vi.fn(refuse), onRollback: vi.fn(refuse) };
+        const { user, rerender } = renderHistory(props);
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Short');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+        // As an Inertia host does: the errors bag gets the message, and the visit fails.
+        rerender({ ...props, reasonError: 'The reason must be at least 20 characters.' });
+        await act(async () => refusals[0]({ status: 422 }));
+        expect(screen.getByRole('alert')).toHaveTextContent('The reason must be at least 20 characters.');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        await user.click(screen.getByRole('button', { name: 'Roll back to version 1' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Version 2 broke the gate on every run');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Roll back to version 1' }));
+        // A 500 leaves Inertia's errors bag as it was.
+        await act(async () => refusals[1]({ status: 500 }));
+
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveAccessibleDescription(
+            "That didn't work. Try again.",
+        );
+    });
+
+    it('abandons a publish that never settles with Cancel: aborts its signal, and its late result moves no focus', async () => {
+        let resolve!: () => void;
+        const onPublish = vi.fn(
+            (_version: VersionItem, _reason: string, _sent: { signal: AbortSignal }) =>
+                new Promise<void>((done) => (resolve = done)),
+        );
+        const { user } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(onPublish.mock.calls[0][2].signal.aborted).toBe(true);
+        expect(screen.getByRole('button', { name: 'Publish version 3' })).toHaveFocus();
+
+        await act(async () => resolve());
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.getByRole('button', { name: 'Publish version 3' })).toHaveFocus();
+    });
+
+    it('says loading more failed, and stays usable, when the rejection carries a message that is not a string', async () => {
+        const onLoadMore = vi.fn(() => Promise.reject(Object.assign(new Error(), { message: { text: 'Busy' } })));
+        const { user } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load more versions. Try again.");
+        expect(screen.getByRole('button', { name: 'Load more versions' })).toBeEnabled();
+    });
+
+    it('keeps each author, mover and reason from reordering the text around it', () => {
+        const flip = '‮';
+        renderHistory({
+            versions: [{ ...v1, author: `Mallory${flip}`, reason: `Fixes it${flip}` }],
+            published: 1,
+            pointerLog: [{ kind: 'publish', from: null, to: 1, by: `Mallory${flip}`, at: '2026-12-21T10:00:00Z', reason: `Ships it${flip}` }],
+        });
+
+        const isolated = [...document.querySelectorAll('bdi')].map((element) => element.textContent);
+
+        expect(isolated).toEqual(
+            expect.arrayContaining([`Mallory${flip}`, `Fixes it${flip}`, `Ships it${flip}`]),
+        );
+        expect(isolated.filter((text) => text === `Mallory${flip}`)).toHaveLength(2);
+        // What follows a name is outside it: who and when stay in order.
+        expect(item(1).querySelector('bdi')?.nextSibling?.textContent).toMatch(/^ · /);
     });
 });
