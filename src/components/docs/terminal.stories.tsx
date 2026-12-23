@@ -1,4 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 import { docsPage, docsStoryParameters } from './docs-story';
 import {
@@ -50,10 +52,56 @@ export const Default: Story = {};
 
 export const Untitled: Story = { args: { title: null } };
 
-/** A docs block puts its tabs after the dots and its actions, such as Copy, at the right. */
+/**
+ * Tabs such as a code block's: the selected one has white text, a sky
+ * underline (3:1 or more on the bar) and `aria-selected`; the arrow keys move
+ * between them.
+ */
+function PackageTabs() {
+    const names = ['npm', 'pnpm', 'yarn'];
+    const [selected, setSelected] = useState(0);
+    const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+
+        if (step !== 0) {
+            const next = (selected + step + names.length) % names.length;
+            setSelected(next);
+            (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+        }
+    };
+
+    return (
+        <div role="tablist" aria-label="Package manager" className="flex gap-3">
+            {names.map((name, n) => (
+                <button
+                    key={name}
+                    type="button"
+                    role="tab"
+                    aria-selected={n === selected}
+                    tabIndex={n === selected ? 0 : -1}
+                    onClick={() => setSelected(n)}
+                    onKeyDown={move}
+                    className={
+                        n === selected
+                            ? 'border-b-2 border-sky-400 py-1 text-xs text-white'
+                            : 'border-b-2 border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200'
+                    }
+                >
+                    {name}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * A docs block puts its tabs after the dots and its actions, such as Copy, at
+ * the right. The window has no tabs of its own: it draws the ones it is
+ * given, and the block that owns them marks the selected one, as here.
+ */
 export const WithTabsAndActions: Story = {
     args: {
-        tabs: <span className="text-xs text-zinc-300">npm · pnpm</span>,
+        tabs: <PackageTabs />,
         actions: (
             <button type="button" className="h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300">
                 Copy

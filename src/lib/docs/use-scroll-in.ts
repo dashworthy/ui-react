@@ -13,13 +13,21 @@ import { watchScrollIn, whenPrinting } from './scroll-in';
  * prefers reduced motion, for a figure already in view when the page draws
  * it, for a page being printed, when the duration changes and for a duration
  * that is not a finite number above 0, the time is END and the figure is
- * drawn whole, as it is without animation. Every part keeps its place from
- * the start: only opacity, transforms and strokes change, so nothing moves
- * the page.
+ * drawn whole, as it is without animation. A play lasts at most 10 seconds
+ * (LONGEST_PLAY_MS): a figure fits its schedule to that, as a longer one is
+ * drawn whole at 10 seconds. Every part keeps its place from the start: only
+ * opacity, transforms and strokes change, so nothing moves the page.
  */
 
 /** The time at which every part is drawn: the figure as it is when still. */
 export const END = Number.POSITIVE_INFINITY;
+
+/**
+ * The longest a play lasts, in ms. A figure fits its schedule to it: one of
+ * many parts shortens the gaps between them, or plays only the first parts.
+ * A figure re-renders every frame while it plays.
+ */
+export const LONGEST_PLAY_MS = 10_000;
 
 function prefersStill(): boolean {
     return (
@@ -57,7 +65,7 @@ export function useScrollIn(
         const tick = (now: number) => {
             const elapsed = now - begun;
 
-            if (elapsed >= duration) {
+            if (elapsed >= Math.min(duration, LONGEST_PLAY_MS)) {
                 setTime(END);
 
                 return;

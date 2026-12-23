@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { compile } from '@tailwindcss/node';
-import { render, screen } from '@testing-library/react';
+import { composeStories } from '@storybook/react-vite';
+import { compile, optimize } from '@tailwindcss/node';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { FigureFrame } from './components/docs/figure-frame';
@@ -12,6 +13,7 @@ import {
     TERMINAL_TOKEN_CLASSES,
     TerminalWindow,
 } from './components/docs/terminal';
+import * as terminalStories from './components/docs/terminal.stories';
 
 /*
  * The docs' text colours against what they are drawn on: 4.5:1 for text
@@ -135,6 +137,25 @@ async function build(candidates: string[]): Promise<string> {
     return compiler.build(candidates);
 }
 
+/** The colour of the bottom border a class list sets, such as `border-sky-400` or `border-b-[#38bdf8]`. */
+function borderColour(classes: string): string {
+    for (const name of classes.split(/\s+/)) {
+        const arbitrary = /^border-(?:b-)?\[(#[0-9a-f]{6})\]$/i.exec(name);
+
+        if (arbitrary) {
+            return arbitrary[1];
+        }
+
+        const named = /^border-(?:b-)?([a-z]+-\d{2,3})$/.exec(name);
+
+        if (named && tailwind[`color-${named[1]}`]) {
+            return tailwind[`color-${named[1]}`];
+        }
+    }
+
+    throw new Error(`No border colour in: ${classes}`);
+}
+
 /** Each pair below `minimum`, as `name on background: ratio`. */
 function below(minimum: number, pairs: [string, string, string, string][]): string[] {
     return pairs
@@ -175,6 +196,15 @@ describe('the docs article colours', () => {
 
     it('draws list bullets at 3:1 on the page, white and the surface', () => {
         expect(below(3, backgrounds.map(([on, background]) => ['tw-prose-bullets', prose['tw-prose-bullets'], on, background] as [string, string, string, string]))).toEqual([]);
+    });
+
+    it("prints a writer's plain pre in its own colours, not light text on the white page", async () => {
+        const css = optimize(await build(['prose', 'docs-prose'])).code;
+        const pre = /\.docs-prose :where\(pre\):not\(:where\(\.not-prose, ?\.not-prose \*\)\)\s*\{([^}]*)\}/g;
+        const bodies = [...css.matchAll(pre)].map((match) => match[1]).join('\n');
+
+        expect(bodies).toMatch(/(?:^|[\s;])print-color-adjust:\s*exact/);
+        expect(bodies).toMatch(/-webkit-print-color-adjust:\s*exact/);
     });
 
     it("draws a writer's plain pre as a terminal draws code", () => {
@@ -259,6 +289,23 @@ describe('the terminal colours', () => {
 
         expect(css).toMatch(/(?:^|[\s;{])print-color-adjust:\s*exact/);
         expect(css).toMatch(/-webkit-print-color-adjust:\s*exact/);
+    });
+
+    it('marks the selected tab of a window with tabs by more than colour, at 3:1 on the bar, and to screen readers', () => {
+        const { WithTabsAndActions } = composeStories(terminalStories);
+
+        render(<WithTabsAndActions />);
+
+        const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
+        const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
+        const bar = 'var(--docs-terminal-bar)';
+
+        expect(tabs.length).toBeGreaterThan(1);
+        expect(selected).toHaveLength(1);
+        expect(tabs.filter((tab) => tab.getAttribute('aria-selected') === 'false')).toHaveLength(tabs.length - 1);
+        expect(selected[0]).toHaveClass('border-b-2');
+        expect(below(3, [['selected tab underline', borderColour(selected[0].className), 'docs-terminal-bar', bar]])).toEqual([]);
+        expect(below(4.5, tabs.map((tab) => [`tab ${tab.textContent}`, textColour(tab.className), 'docs-terminal-bar', bar] as [string, string, string, string]))).toEqual([]);
     });
 
     it('keeps the title at 4.5:1 on the bar', () => {

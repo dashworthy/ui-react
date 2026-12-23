@@ -69,6 +69,51 @@ describe('useScrollIn', () => {
         expect(shown()).toBe('playing');
     });
 
+    it.each([
+        [4000, 0.07, 0.08],
+        [8000, 0.03, 0.04],
+        [32_000, 0.001, 0.01],
+    ])('plays a %ipx figure in an 800px window not at %s of it, but at %s: once it fills 40%% of the window', (height, before, at) => {
+        render(<Figure />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0, height, viewport: 800 });
+        observer.report({ ratio: before, height, viewport: 800 });
+
+        expect(observer.disconnected).toBe(false);
+
+        observer.report({ ratio: at, height, viewport: 800 });
+
+        expect(observer.disconnected).toBe(true);
+        expect(shown()).toBe('playing');
+    });
+
+    it('plays a figure so tall that the observer cannot report it again in the window at first sight', () => {
+        render(<Figure />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0, height: 200_000, viewport: 800 });
+        // Its next report would be at 1%, 2000px: more than the window shows.
+        observer.report({ ratio: 0.001, height: 200_000, viewport: 800 });
+
+        expect(observer.disconnected).toBe(true);
+    });
+
+    it('plays a figure for 10 seconds at most', () => {
+        render(<Figure duration={60_000} />);
+
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 0.4 });
+        act(() => vi.advanceTimersByTime(9_900));
+
+        expect(shown()).toBe('playing');
+
+        act(() => vi.advanceTimersByTime(200));
+
+        expect(shown()).toBe('whole');
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('plays a 3000px figure in a pane 64px shorter than a 1000px window', () => {
         render(<Figure />);
         const observer = lastObserver();

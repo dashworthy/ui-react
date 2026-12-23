@@ -60,6 +60,21 @@ describe('the prefixes', () => {
         expect(spoken(container)).toBe('r-12 waits at plan');
     });
 
+    it('draws the ⎿ lead-in and the indent of later output lines in cells of the same fixed width', () => {
+        const { container } = render(
+            <pre>
+                <OutputLine text="r-12 waits at plan" first />
+                <OutputLine text="r-13 waits at build" first={false} />
+            </pre>,
+        );
+        const [lead, indent] = Array.from(container.querySelectorAll('[aria-hidden="true"]'));
+
+        // The ⎿ may come from a fallback font wider than the code font, so the cell, not the text, sets the width.
+        expect(lead.textContent).toHaveLength(indent.textContent?.length ?? 0);
+        expect(lead).toHaveClass('w-[5ch]', 'flex-none');
+        expect(indent).toHaveClass('w-[5ch]', 'flex-none');
+    });
+
     it('hides a prefix such as $ or ⏺ from screen readers, and from a copy', () => {
         const { container } = render(
             <p>

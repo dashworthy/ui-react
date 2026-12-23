@@ -5,9 +5,16 @@ import type { AnchorHTMLAttributes, ComponentType, ReactNode } from 'react';
  * How the docs components link and move between pages. They never import a
  * router: the host passes its own link component and navigate function, such
  * as React Router's or Inertia's. Without a provider, a link is a plain <a>
- * and navigating loads the page. Only web pages are followed: an http or
- * https URL, a path or a hash. Any other href, such as javascript: or data:,
- * draws as inert text and never reaches the host.
+ * and navigating loads the page.
+ *
+ * Only web pages are followed: an http or https URL, a path, a query or a
+ * hash. Any other href, such as javascript: or data:, draws as inert text
+ * and never reaches the host. And only a page of this site, an href with no
+ * origin of its own, reaches the host's link and navigate: a client-side
+ * router such as Inertia's fetches the page it is given, with the reader's
+ * tokens, and draws what comes back. A page of another site, including a
+ * `//host` href that looks like a path, is a plain <a href>, and navigate
+ * loads it with location.assign.
  */
 
 /** The props a docs link gets: an anchor's, with `href` always set. */
@@ -17,58 +24,101 @@ export type DocsLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 
 export type DocsRouter = {
     /**
-     * Draws a link to another page of the site. The one useDocsRouter gives
-     * back draws as DocsLink does: an href that is not a web page draws an
-     * anchor with no href, and never reaches the host's link.
+     * Draws a link to another page. The one useDocsRouter gives back draws as
+     * DocsLink does: the host's link for a page of this site, a plain <a href>
+     * for another site's page, and an anchor with no href for anything else.
      */
     Link: ComponentType<DocsLinkProps>;
     /** Goes to a page, such as the one a search result names. */
     navigate: (href: string) => void;
 };
 
-/**
- * Whether an href is a web page: an http or https URL, or one relative to the
- * page, such as a path or a hash. Another site's page is one too, such as an
- * older version's docs. A relative href is read against a fixed http base,
- * not the page's location: a link also draws on the server, which has none,
- * and a relative href cannot change the scheme.
- */
-function isWebPage(href: string): boolean {
+/** Two fixed bases a relative href is read against: no other origin is either. */
+const BASES = ['http://docs.invalid/', 'http://other.invalid/'] as const;
+
+/** The origin an href resolves to from a base, or null if it does not parse. */
+function originFrom(href: string, base: string): { protocol: string; origin: string } | null {
     try {
         // The URL parser drops the spaces, tabs and newlines a browser drops, as in `java\nscript:`.
-        return ['http:', 'https:'].includes(new URL(href, 'http://docs.invalid/').protocol);
+        const url = new URL(href, base);
+
+        return { protocol: url.protocol, origin: url.origin };
     } catch {
-        return false;
+        return null;
     }
 }
 
-/** A navigate function that goes only to web pages. */
-function toWebPagesOnly(navigate: (href: string) => void): (href: string) => void {
+/**
+ * Whether an href is a web page: an http or https URL, or one relative to the
+ * page, such as a path, a query or a hash. Another site's page is one too,
+ * such as an older version's docs. A relative href is read against a fixed
+ * http base, not the page's location: a link also draws on the server, which
+ * has none, and a relative href cannot change the scheme.
+ */
+function isWebPage(href: string): boolean {
+    const url = originFrom(href, BASES[0]);
+
+    return url !== null && (url.protocol === 'http:' || url.protocol === 'https:');
+}
+
+/**
+ * Whether an href is a page of this site: one that keeps the origin of
+ * whatever base it is read against, so a path, a query or a hash. `//host`,
+ * `/\host` and `\\host` name another origin, as does any absolute URL.
+ */
+function isOnSite(href: string): boolean {
+    return BASES.every((base) => originFrom(href, base)?.origin === new URL(base).origin);
+}
+
+/** Loads a page in the window, as a plain link does. */
+function load(href: string): void {
+    window.location.assign(href);
+}
+
+/**
+ * A navigate function that goes only to web pages: a page of this site
+ * through the host's navigate, if there is one, and another site's page by
+ * loading it.
+ */
+function toWebPages(navigate: ((href: string) => void) | null): (href: string) => void {
     return (href) => {
-        if (isWebPage(href)) {
-            navigate(href);
-        }
-    };
-}
-
-function Anchor(props: DocsLinkProps) {
-    return <a {...props} />;
-}
-
-/** A link component that draws only web pages: any other href draws an anchor with no href, which goes nowhere. */
-function toWebPagesOnlyLink(Link: ComponentType<DocsLinkProps>): ComponentType<DocsLinkProps> {
-    return function WebPageLink({ href, ...props }: DocsLinkProps) {
         if (!isWebPage(href)) {
-            return <a {...props} />;
+            return;
         }
 
-        return <Link href={href} {...props} />;
+        if (navigate !== null && isOnSite(href)) {
+            navigate(href);
+        } else {
+            load(href);
+        }
     };
+}
+
+/** The host's link component, or null for a plain <a>. */
+const HostLinkContext = createContext<ComponentType<DocsLinkProps> | null>(null);
+
+/**
+ * The router's link: one component for every provider, so a provider that
+ * draws again, with a new navigate say, never remounts the links below it.
+ * It reads the host's link from context.
+ */
+function RouterLink({ href, ...props }: DocsLinkProps) {
+    const HostLink = useContext(HostLinkContext);
+
+    if (!isWebPage(href)) {
+        return <a {...props} />;
+    }
+
+    if (HostLink === null || !isOnSite(href)) {
+        return <a href={href} {...props} />;
+    }
+
+    return <HostLink href={href} {...props} />;
 }
 
 const defaultRouter: DocsRouter = {
-    Link: toWebPagesOnlyLink(Anchor),
-    navigate: toWebPagesOnly((href) => window.location.assign(href)),
+    Link: RouterLink,
+    navigate: toWebPages(null),
 };
 
 const DocsRouterContext = createContext<DocsRouter>(defaultRouter);
@@ -82,32 +132,30 @@ export function DocsRouterProvider({
     navigate,
     children,
 }: Partial<DocsRouter> & { children: ReactNode }) {
-    const router = useMemo(
-        () => ({
-            Link: Link ? toWebPagesOnlyLink(Link) : defaultRouter.Link,
-            navigate: navigate ? toWebPagesOnly(navigate) : defaultRouter.navigate,
-        }),
-        [Link, navigate],
-    );
+    const router = useMemo(() => ({ Link: RouterLink, navigate: toWebPages(navigate ?? null) }), [navigate]);
 
-    return <DocsRouterContext.Provider value={router}>{children}</DocsRouterContext.Provider>;
+    return (
+        <HostLinkContext.Provider value={Link ?? null}>
+            <DocsRouterContext.Provider value={router}>{children}</DocsRouterContext.Provider>
+        </HostLinkContext.Provider>
+    );
 }
 
 /**
  * The router the docs components use: the provider's, or plain links and
- * page loads. Its Link and navigate follow only web pages.
+ * page loads. Its Link and navigate follow only web pages, and hand the host
+ * only pages of this site.
  */
 export function useDocsRouter(): DocsRouter {
     return useContext(DocsRouterContext);
 }
 
 /**
- * A link to another page of the site, drawn by the host's link component. An
- * href that is not a web page, such as javascript: or data:, draws as an
- * anchor with no href, which goes nowhere.
+ * A link to another page, drawn by the host's link component for a page of
+ * this site and as a plain <a href> for another site's page. An href that is
+ * not a web page, such as javascript: or data:, draws as an anchor with no
+ * href, which goes nowhere.
  */
 export function DocsLink(props: DocsLinkProps) {
-    const { Link } = useDocsRouter();
-
-    return <Link {...props} />;
+    return <RouterLink {...props} />;
 }

@@ -3,9 +3,9 @@
  * out: the hooks and helpers that animate the figures and terminals
  * (useScrollIn, END, progress, rise, useReveal, stateOf, isAnimated), which
  * serve the docs' own components and need their drawing helpers (paint,
- * typed, Caret); jsonTokens, which outputTokens uses for a JSON line; and
- * the resetStored test helper. The docs components import those from their
- * modules.
+ * typed, Caret); jsonTokens, which colours JSON as outputTokens colours a
+ * JSON line; and the resetStored test helper. The docs components import
+ * those from their modules.
  */
 export { DocsLink, DocsRouterProvider, useDocsRouter } from './components/docs/docs-router';
 export type { DocsLinkProps, DocsRouter } from './components/docs/docs-router';

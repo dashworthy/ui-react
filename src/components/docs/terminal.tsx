@@ -234,6 +234,11 @@ const BEFORE_STAGE = /\b(?:waits at|waiting at|at the gate|at gate|the gate|gate
  */
 const BEFORE_STAGE_READS = 16;
 const STAGE_NAME = /^[A-Za-z][\w-]*/;
+/**
+ * The gate form, `waits at the gate plan-ok` or `waits at gate plan-ok`: its
+ * `the` and `gate` are words, and the name after them is the stage.
+ */
+const GATE_FORM = /^(?:the )?gate(?: |$)/;
 /** A stage in a list of them, after a `· `: `· review (agent)`. */
 const LISTED_STAGE = /^[A-Za-z][\w-]*(?= \((?:agent|command|group)\b)/;
 
@@ -249,7 +254,9 @@ function stageStarts(text: string): { start: number; name: string }[] {
         const before = text.slice(Math.max(0, start - BEFORE_STAGE_READS), start);
         const rest = text.slice(start);
         const name = BEFORE_STAGE.test(before)
-            ? STAGE_NAME.exec(rest)?.[0]
+            ? GATE_FORM.test(rest)
+                ? undefined
+                : STAGE_NAME.exec(rest)?.[0]
             : before.endsWith('· ')
               ? LISTED_STAGE.exec(rest)?.[0]
               : undefined;
@@ -267,12 +274,37 @@ const JSON_PART =
     /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}[\],:])/g;
 
 /**
+ * The longest JSON line coloured: the string pattern backtracks once a
+ * character, and a string of millions of characters overflows the stack.
+ */
+const JSON_COLOURED_UP_TO = 100_000;
+
+/**
  * JSON as tokens: keys pink, strings green, numbers and literals white,
  * punctuation muted. Text that is not JSON is one plain output token: its
- * pattern is quadratic on an unclosed string full of escaped quotes.
+ * pattern is quadratic on an unclosed string full of escaped quotes. So is
+ * JSON longer than 100,000 characters, which could overflow the stack.
  */
 export function jsonTokens(text: string): Token[] {
-    return isJson(text) ? paintJson(text) : [{ text, colour: 'output' }];
+    return isJson(text) ? paintJsonUpTo(text) : [{ text, colour: 'output' }];
+}
+
+/** JSON as tokens, or one plain output token if it is too long to colour. */
+function paintJsonUpTo(text: string): Token[] {
+    if (text.length > JSON_COLOURED_UP_TO) {
+        return [{ text, colour: 'output' }];
+    }
+
+    try {
+        return paintJson(text);
+    } catch (error) {
+        // The stack ran out all the same, as it may on a smaller stack.
+        if (error instanceof RangeError) {
+            return [{ text, colour: 'output' }];
+        }
+
+        throw error;
+    }
 }
 
 /** Whether text parses as JSON. */
@@ -331,6 +363,23 @@ function isJsonLine(text: string): boolean {
     return /^\s*[[{]/.test(text) && isJson(text);
 }
 
+/**
+ * Whether a key match at `start` is the end of a longer dotted or dashed
+ * word, such as `a.b.….key=1` past the 64 characters a key may have: a key
+ * could have begun earlier in the word, at a letter after a non-word
+ * character. Reads back no further than `from`, where the line's last token
+ * ended, so a line is read once.
+ */
+function keyIsCut(text: string, start: number, from: number): boolean {
+    for (let at = start - 1; at >= from && /[\w.-]/.test(text[at]); at -= 1) {
+        if (/[A-Za-z]/.test(text[at]) && (at === 0 || !/\w/.test(text[at - 1]))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 /** An output line as tokens: error lines (`loom: …`, `error`, `FAIL`) rose; a JSON line as JSON; run ids, names, values and status words coloured. */
 export function outputTokens(text: string): Token[] {
     if (/^(loom: |error\b|FAIL\b)/i.test(text)) {
@@ -338,7 +387,7 @@ export function outputTokens(text: string): Token[] {
     }
 
     if (isJsonLine(text)) {
-        return paintJson(text);
+        return paintJsonUpTo(text);
     }
 
     const tokens: Token[] = [];
@@ -394,7 +443,9 @@ export function outputTokens(text: string): Token[] {
             tokens.push({ text: text.slice(at, start), colour: 'output' });
         }
 
-        if (groups.key !== undefined) {
+        if (groups.key !== undefined && keyIsCut(text, start, at)) {
+            tokens.push({ text: match[0], colour: 'output' });
+        } else if (groups.key !== undefined) {
             tokens.push(
                 { text: groups.key, colour: 'key' },
                 { text: '=', colour: 'output' },
@@ -417,11 +468,16 @@ export function outputTokens(text: string): Token[] {
     return tokens;
 }
 
-/** One output line: the ⎿ lead-in on the first, an indent on the rest, and its text coloured. */
+/**
+ * One output line: the ⎿ lead-in on the first, an indent on the rest, and its
+ * text coloured. The lead-in and the indent sit in cells five characters
+ * wide: the ⎿ may come from a fallback font wider than the code font, which
+ * would push the first line's text past the rest.
+ */
 export function OutputLine({ text, first }: { text: string; first: boolean }) {
     return (
         <span className="flex min-h-[1lh]">
-            <TerminalPrefix className={cn('flex-none', TERMINAL_TOKEN_CLASSES.lead)}>
+            <TerminalPrefix className={cn('w-[5ch] flex-none', TERMINAL_TOKEN_CLASSES.lead)}>
                 {first ? OUTPUT_LEAD : OUTPUT_INDENT}
             </TerminalPrefix>
             <span className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap">
@@ -450,14 +506,15 @@ export function isAnimated(steps: readonly number[]): boolean {
 /**
  * Reveals a terminal's steps once it scrolls into view, once per page load:
  * a typed step (its length in characters) types a character every 30ms, or
- * for one longer than 33 characters, in 33 even steps 30ms apart, so a
- * command takes at most about a second; every other step (0) appears 120ms
- * after the one before. It plays once 40% of the terminal is in view, or for
- * one taller than the window, once it fills 40% of the window. The server, a
- * reader who prefers reduced motion, a terminal that does not animate, one
- * already in view when the page draws it and a page being printed all show
- * every step at once, and so does the render on which the steps change; the
- * hidden steps keep their space, so nothing moves.
+ * for one longer than 33 characters, in 33 steps 30ms apart, each typing its
+ * share of the command, so a command takes longer as it grows, up to about
+ * a second; every other step (0) appears 120ms after the one before. It
+ * plays once 40% of the terminal is in view, or for one taller than the
+ * window, once it fills 40% of the window. The server, a reader who prefers
+ * reduced motion, a terminal that does not animate, one already in view when
+ * the page draws it and a page being printed all show every step at once,
+ * and so does the render on which the steps change; the hidden steps keep
+ * their space, so nothing moves.
  */
 export function useReveal(
     ref: RefObject<HTMLElement | null>,
@@ -496,18 +553,18 @@ export function useReveal(
 
         let timer: number | undefined;
 
-        const run = (step: number, chars: number) => {
-            setReveal({ key, step, chars });
+        // Step `step` shown to its `tick`th typing step of min(length, 33).
+        const run = (step: number, tick: number) => {
+            const length = counts[step] ?? 0;
+            const ticks = Math.min(length, TYPE_STEPS);
+            setReveal({ key, step, chars: ticks > 0 ? Math.round((tick * length) / ticks) : 0 });
 
             if (step >= counts.length) {
                 return;
             }
 
-            const length = counts[step];
-
-            if (length > 0 && chars < length) {
-                const each = Math.ceil(length / TYPE_STEPS);
-                timer = window.setTimeout(() => run(step, Math.min(length, chars + each)), TYPE_MS);
+            if (tick < ticks) {
+                timer = window.setTimeout(() => run(step, tick + 1), TYPE_MS);
             } else {
                 timer = window.setTimeout(() => run(step + 1, 0), LINE_MS);
             }

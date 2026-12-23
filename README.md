@@ -55,7 +55,8 @@ React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer depende
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
 entry imports only React.
 
-`@tailwindcss/typography` 0.5.20 or later is an optional peer dependency: only `docs.css` needs it.
+`@tailwindcss/typography`, a 0.5 release from 0.5.20 (`^0.5.20`), is an optional peer dependency:
+only `docs.css` needs it.
 If you import `docs.css`, install it in your app (`npm install -D @tailwindcss/typography`). npm
 does not install it for you, so an app that does not use the docs styles does not get it.
 
@@ -311,10 +312,16 @@ text unreadable.
 
 The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
 component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
-and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path or a
-hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes nowhere and
-never reaches your link component, and `navigate` ignores it. This holds for `DocsLink` and for the
-`Link` and `navigate` that `useDocsRouter()` gives back.
+and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path, a
+query or a hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes
+nowhere and never reaches your link component, and `navigate` ignores it.
+
+Only a page of your site, an href with no origin of its own (a path, a query or a hash), reaches
+your link component and your `navigate`. A client-side router such as Inertia's fetches the page it
+is given, with the reader's tokens, so it must never get another site's URL. A link to another site,
+including a `//host` href that looks like a path, draws as a plain `<a href>`, and `navigate` loads
+it with `location.assign`. Write links to your own pages as paths, not as full URLs. This holds for
+`DocsLink` and for the `Link` and `navigate` that `useDocsRouter()` gives back.
 
 ```tsx
 import type { ReactNode } from 'react';

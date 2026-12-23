@@ -26,11 +26,22 @@ function inViewToPlay(entry: IntersectionObserverEntry): boolean {
 
     const height = entry.boundingClientRect.height;
     const viewport = entry.rootBounds?.height ?? window.innerHeight;
-    // The observer reports every 1% of the element, which for a tall one may
-    // fall just short of 40% of the window, and the next 1% out of reach.
-    const slack = 0.01 * height;
 
-    return height > viewport && entry.intersectionRect.height >= 0.4 * viewport - slack;
+    if (height <= viewport) {
+        return false;
+    }
+
+    // The observer reports every 1% of the element, which may fall just
+    // short of 40% of the window: allow 2% of the window for that.
+    if (entry.intersectionRect.height >= 0.38 * viewport) {
+        return true;
+    }
+
+    // An element so tall that 1% of it is more than the window shows is
+    // not reported again while it is in view: this is its one chance.
+    const next = (Math.floor(entry.intersectionRatio * 100 + 1e-9) + 1) / 100;
+
+    return next * height > viewport;
 }
 
 /**

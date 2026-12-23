@@ -152,7 +152,8 @@ describe("the router's own Link", () => {
         'file:///etc/passwd',
         'ms-msdt:/id',
     ];
-    const pages = ['/docs/runs', 'runs', '#gates', 'https://example.com/docs'];
+    const sitePages = ['/docs/runs', 'runs', '#gates', '?q=gate'];
+    const pages = [...sitePages, 'https://example.com/docs'];
     const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
 
     it.each(unsafe)('draws %j as inert text, without a provider', (href) => {
@@ -177,7 +178,7 @@ describe("the router's own Link", () => {
         expect(screen.getByText('Runs')).toHaveClass('text-docs-accent');
     });
 
-    it.each(pages)("links to %j, through the host's link", (href) => {
+    it.each(sitePages)("links to %j, through the host's link", (href) => {
         render(
             <DocsRouterProvider Link={hostLink()}>
                 <RouterLink href={href} />
@@ -255,7 +256,7 @@ describe('navigate', () => {
         expect(assign).toHaveBeenCalledWith(href);
     });
 
-    it.each(['/docs/gates', 'https://example.com/docs/gates'])("hands %j to the host's navigate", async (href) => {
+    it.each(['/docs/gates', 'gates', '?q=gate', '#runs'])("hands %j to the host's navigate", async (href) => {
         const navigate = vi.fn();
 
         render(
@@ -266,5 +267,111 @@ describe('navigate', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Go' }));
 
         expect(navigate).toHaveBeenCalledWith(href);
+    });
+});
+
+describe('an href on another site', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    /** A link drawn with useDocsRouter().Link. */
+    function RouterLink({ href }: { href: string }) {
+        const { Link } = useDocsRouter();
+
+        return (
+            <Link href={href} className="text-docs-accent">
+                Router
+            </Link>
+        );
+    }
+
+    const offSite = ['https://evil.example', '//evil.example/x', '/\\evil.example/x', '\\\\evil.example/x', '\\/evil.example', 'https://example.com/docs/gates'];
+    const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
+
+    it.each(offSite)("never hands %j to the host's link: DocsLink and the router's Link draw a plain link", (href) => {
+        const Link = hostLink();
+
+        render(
+            <DocsRouterProvider Link={Link} navigate={vi.fn()}>
+                <DocsLink href={href}>Docs</DocsLink>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+
+        for (const name of ['Docs', 'Router']) {
+            expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+            expect(screen.getByRole('link', { name })).not.toHaveAttribute('data-router');
+        }
+    });
+
+    it.each(offSite)("never hands %j to the host's link in a server render", (href) => {
+        const Link = hostLink();
+        const html = renderToStaticMarkup(
+            <DocsRouterProvider Link={Link}>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+        expect(html).toBe(`<a href="${href}" class="text-docs-accent">Router</a>`);
+    });
+
+    it.each(offSite)("never hands %j to the host's navigate: it loads the page", async (href) => {
+        const assign = vi.fn();
+        const navigate = vi.fn();
+        vi.stubGlobal('location', { href: 'https://docs.example.com/docs/runs', assign });
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <Go to={href} />
+            </DocsRouterProvider>,
+        );
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(navigate).not.toHaveBeenCalled();
+        expect(assign).toHaveBeenCalledWith(href);
+    });
+});
+
+/** A host link component, made once, as a host's would be. */
+function HostLink({ href, children, ...props }: DocsLinkProps) {
+    return (
+        <a {...props} href={href} data-router="host">
+            {children}
+        </a>
+    );
+}
+
+describe('a provider that draws again with a new navigate', () => {
+    /** A layout that passes an inline navigate, new on every render. */
+    function Layout() {
+        return (
+            <DocsRouterProvider Link={HostLink} navigate={(href) => void href}>
+                <DocsLink href="/docs/runs">Runs</DocsLink>
+                <RouterLinkFocus />
+            </DocsRouterProvider>
+        );
+    }
+
+    function RouterLinkFocus() {
+        const { Link } = useDocsRouter();
+
+        return <Link href="/docs/gates">Gates</Link>;
+    }
+
+    it('keeps the same links, and the focus on the one that has it', () => {
+        const { rerender } = render(<Layout />);
+        const runs = screen.getByRole('link', { name: 'Runs' });
+        const gates = screen.getByRole('link', { name: 'Gates' });
+        runs.focus();
+
+        rerender(<Layout />);
+
+        expect(screen.getByRole('link', { name: 'Runs' })).toBe(runs);
+        expect(screen.getByRole('link', { name: 'Gates' })).toBe(gates);
+        expect(document.activeElement).toBe(runs);
     });
 });

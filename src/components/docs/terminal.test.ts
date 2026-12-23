@@ -14,13 +14,18 @@ function docsSources(): string[] {
     );
 }
 
-/** outputTokens as it was first written, with lookbehind, to check the rewrite colours the same. */
+/**
+ * outputTokens as it was first written, with lookbehind, to check the
+ * rewrite colours the same; with one change made since: `waits at the gate
+ * plan` and `waits at gate plan` are the gate form, in which `the` and
+ * `gate` are words, not stages.
+ */
 function lookbehindTokens(text: string): Token[] {
     const part = new RegExp(
         [
             String.raw`(?<run>\br-\d{1,9}\b)`,
             String.raw`(?<key>\b[A-Za-z][\w.-]*)=(?<value>\S+)`,
-            String.raw`(?<stage>(?<=\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) )[A-Za-z][\w-]*|(?<=· )[A-Za-z][\w-]*(?= \((?:agent|command|group)\b))`,
+            String.raw`(?<stage>(?<=\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) )(?!(?:the )?gate(?: |$))[A-Za-z][\w-]*|(?<=· )[A-Za-z][\w-]*(?= \((?:agent|command|group)\b))`,
             String.raw`(?<good>✓|\b(?:passed|approved|done|no problems)\b)`,
             String.raw`(?<wait>\b(?:waits|waiting|[Ss]topped)\b)`,
             String.raw`(?<bad>\b(?:failed|timeout|lost)\b)`,
@@ -107,6 +112,49 @@ describe('outputTokens', () => {
         expect(outputTokens('waiting at plan')).toContainEqual({ text: 'plan', colour: 'stage' });
     });
 
+    it('reads `at the gate <name>` and `at gate <name>` as the gate form, in which only the name is a stage', () => {
+        const stages = (line: string) => outputTokens(line).filter((token) => token.colour === 'stage').map((token) => token.text);
+
+        expect(stages('r-12 waits at the gate plan-ok on plan')).toEqual(['plan-ok']);
+        expect(stages('waits at gate review-ok')).toEqual(['review-ok']);
+        expect(stages('waiting at the gate plan-ok, to reach the gate ship')).toEqual(['plan-ok', 'ship']);
+        expect(stages('waits at the gate')).toEqual([]);
+        expect(stages('waits at gateway-1; waiting at theory')).toEqual(['gateway-1', 'theory']);
+    });
+
+    it('leaves a key=value pair plain when its key is the end of a longer dotted or dashed word', () => {
+        for (const line of [`${'segment.'.repeat(10)}key=1`, `${'part-'.repeat(15)}name=2`, `x ${'a.b-'.repeat(20)}c=3 ok`]) {
+            const tokens = outputTokens(line);
+
+            expect(tokens.filter((token) => token.colour !== 'output'), line).toEqual([]);
+            expect(tokens.map((token) => token.text).join('')).toBe(line);
+        }
+
+        expect(outputTokens('a.b-c=1 --max-retries=3')).toEqual([
+            { text: 'a.b-c', colour: 'key' },
+            { text: '=', colour: 'output' },
+            { text: '1', colour: 'value' },
+            { text: ' --', colour: 'output' },
+            { text: 'max-retries', colour: 'key' },
+            { text: '=', colour: 'output' },
+            { text: '3', colour: 'value' },
+        ]);
+    });
+
+    it('draws a JSON line of 9 million characters as plain output, not overflowing the stack', () => {
+        const line = `{"log":"${'x'.repeat(9_000_000)}"}`;
+
+        for (const tokens of [outputTokens(line), jsonTokens(line)]) {
+            expect(tokens.map((token) => [token.text.length, token.colour])).toEqual([[line.length, 'output']]);
+        }
+    });
+
+    it('still colours a JSON line of 99,000 characters', () => {
+        const line = `{"log":"${'x'.repeat(99_000)}"}`;
+
+        expect(outputTokens(line).map((token) => token.colour)).toEqual(['punct', 'key', 'punct', 'string', 'punct']);
+    });
+
     it('reads a JSON line as JSON', () => {
         expect(outputTokens('{"run":"r-12"}')).toEqual(jsonTokens('{"run":"r-12"}'));
     });
@@ -117,7 +165,7 @@ describe('outputTokens', () => {
         expect(withLookbehind.map((path) => path.slice(path.indexOf('src/')))).toEqual([]);
     });
 
-    it('colours a stage as the lookbehind version did', () => {
+    it('colours a stage as the lookbehind version does', () => {
         const lines = [
             'waiting at plan',
             'r-0001 waits at the gate plan-ok on plan',
@@ -139,7 +187,7 @@ describe('outputTokens', () => {
         }
     });
 
-    it('colours 5,000 random lines as the lookbehind version did', () => {
+    it('colours 5,000 random lines as the lookbehind version does, gate form and all', () => {
         const differ = randomLines(5000).filter((line) => JSON.stringify(outputTokens(line)) !== JSON.stringify(lookbehindTokens(line)));
 
         expect(differ).toEqual([]);

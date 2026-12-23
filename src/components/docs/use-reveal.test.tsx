@@ -156,6 +156,47 @@ describe('useReveal as it types', () => {
     });
 });
 
+describe('useReveal as it types commands of different lengths', () => {
+    it.each([
+        [5, 5],
+        [33, 33],
+        [34, 33],
+        [66, 33],
+        [67, 33],
+    ])('types %i characters in %i steps, 30ms apart', (length, steps) => {
+        stubIntersectionObserver();
+        const seen: Reveal[] = [];
+
+        function Command() {
+            const ref = useRef<HTMLDivElement>(null);
+            const reveal = useReveal(ref, [length, 0]);
+            seen.push(reveal);
+
+            return <div ref={ref} />;
+        }
+
+        render(<Command />);
+        const observer = lastObserver();
+        observer.report({ ratio: 0 });
+        observer.report({ ratio: 0.4 });
+
+        const typedBy: number[] = [];
+
+        for (let ms = 1; ms <= steps * 30 + 10; ms += 1) {
+            act(() => vi.advanceTimersByTime(1));
+            const last = seen[seen.length - 1];
+            typedBy[ms] = last.step === 0 ? last.chars : length;
+        }
+
+        const counts = new Set(typedBy.filter((chars) => chars !== undefined));
+
+        // Nothing typed, then one count a step, the last of them the whole command.
+        expect(counts.size).toBe(steps + 1);
+        expect(typedBy[steps * 30 - 1]).toBeLessThan(length);
+        expect(typedBy[steps * 30]).toBe(length);
+    });
+});
+
 describe('useReveal as it scrolls into view', () => {
     it('waits until 40% of a short terminal is in view, not the first pixel', () => {
         stubIntersectionObserver();
