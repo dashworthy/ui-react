@@ -1,8 +1,20 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { highlight } from '../../lib/docs/highlight';
 import { inShadow } from '../../test-shadow';
 import { MarkdownPreview } from './markdown-preview';
+
+// The docs' Shiki setup, which colours the preview's code blocks, answers at once here; its own colouring is tested in lib/docs/highlight.test.ts.
+vi.mock('../../lib/docs/highlight', () => ({
+    highlight: vi.fn(async (code: string, lang: string) =>
+        lang === 'ts'
+            ? [
+                  code.split(/(?=[ :=;])/).map((content, n) => ({ content, color: n % 2 ? '#e2e8f0' : '#c084fc', offset: 0 })),
+              ]
+            : null,
+    ),
+}));
 
 afterEach(() => {
     document.body.replaceChildren();
@@ -107,12 +119,13 @@ describe('MarkdownPreview', () => {
         expect(screen.getByText('four').closest('a')).toHaveAttribute('href', 'mailto:a@example.com');
     });
 
-    it('colours a fenced code block with Shiki, as the docs code blocks are, and keeps its text', async () => {
+    it('colours a fenced code block with the docs’ Shiki setup, as the docs code blocks are, and keeps its text', async () => {
         const { container } = render(<MarkdownPreview markdown={'```ts\nconst answer: number = 42;\n```'} />);
         const block = container.querySelector('[data-lang="ts"]')!;
 
         expect(block).toHaveTextContent('const answer: number = 42;');
         await waitFor(() => expect(block.querySelectorAll('code span[style*="color"]').length).toBeGreaterThan(2));
+        expect(highlight).toHaveBeenCalledWith('const answer: number = 42;', 'ts');
         expect(block.querySelector('code')).toHaveTextContent('const answer: number = 42;');
     });
 
