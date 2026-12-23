@@ -93,6 +93,7 @@ export const EmptyReason: Story = {
     },
 };
 
+/** A send that has not settled: Confirm waits, and Cancel, Escape or Close abandon it. */
 export const Working: Story = {
     args: { onConfirm: fn(() => new Promise<void>(() => {})) },
     play: async () => {
@@ -102,6 +103,47 @@ export const Working: Story = {
         await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
         await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
         await expect(dialog.getByRole('button', { name: 'Publish version 5' })).toBeDisabled();
+        await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    },
+};
+
+/** A Laravel 422's body as the refusal, as an axios host maps it: the reason's own message shows. */
+export const ValidationRefused: Story = {
+    args: {
+        onConfirm: fn(() =>
+            Promise.reject({
+                message: 'The reason must be at least 20 characters.',
+                errors: { reason: ['The reason must be at least 20 characters.'] },
+            }),
+        ),
+    },
+    play: async () => {
+        const dialog = within(await within(document.body).findByRole('dialog'));
+
+        await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Too short');
+        await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
+        await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('at least 20 characters'));
+    },
+};
+
+/** Notes added one after another: after each send the dialog stays open, emptied for the next. */
+export const KeepOpen: Story = {
+    args: {
+        title: 'Add notes to run 412',
+        description: 'Each note is kept with the run.',
+        confirmLabel: 'Add the note',
+        reasonLabel: 'Note',
+        keepOpen: true,
+        onConfirm: fn(() => new Promise<void>((done) => setTimeout(done, 300))),
+    },
+    play: async ({ args }) => {
+        const dialog = within(await within(document.body).findByRole('dialog'));
+        const note = dialog.getByRole('textbox', { name: 'Note' });
+
+        await userEvent.type(note, 'The gate asked the wrong owner.');
+        await userEvent.click(dialog.getByRole('button', { name: 'Add the note' }));
+        await waitFor(() => expect(note).toHaveValue(''));
+        await expect(args.onConfirm).toHaveBeenCalledTimes(1);
     },
 };
 

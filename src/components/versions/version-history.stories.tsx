@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
+import { Button } from '../button';
 import {
     FLOW_POINTER_LOG,
     FLOW_VERSIONS,
@@ -103,6 +104,41 @@ export const PublishRefused: Story = {
         await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Ready for the team');
         await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
         await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('route to a stage'));
+    },
+};
+
+/**
+ * Someone else publishes version 5 while the dialog to publish version 4 is
+ * open: Confirm refuses, as version 4 is no longer newer, and sends nothing.
+ */
+export const PointerMoved: Story = {
+    args: { published: 3, onPublish: fn(slow), onView: fn() },
+    render: (args) => {
+        const [published, setPublished] = useState(args.published);
+
+        return (
+            <div className="grid gap-4">
+                <VersionHistory {...args} published={published} />
+                <Button variant="outline" className="justify-self-start" data-move onClick={() => setPublished(5)}>
+                    Publish version 5 elsewhere
+                </Button>
+            </div>
+        );
+    },
+    play: async ({ args, canvasElement }) => {
+        await userEvent.click(within(canvasElement).getByRole('button', { name: 'Publish version 4' }));
+        const dialog = await within(document.body).findByRole('dialog');
+
+        await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Ready for the team');
+        // As another tab would: the page behind the open dialog takes no pointer, so this presses it in code.
+        canvasElement.querySelector<HTMLButtonElement>('[data-move]')?.click();
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 4' }));
+        await waitFor(() =>
+            expect(within(dialog).getByRole('alert')).toHaveTextContent(
+                'Version 4 is no longer newer than the published version.',
+            ),
+        );
+        await expect(args.onPublish).not.toHaveBeenCalled();
     },
 };
 
