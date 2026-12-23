@@ -792,6 +792,26 @@ Tab goes on from the term into the card's links. A word the glossary does not ha
 </TermCards>
 ```
 
+### Tutorials
+
+A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
+heads each step with `StepHeading`, which has a "Mark as done" button named for its step, such as
+"Mark as done, step 2". A site that shares its origin with another site's docs passes its own name
+too, as `progressKey(version, page, 'loom')`, so the two keep their progress apart.
+
+Read the steps done with `useProgress(key)` for the "On this page" rail and its `ProgressBar`.
+Count only the page's own steps: what is kept can still hold the id of a step since renamed.
+
+```tsx
+const [done] = useProgress(key);
+
+<ProgressBar done={steps.filter((step) => done.includes(step.id)).length} total={steps.length} />
+```
+
+In an article, `TutorialIntro` keeps its labels out of the article styles and resets its list,
+while what you give it keeps them, so its links and code look like the rest of the page.
+`ProgressBar` and `PageFooter` are `not-prose`.
+
 ## Develop
 
 ```bash
