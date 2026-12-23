@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -357,7 +357,7 @@ describe('CodeBlock on the server', () => {
         window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['JavaScript']));
         resetStored();
 
-        const { container, problems, unmount } = await serverThenHydrate(
+        const { container, errors, recovered, root } = await serverThenHydrate(
             <>
                 <CodeBlock tabs={listener} />
                 <CodeBlock tabs={shellTabs} />
@@ -365,9 +365,11 @@ describe('CodeBlock on the server', () => {
             </>,
         );
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('npm install @workflowable/loom');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
     });
 });
 
