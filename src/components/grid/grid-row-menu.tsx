@@ -182,7 +182,11 @@ export function GridRowMenu<Row = GridRow>({ row, label, items }: GridRowMenuPro
                 >
                     <TooltipPrimitive.Provider delayDuration={0}>
                         {entries.map((item, index) => {
-                            const reason = item.disabled && item.disabledReason?.trim() ? item.disabledReason : undefined;
+                            // A reason that is not text, or is blank, is no reason: a host's bad value never throws.
+                            const reason =
+                                item.disabled && typeof item.disabledReason === 'string' && item.disabledReason.trim() !== ''
+                                    ? item.disabledReason
+                                    : undefined;
                             const reasonId = `${reasonIds}-reason-${index}`;
                             const entry = (
                                 <DropdownMenuPrimitive.Item

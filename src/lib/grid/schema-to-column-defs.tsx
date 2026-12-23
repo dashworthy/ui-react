@@ -22,9 +22,9 @@ export type ColumnDefOptions = {
     timeZone?: string;
 };
 
-/** A column's `meta.empty_text`, when it is text that is not blank. */
-function emptyTextOf(meta: GridColumnSchema['meta']): string | null {
-    const text = meta.empty_text;
+/** A column's `meta.empty_text`, when it is text that is not blank. A schema with no meta, or a null one, has none. */
+function emptyTextOf(meta: GridColumnSchema['meta'] | null | undefined): string | null {
+    const text = meta?.empty_text;
 
     return typeof text === 'string' && text.trim() !== '' ? text : null;
 }
