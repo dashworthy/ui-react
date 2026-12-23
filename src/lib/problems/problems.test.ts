@@ -114,7 +114,7 @@ describe('problemsFromErrors', () => {
         });
 
         it('walks 32 levels deep and no deeper, and does not throw on a bag 10,000 deep', () => {
-            expect(problemsFromErrors(nest(31, { m: 'Deep.' }), none).map((problem) => problem.path.split('.').length)).toEqual([32]);
+            expect(problemsFromErrors(nest(31, { m: 'Deep.' }), none).map((problem) => problem.path?.split('.').length)).toEqual([32]);
             expect(problemsFromErrors(nest(32, { m: 'Too deep.' }), none)).toEqual([]);
             expect(() => problemsFromErrors(nest(10_000, { m: 'Far too deep.' }), none)).not.toThrow();
         });

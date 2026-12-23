@@ -14,7 +14,7 @@ import type {
  * `error` for any other level or none (problems that arrive as JSON are not checked by the
  * types), the safe side, as an error stops a save.
  */
-export function severityOf(problem: Pick<Problem, 'severity'>): ProblemSeverity {
+export function severityOf(problem: { readonly severity?: unknown }): ProblemSeverity {
     return problem.severity === 'warning' ? 'warning' : 'error';
 }
 
