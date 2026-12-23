@@ -205,25 +205,58 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   variant="destructive"
   maxLength={255}
   error={errors.reason}
-  onConfirm={(reason) => archive({ reason })} // a Promise
+  onConfirm={(reason, { signal }) => archive({ reason }, { signal })} // a Promise
 />;
 ```
 
-- `onConfirm(reason)` returns a Promise (or any thenable). While it is pending, the dialog says it
-  is working, its buttons and its close button are disabled, and it can be neither sent again nor
-  closed. When the promise resolves, the dialog closes and focus goes back to what opened it; a
-  second press as it fades out sends nothing. A controlled host that keeps `open` true can send
-  again. When the promise rejects, the dialog stays open with the reason as
-  typed and shows the rejection's message (an `Error`'s message or a string; anything else reads
-  "That didn't work. Try again.").
-- `error` is the host's message about the reason, such as Inertia's `errors.reason`, shown beside
-  it in place of the dialog's own message about a refusal. A message already set when the dialog
-  opens, or when the reason is sent, belongs to an earlier attempt: it shows once it changes, or
-  when that send is refused with no words of its own, as a validation response is. A refusal with
-  its own words (an `Error`'s message or a string) shows those words instead.
+- `onConfirm(reason, { signal })` returns a Promise (or any thenable). While it is pending, the
+  dialog says it is working and sends nothing more; a held Ctrl+Enter sends once. When the promise
+  resolves, the dialog closes and focus goes back to what opened it. Each opening sends once: a
+  press after its send resolved, or after Cancel, sends nothing, however late the host closes the
+  dialog. When the promise rejects, the dialog stays open with the reason as typed and says why.
+- Cancel, Escape and the close button abandon a pending send: the dialog closes, `signal` aborts,
+  and the send's result is dropped when it comes. A press outside the dialog does not abandon it.
+  Settle the promise on every outcome: one that never settles leaves the dialog working until the
+  user abandons it. With Inertia, settle in `onFinish` too, as a 500 or a lost connection calls
+  neither `onSuccess` nor `onError`:
+
+  ```tsx
+  onConfirm={(reason, { signal }) =>
+    new Promise((resolve, reject) =>
+      router.post(url, { reason }, {
+        onCancelToken: (token) => signal.addEventListener('abort', () => token.cancel()),
+        onSuccess: () => resolve(undefined),
+        onError: (errors) => reject(errors), // the errors bag: errors.reason shows by the reason
+        onFinish: () => reject(new Error("That didn't work. Try again.")), // ignored once settled
+      }),
+    )
+  }
+  ```
+
+- Reject a validation failure with the reason's message. axios, ky and ofetch reject a 422 with an
+  `Error` whose words say only that the request failed, so map the 422 to its body, whose
+  `errors.reason` holds the message (with ky, `await error.response.json()`; with ofetch,
+  `error.data`):
+
+  ```ts
+  try {
+    await axios.post(url, { reason }, { signal });
+  } catch (error) {
+    throw isAxiosError(error) && error.response?.status === 422 ? error.response.data : error;
+  }
+  ```
+
+- A refused send shows, in order: the reason's message the rejection carries (Inertia's errors
+  bag, `{ reason }`, or a Laravel 422's body, `{ errors: { reason: ['…'] } }`); `error`, if it
+  changed since the send; the rejection's own words (an `Error`'s message or a string); `error`
+  again, unchanged, if it changed earlier in this opening; and last "That didn't work. Try again."
+- `error` is the host's message about the reason, such as Inertia's `errors.reason`. Only a message
+  that changes while the dialog is open is its own: one already set as it opens belongs to an
+  earlier opening or another action, and never shows.
+- `keepOpen` keeps the dialog open after a resolved send, its reason emptied for another, as for
+  notes added one after another. Cancel, Escape and the close button close it.
 - Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
-  If a controlled dialog is closed while its confirm is pending, the next opening is not pending,
-  and the old promise's result changes nothing.
+  A host that closes the dialog during a send abandons it, as above.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
 - The reason grows with its text to 16rem or 35% of the window's height, whichever is less, then
@@ -251,8 +284,12 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   pointerLog={flow.pointer_moves} // { kind, from, to, by, at, reason }[]
   onView={(version) => router.visit(show(flow, version.number))}
   onCompare={(older, newer) => router.visit(compare(flow, older.number, newer.number))}
-  onPublish={(version, reason) => publish(flow, version.number, reason)} // a Promise
-  onRollback={(version, reason) => rollBack(flow, version.number, reason)}
+  onPublish={(version, reason, { from, signal }) =>
+    publish(flow, version.number, { reason, from }, { signal }) // a Promise
+  }
+  onRollback={(version, reason, { from, signal }) =>
+    rollBack(flow, version.number, { reason, from }, { signal })
+  }
   reasonError={errors.reason}
 />;
 ```
@@ -265,8 +302,18 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   Published and the versions newer than it Draft; with `null`, every version is a draft.
 - Each action shows only when its callback is given. Publish is offered on a draft and roll back
   on a version older than the published one; the published version offers neither. Both open a
-  `ReasonDialog`; a rejected promise's message shows in it. After a publish or roll back, focus
-  goes to the version's row.
+  `ReasonDialog`, and a refusal shows in it as that dialog's `onConfirm` describes. After a publish
+  or roll back, focus goes to the version's row, which draws a solid outline as it has focus.
+- Confirm checks the action again: a version no longer newer (to publish) or older (to roll back)
+  than the published one, or an action whose callback the host has taken away, is refused in the
+  dialog, and nothing is sent. `onPublish` and `onRollback` also get `{ from, signal }`. `from` is
+  the published version as the dialog opened (null for none): send it, so the server can refuse a
+  move when its pointer is no longer `from` (a compare-and-set). `signal` aborts when the user
+  abandons the send.
+- `reasonError` reaches only the dialog open as it changes: a message left from an earlier action
+  never shows in another.
+- Authors, movers and reasons are isolated (`<bdi>`), so a name that ends in a direction mark
+  cannot reorder the time that follows it.
 - Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
   version that leaves `versions` is no longer ticked.
 - There is no delete: a version a run used is kept.
