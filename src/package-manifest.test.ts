@@ -44,6 +44,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the problems entry to its built files', () => {
+        expect(manifest.exports['./problems']).toEqual({
+            types: './dist/problems.d.ts',
+            import: './dist/problems.js',
+        });
+    });
+
     it('maps the code and diff entries to their built files', () => {
         expect(manifest.exports['./code']).toEqual({ types: './dist/code.d.ts', import: './dist/code.js' });
         expect(manifest.exports['./diff']).toEqual({ types: './dist/diff.d.ts', import: './dist/diff.js' });
