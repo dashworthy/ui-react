@@ -213,7 +213,7 @@ export function FilterSetEditor({
                             <FilterValueInput
                                 type={column.type}
                                 raw={String(f.value ?? '')}
-                                placeholder={
+                                hint={
                                     keptFor(f.id)
                                         ? describeValue(keptFor(f.id)?.value)
                                         : undefined

@@ -290,7 +290,7 @@ export function FilterSortBuilder({
                                                         <FilterValueInput
                                                             type={field?.type ?? 'text'}
                                                             raw={condition.raw}
-                                                            placeholder={condition.kept ? describeValue(condition.kept.value) : undefined}
+                                                            hint={condition.kept ? describeValue(condition.kept.value) : undefined}
                                                             disabled={!field}
                                                             onChange={(raw) =>
                                                                 setDraft((current) =>

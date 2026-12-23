@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { MAX_RELATIVE_DAYS, parseRelativeDays, relativeDaysValue } from '../../lib/grid/saved-state';
 import type { FilterFieldType } from '../../lib/grid/filter-sort-draft';
 import { Input } from '../input';
@@ -12,16 +13,39 @@ type FilterValueInputProps = {
     /** Pressing Enter in a text box. */
     onSubmit?: () => void;
     disabled?: boolean;
-    /** A text box's hint while it is empty: "Value" unless given, as for a value the box cannot hold as text. */
-    placeholder?: string;
+    /**
+     * A kept value the box cannot hold, in words, such as "(none)" for null.
+     * A text or number box shows it as its placeholder, a Yes/No select as
+     * its own, and a date input, which draws no placeholder, beside it,
+     * describing it.
+     */
+    hint?: string;
 };
+
+/** A date input, with a kept value's words drawn beside it, as its description. */
+function DateWithHint({ hint, input }: { hint: string | undefined; input: (describedBy: string | undefined) => React.ReactNode }) {
+    const id = useId();
+
+    if (hint === undefined) {
+        return input(undefined);
+    }
+
+    return (
+        <div className="flex w-full min-w-0 items-center gap-2">
+            {input(id)}
+            <span id={id} className="shrink-0 text-sm whitespace-nowrap text-muted-foreground">
+                {hint}
+            </span>
+        </div>
+    );
+}
 
 /**
  * One condition's value input, by the field's type: Yes/No for a boolean, a
  * number, date or text box otherwise. A floating field takes a date or a
  * rolling "N days ago", kept as `-N days`, which the server resolves.
  */
-export function FilterValueInput({ type, raw, onChange, onSubmit, disabled, placeholder = 'Value' }: FilterValueInputProps) {
+export function FilterValueInput({ type, raw, onChange, onSubmit, disabled, hint }: FilterValueInputProps) {
     const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing && onSubmit) {
             event.preventDefault();
@@ -33,7 +57,7 @@ export function FilterValueInput({ type, raw, onChange, onSubmit, disabled, plac
         return (
             <Select value={raw} onValueChange={onChange} disabled={disabled}>
                 <SelectTrigger size="sm" className="w-full" aria-label="Filter value">
-                    <SelectValue placeholder="Any" />
+                    <SelectValue placeholder={hint ?? 'Any'} />
                 </SelectTrigger>
                 <SelectContent>
                     <SelectItem value="1">Yes</SelectItem>
@@ -76,28 +100,38 @@ export function FilterValueInput({ type, raw, onChange, onSubmit, disabled, plac
                         onKeyDown={onKeyDown}
                     />
                 ) : (
-                    <Input
-                        type="date"
-                        aria-label="Filter value"
-                        value={raw}
-                        disabled={disabled}
-                        onChange={(event) => onChange(event.target.value)}
-                        onKeyDown={onKeyDown}
+                    <DateWithHint
+                        hint={hint}
+                        input={(describedBy) => (
+                            <Input
+                                type="date"
+                                aria-label="Filter value"
+                                aria-describedby={describedBy}
+                                value={raw}
+                                disabled={disabled}
+                                onChange={(event) => onChange(event.target.value)}
+                                onKeyDown={onKeyDown}
+                            />
+                        )}
                     />
                 )}
             </div>
         );
     }
 
-    return (
+    const inputType = type === 'number' ? 'number' : type === 'date' || type === 'datetime' ? 'date' : 'text';
+    const box = (describedBy: string | undefined) => (
         <Input
-            type={type === 'number' ? 'number' : type === 'date' || type === 'datetime' ? 'date' : 'text'}
-            placeholder={placeholder}
+            type={inputType}
+            placeholder={hint ?? 'Value'}
             aria-label="Filter value"
+            aria-describedby={describedBy}
             value={raw}
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={onKeyDown}
         />
     );
+
+    return inputType === 'date' ? <DateWithHint hint={hint} input={box} /> : box(undefined);
 }

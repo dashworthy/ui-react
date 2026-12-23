@@ -294,8 +294,9 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   and the arrow keys, Home and End move between them.
 - A chip's filter that a text box cannot hold, such as `in [null]` or `notIn [null]`, goes through
   the column's popover and Advanced unchanged: each lists the chip's operator even when the
-  column's type does not offer it, shows the value as a hint (`(none)` for null), and keeps it as
-  it is until that condition is edited.
+  column's type does not offer it, shows the value in words (`(none)` for null), and keeps it as
+  it is until that condition is edited. A text or number box shows the words as its placeholder, a
+  Yes/No select as its own, and a date input, which draws no placeholder, beside it.
 - **`rowActions`** adds a last column, pinned right, with a ⋯ button on each row, named
   "Actions for" and `rowLabel(row)` (the row's key without `rowLabel`, or when it gives no text
   or blank text). Its menu lists the items
