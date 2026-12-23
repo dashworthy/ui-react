@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { FOLD_DEPTH, RunTree } from './run-tree';
@@ -34,6 +35,17 @@ const childNames = (name: string) =>
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+/*
+ | A pointer's click on Stop or Retry counts only half a second after the
+ | button appeared. The guard's clock moves on a second each time it is
+ | read, so the clicks here count; a test of the guard sets it itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
 });
 
 describe('RunTree layout', () => {
@@ -670,10 +682,12 @@ describe('RunTree reasons, answers and steering', () => {
         expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate' }), 'reject');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
+        /* The host has not moved the gate on: it takes no other answer, and says which it sent. */
         await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        expect(screen.getByRole('button', { name: 'Rejecting…' })).toHaveAttribute('aria-disabled', 'true');
         await user.click(screen.getByRole('button', { name: 'Approve' }));
 
-        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'gate' }), 'approve');
+        expect(onAnswer).toHaveBeenCalledOnce();
     });
 
     it('opens a card waiting on a person with no question when the app can answer it', async () => {
@@ -797,6 +811,56 @@ describe('RunTree focus after answering or steering', () => {
         await settle();
 
         expect(item('gate')).toHaveFocus();
+    });
+
+    /*
+     | The second click of a double click on Retry lands on the Stop that
+     | took its place: a steer button that has just appeared takes no
+     | pointer's click for half a second.
+     */
+    it('does not stop what a double click on Retry just retried', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        ms += 1_000;
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        await user.click(card('gate').querySelector<HTMLElement>('[data-part="steer"] button')!);
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /*
+     | Firefox carries out a screen reader's press (NVDA or JAWS) as a click
+     | with detail 1 and no pointer events before it: a key press.
+     */
+    it('takes a screen reader’s press in Firefox on Retry, a click with no pointerdown', () => {
+        const onSteer = vi.fn();
+
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        fireEvent.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }), { detail: 1 });
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /* The security review's round-2 L5: a host that sends the retry to its server and passes the run on later. */
+    it('sends one retry for a double click while the host waits', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(
+            <RunTree
+                run={node('run', 'running', { start: at(0), children: [node('gate', 'failed', { start: at(0), end: at(5) })] })}
+                now={T0}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
     });
 
     it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
@@ -2131,5 +2195,322 @@ describe('RunTree handoffs as the data changes', () => {
 
         expect(litCards(container)).toEqual(['plan']);
         expect(announcer).toHaveTextContent('Handoff from build to plan: Again.');
+    });
+});
+
+describe('RunTree buttons that answer or steer, held until the host moves on', () => {
+    const gateRun = (status: RunStatus, extra: Partial<RunNode> = {}, id = 'run') =>
+        node(id, 'running', {
+            start: at(0),
+            children: [
+                node('gate', status, {
+                    start: at(0),
+                    end: status === 'failed' || status === 'stopped' ? at(5) : undefined,
+                    reason: 'Ship it?',
+                    ...extra,
+                }),
+            ],
+        });
+    const status = (name: string) => within(card(name)).getByRole('button', { name: /: see (why|what is asked)$/ });
+    /** Sets the guard's clock to `ms` and keeps it there. */
+    const clockAt = (ms: number) => vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+    it('sends one stop for a double click on Stop while the host waits, and none for a later click', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<RunTree run={gateRun('running')} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />);
+
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('sends one approve for a double click on the dialog’s Approve, and none once it is opened again', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunTree run={gateRun('needs-person')} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />);
+
+        await user.click(status('gate'));
+        await user.dblClick(screen.getByRole('button', { name: 'Approve' }));
+        await user.click(status('gate'));
+
+        expect(screen.getByRole('button', { name: 'Approving…' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-disabled', 'true');
+
+        await user.click(screen.getByRole('button', { name: 'Approving…' }));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    /*
+     | The second click of a double click on a card's status lands where the
+     | dialog's first answer has just appeared: the answers take no pointer's
+     | click for half a second after the dialog opens.
+     */
+    it('takes a pointer’s click on Stop or on the dialog’s Approve only once it has stood half a second', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onSteer).not.toHaveBeenCalled();
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        ms += SETTLE_MS;
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('takes a key press on Stop or on the dialog’s Approve at once, however new the button', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+
+        clockAt(0);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        act(() => within(card('gate')).getByRole('button', { name: 'Stop gate' }).focus());
+        await user.keyboard('{Enter}');
+        act(() => status('gate').focus());
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('button', { name: 'Approve' })).toHaveFocus();
+        await user.keyboard('{Enter}');
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    it('takes an answer again once the app passes a new answerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const shown = gateRun('needs-person');
+        const view = (answerError?: string) => (
+            <RunTree run={shown} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} answerError={answerError} />
+        );
+        const { rerender } = render(view());
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view('The server did not take the answer.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The answer was not taken');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the answer.');
+
+        await user.click(status('gate'));
+        expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-disabled');
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['approve']]);
+    });
+
+    it('takes Retry and Stop again once the app passes a new steerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunNode, steerError?: string) => (
+            <RunTree run={shown} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} steerError={steerError} />
+        );
+        const { rerender } = render(view(gateRun('failed')));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toHaveAttribute('aria-disabled', 'true');
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retrying gate…' }));
+
+        rerender(view(gateRun('failed'), 'The server did not take the retry.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The step was not steered');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        rerender(view(gateRun('running'), 'The server did not take the retry.'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view(gateRun('running'), 'The server did not take the stop.'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry'], ['retry'], ['stop'], ['stop']]);
+    });
+
+    /*
+     | An error from before anything was sent in this run, or from another
+     | run, has no card to stand beside: it shows over the tree.
+     */
+    it('shows an error with nothing sent in this run in an alert over the tree', () => {
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={vi.fn()}
+                onSteer={vi.fn()}
+                answerError="The gate was answered elsewhere."
+                steerError="The server is away."
+            />,
+        );
+
+        const alerts = screen.getAllByRole('alert');
+
+        expect(alerts.map((alert) => alert.textContent)).toEqual([
+            'The answer was not takenThe gate was answered elsewhere.',
+            'The step was not steeredThe server is away.',
+        ]);
+        expect(alerts.every((alert) => alert.closest('[role="tree"]') === null)).toBe(true);
+    });
+
+    /*
+     | A host that retries without a new attempt number moves the card on
+     | and back: failed, running, failed again. Each time the card moves on,
+     | what was sent to it is done with.
+     */
+    it('takes Retry and Stop again once the card has moved on, even with no new attempt', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunStatus) => <RunTree run={gateRun(shown)} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />;
+        const { rerender } = render(view('running'));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('stopped'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['stop'], ['retry'], ['stop'], ['retry'], ['retry']]);
+    });
+
+    it('takes an answer again once the gate moves on to another visit or attempt', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const view = (extra: Partial<RunNode>) => (
+            <RunTree run={gateRun('needs-person', extra)} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />
+        );
+        const { rerender } = render(view({}));
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view({ visit: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+        rerender(view({ visit: 2, attempt: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['reject'], ['approve']]);
+    });
+
+    /*
+     | Another run is drawn afresh: nothing sent to the run before holds its
+     | buttons, and they wait half a second again for a pointer's click.
+     */
+    it('starts afresh on a switch to another run with the same ids', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+        const view = (id: string) => <RunTree run={gateRun('failed', {}, id)} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+        const { rerender } = render(view('run-1'));
+
+        ms += 1_000;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toBeInTheDocument();
+
+        rerender(view('run-2'));
+
+        expect(within(card('gate')).getByRole('button', { name: 'Retry gate' })).not.toHaveAttribute('aria-disabled');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([['gate', 'retry']]);
+
+        ms += SETTLE_MS;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([
+            ['gate', 'retry'],
+            ['gate', 'retry'],
+        ]);
+    });
+
+    /*
+     | A card that unfolds beside a Stop widens its branch and pushes the
+     | Stop along, under a pointer aimed at something else. jsdom lays
+     | nothing out, so where the Stop stands is given here: it moves 300px
+     | once the card beside it unfolds.
+     */
+    describe('a button that moves under the pointer', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('takes no pointer’s click on a Stop for half a second after a card unfolding beside it moves it', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+            let ms = 0;
+
+            vi.mocked(clickClock.now).mockImplementation(() => ms);
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+                const unfolded = document.querySelector('[data-node-id="left"]')?.getAttribute('aria-expanded') === 'true';
+                const x = this.getAttribute('aria-label') === 'Stop build' ? (unfolded ? 600 : 300) : 0;
+
+                return { x, y: 40, left: x, top: 40, right: x + 60, bottom: 68, width: 60, height: 28, toJSON: () => ({}) } as DOMRect;
+            });
+
+            render(
+                <RunTree
+                    run={node('run', 'running', {
+                        start: at(0),
+                        children: [
+                            node('left', 'done', { start: at(0), end: at(1), children: [node('a', 'done'), node('b', 'done')] }),
+                            node('build', 'running', { start: at(0) }),
+                        ],
+                    })}
+                    now={T0}
+                    defaultFolded={['left']}
+                    onSteer={(_node, steer) => onSteer(steer.type)}
+                />,
+            );
+
+            ms += 1_000;
+            await user.click(within(card('left')).getByRole('button', { name: /^Unfold left/ }));
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms += SETTLE_MS;
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer.mock.calls).toEqual([['stop']]);
+        });
     });
 });

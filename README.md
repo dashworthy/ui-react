@@ -688,6 +688,25 @@ and its own name, cut at 40 characters, and ranks below every status in the tabl
 `onSteer(node, steer)` steers one, with `{ type: 'stop' }`, `{ type: 'retry' }` or
 `{ type: 'message', text }`.
 
+### Buttons
+
+The buttons that answer or steer (Approve, Reject, Stop and Retry) share two guards in every run
+view, from `src/lib/runs`:
+
+- **A wait before a pointer's click.** A button can appear, or move, under a pointer aimed at
+  something else: the second click of a double click lands on the Stop that a Retry just made, or
+  on the Approve of a dialog that the first click opened, and a card that unfolds beside a Stop
+  pushes it along. So a pointer's click counts only once the button has stood half a second
+  where it is, and the second click of a double click on Stop or Retry never counts. A key
+  press, or a screen reader's, counts at once.
+- **One press until the host answers.** After a press, a gate takes no other answer, and Approve
+  and Reject say "Approving…" or "Rejecting…"; Retry says "Retrying…", and a second Stop sends
+  nothing. The view holds what was sent, not the buttons, so a button drawn again still waits.
+  It takes a press again once the app passes a new `answerError` or `steerError` (the host's
+  message on why it was not taken), once the card moves on (its status changes, or it comes to
+  another visit or attempt), or once another run comes. The message shows in an alert on the
+  card it was for, or over the view when nothing was sent in this run.
+
 ### Run tree
 
 ```tsx
@@ -707,8 +726,10 @@ scrolls sideways in its own box.
 | `run` | The root `RunNode`. |
 | `onSelect` | Called with a node when its card is clicked, or on Enter or Space. Without it, cards are not selectable. |
 | `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
-| `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. |
-| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
+| `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. A gate takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken. Set, or changed, after a press, it lets that gate take an answer again. |
+| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. Each takes one press until the host moves the card on or says it was not taken. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken. Set, or changed, after a press, it lets Stop and Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultFolded` | Ids of the nodes whose branches start folded. |
 | `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A tooltip dates its start and end when they fall on different days there. |
