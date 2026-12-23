@@ -47,6 +47,14 @@ describe('TerminalFigure', () => {
         expect(line('Stopped at gate plan-ok.')).toHaveClass('text-amber-300');
     });
 
+    it("hides each line's prefix from screen readers, as TerminalPrefix does", () => {
+        render(<TerminalFigure source={gate} />);
+
+        for (const text of ['Run the factory on "Add a --version flag"', 'loom next r-0001', 'Stopped at gate plan-ok.']) {
+            expect(screen.getByText(text).previousElementSibling).toHaveAttribute('aria-hidden', 'true');
+        }
+    });
+
     it('draws output with its lead-in and colours', () => {
         render(<TerminalFigure source={gate} />);
 

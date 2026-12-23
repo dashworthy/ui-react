@@ -10,6 +10,7 @@ import {
     lineStyle,
     OutputLine,
     stateOf,
+    TerminalPrefix,
     TerminalWindow,
     typed,
     useReveal,
@@ -170,14 +171,11 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                             state === 'hidden' && 'invisible',
                                         )}
                                     >
-                                        <span
-                                            className={cn(
-                                                style.mark,
-                                                'flex-none whitespace-pre',
-                                            )}
+                                        <TerminalPrefix
+                                            className={cn(style.mark, 'flex-none')}
                                         >
                                             {style.prefix}
-                                        </span>
+                                        </TerminalPrefix>
                                         <span className="min-w-0">
                                             {state === 'typing' &&
                                             steps[step] > 0
