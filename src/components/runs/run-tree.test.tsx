@@ -1,10 +1,12 @@
+import { composeStories } from '@storybook/react-vite';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
-import { releaseRun, researchRun } from './run-fixtures';
+import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { RunTree } from './run-tree';
+import * as stories from './run-tree.stories';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
@@ -25,9 +27,9 @@ const card = (name: string) =>
 
 /** The names of the tree items directly under `name`, in order. */
 const childNames = (name: string) =>
-    within(item(name).querySelector<HTMLElement>(':scope > [role="group"]')!)
+    within(item(name).querySelector<HTMLElement>(':scope > [data-part="branches"] > [role="group"]')!)
         .queryAllByRole('treeitem')
-        .filter((child) => child.parentElement?.parentElement === item(name))
+        .filter((child) => child.parentElement?.closest('[role="treeitem"]') === item(name))
         .map((child) => child.getAttribute('aria-label')!.split(',')[0]);
 
 afterEach(() => {
@@ -285,7 +287,7 @@ describe('RunTree cards', () => {
     it('shows an activity line only when the node has one', () => {
         render(<RunTree run={releaseRun(T0)} now={T0} />);
 
-        expect(within(card('Collect')).getByText('Listed 23 merged changes')).toHaveAttribute(
+        expect(within(card('Collect')).getByText('Listed 23 merged changes').closest('[data-part="activity"]')).toHaveAttribute(
             'title',
             'Listed 23 merged changes',
         );
@@ -314,8 +316,8 @@ describe('RunTree cards', () => {
     });
 
     /*
-     | Loom's events carry no cost, tokens or context, so a run mapped from
-     | them shows none: no $0.00, no empty bar.
+     | A host whose events carry no cost, tokens or context maps a run with
+     | none, and the tree shows none: no $0.00, no empty bar.
      */
     it('shows no cost, tokens, context or tools when the data has none', () => {
         const { container } = render(<RunTree run={releaseRun(T0)} now={T0} />);
@@ -646,8 +648,8 @@ describe('RunTree reasons, answers and steering', () => {
     });
 
     /*
-     | Mill does not answer gates, so it passes no onAnswer and no Approve or
-     | Reject ever shows. An app that does gets them in the dialog, the first
+     | A host that does not answer gates passes no onAnswer, and no Approve
+     | or Reject ever shows. An app that does gets them in the dialog, the first
      | answer focused, and the dialog closes once answered.
      */
     it('answers a card that needs a person through onAnswer, the first answer focused', async () => {
@@ -1141,10 +1143,10 @@ describe('RunTree handoff lights', () => {
         rerender(<RunTree run={run({ ship: { from: 'plan', text: 'Ready' } })} now={T0} />);
 
         expect(lit(container).sort()).toEqual(['plan:drop', 'ship:drop', 'ship:run-tree-card']);
-        expect(card('ship')).toHaveClass('ring-2', 'ring-info');
-        expect(item('ship').querySelector(':scope > [data-part="drop"]')).toHaveClass('border-info', 'border-solid');
+        expect(card('ship')).toHaveClass('inset-ring-2', 'inset-ring-info-line');
+        expect(item('ship').querySelector(':scope > [data-part="drop"]')).toHaveClass('border-info-line', 'border-solid');
 
-        const bus = item('run').querySelector(':scope > [role="group"] > [data-part="bus-lit"]')!;
+        const bus = item('run').querySelector(':scope > [data-part="branches"] > [data-part="bus-lit"]')!;
 
         expect(bus).toHaveAttribute('data-from', '0');
         expect(bus).toHaveAttribute('data-to', '2');
@@ -1161,7 +1163,7 @@ describe('RunTree handoff lights', () => {
         rerender(<RunTree run={run({ check: { from: 'build' } })} now={T0} />);
 
         expect(lit(container).sort()).toEqual(['build:stub', 'check:drop', 'check:run-tree-card']);
-        expect(item('build').querySelector(':scope > [role="group"] > [data-part="bus-lit"]')).toHaveAttribute(
+        expect(item('build').querySelector(':scope > [data-part="branches"] > [data-part="bus-lit"]')).toHaveAttribute(
             'data-from',
             'center',
         );
@@ -1222,7 +1224,7 @@ describe('RunTree handoff lights', () => {
         });
 
         const litBus = (name: string) =>
-            item(name).querySelector<HTMLElement>(':scope > [role="group"] > [data-part="bus-lit"]')!;
+            item(name).querySelector<HTMLElement>(':scope > [data-part="branches"] > [data-part="bus-lit"]')!;
 
         it('measures the stretch in a branch unfolded while it is lit', async () => {
             const user = userEvent.setup();
@@ -1263,5 +1265,406 @@ describe('RunTree handoff lights', () => {
         rerender(<RunTree run={run({ check: { from: 'write', text: 'Two files' }, ship: { text: 'Go' } })} now={T0} />);
 
         expect(announcer).toHaveTextContent('Handoff from write to check: Two files. Handoff to ship: Go.');
+    });
+});
+
+/*
+ | Ids are meant to be unique, but a run's data comes from a host. A walk up
+ | the tree that trusted them ran forever when a node shared its id with one
+ | over it, and the tab froze. The tree draws each id's first node only, and
+ | warns in development of the ids given twice. A guard ends the render, not
+ | the whole test run, if it does not end.
+ */
+describe('RunTree on a run whose ids repeat', () => {
+    const guarded = <T,>(draw: () => T): T => {
+        const get = Map.prototype.get;
+        let lookups = 0;
+        const guard = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+            lookups += 1;
+
+            if (lookups > 2_000_000) {
+                throw new Error('The render did not end: over 2,000,000 map lookups');
+            }
+
+            return get.call(this, key);
+        });
+
+        try {
+            return draw();
+        } finally {
+            guard.mockRestore();
+        }
+    };
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        warn.mockRestore();
+    });
+
+    it('renders a node that shares its id with one over it, under a folded root, the other selected', () => {
+        const run = node('r', 'running', {
+            children: [node('a', 'done', { children: [node('b', 'done', { children: [node('a', 'failed')] })] })],
+        });
+
+        guarded(() => render(<RunTree run={run} selectedId="b" defaultFolded={['r']} now={T0} />));
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(1);
+        expect(item('r')).toHaveAttribute('tabindex', '0');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('"a"'));
+    });
+
+    it('renders a stage given its group’s id, the group selected under a folded root', async () => {
+        const user = userEvent.setup();
+        const run = node('r', 'running', { children: [node('a', 'done', { children: [node('a', 'failed')] })] });
+
+        guarded(() => render(<RunTree run={run} selectedId="a" defaultFolded={['r']} now={T0} />));
+
+        expect(item('r')).toHaveAttribute('tabindex', '0');
+
+        await user.click(screen.getByRole('button', { name: /^Unfold r,/ }));
+
+        expect(screen.getAllByRole('treeitem').map((treeitem) => treeitem.getAttribute('aria-label'))).toEqual([
+            'r, Running',
+            'a, Done',
+        ]);
+    });
+
+    it('takes a handoff in a run whose parent id repeats', () => {
+        const run = (text: string) =>
+            node('r', 'running', {
+                children: [
+                    node('p', 'running', {
+                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text } })],
+                    }),
+                    node('p', 'done'),
+                ],
+            });
+        const { rerender } = render(<RunTree run={run('First')} now={T0} />);
+
+        rerender(<RunTree run={run('Second')} now={T0} />);
+
+        expect(card('c2')).toHaveAttribute('data-lit', 'true');
+        expect(screen.getAllByRole('treeitem', { name: /^p,/ })).toHaveLength(1);
+    });
+
+    it('ends on a node that holds itself', () => {
+        const looped = { ...node('a', 'running'), children: [] as RunNode[] };
+
+        looped.children.push(looped);
+        guarded(() => render(<RunTree run={looped} now={T0} />));
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(1);
+    });
+});
+
+/*
+ | React and the browser draw nested elements by recursion of their own, so
+ | a chain thousands deep overflows the stack however the tree walks its
+ | data. Past a depth, a card's branch starts folded, as a stub that counts
+ | what is nested in it and opens one level at a time.
+ */
+describe('RunTree on a deep run', () => {
+    const chain = (depth: number): RunNode => {
+        let current = node(`n${depth}`, 'running', { start: T0 });
+
+        for (let level = depth - 1; level >= 0; level -= 1) {
+            current = node(`n${level}`, 'running', { start: T0, children: [current] });
+        }
+
+        return current;
+    };
+
+    it('renders a chain 10,000 deep, folding it past the depth it draws', () => {
+        const { container } = render(<RunTree run={chain(10_000)} now={T0 + 5_000} />);
+        const items = container.querySelectorAll('[role="treeitem"]');
+        const deepest = items[items.length - 1];
+
+        expect(items.length).toBeLessThan(10_000);
+        expect(deepest).toHaveAttribute('aria-expanded', 'false');
+
+        const stub = deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!;
+
+        expect(stub).toHaveTextContent(`${10_000 - items.length + 1} more nested`);
+
+        fireEvent.click(stub);
+
+        const opened = container.querySelectorAll('[role="treeitem"]');
+
+        expect(opened).toHaveLength(items.length + 1);
+        expect(opened[opened.length - 1]).toHaveAttribute('aria-expanded', 'false');
+    });
+});
+
+describe('RunTree review fixes', () => {
+    /*
+     | A folded branch's button takes the colour of the most urgent status it
+     | hides, and its icon too, so a reader who cannot tell the colours apart
+     | still sees a failure inside.
+     */
+    it('shows the most urgent status a folded branch hides by its icon as well as its colour', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} defaultFolded={['verify-1', 'draft']} />);
+
+        const verify = screen.getByRole('button', { name: 'Unfold Verify, 4 inside, most urgent: Failed' });
+        const draft = screen.getByRole('button', { name: 'Unfold Draft, 2 inside' });
+
+        expect(verify.querySelector('[data-status-icon="failed"]')).not.toBeNull();
+        expect(draft.querySelector('[data-status-icon="done"]')).not.toBeNull();
+        expect(screen.getByRole('button', { name: 'Fold Release notes for 4.2, 17 inside' }).querySelector('[data-status-icon]')).toBeNull();
+    });
+
+    /*
+     | A stopped card says why it stopped, and a waiting card what it waits
+     | on: any card whose node has a reason opens it.
+     */
+    it('opens the reason of a stopped or a waiting card', async () => {
+        const user = userEvent.setup();
+
+        render(<RunTree run={cancelledRun(T0)} now={T0} />);
+
+        await user.click(within(item('Release notes for 4.3')).getAllByRole('button', { name: 'Stopped: see why' })[0]);
+        expect(screen.getByRole('dialog', { name: 'Release notes for 4.3: Stopped' })).toHaveTextContent(
+            'Cancelled by a person.',
+        );
+        await user.keyboard('{Escape}');
+
+        render(
+            <RunTree
+                run={node('other', 'running', {
+                    children: [node('wait', 'waiting', { reason: 'Waits on run 82 to publish.' })],
+                })}
+                now={T0}
+            />,
+        );
+
+        await user.click(within(item('wait')).getByRole('button', { name: 'Waiting: see why' }));
+        expect(screen.getByRole('dialog', { name: 'wait: Waiting' })).toHaveTextContent('Waits on run 82 to publish.');
+    });
+
+    /*
+     | A run with another root id is another run: it starts with its own
+     | folds, nothing the tree remembered selected, and the Tab stop on its
+     | root.
+     */
+    it('starts a run swapped in afresh, with its own folds, nothing selected and the Tab stop on its root', async () => {
+        const user = userEvent.setup();
+        const { rerender } = render(<RunTree run={releaseRun(T0)} now={T0} onSelect={() => undefined} defaultFolded={['draft']} />);
+
+        await user.click(card('Collect'));
+        await user.click(screen.getByRole('button', { name: 'Unfold Draft, 2 inside' }));
+
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
+
+        rerender(
+            <RunTree
+                run={{ ...releaseRun(T0), id: 'run-2', name: 'Release notes for 4.5' }}
+                now={T0}
+                onSelect={() => undefined}
+                defaultFolded={['verify-1']}
+            />,
+        );
+
+        expect(item('Draft')).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getAllByRole('treeitem', { name: /^Verify,/ })[0]).toHaveAttribute('aria-expanded', 'false');
+        expect(item('Collect')).toHaveAttribute('aria-selected', 'false');
+        expect(item('Release notes for 4.5')).toHaveAttribute('tabindex', '0');
+        expect(item('Collect')).toHaveAttribute('tabindex', '-1');
+    });
+
+    /*
+     | The light of a handoff and the ring of the selection are each their
+     | own, so a selected card handed work stays marked as selected.
+     */
+    it('keeps the selection ring on a selected card that is lit', () => {
+        const run = (handoff: RunNode['handoff']) =>
+            node('run', 'running', { children: [node('plan', 'done'), node('ship', 'running', { handoff })] });
+        const { rerender } = render(<RunTree run={run(null)} now={T0} selectedId="ship" />);
+
+        rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} selectedId="ship" />);
+
+        expect(card('ship')).toHaveAttribute('data-lit', 'true');
+        expect(card('ship')).toHaveClass('ring-2', 'ring-primary');
+    });
+
+    it('holds only tree items in each group, the lit bus included', () => {
+        const run = (handoff: RunNode['handoff']) =>
+            node('run', 'running', { children: [node('plan', 'done'), node('ship', 'running', { handoff })] });
+        const { container, rerender } = render(<RunTree run={run(null)} now={T0} />);
+
+        rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} />);
+
+        expect(container.querySelector('[data-part="bus-lit"]')).not.toBeNull();
+        container.querySelectorAll('[role="group"]').forEach((group) =>
+            expect([...group.children].map((child) => child.tagName)).toEqual([...group.children].map(() => 'LI')),
+        );
+    });
+
+    /*
+     | A time of day alone is ambiguous for a span that crosses midnight, or
+     | lasts days: the title then dates both ends, and gives the year when
+     | they fall in different years.
+     */
+    it('dates the ends of a time’s title when they fall on different days', () => {
+        const late = Date.UTC(2026, 11, 21, 23, 0, 0);
+        const newYear = Date.UTC(2025, 11, 31, 23, 0, 0);
+
+        render(
+            <RunTree
+                run={node('run', 'done', {
+                    children: [
+                        node('night', 'done', { start: late, end: late + 2 * 3_600_000 }),
+                        node('day', 'done', { start: late + 2 * 3_600_000, end: late + 3 * 3_600_000 }),
+                        node('year', 'done', { start: newYear, end: newYear + 2 * 3_600_000 }),
+                        node('still', 'running', { start: late }),
+                    ],
+                })}
+                now={T0}
+                timeZone="UTC"
+            />,
+        );
+
+        const title = (name: string) => card(name).querySelector('[data-part="time"]')!.getAttribute('title');
+
+        expect(title('night')).toBe('From Dec 21, 11:00:00 PM to Dec 22, 1:00:00 AM');
+        expect(title('day')).toBe('From 1:00:00 AM to 2:00:00 AM');
+        expect(title('year')).toBe('From Dec 31, 2025, 11:00:00 PM to Jan 1, 2026, 1:00:00 AM');
+        expect(title('still')).toBe('From Dec 21, 11:00:00 PM, still going');
+    });
+
+    /*
+     | A number past what a Date holds, such as epoch nanoseconds, is no
+     | moment: one leaf's start used to roll up into every card over it and
+     | crash the whole tree as its title was written.
+     */
+    it.each([
+        ['1e20', 1e20],
+        ['9e15', 9e15],
+        ['-1e20', -1e20],
+        ['epoch nanoseconds', 1_766_412_187_000_000_000],
+    ])('renders a run one of whose starts is %s', (_case, start) => {
+        render(
+            <RunTree
+                run={node('run', 'running', { start: T0, children: [node('leaf', 'done', { start, end: T0 + 10_000 })] })}
+                now={T0 + 60_000}
+            />,
+        );
+
+        expect(card('leaf').querySelector('[data-part="time"]')).toBeNull();
+        expect(card('run').querySelector('[data-part="time"]')).toHaveTextContent('1m 00s');
+    });
+
+    /*
+     | A host may send a status this library does not know yet, or a key of
+     | a plain object. Its card draws a neutral icon and the status's own
+     | name, and a folded branch ranks it below every status it knows.
+     */
+    it.each(['paused', '__proto__', 'constructor', 'hasOwnProperty'])(
+        'draws a card whose status, %s, it does not know',
+        async (status) => {
+            const user = userEvent.setup();
+
+            render(
+                <RunTree
+                    run={node('run', 'running', {
+                        children: [node('odd', status as RunStatus, { children: [node('inner', status as RunStatus)] })],
+                    })}
+                    now={T0}
+                />,
+            );
+
+            expect(item('odd')).toHaveAttribute('aria-label', `odd, ${status}`);
+            expect(within(card('odd')).getByText(status)).toBeInTheDocument();
+
+            await user.click(screen.getByRole('button', { name: 'Fold odd, 1 inside' }));
+
+            expect(screen.getByRole('button', { name: `Unfold odd, 1 inside, most urgent: ${status}` })).toHaveAttribute(
+                'data-status',
+                status,
+            );
+        },
+    );
+
+    /*
+     | Text from the data is the host's, and may hold bidirectional controls.
+     | Each piece is isolated, so a name ending in a right-to-left override
+     | does not reverse the words after it, and the controls are left out of
+     | the titles and labels a screen reader or a tooltip reads.
+     */
+    it('isolates text from the data, so an override in a name stays in the name', async () => {
+        const user = userEvent.setup();
+        const name = 'Gate\u202E';
+
+        render(
+            <RunTree
+                run={node('run', 'running', {
+                    children: [
+                        node('gate', 'needs-person', { name, reason: 'Ship it?' }),
+                        node('next', 'running', { handoff: { from: 'gate', text: 'Over to you\u2067' } }),
+                    ],
+                })}
+                now={T0}
+            />,
+        );
+
+        const gate = screen.getByRole('treeitem', { name: 'Gate, Needs you' });
+
+        expect(within(card('next')).getByText(name)).toHaveAttribute('dir', 'auto');
+        expect(within(card('next')).getByText(name)).toHaveClass('[unicode-bidi:isolate]');
+        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute('title', 'Gate: Over to you');
+
+        await user.click(within(gate).getByRole('button', { name: 'Needs you: see what is asked' }));
+
+        const title = screen.getByRole('dialog').querySelector('[data-slot="dialog-title"]')!;
+
+        expect(title.querySelector('[dir="auto"]')).toHaveTextContent(name);
+        expect(title).toHaveTextContent(`${name}: Needs you`);
+        expect(title.lastChild).toHaveProperty('nodeType', Node.TEXT_NODE);
+    });
+
+    /*
+     | One update can bring many handoffs, or a long one. The live region
+     | reads out the first three, each cut to 200 characters, and counts the
+     | rest, so a screen reader is not flooded.
+     */
+    it('reads out the first three handoffs that arrive together, each cut short, and counts the rest', () => {
+        const run = (text: string | null) =>
+            node('run', 'running', {
+                children: ['a', 'b', 'c', 'd', 'e'].map((id) =>
+                    node(id, 'done', { handoff: text === null ? null : { from: 'run', text: `${text} ${id}` } }),
+                ),
+            });
+        const { container, rerender } = render(<RunTree run={run(null)} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={run('x'.repeat(300))} now={T0} />);
+
+        const said = announcer.textContent!;
+        const sentences = said.split(/(?<=[.…]) (?=Handoff|And)/);
+
+        expect(sentences).toHaveLength(4);
+        expect(sentences.slice(0, 3).every((sentence) => sentence.startsWith('Handoff from run to ') && sentence.length <= 200)).toBe(true);
+        expect(sentences[3]).toBe('And 2 more.');
+    });
+
+    /*
+     | The story focuses its first card the way a person would, by Tab, so
+     | the focus is taken inside act() and React warns of nothing.
+     */
+    it('walks the KeyboardWalk story with no act() warning', async () => {
+        const error = vi.spyOn(console, 'error');
+        const { KeyboardWalk } = composeStories(stories);
+
+        try {
+            const { container } = render(<KeyboardWalk />);
+
+            await KeyboardWalk.play?.({ canvasElement: container });
+
+            expect(error.mock.calls.filter(([message]) => String(message).includes('act('))).toEqual([]);
+        } finally {
+            error.mockRestore();
+        }
     });
 });

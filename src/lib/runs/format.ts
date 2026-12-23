@@ -1,3 +1,4 @@
+import { isMomentMs } from './time';
 import type { RunContext } from './types';
 
 const SECOND = 1_000;
@@ -38,40 +39,107 @@ export function formatDuration(ms: number): string {
     return `${Math.floor(length / DAY)}d ${Math.floor((length % DAY) / HOUR)}h`;
 }
 
-/** The formatters made so far, by zone; `undefined` keys the viewer's own, apart from an empty zone. */
-const clockFormatters = new Map<string | undefined, Intl.DateTimeFormat>();
+/** What a clock formatter writes: a time of day, a date and time with or without the year, or a day to compare two by. */
+type ClockKind = 'time' | 'date' | 'year' | 'day';
 
-function clockFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
-    let formatter = clockFormatters.get(timeZone);
+const CLOCK_OPTIONS: Record<ClockKind, Intl.DateTimeFormatOptions> = {
+    time: { hour: 'numeric', minute: '2-digit', second: '2-digit' },
+    date: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' },
+    year: { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' },
+    day: { year: 'numeric', month: '2-digit', day: '2-digit' },
+};
 
-    if (!formatter) {
-        const options: Intl.DateTimeFormatOptions = {
-            hour: 'numeric',
-            minute: '2-digit',
-            second: '2-digit',
-        };
+/*
+ | The formatters made so far, of each kind, by the zone each resolves to
+ | (`resolvedOptions().timeZone`). The zone is a host prop, and may come
+ | from server data: a zone spelt many ways keeps one formatter, and a zone
+ | the browser does not know keeps none, its UTC fallback being kept as UTC.
+ */
+const clockFormatters: Record<ClockKind, Map<string, Intl.DateTimeFormat>> = {
+    time: new Map(),
+    date: new Map(),
+    year: new Map(),
+    day: new Map(),
+};
 
-        try {
-            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone });
-        } catch {
-            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
-        }
+/** The viewer's own zone, as it resolved when first written in: a page keeps it, as it kept the formatter. */
+let viewerZone: string | undefined;
 
-        clockFormatters.set(timeZone, formatter);
+function clockFormatter(kind: ClockKind, timeZone: string | undefined): Intl.DateTimeFormat {
+    const kept = clockFormatters[kind];
+    const known = kept.get(timeZone ?? viewerZone ?? '');
+
+    if (known !== undefined) {
+        return known;
     }
+
+    let made: Intl.DateTimeFormat;
+
+    try {
+        made = new Intl.DateTimeFormat('en-US', { ...CLOCK_OPTIONS[kind], timeZone });
+    } catch {
+        return clockFormatter(kind, 'UTC');
+    }
+
+    const zone = made.resolvedOptions().timeZone;
+    const formatter = kept.get(zone) ?? made;
+
+    if (timeZone === undefined) {
+        viewerZone ??= zone;
+    }
+
+    kept.set(zone, formatter);
 
     return formatter;
 }
+
+/** Some ICU versions put a narrow no-break space before AM or PM. */
+const NARROW_SPACE = /\u202f/g;
 
 /**
  * The time of day of an epoch moment, with seconds (`2:03:07 PM`), in
  * `timeZone` (pass the adapter's `timezone`), the viewer's own zone without
  * one, and UTC for an empty zone or one the browser does not know, as the
- * grid shows its moments.
+ * grid shows its moments. Nothing for a number that is no moment, past what
+ * a Date holds, rather than throw.
  */
 export function formatClockTime(ms: number, timeZone?: string): string {
-    // Some ICU versions put a narrow no-break space before AM or PM.
-    return clockFormatter(timeZone).format(ms).replace(/ /g, ' ');
+    return isMomentMs(ms) ? clockFormatter('time', timeZone).format(ms).replace(NARROW_SPACE, ' ') : '';
+}
+
+/**
+ * The two ends of a span as a tooltip writes them, in `timeZone` as
+ * `formatClockTime` reads it: each its time of day (`2:03:07 PM`) when both
+ * fall on one day there, each with its date in front (`Dec 21, 11:00:00
+ * PM`) when they do not, and with the year as well (`Dec 31, 2025, 11:00:00
+ * PM`) when they fall in different years.
+ */
+export function formatClockRange(start: number, end: number, timeZone?: string): [string, string] {
+    if (!isMomentMs(start) || !isMomentMs(end)) {
+        return [formatClockTime(start, timeZone), formatClockTime(end, timeZone)];
+    }
+
+    const day = clockFormatter('day', timeZone);
+    const [startDay, endDay] = [day.format(start), day.format(end)];
+
+    if (startDay === endDay) {
+        return [formatClockTime(start, timeZone), formatClockTime(end, timeZone)];
+    }
+
+    const year = (written: string) => written.slice(written.lastIndexOf('/') + 1);
+    const dated = clockFormatter(year(startDay) === year(endDay) ? 'date' : 'year', timeZone);
+
+    return [dated.format(start).replace(NARROW_SPACE, ' '), dated.format(end).replace(NARROW_SPACE, ' ')];
+}
+
+/**
+ * The zone a view writes its moments in, as `formatClockTime` reads one:
+ * the zone given, as the browser resolves it, UTC for an empty zone or one
+ * it does not know, and the viewer's own (undefined) without one. A view
+ * resolves its `timeZone` prop once, rather than on every time it writes.
+ */
+export function resolveTimeZone(timeZone: string | undefined): string | undefined {
+    return timeZone === undefined ? undefined : clockFormatter('time', timeZone).resolvedOptions().timeZone;
 }
 
 /**

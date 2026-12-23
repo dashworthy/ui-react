@@ -1,8 +1,13 @@
 /**
- * The data every run view takes: ./run-tree, ./run-timeline, ./branch-graph,
- * ./crew, ./fleet, ./handoff, ./lanes, ./inbox, ./sequence, ./time-split and
- * the ./timeline Gantt. The shapes are generic, not any one app's: an app
- * maps its own records onto them, and a view shows only what the data holds.
+ * The data the run views take. The shapes are generic, not any one app's:
+ * an app maps its own records onto them, and a view shows only what the
+ * data holds. ./run-tree and ./run-timeline are the views built so far:
+ * ./run-tree takes `RunNode` and the types it holds, and ./run-timeline
+ * takes `RunTimelineStep`, which a `RunNode` serves as. The other views are
+ * planned, and each type below names the planned view it is for:
+ * ./timeline (a Gantt), ./lanes, ./handoff, ./sequence and ./time-split are
+ * planned, and so are ./branch-graph, ./crew, ./fleet and ./inbox, which
+ * take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -42,10 +47,10 @@ export type RunContext = {
     limit: number;
 };
 
-/** What a handed-on item is. */
+/** What a handed-on item is, for the cards of the planned handoff view. */
 export type RunHandoffItemKind = 'file' | 'source' | 'fact' | 'decision' | 'note';
 
-/** One thing a handoff passed on. A lost item was meant to pass on and did not, for `reason`. */
+/** One thing a handoff passed on, for the cards of the planned handoff view. A lost item was meant to pass on and did not, for `reason`. */
 export type RunHandoffItem = {
     label: string;
     kind?: RunHandoffItemKind;
@@ -60,7 +65,8 @@ export type RunHandoffItem = {
  * tells handoffs apart by `id`, or by `from`, `at` and `text` without one.
  */
 export type RunHandoff = {
-    id?: string;
+    /** Null, as a JSON API may send it, is no id. */
+    id?: string | null;
     /** The id of the part that gave it. */
     from?: string | null;
     /** The id of the part it was given to; on a part's own `handoff`, that part. */
@@ -68,11 +74,11 @@ export type RunHandoff = {
     /** What it said. */
     text?: string | null;
     at?: RunMoment | null;
-    /** What it passed on, for ./handoff's cards. */
+    /** What it passed on, for the cards of the planned handoff view; ./run-tree does not show it. */
     items?: readonly RunHandoffItem[];
 };
 
-/** One of a part's latest steps (an event, a tool call), oldest first, for a card that unfolds them. */
+/** One of a part's latest steps (an event, a tool call), oldest first, for the planned views whose cards unfold them; ./run-tree does not show them. */
 export type RunStep = {
     id?: string;
     label: string;
@@ -101,7 +107,7 @@ export type RunPart = {
     attempt?: number | null;
     /** One line on what it is doing now, or its latest event. */
     activity?: string | null;
-    /** Why it failed, or what it asks a person; a failed or needs-person part opens it in a dialog. */
+    /** Why it failed, stopped or waits, or what it asks a person; a card with one opens it in a dialog. */
     reason?: string | null;
     /** The last handoff it was given. */
     handoff?: RunHandoff | null;
@@ -112,7 +118,7 @@ export type RunPart = {
     context?: RunContext | null;
     /** The names of the tools it used. */
     tools?: readonly string[];
-    /** Its latest steps, oldest first. */
+    /** Its latest steps, oldest first, for the planned views that unfold them. */
     steps?: readonly RunStep[];
 };
 
@@ -125,7 +131,8 @@ export type RunNode = RunPart & {
     children?: readonly RunNode[];
     /**
      * Its children run at the same time (a parallel stage's branches), not
-     * one after another (a group's stages). ./branch-graph forks lanes here.
+     * one after another (a group's stages). The planned branch graph forks
+     * lanes here.
      */
     parallel?: boolean;
 };
@@ -139,10 +146,10 @@ export type RunSteer =
     | { type: 'retry' }
     | { type: 'message'; text: string };
 
-/* ./lanes ------------------------------------------------------------------ */
+/* ./lanes, planned ---------------------------------------------------------- */
 
 /**
- * A lane: one worker (or run) with its blocks over time. A block's
+ * A lane, for the planned lanes view: one worker (or run) with its blocks over time. A block's
  * `handoff.from` names the block, in any lane, that handed it work; the view
  * draws that handoff between the two lanes.
  */
@@ -153,10 +160,10 @@ export type RunLane = {
     blocks: readonly RunPart[];
 };
 
-/* ./handoff ---------------------------------------------------------------- */
+/* ./handoff, planned -------------------------------------------------------- */
 
 /**
- * A relay: its steps in order, a column each, and the handoffs between them,
+ * A relay, for the planned handoff view: its steps in order, a column each, and the handoffs between them,
  * each from one step's id to a later step's.
  */
 export type RunRelay = {
@@ -164,12 +171,12 @@ export type RunRelay = {
     handoffs: readonly RunHandoff[];
 };
 
-/* ./sequence --------------------------------------------------------------- */
+/* ./sequence, planned ------------------------------------------------------- */
 
-/** Who takes part in a sequence: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
+/** Who takes part in a sequence, for the planned sequence view, and who ran a step of a run timeline: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
 export type SequenceParticipantKind = 'person' | 'worker' | 'tool' | 'external';
 
-/** A column of a sequence diagram, with its lifeline. */
+/** A column of a sequence diagram, with its lifeline, for the planned sequence view. */
 export type SequenceParticipant = {
     id: string;
     name: string;
@@ -178,7 +185,7 @@ export type SequenceParticipant = {
     description?: string | null;
 };
 
-/** A box drawn round adjacent messages: sent at the same time, repeated, or tried again. */
+/** A box drawn round adjacent messages, for the planned sequence view: sent at the same time, repeated, or tried again. */
 export type SequenceFrame = {
     id: string;
     kind: 'parallel' | 'loop' | 'retry';
@@ -186,7 +193,7 @@ export type SequenceFrame = {
 };
 
 /**
- * A row of a sequence diagram: a call from one participant to another (or to
+ * A row of a sequence diagram, for the planned sequence view: a call from one participant to another (or to
  * itself), or a reply to a call. `status` defaults to done: a failed message
  * is crossed, a needs-person one is amber, and a running call has no reply yet.
  */
@@ -205,15 +212,16 @@ export type SequenceMessage = {
     detail?: string | null;
 };
 
+/** A sequence diagram's participants and messages, for the planned sequence view. */
 export type RunSequence = {
     participants: readonly SequenceParticipant[];
     messages: readonly SequenceMessage[];
 };
 
-/* ./time-split ------------------------------------------------------------- */
+/* ./time-split, planned ----------------------------------------------------- */
 
 /**
- * What a moment of a run was spent on, as time-split counts it: a person's
+ * What a moment of a run was spent on, as the planned time-split view counts it: a person's
  * turn, a wait on another run, commands running, or the rest of the work.
  * Its own kinds, not statuses: where branches overlap, a moment counts in
  * the first of these it is in (see `TIME_SLICE_KINDS`).
@@ -221,7 +229,7 @@ export type RunSequence = {
 export type TimeSliceKind = 'needs-person' | 'waiting-on-run' | 'commands' | 'working';
 
 /**
- * A share of a run's time, counted once however many branches overlapped in
+ * A share of a run's time, for the planned time-split view, counted once however many branches overlapped in
  * it. `kind` says what it was spent on and colours it; slices with no kind
  * take the chart colours in order.
  */
@@ -239,10 +247,10 @@ export type TimeSlice = {
     growingSince?: RunMoment | null;
 };
 
-/* ./timeline --------------------------------------------------------------- */
+/* ./timeline, planned ------------------------------------------------------- */
 
 /**
- * A row of the Gantt: its bars (a stage's visits, a gate's wait, a command's
+ * A row of the planned timeline Gantt: its bars (a stage's visits, a gate's wait, a command's
  * run) and the rows nested under it (a group's stages, a fan-out's items).
  */
 export type TimelineRow = {

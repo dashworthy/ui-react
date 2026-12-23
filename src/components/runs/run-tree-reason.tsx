@@ -2,6 +2,7 @@ import { RotateCcwIcon, SquareIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
+import { plainText } from '../../lib/runs/text';
 import type { RunAnswer, RunNode, RunSteer } from '../../lib/runs/types';
 import { Button } from '../button';
 import {
@@ -13,6 +14,7 @@ import {
     DialogTitle,
     DialogTrigger,
 } from '../dialog';
+import { Isolated } from '../../lib/runs/isolated';
 
 export type RunCallbacks = {
     onAnswer?: (node: RunNode, answer: RunAnswer) => void;
@@ -44,26 +46,26 @@ export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBac
 }
 
 /**
- * A failed card opens why it failed, and a card that needs a person opens
- * what it asks, when it carries a reason, or when the app can act on it
- * (answer the one, retry the other). With neither there is nothing to open.
+ * A card opens its reason when it carries one, whatever its status: why it
+ * failed or stopped, what it waits on, or what it asks a person. A failed
+ * card or one that needs a person opens even without one when the app can
+ * act on it (retry the one, answer the other). With neither there is
+ * nothing to open.
  */
 export function opensReason(node: RunNode, { onAnswer, onSteer }: RunCallbacks): boolean {
-    if (node.status === 'failed') {
-        return Boolean(node.reason) || onSteer !== undefined;
+    if (node.reason) {
+        return true;
     }
 
-    if (node.status === 'needs-person') {
-        return Boolean(node.reason) || onAnswer !== undefined;
-    }
-
-    return false;
+    return (node.status === 'failed' && onSteer !== undefined) || (node.status === 'needs-person' && onAnswer !== undefined);
 }
 
 /**
  * A card's status as a button that opens its reason in a dialog, with
  * Approve and Reject for a card that needs a person when the app passes
  * `onAnswer`, and Retry for a failed one when it passes `onSteer`. The
+ * node's name and reason are the host's text, each isolated, so a
+ * bidirectional control in one does not reorder the words after it. The
  * dialog takes focus to its first answer (to Close without one), closes on
  * Escape or once answered, and gives focus back to the status, or, when an
  * answer or retry has moved the card on and the status has gone, to
@@ -83,6 +85,7 @@ export function ReasonStatus({
     useHandBackFocus([trigger, content], handBackFocus);
 
     const failed = node.status === 'failed';
+    const asks = node.status === 'needs-person';
     const label = statusLabel(node.status);
     const act = (action: () => void) => {
         action();
@@ -97,8 +100,8 @@ export function ReasonStatus({
                     type="button"
                     tabIndex={tabIndex}
                     data-part="reason"
-                    aria-label={failed ? `${label}: see why` : `${label}: see what is asked`}
-                    className="cursor-pointer rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    aria-label={asks ? `${label}: see what is asked` : `${label}: see why`}
+                    className="cursor-pointer rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
                 >
                     <RunStatusBadge status={node.status} className="underline decoration-dotted underline-offset-2" />
                 </button>
@@ -113,16 +116,22 @@ export function ReasonStatus({
                 }}
             >
                 <DialogHeader>
-                    <DialogTitle>
-                        {node.name}: {label}
+                    <DialogTitle aria-label={`${plainText(node.name)}: ${label}`}>
+                        <Isolated>{node.name}</Isolated>: {label}
                     </DialogTitle>
                     <DialogDescription className="whitespace-pre-wrap text-foreground">
-                        {node.reason || (failed ? 'It does not say why it failed.' : 'It does not say what it asks.')}
+                        {node.reason ? (
+                            <Isolated>{node.reason}</Isolated>
+                        ) : failed ? (
+                            'It does not say why it failed.'
+                        ) : (
+                            'It does not say what it asks.'
+                        )}
                     </DialogDescription>
                 </DialogHeader>
-                {(!failed && onAnswer) || (failed && onSteer) ? (
+                {(asks && onAnswer) || (failed && onSteer) ? (
                     <DialogFooter>
-                        {!failed && onAnswer ? (
+                        {asks && onAnswer ? (
                             <>
                                 <Button onClick={() => act(() => onAnswer(node, 'approve'))}>Approve</Button>
                                 <Button variant="outline" onClick={() => act(() => onAnswer(node, 'reject'))}>
@@ -170,7 +179,7 @@ function SteerButton({
             tabIndex={tabIndex}
             size="sm"
             variant="outline"
-            aria-label={`${text} ${node.name}`}
+            aria-label={`${text} ${plainText(node.name)}`}
             className="h-7 gap-1 px-2 text-xs"
             onClick={() => onSteer(node, { type: steer })}
         >

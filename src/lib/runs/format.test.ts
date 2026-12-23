@@ -92,6 +92,41 @@ describe('formatClockTime', () => {
     it('falls back to UTC for a zone it does not know', () => {
         expect(formatClockTime(moment, 'Nowhere/Special')).toBe('7:03:07 PM');
     });
+
+    it.each([
+        ['1e20', 1e20],
+        ['-1e20', -1e20],
+        ['NaN', Number.NaN],
+    ])('writes nothing for %s, which is no moment, rather than throw', (_case, ms) => {
+        expect(formatClockTime(ms, 'UTC')).toBe('');
+    });
+
+    /*
+     | The zone is a host prop, and may come from server data. Formatters are
+     | kept by the zone each resolves to, so a zone spelt many ways keeps
+     | one, and a zone the browser does not know is never kept: its UTC
+     | fallback is kept as UTC.
+     */
+    it('keeps formatters by the zone they resolve to, and none for a zone it does not know', async () => {
+        vi.resetModules();
+
+        const fresh = await import('./format');
+        const set = vi.spyOn(Map.prototype, 'set');
+        let written: string[];
+        let keys: unknown[];
+
+        try {
+            written = ['America/New_York', 'america/new_york', 'AMERICA/NEW_YORK', 'Nowhere/1', 'Nowhere/2', ''].map(
+                (zone) => fresh.formatClockTime(moment, zone),
+            );
+            keys = set.mock.calls.map(([key]) => key);
+        } finally {
+            set.mockRestore();
+        }
+
+        expect(written).toEqual(['2:03:07 PM', '2:03:07 PM', '2:03:07 PM', '7:03:07 PM', '7:03:07 PM', '7:03:07 PM']);
+        expect([...new Set(keys)].sort()).toEqual(['America/New_York', 'UTC']);
+    });
 });
 
 describe('formatAgo', () => {

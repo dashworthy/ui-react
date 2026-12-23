@@ -251,7 +251,7 @@ export function RunTimeline({
 }: RunTimelineProps) {
     const live = useMemo(() => run !== null && runsLive(run), [run]);
     const now = useNow(live, appClock);
-    const clock = useTimelineClock(now, !live && toMs(appClock) === null);
+    const clock = useTimelineClock(now ?? Date.now(), !live && toMs(appClock) === null);
 
     /* What shows: the reader's own choices, and once each the branches that start to run, wait or fail. */
     const autoOpen = useMemo(() => opening(run), [run]);

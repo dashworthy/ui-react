@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useNow } from './use-now';
 
@@ -113,5 +114,21 @@ describe('useNow', () => {
 
         act(() => vi.advanceTimersByTime(1_000));
         expect(result.current).toBe(T0 + 1_000);
+    });
+
+    /*
+     | A server's clock is not the viewer's: a live time drawn from it would
+     | not match the one the browser draws as it hydrates. Without the app's
+     | clock, the server draws no now, and the browser takes it up once the
+     | page has hydrated.
+     */
+    it('has no now on the server without the app’s clock, and the app’s clock with one', () => {
+        function Now({ clock }: { clock?: number }) {
+            return <output>{String(useNow(true, clock))}</output>;
+        }
+
+        expect(renderToString(<Now />)).toBe('<output>null</output>');
+        expect(renderToString(<Now clock={T0 + 7_000} />)).toBe(`<output>${T0 + 7_000}</output>`);
+        expect(intervals).not.toHaveBeenCalled();
     });
 });
