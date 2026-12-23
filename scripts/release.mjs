@@ -9,10 +9,12 @@
 // Run it with node from the root of the clone, never through npm: npm run and npm exec put
 // node_modules/.bin first on PATH, where a dependency's git, docker or node would run beside the
 // token. It refuses when npm runs it, when it starts in any folder but the root of the clone it
-// is in, and in a clone that has node_modules. It runs git and docker in that root, and git, docker
-// and npm from PATH without any node_modules folder. A fresh clone matters for git too: git runs
-// the filter drivers, core.sshCommand and credential helpers that a clone's own config names, and
-// the release turns off only fsmonitor and hooks.
+// is in, when that root's .git is not a folder of its own (a linked worktree, or a copy inside
+// another repository), and in a clone that has node_modules. It runs git and docker in that root,
+// git with no search for a repository above it, and git, docker and npm from PATH without any
+// node_modules folder. A fresh clone matters for git too: git runs the filter drivers,
+// core.sshCommand and credential helpers that a clone's own config names, and the release turns
+// off only fsmonitor and hooks.
 //
 // The script runs the release guard, archives HEAD with git archive, and runs npm ci, npm test and
 // npm pack in a throwaway Docker container from a node image pinned by its digest, with no token
@@ -22,7 +24,7 @@
 // config. git runs with no token and no fsmonitor or hooks.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,13 +127,15 @@ function containerArguments({ source, out, user }) {
 }
 
 /**
- * Refuses unless this process runs in the root of the clone the script is in. Started from another
- * folder, git would read that folder's repository: its tags, its config's filter drivers, and its
- * tree, which the container would build.
+ * Refuses unless this process runs in the root of the clone the script is in, and that root has a
+ * .git folder of its own. Started from another folder, git would read that folder's repository: its
+ * tags, its config's filter drivers, and its tree, which the container would build. A linked
+ * worktree, a submodule or a --separate-git-dir clone has a .git file, and git reads the config it
+ * points to. A copy has no .git, and git would look for a repository in the folders above it.
  * @param {{ cwd: string, root: string }} folders
  */
 export function requireCloneRoot({ cwd, root }) {
-    if (realpathSync.native(cwd) !== realpathSync.native(root)) {
+    if (realpathSync.native(cwd) !== realpathSync.native(root) || !lstatSync(join(root, '.git'), { throwIfNoEntry: false })?.isDirectory()) {
         throw new ReleaseRefusal('Run node scripts/release.mjs from the root of a fresh clone.');
     }
 }

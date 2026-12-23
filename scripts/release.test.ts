@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import npa from 'npm-package-arg';
@@ -28,6 +28,15 @@ function temporary(): string {
     return dir;
 }
 
+// A clone's root: a folder with a .git folder of its own.
+function cloneRoot(): string {
+    const dir = temporary();
+
+    mkdirSync(join(dir, '.git'));
+
+    return dir;
+}
+
 interface Call {
     tool: 'git' | 'docker' | 'npm';
     args: string[];
@@ -47,7 +56,7 @@ function setup({
     buildExit = 0,
     built = tarball(manifestEntry({ ...manifest, version }), entry('package/README.md', '# ui-react\n')),
     publishExit = 0,
-    root = temporary(),
+    root = cloneRoot(),
     cwd = root,
 }: {
     version?: string;
@@ -280,6 +289,23 @@ describe('releaseFromMachine, run by node scripts/release.mjs', () => {
         expect(calls).toEqual([]);
     });
 
+    // A linked worktree, a submodule or a --separate-git-dir clone has a .git file, and git reads the
+    // config it points to. A copy has no .git, and git looks for a repository in the folders above it.
+    it.each([
+        ['a .git file, as a linked worktree has', (root: string) => writeFileSync(join(root, '.git'), 'gitdir: /elsewhere/.git/worktrees/release\n')],
+        ['no .git, as a copy has', () => {}],
+    ])('refuses a root with %s, before it runs anything', (_, make) => {
+        const root = temporary();
+
+        make(root);
+
+        const { run, calls } = setup({ root });
+        const refusal = refusalOf(run);
+
+        expect(refusal.message).toBe('Run node scripts/release.mjs from the root of a fresh clone.');
+        expect(calls).toEqual([]);
+    });
+
     // Windows names the variable Path.
     it('runs docker with PATH under one key, whatever case the environment gives it', () => {
         const { run, calls } = setup({ env: { NODE_AUTH_TOKEN: 'write', Path: '/bin' } });
@@ -307,7 +333,7 @@ describe('releaseFromMachine, run by node scripts/release.mjs', () => {
     });
 
     it('refuses a clone with node_modules, before it runs anything', () => {
-        const root = temporary();
+        const root = cloneRoot();
 
         mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
 
@@ -399,7 +425,7 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
         chmodSync(path, 0o755);
     }
 
-    function fixture({ nodeModulesInClone = false, dockerExit = 1 } = {}) {
+    function fixture({ nodeModulesInClone = false, dockerExit = 1, dockerRunExit = dockerExit }: { nodeModulesInClone?: boolean; dockerExit?: number; dockerRunExit?: number } = {}) {
         const root = temporary();
         const outside = temporary();
         const ran = join(outside, 'ran.log');
@@ -418,7 +444,7 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
             stub(join(shadow, tool), `echo "node_modules ${tool} $*" >> '${ran}'`);
         }
 
-        stub(join(bin, 'docker'), `echo "bin docker $*" >> '${ran}'\nexit ${dockerExit}`);
+        stub(join(bin, 'docker'), `echo "bin docker $*" >> '${ran}'\n[ "$1" = run ] && exit ${dockerRunExit}\nexit ${dockerExit}`);
         stub(join(bin, 'npm'), `echo "bin npm $1" >> '${ran}'\n[ "$1" = view ] && echo '{"dist-tags":{"latest":"0.0.1"},"versions":["0.0.1"]}'\nexit 0`);
 
         const git = findExecutable('git', process.env.PATH);
@@ -430,7 +456,35 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
             GIT_CONFIG_NOSYSTEM: '1',
         };
 
+        expect(spawnSync(git, ['init', '--quiet'], { cwd: root, env: env as NodeJS.ProcessEnv }).status).toBe(0);
+
         return { root, ran, env, git };
+    }
+
+    // The fixture's clone, committed and tagged v0.1.0 on its bare origin's 0.x, with a git filter
+    // driver in its config that writes down each time it runs.
+    function taggedClone(root: string, env: Env, git: string) {
+        const origin = temporary();
+        const filtered = join(temporary(), 'filter.log');
+        const gitEnv = { ...env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: '' } as NodeJS.ProcessEnv;
+        const inClone = (...args: string[]) => expect(spawnSync(git, args, { cwd: root, env: gitEnv }).status).toBe(0);
+
+        expect(spawnSync(git, ['init', '--quiet', '--bare'], { cwd: origin, env: gitEnv }).status).toBe(0);
+        inClone('add', '-A');
+        inClone('-c', 'user.useConfigOnly=false', 'commit', '--quiet', '-m', 'Fixture.');
+        inClone('tag', 'v0.1.0');
+        inClone('remote', 'add', 'origin', origin);
+        inClone('push', '--quiet', 'origin', 'HEAD:refs/heads/0.x');
+        inClone('fetch', '--quiet', 'origin');
+
+        const spy = () => {
+            mkdirSync(join(root, '.git', 'info'), { recursive: true });
+            appendFileSync(join(root, '.git', 'info', 'attributes'), '* filter=spy\n');
+            inClone('config', 'filter.spy.clean', `sh -c 'echo clean >> "${filtered}"; cat'`);
+            inClone('config', 'filter.spy.smudge', `sh -c 'echo smudge >> "${filtered}"; cat'`);
+        };
+
+        return { inClone, spy, filtered };
     }
 
     function release(root: string, env: Env, cwd = root) {
@@ -490,6 +544,50 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
         expect(existsSync(filtered)).toBe(false);
     });
 
+    // A linked worktree's .git is a file: git reads the config of the clone it belongs to, its filter
+    // drivers, core.sshCommand and credential helpers.
+    it('refuses a linked worktree, which shares its clone\'s git config, and runs nothing, not even its git filters', () => {
+        const { root, ran: log, env, git } = fixture({ dockerExit: 0, dockerRunExit: 1 });
+        const { inClone, spy, filtered } = taggedClone(root, env, git);
+        const worktree = join(temporary(), 'worktree');
+
+        inClone('worktree', 'add', '--quiet', '--detach', worktree, 'v0.1.0');
+        spy();
+
+        const result = release(worktree, env);
+
+        expect(ran(log)).toEqual([]);
+        expect(existsSync(filtered)).toBe(false);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Run node scripts/release.mjs from the root of a fresh clone.');
+    });
+
+    // A copy of the release with no .git of its own, such as an unpacked source archive: git would
+    // look in the folders above it and find the repository it sits in.
+    it('refuses a root with no .git of its own, inside another repository, and runs nothing', () => {
+        const { root, ran: log, env, git } = fixture({ dockerExit: 0, dockerRunExit: 1 });
+        const { spy, filtered } = taggedClone(root, env, git);
+        const copy = join(root, 'copy');
+
+        mkdirSync(join(copy, 'scripts'), { recursive: true });
+
+        for (const file of ['release.mjs', 'release-guard.mjs', 'release-tarball.mjs']) {
+            copyFileSync(join(__dirname, file), join(copy, 'scripts', file));
+        }
+
+        writeFileSync(join(copy, 'package.json'), packageJson);
+        mkdirSync(join(root, '.git', 'info'), { recursive: true });
+        appendFileSync(join(root, '.git', 'info', 'exclude'), '/copy/\n');
+        spy();
+
+        const result = release(copy, env);
+
+        expect(ran(log)).toEqual([]);
+        expect(existsSync(filtered)).toBe(false);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Run node scripts/release.mjs from the root of a fresh clone.');
+    });
+
     it('runs docker from outside node_modules/.bin, though PATH names node_modules/.bin first', () => {
         const { root, ran: log, env } = fixture();
         const result = release(root, env);
@@ -502,7 +600,7 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
         const { root, ran: log, env, git } = fixture({ dockerExit: 0 });
         const gitEnv = { ...env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: '' } as NodeJS.ProcessEnv;
 
-        for (const args of [['init', '--quiet'], ['add', '-A'], ['-c', 'user.useConfigOnly=false', 'commit', '--quiet', '-m', 'Fixture.']]) {
+        for (const args of [['add', '-A'], ['-c', 'user.useConfigOnly=false', 'commit', '--quiet', '-m', 'Fixture.']]) {
             expect(spawnSync(git, args, { cwd: root, env: gitEnv }).status).toBe(0);
         }
 

@@ -756,7 +756,8 @@ describe('gitCommand', () => {
         expect(gitCommand(['status'], { PATH: '/usr/bin', path: '/elsewhere' }).env).toEqual({ PATH: '/usr/bin' });
     });
 
-    // git finds its repository through these before it looks at the folder it runs in.
+    // git finds its repository through these before it looks at the folder it runs in. The guard's
+    // git sets its own GIT_CEILING_DIRECTORIES, under one key.
     it('runs git with no variable that points it at another repository', () => {
         const { env } = gitCommand(['status'], {
             PATH: '/bin',
@@ -766,6 +767,7 @@ describe('gitCommand', () => {
             GIT_OBJECT_DIRECTORY: '/other/.git/objects',
             GIT_ALTERNATE_OBJECT_DIRECTORIES: '/other/.git/objects',
             GIT_COMMON_DIR: '/other/.git',
+            git_ceiling_directories: '/other',
         });
 
         expect(env).toEqual({ PATH: '/bin' });
@@ -841,6 +843,30 @@ describe('repositoryGitAt', () => {
 
         expect(result.stderr).toBe('');
         expect(result.status).toBe(0);
+    });
+
+    // A checkout with no .git of its own, such as a copy inside another repository: git never looks
+    // in the folders above the checkout, so it finds no repository, and the guard stops.
+    it('looks for no repository above the checkout the guard is in', () => {
+        const home = temporary();
+        const outer = temporary();
+        const checkout = join(outer, 'copy');
+
+        mkdirSync(join(checkout, 'scripts'), { recursive: true });
+
+        for (const file of ['release-guard.mjs', 'release-tarball.mjs']) {
+            copyFileSync(join(__dirname, file), join(checkout, 'scripts', file));
+        }
+
+        writeFileSync(join(checkout, 'package.json'), releasedPackageJson);
+        git(outer, home, 'init', '--quiet');
+        mkdirSync(join(outer, '.git', 'info'), { recursive: true });
+        writeFileSync(join(outer, '.git', 'info', 'exclude'), '/copy/\n');
+
+        const result = spawnSync(process.execPath, [join(checkout, 'scripts', 'release-guard.mjs'), 'clean'], { cwd: checkout, env: fixtureEnv(home), encoding: 'utf8' });
+
+        expect(result.stderr).toContain('not a git repository');
+        expect(result.status).toBe(1);
     });
 });
 

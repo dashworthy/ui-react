@@ -41,7 +41,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve, win32 } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalRelease, RELEASE_FILES, ReleaseRefusal } from './release-tarball.mjs';
 
@@ -875,8 +875,9 @@ export function createRepositoryGit(runGit) {
     };
 }
 
-// Variables that point git at another repository, index or object store than the folder it runs in.
-const GIT_LOCATION_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR'];
+// Variables that point git at another repository, index or object store than the folder it runs in,
+// and GIT_CEILING_DIRECTORIES, which repositoryGitAt sets itself, under one key.
+const GIT_LOCATION_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_CEILING_DIRECTORIES'];
 
 /**
  * git's arguments and environment: no token, no fsmonitor or hook, which a git config could name
@@ -894,14 +895,19 @@ export function gitCommand(args, env) {
 }
 
 /**
- * git in one checkout: it runs in that folder, whatever folder this process started in.
+ * git in one checkout: it runs in that folder, whatever folder this process started in, and with
+ * GIT_CEILING_DIRECTORIES set to the folder above it, so it never looks for a repository there. A
+ * checkout with no .git of its own, such as a copy inside another repository, gets no repository.
  * @param {string} root
  * @returns {GitReader}
  */
 export function repositoryGitAt(root) {
+    const ceiling = dirname(realpathSync(root));
+
     return createRepositoryGit((args) => {
         const command = gitCommand(args, process.env);
-        const result = spawnSync(findExecutable('git', command.env.PATH), command.args, { cwd: root, encoding: 'utf8', env: command.env, maxBuffer: 64 * 1024 * 1024 });
+        const env = { ...command.env, GIT_CEILING_DIRECTORIES: ceiling };
+        const result = spawnSync(findExecutable('git', command.env.PATH), command.args, { cwd: root, encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 });
 
         return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
     });
