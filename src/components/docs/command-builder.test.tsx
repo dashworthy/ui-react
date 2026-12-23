@@ -8,7 +8,8 @@ import { below, LIGHT, textPairs, themeTokenClasses } from '../../lib/docs/colou
 import type { Pair } from '../../lib/docs/colour-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
-import { describeOption } from './command-builder';
+import { FOCUS } from '../../lib/docs/tokens';
+import { DESCRIPTION_CONTENT, describeOption } from './command-builder';
 import { CommandCard, COMMAND_MODE_KEY } from './command-card';
 import type { CommandCardOption } from './command-card';
 import * as stories from './command-card.stories';
@@ -544,31 +545,35 @@ describe('CommandCard colours and focus', () => {
         expect(below(4.5, [...list, ...form])).toEqual([]);
     });
 
-    it('rings every control with the one solid accent ring, on white where the terminal is dark', () => {
+    it('draws every control in the docs focus style, FOCUS.ring, and no other outline or ring', () => {
         act(() => root.render(card()));
         act(() => button('Build it')!.click());
         act(() => button('Another --after')!.click());
 
         const controls = [...host.querySelectorAll<HTMLElement>('input, select, button')];
+        const ring = FOCUS.ring.split(' ');
 
         expect(controls.length).toBeGreaterThan(10);
 
         for (const control of controls) {
             const classes = control.className.split(/\s+/);
-            const dark = control.closest('[role="group"][aria-label="The command"]') !== null;
 
-            expect(classes, control.getAttribute('aria-label') ?? control.textContent ?? '').toEqual(
-                expect.arrayContaining([
-                    'focus-visible:outline-2',
-                    'focus-visible:outline-solid',
-                    'focus-visible:outline-docs-accent',
-                    ...(dark
-                        ? ['focus-visible:bg-white!', 'focus-visible:text-docs-ink!', 'focus-visible:-outline-offset-2']
-                        : ['focus-visible:outline-offset-2']),
-                ]),
-            );
-            expect(classes.filter((name) => /ring|outline-none/.test(name))).toEqual([]);
+            expect(classes, control.getAttribute('aria-label') ?? control.textContent ?? '').toEqual(expect.arrayContaining(ring));
+            expect(
+                classes.filter((name) => !ring.includes(name) && /^(?:ring|outline|shadow)/.test(name.split(':').at(-1) ?? '')),
+                control.getAttribute('aria-label') ?? control.textContent ?? '',
+            ).toEqual([]);
         }
+    });
+
+    it('rings a link in a description as FOCUS.ring rings a control, from no outline-2, which a shadow root cannot draw', () => {
+        const classes = DESCRIPTION_CONTENT.split(/\s+/);
+        const link = FOCUS.ring.split(' ').map((name) => name.replace(/^focus-visible:/, '[&_a:focus-visible]:'));
+
+        expect(classes).toEqual(expect.arrayContaining(link));
+        expect(
+            classes.filter((name) => name.startsWith('[&_a:focus-visible]:') && !link.includes(name)),
+        ).toEqual([]);
     });
 
     it('underlines the links in descriptions at all times', () => {
