@@ -1,13 +1,13 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Six views are built so far: ./run-tree, which takes `RunNode`
- * and the types it holds, ./time-split, which takes `TimeSlice`s, ./lanes,
- * which takes `RunLane`s, ./handoff, which takes a `RunRelay`, ./sequence,
- * which takes a `RunSequence`, and the ./timeline Gantt, which takes
- * `TimelineRow`. The other views are planned, and each type below names the
- * planned view it is for: ./branch-graph, ./crew, ./fleet and ./inbox are
- * planned, and take `RunNode` too.
+ * data holds. Seven views are built so far: ./run-tree, which takes `RunNode`
+ * and the types it holds, ./branch-graph, which takes a `RunNode` too,
+ * ./time-split, which takes `TimeSlice`s, ./lanes, which takes `RunLane`s,
+ * ./handoff, which takes a `RunRelay`, ./sequence, which takes a
+ * `RunSequence`, and the ./timeline Gantt, which takes `TimelineRow`. The
+ * other views are planned, and each type below names the planned view it is
+ * for: ./crew, ./fleet and ./inbox are planned, and take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -132,8 +132,8 @@ export type RunNode = RunPart & {
     children?: readonly RunNode[];
     /**
      * Its children run at the same time (a parallel stage's branches), not
-     * one after another (a group's stages). The planned branch graph forks
-     * lanes here.
+     * one after another (a group's stages). The ./branch-graph view forks a
+     * lane here for each child.
      */
     parallel?: boolean;
 };
