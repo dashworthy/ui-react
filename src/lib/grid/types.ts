@@ -66,18 +66,21 @@ export type ColumnFilterSet = {
 /** A grid row: a flat map of aliased field -> value (e.g. column_name -> 'Ada'). */
 export type GridRow = Record<string, unknown>;
 
+/** One filter set of a data request: its conditions and how they combine. */
+export type GridRequestFilterSet = {
+    filter_set_operator: FilterSetOperator;
+    filters: Array<{
+        field: string;
+        value: unknown;
+        filter_operator: FilterOperator;
+    }>;
+};
+
 export type GridRequestBody = {
     per_page: number;
     page: number;
     sorts: Array<{ field: string; sort_operator: SortOperator }>;
-    filter_sets: Array<{
-        filter_set_operator: FilterSetOperator;
-        filters: Array<{
-            field: string;
-            value: unknown;
-            filter_operator: FilterOperator;
-        }>;
-    }>;
+    filter_sets: GridRequestFilterSet[];
 };
 
 /** Laravel LengthAwarePaginator JSON (subset we consume). */
