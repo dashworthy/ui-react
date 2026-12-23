@@ -1,12 +1,13 @@
 import { act, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { below, classColours, contrast, textPairs } from '../../lib/docs/colour-contrast';
+import { textPairs } from '../../lib/docs/text-colours';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import type { FlowSpec } from '../../lib/docs/flow-spec';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseFlow } from '../../lib/docs/flow-spec';
 import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
+import { below, docsColor } from '../../test-contrast';
 import { DIAGRAM_LINE, DIAGRAM_LOOP } from './diagram-parts';
 import { FlowCanvas, FlowDiagram } from './flow-diagram';
 import * as stories from './flow-diagram.stories';
@@ -353,15 +354,13 @@ describe('FlowDiagram colours', () => {
         const drawingOf = node('code').parentElement as HTMLElement;
         const pairs = textPairs(drawingOf, ['docs-surface', 'white']).filter(
             // Start and end are white on ink; a gate's text is the accent.
-            (pair) => !/^(start|end)/.test(pair.name),
+            ([name]) => !/^(start|end)/.test(name),
         );
-        const reached = classColours('bg-sky-50', 'bg')[0]!.colour;
-        const onReached = textPairs(node('tests'), ['white'])
-            .map((pair) => ({ ...pair, ratio: contrast(pair.colour, reached) }))
-            .filter((pair) => pair.ratio < 4.5)
-            .map((pair) => `${pair.name}: ${pair.ratio.toFixed(2)}`);
+        // A command the dot reaches turns bg-sky-50.
+        const onReached = below(4.5, textPairs(node('tests'), [docsColor('bg-sky-50', 'bg')]));
 
-        expect(pairs.length).toBeGreaterThan(5);
+        // Each a text colour, on the figure and on white.
+        expect(pairs.length).toBeGreaterThan(2);
         expect(below(4.5, pairs)).toEqual([]);
         expect(onReached).toEqual([]);
     });
