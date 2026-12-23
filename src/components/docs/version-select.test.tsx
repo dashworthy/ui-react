@@ -4,7 +4,8 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { iconsBelow, outlinesBelow, textBelow, themeColourClasses } from '../../lib/docs/colour-check';
+import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { DocsRouterProvider } from './docs-router';
 import { VersionSelect } from './version-select';
 import type { DocsVersion } from './version-select';
@@ -117,13 +118,49 @@ describe('the version being read', () => {
     });
 });
 
-describe('the colours', () => {
-    /** Draws the select and opens its list, with the version being read highlighted. */
-    async function opened() {
-        const { user } = draw();
-        const trigger = combobox().parentElement!;
-        const closed = { theme: themeColourClasses(trigger), below: [...textBelow(trigger), ...iconsBelow(trigger), ...outlinesBelow(trigger)] };
+/** A class's variants and its utility: `focus-visible:` and `outline-docs-accent`. A colon inside brackets is the utility's own. */
+function parts(name: string): { variants: string; utility: string } {
+    let depth = 0;
+    let at = -1;
 
+    for (const [index, char] of [...name].entries()) {
+        depth += char === '[' ? 1 : char === ']' ? -1 : 0;
+        at = char === ':' && depth === 0 ? index : at;
+    }
+
+    return { variants: name.slice(0, at + 1), utility: name.slice(at + 1) };
+}
+
+/**
+ * Each class under `root`, and on it, that .dark would change, as the docs
+ * components are drawn light: a `dark:` class; a colour whose light and dark
+ * values differ, as the shadcn theme's do; or an edge with a width but no
+ * colour of its own, which takes the theme's --border. As in docs-search.test.tsx.
+ */
+function darkened(root: Element): string[] {
+    const colourOf = (utility: string) => /^(?:bg|text|border(?:-[xytrbl])?|outline|ring|fill|stroke|divide)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
+    const themed = (colour: string | undefined) =>
+        colour !== undefined && colorValue(colour, 'light') !== null && colorValue(colour, 'light') !== colorValue(colour, 'dark');
+
+    return [root, ...root.querySelectorAll('*')].flatMap((element) => {
+        const names = (element.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
+        const width = names.some((name) => /^(?:border(?:-[xytrbl])?(?:-\d+)?|\[border(?:-\w+)?-width:[^\]]+\])$/.test(name));
+        const edgeColour = names.some((name) => {
+            const colour = /^border(?:-[xytrbl])?-(.+?)(?:\/\d+)?$/.exec(name)?.[1];
+
+            return colour !== undefined && (colorValue(colour, 'light') !== null || /^(?:transparent|current|inherit)$/.test(colour));
+        });
+
+        return [
+            ...names.filter((name) => /(?:^|:)dark:/.test(parts(name).variants) || themed(colourOf(parts(name).utility))),
+            ...(width && !edgeColour ? [`<${element.tagName.toLowerCase()}> has an edge with no colour of its own`] : []),
+        ];
+    });
+}
+
+describe('the colours', () => {
+    /** Opens the list, with the version being read highlighted, and gives the box Radix paints it in. */
+    async function opened(user: ReturnType<typeof userEvent.setup>) {
         await user.click(combobox());
 
         const list = screen.getByRole('listbox');
@@ -131,21 +168,62 @@ describe('the colours', () => {
         expect(within(list).getByRole('option', { name: 'Version 0.x' })).toHaveAttribute('data-highlighted');
 
         // The list's own box: Radix puts the listbox inside the content it paints.
-        return { closed, list: list.closest('[data-radix-popper-content-wrapper]') ?? list };
+        return list.closest<HTMLElement>('[data-radix-popper-content-wrapper] > *') ?? list;
     }
 
     it('draws the button and the list in the docs colours, which .dark leaves light', async () => {
-        const { closed, list } = await opened();
+        const { user } = draw();
 
-        expect(closed.theme).toEqual([]);
-        expect(themeColourClasses(list)).toEqual([]);
+        expect(darkened(combobox().parentElement!)).toEqual([]);
+        expect(darkened(await opened(user))).toEqual([]);
     });
 
-    it('keeps text at 4.5:1, icons at 3:1, and one solid accent outline on what has focus or is highlighted', async () => {
-        const { closed, list } = await opened();
+    it('keeps text at 4.5:1, and icons and the highlighted outline at 3:1', async () => {
+        const { user } = draw();
+        const trigger = combobox();
+        const chevron = trigger.querySelector('svg')!;
 
-        expect(closed.below).toEqual([]);
-        expect([...textBelow(list), ...iconsBelow(list), ...outlinesBelow(list)]).toEqual([]);
+        expect(below(4.5, [['button', docsColor(trigger.className, 'text'), [docsColor(trigger.className, 'bg')]]])).toEqual([]);
+        expect(below(3, [['chevron', docsColor(chevron.getAttribute('class')!, 'text'), [docsColor(trigger.className, 'bg')]]])).toEqual([]);
+
+        const box = await opened(user);
+        const panel = [docsColor(box.className, 'bg')];
+        const options = within(box).getAllByRole('option');
+        const fill = (option: HTMLElement) => (option.hasAttribute('data-highlighted') ? [docsColor(option.className, 'data-[highlighted]:bg')] : panel);
+        const text = (option: HTMLElement) => (option.hasAttribute('data-disabled') ? docsColor(option.className, 'data-[disabled]:text') : docsColor(option.className, 'text'));
+        const highlighted = options.find((option) => option.hasAttribute('data-highlighted'))!;
+
+        expect(options.some((option) => option.hasAttribute('data-disabled'))).toBe(true);
+        expect(
+            below(4.5, [
+                ...options.map((option): ContrastPair => [`option "${option.textContent}"`, text(option), fill(option)]),
+                ...options.flatMap((option) =>
+                    [...option.querySelectorAll<HTMLElement>('span.text-xs')].map((label): ContrastPair => [`"${label.textContent}" in ${option.textContent}`, docsColor(label.className, 'text'), fill(option)]),
+                ),
+            ]),
+        ).toEqual([]);
+        expect(
+            below(3, [
+                ...options.flatMap((option) =>
+                    [...option.querySelectorAll('svg')].map((svg): ContrastPair => [`check in ${option.textContent}`, docsColor(svg.getAttribute('class')!, 'text'), fill(option)]),
+                ),
+                ['highlighted outline', docsColor(highlighted.className, 'data-[highlighted]:outline'), fill(highlighted)],
+            ]),
+        ).toEqual([]);
+    });
+
+    it('draws the docs focus, FOCUS.ring, on its button, and marks the highlighted version with a solid 2px outline', async () => {
+        const { user } = draw();
+
+        expect(focusRingFaults(combobox().parentElement!)).toEqual([]);
+
+        const box = await opened(user);
+        const mark = ['outline-solid', '[outline-width:2px]', '-outline-offset-2', 'outline-docs-accent'].map((token) => `data-[highlighted]:${token}`);
+
+        for (const option of within(box).getAllByRole('option')) {
+            expect(mark.filter((token) => !option.classList.contains(token)), option.textContent!).toEqual([]);
+            expect([...option.classList].filter((token) => /(?:^|:)(?:outline-\d+|ring(?:-.+)?)$/.test(token))).toEqual([]);
+        }
     });
 });
 
