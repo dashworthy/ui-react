@@ -78,6 +78,53 @@ describe('parseLanes', () => {
         expect(parseLanes('lanes: agent | loom\nnote git: commits')).toBeNull();
     });
 
+    it('gives a short name or label to its own lane, and a first word only to a lane that leaves it free', () => {
+        const hooks = parseLanes('lanes: git=git | loom=Loom | hooks=git hooks\nloom -> git: commit\ngit hooks -> loom: check');
+
+        expect(hooks?.steps).toEqual([
+            { type: 'message', from: 1, to: 0, text: 'commit' },
+            { type: 'message', from: 2, to: 1, text: 'check' },
+        ]);
+        expect(parseLanes('lanes: loom=Loom | agent=loom agent\nloom -> agent: next')?.steps[0]).toEqual({
+            type: 'message',
+            from: 0,
+            to: 1,
+            text: 'next',
+        });
+    });
+
+    it('splits a lane at its first =, so a label may hold one', () => {
+        expect(parseLanes('lanes: a=x = y | b\na -> b: go')?.lanes).toEqual(['x = y', 'b']);
+    });
+
+    it('names no lane by a key of Object, such as constructor or __proto__', () => {
+        expect(parseLanes('lanes: agent | loom\nconstructor -> loom: go')).toBeNull();
+        expect(parseLanes('lanes: agent | loom\nnote __proto__: go')).toBeNull();
+    });
+
+    it('reads CRLF line endings', () => {
+        expect(parseLanes('lanes: agent | loom\r\nagent -> loom: next\r\n')?.steps).toEqual([
+            { type: 'message', from: 0, to: 1, text: 'next' },
+        ]);
+    });
+
+    it('reads long hostile lines in time that grows with their length', () => {
+        const hostile = {
+            'spaces round an arrow, and no colon': `lanes: agent | loom\nagent${' '.repeat(200)}->${' '.repeat(200)}loom`,
+            'arrows and no colon': `lanes: agent | loom\n${'a->'.repeat(8_000)}`,
+            'a note and no colon': `lanes: agent | loom\nnote${' '.repeat(20_000)}x`,
+            'spaces inside a line': `lanes: agent | loom\nagent${' '.repeat(20_000)}x: y`,
+            'a long call': `lanes: agent | loom\nagent ->${' '.repeat(200_000)}loom: ${'x'.repeat(200_000)}`,
+        };
+
+        for (const [name, code] of Object.entries(hostile)) {
+            const start = performance.now();
+            parseLanes(code);
+
+            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+        }
+    });
+
     it('gives back null for a line that is not a call or a note', () => {
         expect(parseLanes('lanes: agent | loom\nagent calls loom')).toBeNull();
         expect(parseLanes('lanes: agent | loom\nagent -> loom')).toBeNull();
