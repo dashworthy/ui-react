@@ -89,6 +89,9 @@ describe('the docs entry', () => {
                 // Lanes.
                 'Lanes',
                 'parseLanes',
+                // The terminal figure.
+                'TerminalFigure',
+                'parseTerminal',
             ].sort(),
         );
     });

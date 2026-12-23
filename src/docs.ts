@@ -93,3 +93,7 @@ export { Lanes } from './components/docs/lanes';
 export type { LanesProps } from './components/docs/lanes';
 export { parseLanes } from './lib/docs/lanes-spec';
 export type { LaneStep, LanesSpec } from './lib/docs/lanes-spec';
+export { TerminalFigure } from './components/docs/terminal-figure';
+export type { TerminalFigureProps } from './components/docs/terminal-figure';
+export { parseTerminal } from './lib/docs/terminal-spec';
+export type { TermItem, TerminalSpec, TermWindow } from './lib/docs/terminal-spec';
