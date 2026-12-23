@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useId, useState } from 'react';
 import type { ComponentProps, KeyboardEvent } from 'react';
 
+import { FOCUS } from '../../lib/docs/tokens';
+import { cn } from '../../lib/utils';
 import { docsPage, docsStoryParameters } from './docs-story';
 import {
     choiceClass,
@@ -63,7 +65,8 @@ const INSTALLS = [
  * Tabs such as a code block's: the selected one has white text, a sky
  * underline (3:1 or more on the bar) and `aria-selected`; the arrow keys move
  * between them. Each controls the panel below the bar, which the selected
- * one labels.
+ * one labels. They and Copy show focus in the docs focus style, FOCUS.ring,
+ * which stands out on the dark bar.
  */
 function PackageTabs({ id, selected, onSelect }: { id: string; selected: number; onSelect: (n: number) => void }) {
     const move = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -89,11 +92,12 @@ function PackageTabs({ id, selected, onSelect }: { id: string; selected: number;
                     tabIndex={n === selected ? 0 : -1}
                     onClick={() => onSelect(n)}
                     onKeyDown={move}
-                    className={
+                    className={cn(
                         n === selected
                             ? 'border-b-2 border-sky-400 py-1 text-xs text-white'
-                            : 'border-b-2 border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200'
-                    }
+                            : 'border-b-2 border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200',
+                        FOCUS.ring,
+                    )}
                 >
                     {name}
                 </button>
@@ -137,7 +141,7 @@ function InstallWindow(props: ComponentProps<typeof TerminalWindow>) {
 export const WithTabsAndActions: Story = {
     args: {
         actions: (
-            <button type="button" className="h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300">
+            <button type="button" className={cn('h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300', FOCUS.ring)}>
                 Copy
             </button>
         ),

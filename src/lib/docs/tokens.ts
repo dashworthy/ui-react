@@ -15,8 +15,21 @@ export const COLOURS = {
     rose: '#e11d48',
     roseText: '#9f1239',
     roseWash: '#fff1f2',
-    green: '#16a34a',
+    /** Green-700: 4.5:1 or more on the page, white and the surface, so it may be drawn as text. */
+    green: '#15803d',
     loop: '#ea580c',
+} as const;
+
+/**
+ * The focus of a docs control, on any surface: a 2px white ring at its edge,
+ * inside a 2px solid docs-accent outline. On a light surface the outline
+ * stands out, at 3:1 or more; on the dark terminal, where the accent is under
+ * 3:1, the white ring does, and the accent is 3:1 or more on it. The outline
+ * is solid in its own right, not only through Tailwind's @property default,
+ * which a shadow root ignores.
+ */
+export const FOCUS = {
+    ring: 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-docs-accent focus-visible:ring-2 focus-visible:ring-white',
 } as const;
 
 /** Corner radii: sharp boxes everywhere, rounder only for terminals. */

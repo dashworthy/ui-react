@@ -1,4 +1,5 @@
 import { composeStories } from '@storybook/react-vite';
+import { compile, optimize } from '@tailwindcss/node';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
@@ -62,6 +63,8 @@ describe('TerminalWindow', () => {
         );
 
         expect(screen.getByText('zsh')).toHaveClass('absolute', 'inset-x-0', 'text-center');
+        // Always shown: nothing else is on the bar.
+        expect(screen.getByText('zsh')).not.toHaveClass('hidden');
     });
 
     it.each([
@@ -76,14 +79,37 @@ describe('TerminalWindow', () => {
         );
 
         const title = screen.getByText('zsh');
+        const slot = title.parentElement as HTMLElement;
 
-        // In the flow, it takes the room the tabs and actions leave, so it never draws over them.
-        expect(title).toHaveClass('min-w-0', 'flex-1', 'truncate', 'text-center');
-        expect(title).not.toHaveClass('absolute');
+        // In the flow, its slot takes the room the tabs and actions leave, so it never draws over them.
+        expect(slot).toHaveClass('@container', 'min-w-0', 'flex-1');
+        expect(slot).not.toHaveClass('absolute');
+        expect(title).toHaveClass('truncate', 'text-center');
+        // It shows only when its slot has room for a short title, such as `zsh`, or the start of a long one:
+        // on a phone, beside three tabs and Copy, it is hidden, not cut to a sliver of a letter.
+        expect(title).toHaveClass('hidden', '@[2rem]:block');
 
         if ('tabs' in parts) {
             expect(screen.getByText('npm').compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         }
+    });
+});
+
+describe("the title's slot", () => {
+    it('is a container whose title Tailwind shows only from 2rem wide', async () => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal" tabs={<span>npm</span>} actions={<button type="button">Copy</button>}>
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        const title = screen.getByText('zsh');
+        const compiler = await compile("@import 'tailwindcss';\n", { base: __dirname, onDependency: () => {} });
+        const css = optimize(compiler.build([...(title.parentElement?.classList ?? []), ...title.classList])).code;
+
+        expect(css).toMatch(/\.\\@container \{\s*container-type: inline-size;/);
+        expect(css).toMatch(/\.hidden \{\s*display: none;/);
+        expect(css).toMatch(/@container \(min-width: 2rem\) \{\s*\.\\@\\\[2rem\\\]\\:block \{\s*display: block;/);
     });
 });
 

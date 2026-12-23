@@ -14,6 +14,7 @@ import {
     TerminalWindow,
 } from './components/docs/terminal';
 import * as terminalStories from './components/docs/terminal.stories';
+import { COLOURS, FOCUS } from './lib/docs/tokens';
 
 /*
  * The docs' text colours against what they are drawn on: 4.5:1 for text
@@ -156,6 +157,80 @@ function borderColour(classes: string): string {
     throw new Error(`No border colour in: ${classes}`);
 }
 
+/**
+ * The colour a `focus-visible:` utility of a kind sets, such as
+ * `focus-visible:outline-docs-accent` or `focus-visible:ring-white`, or null.
+ */
+function focusColour(classes: string, kind: 'outline' | 'ring'): string | null {
+    for (const name of classes.split(/\s+/)) {
+        const value = new RegExp(`^focus-visible:${kind}-(.+)$`).exec(name)?.[1];
+
+        if (value === undefined) {
+            continue;
+        }
+
+        if (value === 'white') {
+            return '#ffffff';
+        }
+
+        const arbitrary = /^\[(#[0-9a-f]{6})\]$/i.exec(value);
+
+        if (arbitrary) {
+            return arbitrary[1];
+        }
+
+        if (/^docs-[\w-]+$/.test(value)) {
+            return `var(--${value})`;
+        }
+
+        if (tailwind[`color-${value}`]) {
+            return tailwind[`color-${value}`];
+        }
+    }
+
+    return null;
+}
+
+/** Every surface a docs control may sit on: the light ones, and the dark terminal and its bar. */
+const SURFACES: [string, string][] = [
+    ['docs-page', 'var(--docs-page)'],
+    ['white', '#ffffff'],
+    ['docs-surface', 'var(--docs-surface)'],
+    ['docs-terminal', 'var(--docs-terminal)'],
+    ['docs-terminal-bar', 'var(--docs-terminal-bar)'],
+];
+
+/**
+ * The surfaces a control's focus does not stand out on (WCAG 1.4.11): it
+ * does if its outline is at 3:1 on the surface, or if a ring at its edge is,
+ * with the outline at 3:1 on that ring, so the two read as one mark.
+ */
+function focusMisses(classes: string): string[] {
+    const outline = focusColour(classes, 'outline');
+    const ring = focusColour(classes, 'ring');
+
+    if (outline === null) {
+        return ['no focus outline'];
+    }
+
+    return SURFACES.filter(
+        ([, surface]) =>
+            contrast(outline, surface) < 3 && (ring === null || contrast(ring, surface) < 3 || contrast(outline, ring) < 3),
+    ).map(
+        ([on, surface]) =>
+            `${on}: outline ${contrast(outline, surface).toFixed(2)}, ${ring === null ? 'no ring' : `ring ${contrast(ring, surface).toFixed(2)}`}`,
+    );
+}
+
+/** The outline-style declarations of the `:focus-visible` rules Tailwind builds for a class list. */
+async function focusOutlineStyles(classes: string): Promise<string[]> {
+    const css = optimize(await build(classes.split(/\s+/))).code;
+
+    return [...css.matchAll(/[^{}]*:focus-visible[^{}]*\{([^}]*)\}/g)].flatMap((rule) =>
+        [...rule[1].matchAll(/(?:--tw-)?outline-style:\s*[^;]+/g)].map((declaration) => declaration[0].trim()),
+    );
+}
+
 /** Each pair below `minimum`, as `name on background: ratio`. */
 function below(minimum: number, pairs: [string, string, string, string][]): string[] {
     return pairs
@@ -213,6 +288,10 @@ describe('the docs article colours', () => {
         expect(below(4.5, [['tw-prose-pre-code', prose['tw-prose-pre-code'], 'docs-terminal', 'var(--docs-terminal)']])).toEqual([]);
     });
 
+    it('keeps the docs green, which a docs component may draw text in, at 4.5:1 on the page, white and the surface', () => {
+        expect(below(4.5, backgrounds.map(([on, background]) => ['COLOURS.green', COLOURS.green, on, background] as [string, string, string, string]))).toEqual([]);
+    });
+
     it('keeps captions and list counters at 4.5:1 on the page and white', () => {
         const text = ['tw-prose-captions', 'tw-prose-counters'].map((name) => [name, prose[name]] as [string, string]);
 
@@ -235,6 +314,32 @@ describe('the figure frame colours', () => {
 
         expect(below(4.5, [['caption', textColour(caption.className), 'docs-surface', surface]])).toEqual([]);
         expect(below(3, [['replay', textColour(replay.className), 'docs-surface', surface]])).toEqual([]);
+    });
+
+    it("draws the replay control's focus solid, at 3:1 on every surface a figure sits on, the dark terminal included, in the docs focus style", async () => {
+        render(
+            <FigureFrame caption={null} label="A flow" onReplay={() => {}}>
+                <p>The figure</p>
+            </FigureFrame>,
+        );
+
+        const replay = screen.getByRole('button', { name: 'Play the figure again' });
+        const styles = await focusOutlineStyles(replay.className);
+
+        // Without a caption the control sits over the figure's top right, which may be a terminal's bar.
+        expect(focusMisses(replay.className)).toEqual([]);
+        // Solid in the CSS itself, not only through the @property default of --tw-outline-style, which a shadow root ignores.
+        expect(styles.some((style) => /solid$/.test(style)), styles.join('; ')).toBe(true);
+        expect(replay).toHaveClass(...FOCUS.ring.split(' '));
+    });
+});
+
+describe('the docs focus style', () => {
+    it('stands out at 3:1 on every surface, light or dark, and is solid', async () => {
+        const styles = await focusOutlineStyles(FOCUS.ring);
+
+        expect(focusMisses(FOCUS.ring)).toEqual([]);
+        expect(styles.some((style) => /solid$/.test(style)), styles.join('; ')).toBe(true);
     });
 });
 
@@ -306,6 +411,20 @@ describe('the terminal colours', () => {
         expect(selected[0]).toHaveClass('border-b-2');
         expect(below(3, [['selected tab underline', borderColour(selected[0].className), 'docs-terminal-bar', bar]])).toEqual([]);
         expect(below(4.5, tabs.map((tab) => [`tab ${tab.textContent}`, textColour(tab.className), 'docs-terminal-bar', bar] as [string, string, string, string]))).toEqual([]);
+    });
+
+    it("draws the focus of a window's controls, its tabs and Copy, in the docs focus style", () => {
+        const { WithTabsAndActions } = composeStories(terminalStories);
+
+        render(<WithTabsAndActions />);
+
+        const controls = [...within(screen.getByRole('tablist')).getAllByRole('tab'), screen.getByRole('button', { name: 'Copy' })];
+
+        expect(controls.flatMap((control) => focusMisses(control.className).map((miss) => `${control.textContent}: ${miss}`))).toEqual([]);
+
+        for (const control of controls) {
+            expect(control).toHaveClass(...FOCUS.ring.split(' '));
+        }
     });
 
     it('keeps the title at 4.5:1 on the bar', () => {

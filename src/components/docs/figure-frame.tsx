@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import type { ReactNode, Ref } from 'react';
 
-import { RADII, SPACE } from '../../lib/docs/tokens';
+import { FOCUS, RADII, SPACE } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /**
@@ -54,7 +54,11 @@ export function FigureFrame({
                     onClick={onReplay}
                     aria-label="Play the figure again"
                     title="Play again"
-                    className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-docs-accent"
+                    className={cn(
+                        'absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
+                        // It may sit over a terminal's bar, where the accent alone is under 3:1.
+                        FOCUS.ring,
+                    )}
                 >
                     ↻
                 </button>

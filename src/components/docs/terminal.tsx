@@ -89,9 +89,12 @@ export function TerminalPrefix({
  * the --docs-terminal and --docs-terminal-bar tokens, on screen and in print.
  * A docs block puts its tabs after the dots and its Copy button at the right;
  * the title then sits between them, in the room they leave, and is cut short
- * with an ellipsis on a narrow screen rather than drawn over them. It is a
- * named group, not a landmark, and `not-prose`, so an article's styles leave
- * it alone.
+ * with an ellipsis rather than drawn over them. Its slot is a container, and
+ * the title shows only when the slot is 2rem wide or more, room for a short
+ * title such as `zsh` or the start of a long one: on a phone, beside three
+ * tabs and Copy, it is hidden rather than cut to a sliver of a letter. It is
+ * a named group, not a landmark, and `not-prose`, so an article's styles
+ * leave it alone.
  */
 export function TerminalWindow({
     title,
@@ -139,7 +142,9 @@ export function TerminalWindow({
                 )}
                 {tabs && <div className="relative ml-2 min-w-0">{tabs}</div>}
                 {title && inFlow && (
-                    <span className="min-w-0 flex-1 truncate text-center text-xs text-zinc-400">{title}</span>
+                    <span className="@container min-w-0 flex-1">
+                        <span className="hidden truncate text-center text-xs text-zinc-400 @[2rem]:block">{title}</span>
+                    </span>
                 )}
                 {actions && (
                     <div className="relative ml-auto flex-none">{actions}</div>
