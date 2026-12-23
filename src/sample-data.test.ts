@@ -1,6 +1,7 @@
-/// <reference types="vite/client" />
-
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
@@ -9,8 +10,9 @@ import { SAMPLE_LONG_NAME, SAMPLE_PEOPLE } from './sample-people';
 
 /*
  * What this scan catches. It catches personal data written as literal text: in string, template and regex literals,
- * JSX text and data files, including literals joined with `+`, `${'…'}` or `{' '}`. A value computed at run time from
- * variables is out of its reach. These limits are accepted, each for its reason, and code review is the guard for them:
+ * JSX text and data files, including literals joined with `+`, `${'…'}`, `{' '}` or `[…].join(…)`. A value computed at
+ * run time from variables is out of its reach. These limits are accepted, each for its reason, and code review is the
+ * guard for them:
  * - text joined across child JSX elements, as in `<b>First</b> Last`: joining it read 31 runs of button and cell
  *   labels on this branch as names;
  * - names in all capitals: an all-caps word reads the same as an acronym or a constant;
@@ -18,46 +20,53 @@ import { SAMPLE_LONG_NAME, SAMPLE_PEOPLE } from './sample-people';
  * - a name as the local part of an address at a reserved domain: the address reaches no one, and a local part has no
  *   capitals or spaces to tell a name by;
  * - values built from variables at run time: only running the code shows them;
- * - names in a TypeScript file's comments: a comment is prose, and checking it flagged 17 runs in 15 files on this
- *   branch, each a sentence's first word before a control's name, a city in a time zone or a product's name. Emails in
- *   comments are still checked.
+ * - names in comments, in TypeScript, stylesheets and markup alike: a comment is prose, and checking comments flagged 24
+ *   runs in 20 files on this branch, each a product's or control's name, alone or after a sentence's first word, or a
+ *   city in a time zone. Emails and image links in comments are still checked.
  */
 
-// Each file under src and .storybook, as written. Storybook loads every ../src/**/*.stories.@(ts|tsx) (.storybook/main.ts).
-// Vite leaves the file that calls import.meta.glob out of its matches, so this file cannot scan itself: the scan reads
-// every test file except this one, whose fixtures are invented.
-const stories = import.meta.glob<string>('./**/*.stories.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
-const tests = import.meta.glob<string>('./**/*.test.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
-const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.stories.{ts,tsx}', '!./**/*.test.{ts,tsx}'], {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-});
-const storybook = import.meta.glob<string>('../.storybook/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
-/** Data files, stylesheets, markup and docs, read from disk: Vitest hands over a stylesheet's ?raw import as an empty string. */
-const documents = Object.fromEntries(
-    Object.keys(import.meta.glob(['./**/*.{json,css,svg,html,md,mdx}', '../.storybook/**/*.{json,css,svg,html,md,mdx}'])).map((path) => [
-        path,
-        readFileSync(new URL(path, import.meta.url), 'utf8'),
-    ]),
-);
-/** Raster images, by path alone: none may sit here unless RASTER_ALLOWED lists it. */
-const rasters = import.meta.glob([
-    './**/*.{png,jpg,jpeg,gif,webp,avif,PNG,JPG,JPEG,GIF,WEBP,AVIF}',
-    '../.storybook/**/*.{png,jpg,jpeg,gif,webp,avif,PNG,JPG,JPEG,GIF,WEBP,AVIF}',
-]);
-/** Every file under src and .storybook, by path alone, to show that each is read. */
-const everything = import.meta.glob(['./**/*', '../.storybook/**/*']);
+// Every file under src and .storybook, listed from disk, so that dotfiles and dot-folders count too; only node_modules is
+// skipped. This file skips itself, as its fixtures are invented and each would fail: the scan reads every story, and
+// every test file under src and .storybook except this one. Storybook loads every ../src/**/*.stories.@(ts|tsx)
+// (.storybook/main.ts). scripts/ and .github/ hold release tooling, and fall outside the scan.
+// The path is taken from import.meta.url as a string: under jsdom, new URL('.', import.meta.url) resolves to an http URL.
+const SRC = dirname(fileURLToPath(import.meta.url));
+
+/** Every file under a folder, as a path from it with / between parts: dotfiles and dot-folders too, but nothing under node_modules. */
+function filesUnder(root: string): string[] {
+    return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
+        if (!entry.isDirectory()) {
+            return [entry.name];
+        }
+
+        return entry.name === 'node_modules' ? [] : filesUnder(join(root, entry.name)).map((path) => `${entry.name}/${path}`);
+    });
+}
+
+/** This file, which the scan skips. */
+const SELF = `./${basename(fileURLToPath(import.meta.url))}`;
+
+/** Every file on disk under src and .storybook but this one, as a path from this folder. */
+const onDisk = [
+    ...filesUnder(SRC).map((path) => `./${path}`),
+    ...filesUnder(join(SRC, '../.storybook')).map((path) => `../.storybook/${path}`),
+].filter((path) => path !== SELF);
+
+/** A raster image file. */
+const RASTER = /\.(?:png|jpe?g|gif|webp|avif)$/i;
+
+/** A file the checks read as text: TypeScript or JavaScript, data files, stylesheets, markup and docs. */
+const TEXT = /\.(?:[cm]?[jt]sx?|json|css|svg|html|mdx?)$/i;
 
 /** Every file the checks read, with its source. A raster image's source is empty: only its path is checked. */
-const scanned: Record<string, string> = {
-    ...stories,
-    ...tests,
-    ...sources,
-    ...storybook,
-    ...documents,
-    ...Object.fromEntries(Object.keys(rasters).map((path) => [path, ''])),
-};
+const scanned: Record<string, string> = Object.fromEntries(
+    onDisk
+        .filter((path) => TEXT.test(path) || RASTER.test(path))
+        .map((path) => [path, RASTER.test(path) ? '' : readFileSync(join(SRC, path), 'utf8')]),
+);
+
+/** The paths the checks read that match a pattern. */
+const scannedLike = (pattern: RegExp) => Object.keys(scanned).filter((path) => pattern.test(path));
 
 /** A prefix of a capitalised word: Mc, Mac, De, Di, Da, Du, La, Le, Van, Von, Fitz, or a capital and an apostrophe. */
 const PREFIX = String.raw`(?:Mc|Mac|De|Di|Da|Du|La|Le|Van|Von|Fitz|\p{Lu}['’])?`;
@@ -65,11 +74,21 @@ const PREFIX = String.raw`(?:Mc|Mac|De|Di|Da|Du|La|Le|Van|Von|Fitz|\p{Lu}['’])
 /** A capitalised word, accented letters included, with a prefix and hyphens. */
 const WORD = String.raw`${PREFIX}\p{Lu}[\p{Ll}\p{M}]+(?:-${PREFIX}\p{Lu}[\p{Ll}\p{M}]+)*(?![\p{L}\p{M}])`;
 
-/** What may sit between two words of a name: any whitespace, line breaks included, and middle initials or lower-case particles. */
-const GAP = String.raw`\s+(?:(?:\p{Lu}\.|de|da|di|van|von|der|den|la|le|du|bin|al)\s+)*`;
+/** Whitespace inside a name, holding at most one line break: a blank line ends a run. */
+const SPACE = String.raw`(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*)`;
+
+/** What may sit between two words of a name: whitespace, and middle initials or lower-case particles. */
+const GAP = String.raw`${SPACE}(?:(?:\p{Lu}\.|de|da|di|van|von|der|den|la|le|du|bin|al)${SPACE})*`;
 
 /** Two or more capitalised words in a row, shaped like a full name. It may follow an opening quote, but not a letter, a hyphen or a word's own apostrophe. */
 const FULL_NAME = new RegExp(String.raw`(?<![\p{L}\p{M}-])(?<![\p{L}\p{M}]['’])${WORD}(?:${GAP}${WORD})+`, 'gu');
+
+/** The keys of an object's fields that may hold a full name split in two, as a first and a last part. */
+const NAME_PARTS: Array<[RegExp, RegExp]> = [
+    [/^first_?name$/i, /^last_?name$/i],
+    [/^given_?name$/i, /^family_?name$/i],
+    [/^first$/i, /^last$/i],
+];
 
 /**
  * UI labels shaped like a full name, each with every file that uses it. Add one here only when it is not a person's
@@ -122,8 +141,10 @@ const SAMPLE_ALT = 'Sample User';
  */
 const RASTER_ALLOWED: readonly string[] = [];
 
-/** A raster image file. */
-const RASTER = /\.(?:png|jpe?g|gif|webp|avif)$/i;
+/** Hosts a story or test may link to that are not reserved example domains, each with every file that uses it. An image there still fails. */
+const LINK_HOSTS = [
+    'npm.pkg.github.com', // package-manifest.test.ts: the registry the package publishes to, and its .npmrc token line
+];
 
 /**
  * A URL, with its host: http(s) in any case, or protocol-relative after a quote, a ( or an =. A browser reads a backslash
@@ -137,11 +158,11 @@ const IMAGE_FILE = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|bmp)(?:[?#]|$)/i;
 /** Source that ends where an image's URL starts: a src, srcSet or poster, a CSS url(), or an SVG <image>'s href. */
 const IMAGE_POSITION = /(?:\b(?:src|srcSet|poster)['"]?\s*[=:]\s*\{?\s*['"`]|\burl\(\s*['"]?|<image\b[^>]*\bhref\s*=\s*\{?\s*['"`])$/i;
 
-/** Source that ends where a URL starts, as the value of a key or variable that names an image. */
-const IMAGE_KEY = /(?:avatar|image|img|photo|picture|logo|icon)\w*['"]?\s*[:=]\s*\{?\s*['"`]$/i;
+/** Source that ends where a URL starts, as the value of a named constant or key, with that name. */
+const NAMED_VALUE = /([A-Za-z_$][\w$-]*)['"]?\s*[:=]\s*\{?\s*['"`]$/;
 
-/** Source that ends where a URL starts, as the value of a named constant or key. */
-const NAMED_VALUE = /\b([A-Za-z_$][\w$]*)['"]?\s*[:=]\s*['"`]$/;
+/** A word of a name that names an image. */
+const IMAGE_WORD = /^(?:avatar|image|img|photo|picture|logo|icon)s?$/i;
 
 /** An inline raster image. An inline SVG, data:image/svg+xml, is drawn, not a photo. */
 const DATA_IMAGE = /data:image\/(?:png|jpe?g|gif|webp|avif)\b/gi;
@@ -152,11 +173,53 @@ const HANDLE_ALT = /\balt['"]?\s*[:=]\s*\{?\s*['"`](@[^'"`]*)/g;
 /** A text that is only a handle. */
 const HANDLE = /^@[A-Za-z0-9_-]{1,39}$/;
 
+/** CSS at-rules and Tailwind's directives and variants, which read like a handle but name no one. */
+const AT_RULES = [
+    '@container',
+    '@theme',
+    '@apply',
+    '@layer',
+    '@media',
+    '@supports',
+    '@keyframes',
+    '@import',
+    '@tailwind',
+    '@utility',
+    '@variant',
+    '@custom-variant',
+    '@source',
+    '@plugin',
+    '@config',
+    '@reference',
+];
+
 /** An email address's domain, ending in a TLD of two or more letters: after a name, after the } that ends a template's ${…}, or after a quote, as in first + '@domain'. */
 const EMAIL = /(?:[A-Za-z0-9._%+}-]|['"`])@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
 
-/** A version number, as a package's prerelease tag after its @ starts with one. */
-const VERSION = /^\d+\.\d+\.\d+/;
+/** A whole version number, with its prerelease and build parts (semver.org's pattern), as a package's tag after its @ is. */
+const VERSION =
+    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
+/** A file whose text may write a character as an HTML entity: markup and docs. JSX text and attributes are decoded where they are read. */
+const ENTITY_FILE = /\.(?:html|svg|mdx?)$/i;
+
+/** The named HTML entities a name, link or address may be written with. */
+const ENTITIES: Record<string, string> = { nbsp: '\u00a0', apos: "'", rsquo: '’', lsquo: '‘', amp: '&', quot: '"', lt: '<', gt: '>' };
+
+/** Text with its HTML entities decoded: the named ones above, and decimal and hex ones. */
+const decodeEntities = (text: string) =>
+    text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (entity, decimal?: string, hex?: string, name?: string) => {
+        const point = decimal ? Number(decimal) : hex ? parseInt(hex, 16) : undefined;
+
+        if (point !== undefined) {
+            return point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+        }
+
+        return ENTITIES[name!.toLowerCase()] ?? entity;
+    });
+
+/** A stylesheet's or markup's comments, each made a blank line, so that a run of words ends there. */
+const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g, '\n\n');
 
 /** A domain reserved for examples (RFC 2606, RFC 6761): example.com, .org and .net and their subdomains, or a .test, .example, .invalid or .localhost one. */
 const isReservedDomain = (domain: string) =>
@@ -164,6 +227,9 @@ const isReservedDomain = (domain: string) =>
 
 /** This machine: localhost itself, a 127.0.0.0/8 address or [::1]. */
 const isLoopback = (host: string) => /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(host);
+
+/** A host a story or test may link to: a reserved example domain, or one LINK_HOSTS lists. */
+const isLinkHost = (host: string) => isReservedDomain(host) || LINK_HOSTS.includes(host.toLowerCase());
 
 type Kind = 'name' | 'url' | 'handle' | 'email' | 'fallback' | 'alt' | 'raster';
 type Category = 'story' | 'test' | 'source' | 'raster';
@@ -189,6 +255,24 @@ const SCRIPT = /\.[cm]?[jt]sx?$/;
 const parse = (path: string, source: string) =>
     ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 
+/** The text of [literal, …].join(literal?) when every part is a literal, or undefined. */
+function literalJoin(node: ts.Node): string | undefined {
+    if (
+        !ts.isCallExpression(node) ||
+        !ts.isPropertyAccessExpression(node.expression) ||
+        node.expression.name.text !== 'join' ||
+        !ts.isArrayLiteralExpression(node.expression.expression) ||
+        node.arguments.length > 1
+    ) {
+        return undefined;
+    }
+
+    const items = node.expression.expression.elements.map(joinedText);
+    const separator = node.arguments.length === 1 ? joinedText(node.arguments[0]) : ',';
+
+    return separator !== undefined && items.every((item) => item !== undefined) ? items.join(separator) : undefined;
+}
+
 /** A + chain's or a template's parts, in order: each literal's text, and each other expression as a node. */
 function partsOf(node: ts.Node): Array<string | ts.Node> {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
@@ -207,24 +291,42 @@ function partsOf(node: ts.Node): Array<string | ts.Node> {
         return [node.head.text, ...node.templateSpans.flatMap((span) => [...partsOf(span.expression), span.literal.text])];
     }
 
-    return [node];
+    const joined = literalJoin(node);
+
+    return joined === undefined ? [node] : [joined];
 }
 
-/** The text of an expression made only of literals, joined with + or ${…}, or undefined if any part is computed. */
+/** The text of an expression made only of literals, joined with +, ${…} or [….join(…)], or undefined if any part is computed. */
 function joinedText(node: ts.Node): string | undefined {
     const parts = partsOf(node);
 
     return parts.every((part) => typeof part === 'string') ? parts.join('') : undefined;
 }
 
-/** The strings in a JSON file, keys and values, or the whole text if it does not parse. */
+/** Each full name an object's fields hold split in two, as a first and a last part, joined with a space. */
+function splitNames(fields: ReadonlyArray<readonly [string, string]>): string[] {
+    return NAME_PARTS.flatMap(([firstKey, lastKey]) => {
+        const first = fields.find(([key]) => firstKey.test(key))?.[1];
+        const last = fields.find(([key]) => lastKey.test(key))?.[1];
+
+        return first !== undefined && last !== undefined ? [`${first} ${last}`] : [];
+    });
+}
+
+/** The strings in a JSON file, keys and values, and each name an object splits into first and last fields; or the whole text if it does not parse. */
 function jsonTexts(source: string): string[] {
     const strings: string[] = [];
     const collect = (value: unknown): void => {
         if (typeof value === 'string') {
             strings.push(value);
         } else if (value && typeof value === 'object') {
-            for (const [key, item] of Object.entries(value)) {
+            const entries = Object.entries(value);
+
+            if (!Array.isArray(value)) {
+                strings.push(...splitNames(entries.filter((entry): entry is [string, string] => typeof entry[1] === 'string')));
+            }
+
+            for (const [key, item] of entries) {
                 strings.push(key);
                 collect(item);
             }
@@ -242,12 +344,13 @@ function jsonTexts(source: string): string[] {
 
 /**
  * The texts of a file. In TypeScript: each string, template and regex literal and each run of JSX text, with adjacent
- * literals joined ('a' + 'b', `${'a'}b`, and JSX text with {' '}). A computed part, or a child element, ends a run.
- * In JSON: its strings. In any other file: its whole text.
+ * literals joined ('a' + 'b', `${'a'}b`, ['a', 'b'].join(' '), and JSX text with {' '}), and each name an object splits
+ * into first and last fields. A computed part, or a child element, ends a run. JSX text and attributes have their HTML
+ * entities decoded. In JSON: its strings, and its split names. In any other file: its whole text, without comments.
  */
 function textsOf(path: string, source: string): string[] {
     if (!SCRIPT.test(path)) {
-        return path.endsWith('.json') ? jsonTexts(source) : [source];
+        return path.endsWith('.json') ? jsonTexts(source) : [stripComments(source)];
     }
 
     const texts: string[] = [];
@@ -274,7 +377,7 @@ function textsOf(path: string, source: string): string[] {
     };
     const childParts = (child: ts.JsxChild): Array<string | ts.Node> => {
         if (ts.isJsxText(child)) {
-            return [child.text];
+            return [decodeEntities(child.text)];
         }
 
         if (ts.isJsxExpression(child)) {
@@ -286,8 +389,12 @@ function textsOf(path: string, source: string): string[] {
         return [child];
     };
     const visit = (node: ts.Node): void => {
+        const joined = literalJoin(node);
+
         if ((ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) || ts.isTemplateExpression(node)) {
             pushRuns(partsOf(node));
+        } else if (joined !== undefined) {
+            texts.push(joined);
         } else if (ts.isJsxElement(node)) {
             visit(node.openingElement);
             pushRuns(node.children.flatMap(childParts));
@@ -295,10 +402,14 @@ function textsOf(path: string, source: string): string[] {
         } else if (ts.isJsxFragment(node)) {
             pushRuns(node.children.flatMap(childParts));
         } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
-            texts.push(node.text);
+            texts.push(ts.isJsxText(node) || ts.isJsxAttribute(node.parent) ? decodeEntities(node.text) : node.text);
         } else if (ts.isRegularExpressionLiteral(node)) {
             texts.push(node.text.slice(1, node.text.lastIndexOf('/')));
         } else {
+            if (ts.isObjectLiteralExpression(node)) {
+                texts.push(...splitNames(fieldsOf(node)));
+            }
+
             ts.forEachChild(node, visit);
         }
     };
@@ -306,6 +417,19 @@ function textsOf(path: string, source: string): string[] {
     visit(parse(path, source));
 
     return texts;
+}
+
+/** An object literal's fields whose key and value are both literal text. */
+function fieldsOf(node: ts.ObjectLiteralExpression): Array<readonly [string, string]> {
+    return node.properties.flatMap((property) => {
+        if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+            return [];
+        }
+
+        const value = joinedText(property.initializer);
+
+        return value === undefined ? [] : [[property.name.text, value] as const];
+    });
 }
 
 /** Each string and template literal in a TypeScript file on its own, unjoined. */
@@ -375,10 +499,16 @@ function elementsOf(path: string, source: string, tag: string) {
     return elements;
 }
 
-/** The literal text of an element's children, or undefined if a child is computed or an element. */
+/** The literal text of an element's children, entities decoded, or undefined if a child is computed or an element. */
 function childrenText(children: ts.NodeArray<ts.JsxChild>): string | undefined {
     const parts = children.map((child) =>
-        ts.isJsxText(child) ? child.text : ts.isJsxExpression(child) ? (child.expression ? joinedText(child.expression) : '') : undefined,
+        ts.isJsxText(child)
+            ? decodeEntities(child.text)
+            : ts.isJsxExpression(child)
+              ? child.expression
+                  ? joinedText(child.expression)
+                  : ''
+              : undefined,
     );
 
     return parts.every((part) => part !== undefined) ? parts.join('') : undefined;
@@ -386,84 +516,121 @@ function childrenText(children: ts.NodeArray<ts.JsxChild>): string | undefined {
 
 /** The literal values an element's alt takes, as an attribute or in a spread object. A computed alt is skipped. */
 function altsOf(attributes: ts.JsxAttributes): string[] {
-    return attributes.properties.flatMap((property): Array<string | undefined> => {
-        if (ts.isJsxAttribute(property) && property.name.getText() === 'alt') {
-            const value = property.initializer;
+    return attributes.properties
+        .flatMap((property): Array<string | undefined> => {
+            if (ts.isJsxAttribute(property) && property.name.getText() === 'alt') {
+                const value = property.initializer;
 
-            return [value && (ts.isStringLiteral(value) ? value.text : ts.isJsxExpression(value) && value.expression ? joinedText(value.expression) : undefined)];
-        }
+                if (value && ts.isStringLiteral(value)) {
+                    return [decodeEntities(value.text)];
+                }
 
-        if (ts.isJsxSpreadAttribute(property) && ts.isObjectLiteralExpression(property.expression)) {
-            return property.expression.properties
-                .filter((item): item is ts.PropertyAssignment => ts.isPropertyAssignment(item) && item.name.getText() === 'alt')
-                .map((item) => joinedText(item.initializer));
-        }
+                return [value && ts.isJsxExpression(value) && value.expression ? joinedText(value.expression) : undefined];
+            }
 
-        return [];
-    }).filter((alt): alt is string => alt !== undefined);
+            if (ts.isJsxSpreadAttribute(property) && ts.isObjectLiteralExpression(property.expression)) {
+                return property.expression.properties
+                    .filter((item): item is ts.PropertyAssignment => ts.isPropertyAssignment(item) && item.name.getText() === 'alt')
+                    .map((item) => joinedText(item.initializer));
+            }
+
+            return [];
+        })
+        .filter((alt): alt is string => alt !== undefined);
 }
 
-/** Whether a URL in source is an image: its key or variable names one, or the file later gives that variable as a src. */
+/** The words of a camelCase, PascalCase, snake_case, kebab-case or CONSTANT_CASE name. */
+const wordsOf = (name: string) => name.split(/[-_$]+|(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).filter(Boolean);
+
+/**
+ * Whether a URL in source is an image: a word of its key or constant names one, as logo does in logoUrl and logo-src
+ * but not in logoutUrl, or the file gives that constant anywhere in a src, srcSet or poster, or in a CSS url(…).
+ */
 function isImageInSource(before: string, text: string): boolean {
     const name = NAMED_VALUE.exec(before)?.[1];
 
-    return IMAGE_KEY.test(before) || (name !== undefined && new RegExp(String.raw`\b(?:src|srcSet|poster)['"]?\s*[=:]\s*\{?\s*${name.replace(/\$/g, '\\$')}\b`).test(text));
+    if (name === undefined) {
+        return false;
+    }
+
+    if (wordsOf(name).some((word) => IMAGE_WORD.test(word))) {
+        return true;
+    }
+
+    const constant = name.replace(/\$/g, '\\$');
+
+    return (
+        /^[A-Za-z_$][\w$]*$/.test(name) &&
+        new RegExp(String.raw`\b(?:src|srcSet|poster)['"]?\s*[=:]\s*\{?[^};,\n]*\b${constant}\b|\burl\([^)]*\b${constant}\b`).test(text)
+    );
 }
 
 /** What a check finds in a file: each name, URL, handle, domain, initials, alt or image it fails on. */
 function findingsOf(kind: Kind, path: string, source: string): string[] {
     const category = categoryOf(path);
     const people: readonly string[] = [...SAMPLE_PEOPLE, SAMPLE_LONG_NAME];
+    const text = ENTITY_FILE.test(path) ? decodeEntities(source) : source;
+    // A script's texts joined from literals, which the URL and email checks read as well as its source.
+    const joined = () => (SCRIPT.test(path) ? textsOf(path, text) : []);
 
     switch (kind) {
         case 'name':
-            return textsOf(path, source)
-                .flatMap((text) => [...text.matchAll(FULL_NAME)].map((match) => match[0].replace(/\s+/gu, ' ')))
+            return textsOf(path, text)
+                .flatMap((each) => [...each.matchAll(FULL_NAME)].map((match) => match[0].replace(/\s+/gu, ' ')))
                 .filter((name) => !people.includes(name) && !LABELS.includes(name));
         case 'url': {
             // An image, remote or inline, fails wherever it is. In a story or test, so does a link to any host but a
-            // reserved example domain, unless it sits in a comment. This machine's own address passes anywhere.
-            const comments = category === 'source' ? [] : commentsOf(path, source);
+            // reserved example domain or one LINK_HOSTS lists, unless it sits in a comment. This machine's own address
+            // passes anywhere.
+            const comments = category === 'source' ? [] : commentsOf(path, text);
             const inComment = (index: number) => comments.some(([start, end]) => start <= index && index < end);
-            const remote = [...source.matchAll(URL_PATTERN)]
+            const remote = [...text.matchAll(URL_PATTERN)]
                 .filter((match) => {
                     const [url, host] = match;
-                    const before = source.slice(Math.max(0, match.index - 200), match.index);
-                    const image = IMAGE_FILE.test(url) || IMAGE_POSITION.test(before) || (category === 'source' && isImageInSource(before, source));
+                    const before = text.slice(Math.max(0, match.index - 200), match.index);
+                    const image = IMAGE_FILE.test(url) || IMAGE_POSITION.test(before) || (category === 'source' && isImageInSource(before, text));
 
                     if (isLoopback(host)) {
                         return false;
                     }
 
-                    return image || (category !== 'source' && !inComment(match.index) && !isReservedDomain(host));
+                    return image || (category !== 'source' && !inComment(match.index) && !isLinkHost(host));
                 })
                 .map(([url]) => url);
-            const inline = [...source.matchAll(DATA_IMAGE)].map(([data]) => data);
+            const texts = joined();
+            // A URL joined from literals, as in 'http' + 's://…' or [….].join('/').
+            const built = texts
+                .flatMap((each) => [...each.matchAll(URL_PATTERN)])
+                .filter(([url, host]) => !isLoopback(host) && (IMAGE_FILE.test(url) || (category !== 'source' && !isLinkHost(host))))
+                .map(([url]) => url);
+            const inline = [text, ...texts].flatMap((each) => [...each.matchAll(DATA_IMAGE)].map(([data]) => data));
             // A URL built from parts, as in 'https://' + host.
-            const parts = category === 'source' ? [] : literalsOf(path, source).filter((literal) => literal.endsWith('://'));
+            const parts = category === 'source' ? [] : [...literalsOf(path, text), ...texts].filter((literal) => literal.endsWith('://'));
 
-            return [...remote, ...inline, ...parts];
+            return [...new Set([...remote, ...built, ...inline, ...parts])];
         }
         case 'handle':
             return [
                 ...new Set([
-                    ...[...source.matchAll(HANDLE_ALT)].map((match) => match[1]),
-                    ...textsOf(path, source)
-                        .map((text) => text.trim())
-                        .filter((text) => HANDLE.test(text)),
+                    ...[...text.matchAll(HANDLE_ALT)].map((match) => match[1]),
+                    ...textsOf(path, text)
+                        .map((each) => each.trim())
+                        .filter((each) => HANDLE.test(each) && !AT_RULES.includes(each)),
                 ]),
             ];
         case 'email':
-            return [...source.matchAll(EMAIL)].map((match) => match[1]).filter((domain) => !isReservedDomain(domain) && !VERSION.test(domain));
+            return [...new Set([text, ...joined()].flatMap((each) => [...each.matchAll(EMAIL)].map((match) => match[1])))].filter(
+                (domain) => !isReservedDomain(domain) && !VERSION.test(domain),
+            );
         case 'fallback':
             // Initials computed in {…} are skipped: the names and handles they come from are checked where they are written.
-            return elementsOf(path, source, 'AvatarFallback')
+            return elementsOf(path, text, 'AvatarFallback')
                 .flatMap(({ children }) => (children ? [childrenText(children)] : []))
-                .filter((text): text is string => text !== undefined)
-                .map((text) => text.trim())
-                .filter((text) => !SAMPLE_INITIALS.includes(text));
+                .filter((each): each is string => each !== undefined)
+                .map((each) => each.trim())
+                .filter((each) => !SAMPLE_INITIALS.includes(each));
         case 'alt':
-            return elementsOf(path, source, 'AvatarImage')
+            return elementsOf(path, text, 'AvatarImage')
                 .flatMap(({ attributes }) => altsOf(attributes))
                 .filter((alt) => alt !== SAMPLE_ALT);
         case 'raster':
@@ -482,19 +649,36 @@ const TITLES: Record<Kind, string> = {
     raster: 'is a raster image on the allow-list',
 };
 
-/** The stories modules on this branch when this check was written: the stories glob must find at least these. */
-const STORY_MODULES = 33;
+/** The stories modules on this branch when this check was last changed: the scan must find at least these. */
+const STORY_MODULES = 39;
 
 it('finds every kind of file it scans', () => {
-    expect(Object.keys(stories).length, 'stories').toBeGreaterThanOrEqual(STORY_MODULES);
-    expect(Object.keys(tests).length, 'tests').toBeGreaterThan(0);
-    expect(Object.keys(sources).length, 'component source').toBeGreaterThan(0);
-    expect(Object.keys(storybook).length, 'Storybook config').toBeGreaterThan(0);
-    expect(Object.keys(documents).length, 'data files and stylesheets').toBeGreaterThan(0);
+    expect(scannedLike(/\.stories\.tsx?$/).length, 'stories').toBeGreaterThanOrEqual(STORY_MODULES);
+    expect(scannedLike(/\.test\.tsx?$/).length, 'tests').toBeGreaterThan(0);
+    expect(scannedLike(/^\.\/(?!.*\.(?:stories|test)\.tsx?$).*\.tsx?$/).length, 'component source').toBeGreaterThan(0);
+    expect(scannedLike(/^\.\.\/\.storybook\/.*\.tsx?$/).length, 'Storybook config').toBeGreaterThan(0);
+    expect(scannedLike(/\.(?:json|css|svg|html|mdx?)$/i).length, 'data files and stylesheets').toBeGreaterThan(0);
 });
 
-it('reads every file under src and .storybook', () => {
-    expect(Object.keys(everything).filter((path) => !(path in scanned))).toEqual([]);
+it('reads every file on disk under src and .storybook, dotfiles too', () => {
+    expect(onDisk.filter((path) => !(path in scanned))).toEqual([]);
+});
+
+it('lists a dotfile and a file in a dot-folder, but nothing under node_modules', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sample-data-'));
+
+    try {
+        mkdirSync(join(root, '.fixtures'));
+        mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true });
+        writeFileSync(join(root, '.face.jpg'), '');
+        writeFileSync(join(root, '.fixtures', 'rows.json'), '[]');
+        writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), '');
+        writeFileSync(join(root, 'rows.ts'), '');
+
+        expect(filesUnder(root).sort()).toEqual(['.face.jpg', '.fixtures/rows.json', 'rows.ts']);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });
 
 it('reads the text of every file but a raster image', () => {
@@ -620,14 +804,16 @@ describe('the checks', () => {
     });
 
     it('reads a backslash in a URL as a slash, so a reserved suffix after one does not hide the host', () => {
-        expect(findingsOf('url', avatarStory, String.raw`const avatar = 'https://avatars.imaginary-host.notatld\\u.example.com';`)).toHaveLength(1);
+        expect(findingsOf('url', avatarStory, String.raw`const avatar = 'https://avatars.imaginary-host.notatld\\u.example.com';`)).toContain(
+            String.raw`https://avatars.imaginary-host.notatld\\u.example.com`,
+        );
     });
 
     it.each([
         ['joined with literals', "const avatar = 'https://' + 'avatars.imaginary-host.notatld' + '/u/4242';"],
         ['joined with a variable', "const avatar = 'https://' + host + '/u/4242';"],
     ])('flags a URL built from parts, %s', (_form, source) => {
-        expect(findingsOf('url', avatarStory, source)).toEqual(['https://']);
+        expect(findingsOf('url', avatarStory, source)).toContain('https://');
     });
 
     it('flags an inline raster image anywhere, but not an inline SVG', () => {
@@ -743,5 +929,124 @@ describe('the checks', () => {
 
     it('skips avatar fallback initials computed in {…}', () => {
         expect(findingsOf('fallback', avatarStory, '<AvatarFallback>{initialsOf(SAMPLE_PEOPLE[0])}</AvatarFallback>')).toEqual([]);
+    });
+
+    // Round 5
+    it('passes a link to an allowed host in a test', () => {
+        const source =
+            "expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');\nexpect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);";
+
+        expect(findingsOf('url', './package-manifest.test.ts', source)).toEqual([]);
+    });
+
+    it('flags an image at an allowed host', () => {
+        expect(findingsOf('url', './package-manifest.test.ts', '<img src="https://npm.pkg.github.com/face.png" />')).toEqual([
+            'https://npm.pkg.github.com/face.png',
+        ]);
+    });
+
+    it.each([
+        '@container',
+        '@theme',
+        '@apply',
+        '@layer',
+        '@media',
+        '@supports',
+        '@keyframes',
+        '@import',
+        '@tailwind',
+        '@utility',
+        '@variant',
+        '@custom-variant',
+        '@source',
+        '@plugin',
+        '@config',
+        '@reference',
+    ])('does not read %s, a CSS at-rule or Tailwind word, as a handle', (word) => {
+        expect(findingsOf('handle', story, `const c = <div className="${word}" />;\nexpect(css).toContain('${word}');`)).toEqual([]);
+    });
+
+    it('reads logo as an image key in logoUrl and logo-src', () => {
+        expect(findingsOf('url', './components/avatar.tsx', "const brand = { logoUrl: 'https://cdn.imaginary-host.notatld/brand' };")).toHaveLength(1);
+        expect(findingsOf('url', './components/avatar.tsx', "const brand = { 'logo-src': 'https://cdn.imaginary-host.notatld/brand' };")).toHaveLength(1);
+    });
+
+    it('does not read logo in logoutUrl as an image key', () => {
+        expect(findingsOf('url', './components/avatar.tsx', "const logoutUrl = 'https://auth.imaginary-host.notatld/logout';")).toEqual([]);
+    });
+
+    it.each([
+        ['Markdown', './components/docs/guide.md', '## Getting Started\n\nPass a sample adapter to the grid.', ['Getting Started']],
+        ['MDX', './components/docs/tokens.mdx', '# Color Palette\n\nThe Design Tokens set each colour.', ['Color Palette', 'The Design Tokens']],
+    ])('ends a run of words at a blank line in %s', (_type, path, source, runs) => {
+        expect(findingsOf('name', path, source)).toEqual(runs);
+    });
+
+    it('still flags a name that one line break splits inside a paragraph', () => {
+        expect(findingsOf('name', './components/docs/guide.md', 'Please ask Talis\nGrenmoor about the grid.')).toEqual(['Talis Grenmoor']);
+    });
+
+    it('skips comments in a stylesheet and in markup for names, but still reads their emails', () => {
+        expect(findingsOf('name', './components/grid/grid.css', '/* Brand Colors */\n:root { --brand: #333; }')).toEqual([]);
+        expect(findingsOf('name', './components/empty.svg', '<svg><!-- Empty State --><rect /></svg>')).toEqual([]);
+        expect(findingsOf('email', './components/grid/grid.css', '/* ops@mailhost.notatld */')).toEqual(['mailhost.notatld']);
+    });
+
+    it.each([
+        ['a story', story, "const rows = [{ id: 1, firstName: 'Talis', lastName: 'Grenmoor' }];"],
+        ['a story, as given and family names', story, "const rows = [{ givenName: 'Talis', familyName: 'Grenmoor' }];"],
+        ['a story, as first and last', story, "const rows = [{ first: 'Talis', last: 'Grenmoor' }];"],
+        ['a JSON fixture', './components/grid/users.json', '[{"first_name":"Talis","last_name":"Grenmoor"}]'],
+    ])('flags a full name split into first and last fields in %s', (_place, path, source) => {
+        expect(findingsOf('name', path, source)).toEqual(['Talis Grenmoor']);
+    });
+
+    it.each([
+        "const avatar = 'http' + 's://avatars.imaginary-host.notatld/u/1';",
+        "const avatar = 'https:' + '//' + 'avatars.imaginary-host.notatld/u/1';",
+        "const avatar = 'https:' + '//' + host;",
+        "const avatar = `https:${'//'}avatars.imaginary-host.notatld/u/1`;",
+        "const avatar = ['https:', '', 'avatars.imaginary-host.notatld', 'u', '1'].join('/');",
+    ])('flags a URL joined from literals: %s', (source) => {
+        expect(findingsOf('url', avatarStory, source)).not.toEqual([]);
+    });
+
+    it('flags a name, an email and a handle joined from an array of literals', () => {
+        expect(findingsOf('name', test, "const owner = ['Talis', 'Grenmoor'].join(' ');")).toEqual(['Talis Grenmoor']);
+        expect(findingsOf('email', test, "const email = ['talis', 'mailhost.notatld'].join('@');")).toEqual(['mailhost.notatld']);
+        expect(findingsOf('handle', test, "const handle = ['@sample', 'handle'].join('-');")).toEqual(['@sample-handle']);
+    });
+
+    it.each([
+        ['JSX text with &nbsp;', story, 'const c = <p>Talis&nbsp;Grenmoor</p>;', 'Talis Grenmoor'],
+        ['JSX text with &#160;', story, 'const c = <p>Talis&#160;Grenmoor</p>;', 'Talis Grenmoor'],
+        ['JSX text with &apos;', story, 'const c = <p>Tamsin O&apos;Varrow</p>;', "Tamsin O'Varrow"],
+        ['JSX text with &#x27;', story, 'const c = <p>Tamsin O&#x27;Varrow</p>;', "Tamsin O'Varrow"],
+        ['JSX text with &rsquo;', story, 'const c = <p>Tamsin O&rsquo;Varrow</p>;', 'Tamsin O’Varrow'],
+        ['a JSX attribute with &nbsp;', story, '<span title="Talis&nbsp;Grenmoor" />', 'Talis Grenmoor'],
+        ['Markdown with &apos;', './components/docs/guide.md', 'Owner: Tamsin O&apos;Varrow', "Tamsin O'Varrow"],
+        ['HTML with &nbsp;', './components/docs/page.html', '<meta name="author" content="Talis&nbsp;Grenmoor">', 'Talis Grenmoor'],
+    ])('flags a name written with an HTML entity, in %s', (_place, path, source, name) => {
+        expect(findingsOf('name', path, source)).toEqual([name]);
+    });
+
+    it('flags an email written with an HTML entity in JSX text', () => {
+        expect(findingsOf('email', story, 'const c = <p>talis&#64;mailhost.notatld</p>;')).toEqual(['mailhost.notatld']);
+    });
+
+    it.each([
+        ['a src with ??', '<img src={src ?? FALLBACK} />'],
+        ['a src with ||', '<img src={src || FALLBACK} />'],
+        ['a ternary branch in a src', '<img src={large ? LARGE_FACE : FALLBACK} />'],
+        ["a template's ${…} in a src", '<img src={`${FALLBACK}?s=64`} />'],
+        ['a CSS url() in a style', '<div style={{ backgroundImage: `url(${FALLBACK})` }} />'],
+    ])('flags an image URL in component source given through %s', (_form, use) => {
+        const source = `const FALLBACK = 'https://avatars.imaginary-host.notatld/u/1';\nconst A = ({ src, large }) => ${use};`;
+
+        expect(findingsOf('url', './components/avatar.tsx', source)).toEqual(['https://avatars.imaginary-host.notatld/u/1']);
+    });
+
+    it('reads an email whose domain only starts with a version number', () => {
+        expect(findingsOf('email', test, "const e = 'talis@1.2.3.mailhost.notatld';")).toEqual(['1.2.3.mailhost.notatld']);
     });
 });
