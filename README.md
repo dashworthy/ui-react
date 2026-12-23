@@ -15,12 +15,44 @@ filter and sort payloads for the visualizations API.
 
 ## Install
 
+The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
+so `npm publish` refuses it. Install it from this repository by branch (`#0.x`) or by tag, and in
+no other way:
+
 ```bash
-npm install @dashworthy/ui-react
+npm install github:dashworthy/ui-react#0.x
 ```
 
-React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
-headless entry imports only React.
+Commit your app's lock file. It pins the exact commit npm installed, so install from it with
+`npm ci` everywhere else, CI included.
+
+This repository uses SHA-256 object ids, and npm's git code expects 40-character SHA-1 ids. Do not
+install `#pull/<n>` (it fails with `fatal: mismatched algorithms: client sha1; server sha256`), a
+branch that is or will be deleted, or a commit hash (`#<64 hex characters>`, which npm only partly
+handles).
+
+`npm update` resolves `#0.x` again and moves your lock file to the branch's newest commit. `0.x`
+can change and is not a protected branch, and npm runs the package's `prepare` script on your
+machine when it installs it. So read ui-react's new commits on `0.x` before you update.
+
+The repository is private, so git on the installing machine needs read access to it (an SSH key or
+HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
+`dist/` through the package's `prepare` script, then records the commit in your lock file.
+
+- **CI.** Your app's CI needs a deploy key or a token that can read this repository. The
+  `GITHUB_TOKEN` of another repository cannot. Give it to git through git's own configuration
+  (an SSH agent, a credential helper or a `url.<base>.insteadOf` rule). Never put a token in the
+  dependency's URL: npm writes that URL into your lock file.
+- **Install scripts.** With `npm install --ignore-scripts` or `ignore-scripts=true` in `.npmrc`,
+  npm does not run `prepare`, so the package installs with no `dist/` and its entries do not
+  resolve.
+- **First install.** To build the package, npm also downloads its dev dependencies (TypeScript,
+  tsup, Storybook, Vitest and others), so the first install takes longer than a registry install.
+  They are not added to your app's dependencies.
+
+React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
+entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
+entry imports only React.
 
 ## Theme
 
@@ -55,8 +87,10 @@ const adapter: UiAdapter = {
 <UiAdapterProvider adapter={adapter}>{children}</UiAdapterProvider>;
 ```
 
-A `route` is `{ url, method }`, the shape Wayfinder route functions return. In this repository
-the Inertia implementation is `resources/js/lib/inertia-ui-adapter.tsx`.
+A `route` is `{ url, method }`, the shape Wayfinder route functions return. For an Inertia
+implementation, see
+[`resources/js/lib/inertia-ui-adapter.tsx`](https://github.com/dashworthy/skeleton/blob/master/resources/js/lib/inertia-ui-adapter.tsx)
+in dashworthy/skeleton.
 
 Primitives that use tooltips also need a `TooltipProvider` above them.
 
@@ -90,6 +124,29 @@ life, so a copy kept from an earlier render still reloads the page the grid show
   page.
 - A grid given only a `schemaUrl` has the handle from its first render. Before its schema
   arrives, and while a page grid waits for its saved views, `refetch()` settles without a request.
+
+`refetch()` keeps the selection, so a host that deletes selected rows drops them from it. It
+drops only the rows it removed, so when a delete fails partway, the rows already deleted are not
+left selected:
+
+```tsx
+const removed: GridRow[] = [];
+
+try {
+    for (const row of selected) {
+        await remove(row);
+        removed.push(row);
+    }
+} finally {
+    grid.current?.deselect(removed); // the rows not removed stay selected
+    await grid.current?.refetch();
+}
+```
+
+`deselect(rows)` drops the rows from the selection, matched by the schema's row key, including
+rows selected on another page, so they are no longer counted or acted on as selected. Rows that
+are not selected are ignored, and so are rows without the schema's row key. Before a `schemaUrl`
+grid's schema arrives, it does nothing.
 
 ### Cells
 
@@ -135,8 +192,12 @@ this list (such as `T`, `e`, `U`), is printed as written.
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the
 [`dashworthy/visualizations`](https://github.com/dashworthy/visualizations) data endpoints accept.
-It renders nothing and sends nothing: you own the UI and the request. The grid and widgets use
-the same hooks and operators.
+It renders nothing and sends nothing: you own the UI, and you send the body. The grid and widgets
+use the same hooks and operators; reach for the hooks only when they do not fit.
+
+To send the body, `useVisualizationData` posts it through the adapter. No headless entry has it:
+it is in the main entry, `@dashworthy/ui-react`, so importing it brings in the UI library and its
+dependencies, and it needs a `UiAdapterProvider` above it (it throws without one).
 
 - `useFilterSetBuilder`: build one filter set (filters and an `and`/`or` operator).
 - `useFilterSetManager`: hold a list of filter sets.
@@ -152,18 +213,24 @@ const filters = useFilterSetManager();
 const sorts = useSortManager();
 
 const setId = filters.addFilterSet();
-filters.addFilter(setId, { field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' });
-sorts.addSort({ field: 'column_users.created_at', operator: SortOperator.Desc });
+filters.addFilter(setId, { field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' });
+sorts.addSort({ field: 'column_Joined', operator: SortOperator.Desc });
 
 const body = { ...filters.toPayload(), ...sorts.toPayload() };
 ```
+
+A field is a prefix plus the alias a visualizable was declared with, never its query expression:
+`Text::make('users.name', 'Name')` is `column_Name`. Take fields from the schema; the server
+skips a field it does not know without an error, so `column_users.name` filters nothing.
 
 A filter set must hold at least one filter before you send it: the API rejects an empty
 `filters` array. Pass a fields interface as the hooks' type argument (each schema `field` mapped
 to its value type) to have `field` autocomplete and `value` checked per field.
 
-In the source repository, the `building-visualization-queries` skill
-(`packages/dashworthy/ui-react/skills/`, not part of the npm package) is the full guide, with the
+This repository's
+[`building-visualization-queries`](skills/building-visualization-queries/SKILL.md) skill (in
+`skills/`, not part of the installed package) is the full guide: field names for grids, charts,
+metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
 
 ## Docs
@@ -226,10 +293,19 @@ prerendered page first shows the defaults.
 ## Develop
 
 ```bash
-npm install
+git clone git@github.com:dashworthy/ui-react.git
+cd ui-react
+npm ci              # installs from the lock file, then builds dist/ (the prepare script)
 npm run storybook   # http://127.0.0.1:6006
 npm test            # typecheck, tests (every story renders), build, Storybook build
 ```
 
 Stories live next to their components (`*.stories.tsx`). Storybook supplies a fake adapter
 (`.storybook/fake-adapter.ts`); a story sets its server's answers under `parameters.adapter`.
+
+GitHub Actions runs `npm ci` and `npm test` on Node 22, on Ubuntu and Windows, for every pull
+request and every push to `0.x`.
+
+## License
+
+MIT. See [LICENSE.md](LICENSE.md).

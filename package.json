@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Shared React components, Tailwind theme and Storybook for dashworthy apps.",
   "license": "MIT",
+  "private": true,
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -41,6 +42,7 @@
   ],
   "scripts": {
     "build": "tsup",
+    "prepare": "npm run build",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
     "test:watch": "vitest",
@@ -49,8 +51,8 @@
     "build-storybook": "storybook build"
   },
   "peerDependencies": {
-    "react": ">=19.0.0",
-    "react-dom": ">=19.0.0",
+    "react": ">=19.2.0",
+    "react-dom": ">=19.2.0",
     "tailwindcss": ">=4.0.0"
   },
   "dependencies": {
@@ -100,8 +102,5 @@
     "typescript": "^5.7.2",
     "vite": "^8.0.0",
     "vitest": "^2.1.9"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }
