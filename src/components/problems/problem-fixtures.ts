@@ -118,3 +118,17 @@ export const longProblems: Problem[] = [
         message: 'This stage is visited up to 25 times before the run is stopped, which is far more than any other stage in the flow allows.',
     },
 ];
+
+/** An element name with no place to break, which still wraps inside the card on a phone. */
+export const unbrokenNameProblems: Problem[] = [
+    {
+        id: 'unbroken-1',
+        severity: 'error',
+        message: 'No route reaches this stage from start.',
+        target: {
+            id: 'stage:summarise_the_customer_requirements_and_draft_the_acceptance_criteria_for_release',
+            kind: 'Stage',
+            label: 'summarise_the_customer_requirements_and_draft_the_acceptance_criteria_for_release',
+        },
+    },
+];

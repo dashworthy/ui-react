@@ -236,7 +236,7 @@ function ProblemGroupItem({
 
     return (
         <li className="px-3 py-2">
-            <p id={labelId} className="mb-1 text-xs font-medium text-muted-foreground">
+            <p id={labelId} className="mb-1 min-w-0 break-words text-xs font-medium text-muted-foreground">
                 {target ? (
                     <>
                         {text(target.kind) && (

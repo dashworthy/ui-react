@@ -179,6 +179,14 @@ describe('ProblemsList', () => {
         expect(onSelect).toHaveBeenCalledWith(edge, nowhere);
     });
 
+    it('wraps an element’s kind and name when they have no place to break, so they stay in the card', () => {
+        const long = 'summarise_the_customer_requirements_and_draft_the_acceptance_criteria_for_release';
+
+        render(<ProblemsList problems={[{ severity: 'error', message: 'm', target: { id: 't', kind: 'Stage', label: long } }]} />);
+
+        expect(screen.getByText(long).closest('p')).toHaveClass('min-w-0', 'break-words');
+    });
+
     it('shows a target with no kind by its label alone', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
 

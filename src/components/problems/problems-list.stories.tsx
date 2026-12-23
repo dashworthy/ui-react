@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { fn } from 'storybook/test';
 
-import { flowProblems, longProblems, manyProblems, unknownPathProblems, warnings } from './problem-fixtures';
+import { flowProblems, longProblems, manyProblems, unbrokenNameProblems, unknownPathProblems, warnings } from './problem-fixtures';
 import { ProblemsList } from './problems-list';
 
 const meta = {
@@ -35,6 +35,9 @@ export const UnknownPaths: Story = { args: { problems: unknownPathProblems } };
 export const Many: Story = { args: { problems: manyProblems } };
 
 export const LongMessages: Story = { args: { problems: longProblems } };
+
+/** An element name with no place to break wraps inside the card. */
+export const UnbrokenName: Story = { args: { problems: unbrokenNameProblems } };
 
 /** Without `onSelect`, problems are text. */
 export const NotSelectable: Story = { args: { onSelect: undefined } };
