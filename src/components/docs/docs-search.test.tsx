@@ -356,6 +356,35 @@ describe('the colours', () => {
     });
 });
 
+describe('the layout', () => {
+    it('puts the close button in the row of the search box, so the two line up', async () => {
+        await openSearch();
+
+        const dialog = screen.getByRole('dialog');
+        const close = within(dialog).getByRole('button', { name: 'Close' });
+        const box = within(dialog).getByRole('combobox');
+
+        expect(close.parentElement).toBe(box.parentElement);
+        expect(close.parentElement).toHaveClass('flex', 'items-center');
+    });
+
+    it('keeps the typed text off the inside of the focus outline', async () => {
+        await openSearch();
+
+        expect(within(screen.getByRole('dialog')).getByRole('combobox')).toHaveClass('px-2');
+    });
+
+    it('ends the result list above the bottom edge of the dialog, so a result cut by scrolling is not cut flush at the edge', async () => {
+        await openSearch();
+
+        const list = within(screen.getByRole('dialog')).getByRole('listbox');
+
+        // Below the list, not in it: padding inside a list that scrolls scrolls with its results.
+        expect(list).not.toHaveClass('pb-2');
+        expect(list.parentElement).toHaveClass('pb-2');
+    });
+});
+
 describe('a result whose URL is not a web page', () => {
     const hostile: DocsSearchPage[] = [
         {
