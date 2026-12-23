@@ -16,7 +16,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    include: ['src/**/*.test.{ts,tsx}'],
+    // scripts/ holds the release guard, which publishing runs, and its tests.
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     setupFiles: ['./vitest.setup.ts'],
     // The grid's tests click through popovers and dialogs, up to 2.5s each alone, and passed 5s on a busy machine.
     testTimeout: 20_000,
