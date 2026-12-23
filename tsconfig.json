@@ -23,7 +23,10 @@
       "@dashworthy/ui-react/grid": ["./src/grid.ts"],
       "@dashworthy/ui-react/widgets": ["./src/widgets.ts"],
       "@dashworthy/ui-react/headless": ["./src/headless.ts"],
-      "@dashworthy/ui-react/docs": ["./src/docs.ts"]
+      "@dashworthy/ui-react/docs": ["./src/docs.ts"],
+      "@dashworthy/ui-react/code": ["./src/code.ts"],
+      "@dashworthy/ui-react/diff": ["./src/diff.ts"],
+      "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"]
     }
   },
   "include": ["src", "scripts"]
