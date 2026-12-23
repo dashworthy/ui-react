@@ -105,13 +105,11 @@ export function themeTokenClasses(element: Element): string[] {
     for (const each of [element, ...element.querySelectorAll('*')]) {
         for (const name of (each.getAttribute('class') ?? '').split(/\s+/).filter(Boolean)) {
             const utility = (name.split(':').at(-1) ?? '').replace(/^!|!$/g, '').split('/')[0] ?? '';
-            // Each name a utility may end in: `bg-background` ends in `background`, `ring-ring` in `ring`.
-            const themed = [...utility.matchAll(/-/g)].some(({ index }) => {
-                const colour = utility.slice(index + 1);
-                const light = colorValue(colour, 'light');
-
-                return light !== null && light !== colorValue(colour, 'dark');
-            });
+            // The longest colour a utility ends in: `bg-background` in `background`, `outline-docs-accent` in `docs-accent`, not `accent`.
+            const colour = [...utility.matchAll(/-/g)]
+                .map(({ index }) => utility.slice(index + 1))
+                .find((each) => colorValue(each, 'light') !== null);
+            const themed = colour !== undefined && colorValue(colour, 'light') !== colorValue(colour, 'dark');
 
             if (name.split(':').includes('dark') || themed) {
                 found.add(name);
