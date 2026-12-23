@@ -4,6 +4,7 @@ import type { ReactNode, Ref } from 'react';
 
 import { readFields, rowMatches } from '../../lib/docs/field-table';
 import type { FieldRead } from '../../lib/docs/field-table';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /*
@@ -19,8 +20,10 @@ import { cn } from '../../lib/utils';
 const CELL =
     '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline [&_a]:underline-offset-2';
 
-/** The docs focus ring: one solid outline in the accent, 3:1 on every docs background. */
-const RING = 'focus-visible:outline-2 focus-visible:outline-docs-accent';
+/*
+ * Each border sets its own style and width, as `border` and `border-b` read a
+ * variable that only an @property rule sets, and a shadow root registers none.
+ */
 
 /** A long table gets a filter. */
 const FILTER_FROM = 8;
@@ -75,7 +78,7 @@ function NameCell({ row, read, id }: { row: FieldTableRow; read: FieldRead; id: 
                         aria-labelledby={`${linkId} ${nameId}`}
                         className={cn(
                             'rounded-[2px] p-0.5 text-slate-500 opacity-0 transition-opacity group-hover/row:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
-                            RING,
+                            FOCUS.ring,
                         )}
                     >
                         <Link2 className="size-3.5" aria-hidden="true" />
@@ -85,7 +88,7 @@ function NameCell({ row, read, id }: { row: FieldTableRow; read: FieldRead; id: 
             {(read.required || read.fallback !== null) && (
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] whitespace-normal text-slate-500">
                     {read.required && (
-                        <span className="rounded-[2px] border border-docs-ink/15 px-1.5 py-px font-mono text-[10px] tracking-wide text-docs-ink uppercase">
+                        <span className="rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 px-1.5 py-px font-mono text-[10px] tracking-wide text-docs-ink uppercase">
                             Required
                         </span>
                     )}
@@ -154,7 +157,7 @@ function Rows({
                             id={id ?? undefined}
                             data-row
                             hidden={hidden}
-                            className="group/row scroll-mt-24 border-b border-docs-line align-top target:bg-[#fffbeb] max-sm:block max-sm:py-3"
+                            className="group/row scroll-mt-24 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line align-top target:bg-[#fffbeb] max-sm:block max-sm:py-3"
                         >
                             {columns.map((c, n) => (
                                 <td
@@ -186,7 +189,7 @@ function Rows({
                                                     onClick={() => setOpen((was) => toggled(was, name))}
                                                     className={cn(
                                                         'mt-1 flex items-center gap-1 rounded-[2px] text-[12.5px] font-medium text-docs-accent hover:underline',
-                                                        RING,
+                                                        FOCUS.ring,
                                                     )}
                                                 >
                                                     <ChevronRight
@@ -202,7 +205,7 @@ function Rows({
                             ))}
                         </tr>
                         {inner && shown && (
-                            <tr id={panel} hidden={hidden} className="border-b border-docs-line max-sm:block">
+                            <tr id={panel} hidden={hidden} className="[border-bottom-style:solid] [border-bottom-width:1px] border-docs-line max-sm:block">
                                 <td colSpan={columns.length} className="pt-1 pb-3 max-sm:block sm:pl-6">
                                     <NestedTable fields={inner} />
                                 </td>
@@ -225,12 +228,12 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
     // It spans every column of the table it opens in, whose columns take their width from what they hold.
     // Width 0, and at least the row's width, fills the row and widens no column, so the columns keep their width as it opens.
     return (
-        <div className="w-0 min-w-full border-l-2 border-docs-accent/25 pl-3 sm:pl-4">
+        <div className="w-0 min-w-full [border-left-style:solid] [border-left-width:2px] border-docs-accent/25 pl-3 sm:pl-4">
             <p className="mb-1 flex items-center gap-2 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                 {fields.title}
                 <a
                     href={`#${fields.section}`}
-                    className={cn('rounded-[2px] tracking-normal text-docs-accent normal-case hover:underline', RING)}
+                    className={cn('rounded-[2px] tracking-normal text-docs-accent normal-case hover:underline', FOCUS.ring)}
                 >
                     Go to the section
                 </a>
@@ -257,7 +260,7 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
 function Head({ head, columns }: { head: string[]; columns: number[] }) {
     return (
         <thead className="max-sm:sr-only">
-            <tr className="border-b border-docs-line">
+            <tr className="[border-bottom-style:solid] [border-bottom-width:1px] border-docs-line">
                 {columns.map((c) => (
                     <th key={c} className="py-2 pr-4 text-[12px] font-semibold text-slate-500">
                         {head[c]}
@@ -323,8 +326,8 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                                 placeholder={`Filter ${rows.length} ${head[0]?.toLowerCase() ?? 'row'}s`}
                                 // The placeholder is the only visible label, so it is text at 4.5:1; the edge marks the field at 3:1.
                                 className={cn(
-                                    'h-8 w-full max-w-[240px] min-w-0 rounded-[2px] border border-slate-500 bg-white px-2.5 text-[13px] text-docs-ink placeholder:text-slate-500',
-                                    RING,
+                                    'h-8 w-full max-w-[240px] min-w-0 rounded-[2px] border-solid [border-width:1px] border-slate-500 bg-white px-2.5 text-[13px] text-docs-ink placeholder:text-slate-500',
+                                    FOCUS.ring,
                                 )}
                             />
                         </>
@@ -333,7 +336,7 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                         <div
                             role="group"
                             aria-label="Show"
-                            className="inline-flex rounded-[2px] border border-docs-line bg-docs-surface p-0.5"
+                            className="inline-flex rounded-[2px] border-solid [border-width:1px] border-docs-line bg-docs-surface p-0.5"
                         >
                             {(
                                 [
@@ -349,7 +352,7 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                                     // The pressed one is filled in the accent, 3:1 on the surface behind it.
                                     className={cn(
                                         'h-6 rounded-[2px] px-2 text-[12px] font-medium transition-colors',
-                                        RING,
+                                        FOCUS.ring,
                                         onlyRequired === value
                                             ? 'bg-docs-accent text-white'
                                             : 'text-slate-500 hover:text-docs-ink',
@@ -366,7 +369,7 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                     </span>
                 </div>
             )}
-            <table className="w-full border-collapse text-left text-[14px] leading-[1.6] max-sm:block max-sm:border-t max-sm:border-docs-line">
+            <table className="w-full border-collapse text-left text-[14px] leading-[1.6] max-sm:block max-sm:[border-top-style:solid] max-sm:[border-top-width:1px] max-sm:border-docs-line">
                 <Head head={head} columns={read.columns} />
                 <Rows head={head} columns={read.columns} items={items} bodyRef={body} />
             </table>

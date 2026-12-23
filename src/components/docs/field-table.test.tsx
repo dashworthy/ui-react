@@ -4,9 +4,9 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { stylesheetFor, winner } from '../../lib/docs/cascade';
-import { BACKGROUNDS, below, colourOf, focusRingFaults } from '../../lib/docs/contrast';
-import type { Pair } from '../../lib/docs/contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
+import { below, DOCS_BACKGROUNDS, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { FieldTable } from './field-table';
 import type { FieldTableNested, FieldTableRow } from './field-table';
 
@@ -180,24 +180,24 @@ describe('FieldTable, drawn', () => {
     }
 
     // A row's text is also drawn on the highlight a row gets when the address names it.
-    const rowBackgrounds: [string, string][] = [...BACKGROUNDS, ['the target highlight', '#fffbeb']];
+    const rowBackgrounds = [...DOCS_BACKGROUNDS, '[#fffbeb]'];
 
     it('keeps its text at 4.5:1, its placeholder too, as it is the only visible label', async () => {
         const { input, required, all, row } = await drawn();
-        const accent: [string, string][] = [['the accent', colourOf(required.className, 'bg')]];
-        const text: Pair[] = [
-            ['placeholder', colourOf(input.className, 'placeholder:text')],
-            ['typed filter', colourOf(input.className, 'text')],
-            ['count', colourOf(screen.getByText('3 of 8').className, 'text')],
-            ['toggle', colourOf(all.className, 'text')],
-            ['pressed toggle', colourOf(required.className, 'text'), accent],
-            ['heading', colourOf(screen.getAllByRole('columnheader')[0]!.className, 'text')],
-            ['field', colourOf(within(row).getByText('worker').closest('span')!.className, 'text'), rowBackgrounds],
-            ['meaning', colourOf(row.querySelectorAll('td')[1]!.className, 'text'), rowBackgrounds],
-            ['badge', colourOf(within(row).getByText('Required').className, 'text'), rowBackgrounds],
+        const accent = [docsColor(required.className, 'bg')];
+        const text: ContrastPair[] = [
+            ['placeholder', docsColor(input.className, 'placeholder:text')],
+            ['typed filter', docsColor(input.className, 'text')],
+            ['count', docsColor(screen.getByText('3 of 8').className, 'text')],
+            ['toggle', docsColor(all.className, 'text')],
+            ['pressed toggle', docsColor(required.className, 'text'), accent],
+            ['heading', docsColor(screen.getAllByRole('columnheader')[0]!.className, 'text')],
+            ['field', docsColor(within(row).getByText('worker').closest('span')!.className, 'text'), rowBackgrounds],
+            ['meaning', docsColor(row.querySelectorAll('td')[1]!.className, 'text'), rowBackgrounds],
+            ['badge', docsColor(within(row).getByText('Required').className, 'text'), rowBackgrounds],
             [
                 'Show the fields',
-                colourOf(screen.getByRole('button', { name: /the fields of Routes/ }).className, 'text'),
+                docsColor(screen.getByRole('button', { name: /the fields of Routes/ }).className, 'text'),
                 rowBackgrounds,
             ],
         ];
@@ -211,17 +211,17 @@ describe('FieldTable, drawn', () => {
         // With no ring colour of its own, the field draws no ring: count it as white.
         const ring = (element: HTMLElement) => {
             try {
-                return colourOf(element.className, 'focus-visible:outline');
+                return docsColor(element.className, 'focus-visible:outline');
             } catch {
-                return '#ffffff';
+                return 'white';
             }
         };
 
         expect(
             below(3, [
-                ['link icon', colourOf(icon.className, 'text'), rowBackgrounds],
-                ['field edge', colourOf(input.className, 'border')],
-                ['pressed toggle', colourOf(required.className, 'bg'), [['docs-surface', 'var(--docs-surface)']]],
+                ['link icon', docsColor(icon.className, 'text'), rowBackgrounds],
+                ['field edge', docsColor(input.className, 'border')],
+                ['pressed toggle', docsColor(required.className, 'bg'), ['docs-surface']],
                 ['focus ring', ring(input)],
             ]),
         ).toEqual([]);
@@ -230,7 +230,7 @@ describe('FieldTable, drawn', () => {
     it('keeps a default under the field at 4.5:1', () => {
         render(<FieldTable head={['Setting', 'Default', 'What it does']} rows={[{ cells: [<code>stale</code>, <code>24h</code>, 'How long.'] }]} />);
 
-        expect(below(4.5, [['default', colourOf(screen.getByText('Default').closest('div')!.className, 'text')]])).toEqual([]);
+        expect(below(4.5, [['default', docsColor(screen.getByText('Default').closest('div')!.className, 'text')]])).toEqual([]);
     });
 
     it('draws the docs focus ring on each of its own controls', async () => {
@@ -240,6 +240,24 @@ describe('FieldTable, drawn', () => {
 
         // A link in a cell is the page's content, drawn as the article draws a link.
         expect(focusRingFaults(container, '[data-cell] a')).toEqual([]);
+    });
+
+    it('draws every border with a style of its own, so it shows in a shadow root too', async () => {
+        const { container } = render(<FieldTable head={head} rows={rows} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show the fields of Routes' }));
+
+        // Tailwind's `border`, `border-b` and `border-l-2` read --tw-border-style, which only an @property rule
+        // sets, and a shadow root registers none. (A phone's borders, in @media, are docs-css.test.ts's to check.)
+        const sheet = await stylesheetFor(container);
+        const faults = [container, ...container.querySelectorAll('*')].flatMap((element) =>
+            ['top', 'right', 'bottom', 'left']
+                .map((side) => winner(element, [`border-${side}-style`, 'border-style'], sheet))
+                .filter((found) => found?.value.includes('--tw-border-style'))
+                .map((found) => `<${element.tagName.toLowerCase()}> ${found!.selector}`),
+        );
+
+        expect([...new Set(faults)]).toEqual([]);
     });
 
     it('underlines a link in a cell', async () => {
