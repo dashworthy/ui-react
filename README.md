@@ -185,8 +185,8 @@ operator reference.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree` is the one view built so far. The planned views, each its own entry taking
-the same shapes, are `./timeline` (a Gantt), `./lanes`, `./handoff`, `./sequence`, `./time-split`,
+one app's. Two views are built: `./run-tree` and the `./timeline` Gantt. The planned views, each
+its own entry taking the same shapes, are `./lanes`, `./handoff`, `./sequence`, `./time-split`,
 `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
 shows answer and steering buttons only when the app passes their callbacks.
 
@@ -358,39 +358,70 @@ row grows to hold them. A live bar grows into now, where a line is drawn. The ti
 read-only: no dragging, resizing or editing.
 
 A row is a `TimelineRow`: `id`, `name`, `bars` (each a `RunPart`, the fields of a `RunNode`
-without `children`) and `children` (rows). Bar ids are unique across the timeline.
+without `children`) and `children` (rows). A bar's `start` and `end` are read as the run tree reads
+them. Row ids are unique across the timeline, and so are bar ids. If a row id repeats, the first row
+with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
+id likewise keeps its first bar. Both come with a warning in development. A row sent without
+`bars`, or with `bars: null`, has none.
 
 | Prop | |
 | --- | --- |
 | `rows` | The `TimelineRow`s, in order. |
-| `onSelect` | Called with a bar and its row when the bar is clicked, or on Enter or Space. Without it, bars are not selectable. |
+| `onSelect` | Called with a bar and its row when the bar is clicked or tapped, or on Enter or Space. Without it, bars are not selectable. |
 | `selectedId` | The selected bar's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultCollapsed` | Ids of the rows that start collapsed. |
 | `timeZone` | The zone the axis and a bar's times are shown in; pass the adapter's `timezone`. |
 | `label` | The grid's accessible name; `Timeline` by default. |
+| `className` | Classes for the timeline's outer box, such as a fixed height (`h-96`) in which its rows scroll under the header. |
 
 - **Axis.** The axis fits the whole run, from its first start to its last end (or now) with a
   little room either side, at least ten seconds. Its ticks are as close as their labels allow:
-  every second up to every week, on the zone's own minutes, hours and days, grouped in the
-  header's top row by the minute, hour, day or month. Times carry their date when the run spans
-  more than a day.
+  every second up to every year, on the zone's own minutes, hours, days, months and years, and
+  every few years past that, grouped in the header's top row by the minute, hour, day, month or
+  year. At a clock change the ticks follow the zone's clock: an hour the clocks skip has no tick
+  or cell, and an hour they go through twice has both. Times carry their date when the window
+  crosses midnight in the zone, so a ten-minute run at 11:55 PM is dated.
+- **Live runs.** While a bar is live, the axis leaves room ahead of now and grows by a tenth when
+  now comes close to its end, so most ticks of the clock move only the live bars.
 - **Zoom.** Zoom in and Zoom out halve and double the time each pixel shows, up to about 400px a
   second or an axis a million pixels wide, whichever comes first, keeping the moment in the
   middle of the view in the middle; the axis then scrolls sideways in its own box, under the row
-  panel, and only the ticks near the part in view are drawn. Fit shows the whole run again.
+  panel, and only the ticks near the part in view are drawn. Zoomed into a live run, the axis
+  keeps its scale as the run grows, and what is in view stays where it is. Fit shows the whole
+  run again.
+- **Lanes.** A bar is drawn at least 4px wide, and bars are packed into lanes by what they are
+  drawn over, so a gate answered within its second and a command that starts in that second sit
+  in two lanes. A bar's label stays beside the row panel while the bar runs on past it.
+- **Narrow screens.** The row panel takes 224px, or 40% of the box where that is less, so a phone
+  keeps most of the width for the axis.
 - **Collapsing.** A row with rows under it has a button that collapses it. Collapsed, the button
   counts the rows inside and shows the most urgent status among their bars. Collapsing never
   rescales the axis.
 - **Tooltips.** A bar's tooltip, on hover or focus, gives its name, status, start, end, length,
-  and why it failed or what it asks. A bar's accessible name holds the same times, and its
-  description the reason, so nothing is only in the tooltip.
+  and why it failed or what it asks. On a touch screen, where a tooltip does not open, a tap on a
+  bar opens the same details in a popover (and selects the bar, with `onSelect`). A bar's
+  accessible name holds the same times, and its description the reason, so nothing is only in
+  the tooltip.
+- **Colours.** Each bar has its status's colour and icon, an edge that stands 3:1 or more against
+  the page in both themes, and a label 4.5:1 or more on its fill. A status this library does not
+  know is drawn plainly, with a neutral icon.
 - **Keyboard.** The grid is one tab stop, the WAI-ARIA treegrid pattern. On a row, Down and Up
   move through the rows shown, Home and End go to the first and last, Right expands a row or goes
   to its first bar, Left collapses it or goes to its parent, and Enter or Space toggles it. On a
   bar, Right and Left move along the row's bars in time order (Left from the first goes back to
   the row), Home and End go to the row's first and last, Down and Up go to the bar nearest in time
-  on the row below or above (or to that row, when it has none), and Enter or Space selects.
+  on the row below or above (or to that row, when it has none), and Enter or Space selects. The
+  focused row or bar has an outline of its own, apart from the selected bar's ring, and a row
+  focused in a box of fixed height scrolls clear of the sticky header and row panel. A click on a
+  row's collapse button leaves focus on the row.
+- **Text from the data.** Row and bar names, captions and reasons are each isolated
+  (`dir="auto"` with `unicode-bidi: isolate`), and the bidirectional controls are left out of
+  titles and labels.
+- **Server rendering.** As in the run tree: without `now`, a live bar is drawn as a mark at its
+  start with no running length, and without `timeZone` the axis and times are in UTC, until the
+  page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's
+  zone.
 
 Build the rows from what your app records: a row per stage of the run's flow, a bar per visit
 from when it was entered to when it was left, a gate's wait from when it began waiting to when

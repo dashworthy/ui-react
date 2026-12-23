@@ -1,11 +1,12 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. ./run-tree is the one view built so far, and takes `RunNode`
- * and the types it holds. The other views are planned, and each type below
- * names the planned view it is for: ./timeline (a Gantt), ./lanes,
- * ./handoff, ./sequence and ./time-split are planned, and so are
- * ./branch-graph, ./crew, ./fleet and ./inbox, which take `RunNode` too.
+ * data holds. Two views are built: ./run-tree, which takes `RunNode` and
+ * the types it holds, and the ./timeline Gantt, which takes `TimelineRow`.
+ * The other views are planned, and each type below names the planned view
+ * it is for: ./lanes, ./handoff, ./sequence and ./time-split are planned,
+ * and so are ./branch-graph, ./crew, ./fleet and ./inbox, which take
+ * `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -245,11 +246,14 @@ export type TimeSlice = {
     growingSince?: RunMoment | null;
 };
 
-/* ./timeline, planned ------------------------------------------------------- */
+/* ./timeline --------------------------------------------------------------- */
 
 /**
- * A row of the planned timeline Gantt: its bars (a stage's visits, a gate's wait, a command's
- * run) and the rows nested under it (a group's stages, a fan-out's items).
+ * A row of the ./timeline Gantt: its bars (a stage's visits, a gate's wait,
+ * a command's run) and the rows nested under it (a group's stages, a
+ * fan-out's items). Row ids are unique across the timeline, and so are bar
+ * ids: a later row with an id already used is left out, with the rows under
+ * it, and a later bar likewise. A row sent without `bars` has none.
  */
 export type TimelineRow = {
     id: string;
