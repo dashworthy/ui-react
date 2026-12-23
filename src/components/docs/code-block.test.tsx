@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +10,7 @@ import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
 import { CodeBlock } from './code-block';
 import type { CodeTab } from './code-block';
+import * as stories from './code-block.stories';
 
 const listener: CodeTab[] = [
     {
@@ -357,7 +358,7 @@ describe('CodeBlock on the server', () => {
         window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['JavaScript']));
         resetStored();
 
-        const { container, problems, unmount } = await serverThenHydrate(
+        const { container, errors, recovered, root } = await serverThenHydrate(
             <>
                 <CodeBlock tabs={listener} />
                 <CodeBlock tabs={shellTabs} />
@@ -365,9 +366,11 @@ describe('CodeBlock on the server', () => {
             </>,
         );
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('npm install @workflowable/loom');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
     });
 });
 
@@ -381,5 +384,40 @@ describe('the code block package', () => {
         expect(Object.keys(manifest.dependencies)).toEqual(
             expect.arrayContaining(['@shikijs/core', '@shikijs/engine-javascript', '@shikijs/langs']),
         );
+    });
+});
+
+describe('the code block stories', () => {
+    const yaml = { YamlWithFileName: stories.YamlWithFileName, LongLine: stories.LongLine };
+
+    it('start their YAML at the left edge, not indented as an excerpt', () => {
+        for (const [name, story] of Object.entries(yaml)) {
+            const lines = String(story.args?.code).split('\n');
+
+            expect(Math.min(...lines.map((line) => line.length - line.trimStart().length)), name).toBe(0);
+        }
+    });
+
+    it('line up their trailing comments', () => {
+        for (const [name, story] of Object.entries(yaml)) {
+            const columns = String(story.args?.code)
+                .split('\n')
+                .map((line) => line.search(/\s#\s/))
+                .filter((column) => column >= 0);
+
+            expect(new Set(columns).size, `${name}: ${columns}`).toBe(1);
+        }
+    });
+
+    it("draw the ShellTabs output in columns of spaces, as gh draws them in a terminal", () => {
+        for (const tab of stories.ShellTabs.args?.tabs ?? []) {
+            const rows = tab.code.split('\n').slice(1, 3);
+
+            expect(rows.join('\n'), tab.label ?? '').not.toContain('\t');
+
+            for (const word of ['pass', 'https']) {
+                expect(new Set(rows.map((row) => row.indexOf(word))).size, `${tab.label ?? ''}: ${word}`).toBe(1);
+            }
+        }
     });
 });

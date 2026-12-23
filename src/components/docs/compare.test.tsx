@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { below, LIGHT, textPairs } from '../../lib/docs/colour-contrast';
@@ -98,10 +98,12 @@ describe('Compare', () => {
     });
 
     it('renders on the server and hydrates without a mismatch', async () => {
-        const { problems, container, unmount } = await serverThenHydrate(<Compare {...handoff} />);
+        const { errors, recovered, container, root } = await serverThenHydrate(<Compare {...handoff} />);
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('Wrong: Without --handoff');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
     });
 });
