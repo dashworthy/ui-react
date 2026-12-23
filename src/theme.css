@@ -1,6 +1,6 @@
 @import 'tw-animate-css';
 
-/* This folder when used from source, and the built components once installed from npm. */
+/* This folder when used from source, and the built components once an app installs the package from this git repository. */
 @source './';
 @source '../dist';
 

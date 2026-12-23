@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { below, colourOf, focusRingFaults } from '../../lib/docs/contrast';
+import { serverThenHydrate } from '../../lib/docs/server-render';
 import { CommandFilter } from './command-filter';
 import type { CommandFilterGroup } from './command-filter';
 import { DocsRouterProvider } from './docs-router';
@@ -166,5 +168,145 @@ describe('CommandFilter', () => {
         await userEvent.type(field(), 'record{Enter}');
 
         expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves Enter to an input method that is composing a word, and follows nothing with no filter', () => {
+        const navigate = vi.fn((event: Event) => event.preventDefault());
+
+        render(<CommandFilter groups={groups} />);
+
+        for (const link of screen.getAllByRole('link')) {
+            link.addEventListener('click', navigate);
+        }
+
+        fireEvent.keyDown(field(), { key: 'Enter' });
+        type('record');
+        // Chrome and Firefox say isComposing; Safari sends the Enter that ends a word as key code 229.
+        fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+        fireEvent.keyDown(field(), { key: 'Enter', keyCode: 229 });
+
+        expect(navigate).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(field(), { key: 'Enter' });
+
+        expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('follows the first command of a group on Enter, with no words', async () => {
+        const navigate = vi.fn((event: Event) => event.preventDefault());
+
+        render(<CommandFilter groups={groups} />);
+        screen.getByRole('link', { name: /loom advance/ }).addEventListener('click', navigate);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+        fireEvent.keyDown(field(), { key: 'Enter' });
+
+        expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps two programs, or two groups, with the same command apart', () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+            render(
+                <CommandFilter
+                    groups={[
+                        {
+                            name: 'Run',
+                            rows: [
+                                row('start', '', 'Start a run'),
+                                { ...row('start', '', 'Start the daemon'), program: 'loomd', href: '#loomd-start' },
+                            ],
+                        },
+                        { name: 'Again', rows: [{ ...row('start', '', 'Start a run again'), href: '#start-again' }] },
+                    ]}
+                />,
+            );
+
+            type('daemon');
+
+            expect(commands()).toEqual(['loomd-start']);
+
+            type('start');
+
+            expect(commands()).toEqual(['start', 'loomd-start', 'start-again']);
+            expect(errors).not.toHaveBeenCalled();
+        } finally {
+            errors.mockRestore();
+        }
+    });
+
+    it('keeps the list its field controls in the page when nothing matches', () => {
+        render(<CommandFilter groups={groups} />);
+        type('nothing like this');
+
+        const list = document.getElementById(field().getAttribute('aria-controls')!);
+
+        expect(list).not.toBeNull();
+        expect(list).toBeEmptyDOMElement();
+    });
+
+    /** The list with the Run group pressed and `record` typed, and its parts. */
+    async function drawn() {
+        render(<CommandFilter groups={groups} />);
+
+        const run = screen.getByRole('button', { name: 'Run' });
+
+        await userEvent.click(run);
+        type('record');
+
+        return { run, link: screen.getByRole('link', { name: /loom advance/ }) };
+    }
+
+    it('keeps its text at 4.5:1, its placeholder and group names too', async () => {
+        const { run, link } = await drawn();
+        const accent: [string, string][] = [['the accent', colourOf(run.className, 'bg')]];
+
+        expect(
+            below(4.5, [
+                ['placeholder', colourOf(field().className, 'placeholder:text')],
+                ['typed filter', colourOf(field().className, 'text')],
+                ['group toggle', colourOf(screen.getByRole('button', { name: 'Check' }).className, 'text')],
+                ['pressed group toggle', colourOf(run.className, 'text'), accent],
+                ['program', colourOf(within(link).getByText('loom').className, 'text')],
+                ['command', colourOf(within(link).getByText('advance').className, 'text')],
+                ['arguments', colourOf(within(link).getByText(/<run>/).parentElement!.className, 'text')],
+                ['about', colourOf(within(link).getByText(/Move a run on/).className, 'text')],
+                ['group', colourOf(within(link).getByText('· Run').className, 'text')],
+                ['matched option', colourOf(within(link).getByText('--record <name>=<value>').className, 'text')],
+            ]),
+        ).toEqual([]);
+    });
+
+    it('keeps its field edge, pressed toggle and focus ring at 3:1', async () => {
+        const { run } = await drawn();
+
+        expect(
+            below(3, [
+                ['field edge', colourOf(field().className, 'border')],
+                ['pressed group toggle', colourOf(run.className, 'bg')],
+            ]),
+        ).toEqual([]);
+        expect(below(3, [['focus ring', colourOf(field().className, 'focus-visible:outline')]])).toEqual([]);
+    });
+
+    it('draws the docs focus ring on its field, its toggles, its commands and its clear button', () => {
+        const { container } = render(<CommandFilter groups={groups} />);
+
+        expect(focusRingFaults(container)).toEqual([]);
+
+        type('nothing like this');
+
+        expect(focusRingFaults(container)).toEqual([]);
+    });
+
+    it('hydrates the HTML the server drew, with no mismatch', async () => {
+        const { errors, recovered, container } = await serverThenHydrate(<CommandFilter groups={groups} />);
+
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
+        expect(container.querySelectorAll('li')).toHaveLength(5);
+        expect(within(container).getByRole('searchbox')).toBeEnabled();
+        container.remove();
     });
 });

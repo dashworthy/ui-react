@@ -64,3 +64,25 @@ describe('argWords', () => {
         ]);
     });
 });
+
+describe('long or odd input', () => {
+    it('splits a usage on any space, such as a tab, a no-break space or a Windows line end', () => {
+        expect(argWords('<run>\t--reason\u00a0<text>  …')).toEqual(['<run>', '--reason <text> …']);
+        expect(argWords('<run>\r\n[--json]\r\n')).toEqual(['<run>', '[--json]']);
+        expect(argWords('  ')).toEqual([]);
+    });
+
+    it('reads long hostile usages and filters in linear time', () => {
+        const long = row('start', `<${'a'.repeat(100_000)} ${'<'.repeat(100_000)} ${'<a>'.repeat(30_000)}x`, 'a'.repeat(100_000), [
+            `--${'a '.repeat(50_000)}`,
+        ]);
+        const started = performance.now();
+
+        expect(argWords(long.args)).toHaveLength(3);
+        expect(matches(long, `${'a'.repeat(50_000)}b`)).toBe(false);
+        expect(matches(long, `--${'a'.repeat(50_000)}b`)).toBe(false);
+        expect(matchingOptions(long, 'a '.repeat(50_000))).toHaveLength(1);
+        expect(filterWords(`--${' \u00a0\t\r\n'.repeat(50_000)}x`)).toEqual(['x']);
+        expect(performance.now() - started).toBeLessThan(1000);
+    });
+});

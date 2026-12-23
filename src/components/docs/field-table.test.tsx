@@ -1,8 +1,12 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { stylesheetFor, winner } from '../../lib/docs/cascade';
+import { BACKGROUNDS, below, colourOf, focusRingFaults } from '../../lib/docs/contrast';
+import type { Pair } from '../../lib/docs/contrast';
+import { serverThenHydrate } from '../../lib/docs/server-render';
 import { FieldTable } from './field-table';
 import type { FieldTableNested, FieldTableRow } from './field-table';
 
@@ -116,6 +120,155 @@ describe('FieldTable', () => {
         });
 
         expect(names()).toEqual([]);
+    });
+});
+
+describe('FieldTable, as the rows change', () => {
+    it("keeps a row's open table with the row, not with its place", async () => {
+        const { rerender } = render(<FieldTable head={head} rows={rows} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show the fields of Routes' }));
+
+        // records moves to the top, so `to` is the fifth row, not the fourth.
+        rerender(<FieldTable head={head} rows={[rows[7]!, ...rows.slice(0, 7)]} />);
+
+        expect(screen.getByRole('button', { name: 'Hide the fields of Routes' })).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByText('The stage to go to.')).toBeInTheDocument();
+    });
+
+    it('opens a row whose id is a name every object has, such as constructor, only when asked', async () => {
+        render(
+            <FieldTable
+                head={head}
+                rows={[{ cells: [<code>constructor</code>, 'no', 'A field.'], id: 'constructor', nested: routes }]}
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'Show the fields of Routes' })).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.queryByText('The stage to go to.')).toBeNull();
+    });
+});
+
+describe('FieldTable, for a screen reader', () => {
+    it('has its live count in the page before any filter, so the first count is read', async () => {
+        render(<FieldTable head={head} rows={rows} />);
+
+        const region = document.querySelector('[aria-live="polite"]');
+
+        expect(region).not.toBeNull();
+        expect(region).toBeEmptyDOMElement();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Required' }));
+
+        expect(document.querySelector('[aria-live="polite"]')).toBe(region);
+        expect(region).toHaveTextContent('3 of 8');
+    });
+});
+
+describe('FieldTable, drawn', () => {
+    /** The table with the Required toggle pressed, and its parts. */
+    async function drawn() {
+        render(<FieldTable head={head} rows={rows} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Required' }));
+
+        return {
+            input: screen.getByRole('searchbox'),
+            required: screen.getByRole('button', { name: 'Required' }),
+            all: screen.getByRole('button', { name: 'All' }),
+            row: document.getElementById('agent-stages-worker')!,
+        };
+    }
+
+    // A row's text is also drawn on the highlight a row gets when the address names it.
+    const rowBackgrounds: [string, string][] = [...BACKGROUNDS, ['the target highlight', '#fffbeb']];
+
+    it('keeps its text at 4.5:1, its placeholder too, as it is the only visible label', async () => {
+        const { input, required, all, row } = await drawn();
+        const accent: [string, string][] = [['the accent', colourOf(required.className, 'bg')]];
+        const text: Pair[] = [
+            ['placeholder', colourOf(input.className, 'placeholder:text')],
+            ['typed filter', colourOf(input.className, 'text')],
+            ['count', colourOf(screen.getByText('3 of 8').className, 'text')],
+            ['toggle', colourOf(all.className, 'text')],
+            ['pressed toggle', colourOf(required.className, 'text'), accent],
+            ['heading', colourOf(screen.getAllByRole('columnheader')[0]!.className, 'text')],
+            ['field', colourOf(within(row).getByText('worker').closest('span')!.className, 'text'), rowBackgrounds],
+            ['meaning', colourOf(row.querySelectorAll('td')[1]!.className, 'text'), rowBackgrounds],
+            ['badge', colourOf(within(row).getByText('Required').className, 'text'), rowBackgrounds],
+            [
+                'Show the fields',
+                colourOf(screen.getByRole('button', { name: /the fields of Routes/ }).className, 'text'),
+                rowBackgrounds,
+            ],
+        ];
+
+        expect(below(4.5, text)).toEqual([]);
+    });
+
+    it('keeps its link icon, field edge, pressed toggle and focus ring at 3:1', async () => {
+        const { input, required } = await drawn();
+        const icon = screen.getByRole('link', { name: 'Link to worker' });
+        // With no ring colour of its own, the field draws no ring: count it as white.
+        const ring = (element: HTMLElement) => {
+            try {
+                return colourOf(element.className, 'focus-visible:outline');
+            } catch {
+                return '#ffffff';
+            }
+        };
+
+        expect(
+            below(3, [
+                ['link icon', colourOf(icon.className, 'text'), rowBackgrounds],
+                ['field edge', colourOf(input.className, 'border')],
+                ['pressed toggle', colourOf(required.className, 'bg'), [['docs-surface', 'var(--docs-surface)']]],
+                ['focus ring', ring(input)],
+            ]),
+        ).toEqual([]);
+    });
+
+    it('keeps a default under the field at 4.5:1', () => {
+        render(<FieldTable head={['Setting', 'Default', 'What it does']} rows={[{ cells: [<code>stale</code>, <code>24h</code>, 'How long.'] }]} />);
+
+        expect(below(4.5, [['default', colourOf(screen.getByText('Default').closest('div')!.className, 'text')]])).toEqual([]);
+    });
+
+    it('draws the docs focus ring on each of its own controls', async () => {
+        const { container } = render(<FieldTable head={head} rows={rows} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show the fields of Routes' }));
+
+        // A link in a cell is the page's content, drawn as the article draws a link.
+        expect(focusRingFaults(container, '[data-cell] a')).toEqual([]);
+    });
+
+    it('underlines a link in a cell', async () => {
+        const { container } = render(<FieldTable head={head} rows={rows} />);
+        const link = within(document.getElementById('agent-stages-to')!).getByRole('link', { name: 'Routes' });
+
+        expect(winner(link, ['text-decoration-line', 'text-decoration'], await stylesheetFor(container))?.value).toBe('underline');
+    });
+
+    it("keeps its code chips in an article, whose own table code is bare", async () => {
+        const { container } = render(
+            <article className="prose docs-prose">
+                <FieldTable head={head} rows={rows.slice(0, 3)} />
+            </article>,
+        );
+        const code = container.querySelector('td code')!;
+        const sheet = await stylesheetFor(container);
+
+        expect(winner(code, ['background-color', 'background'], sheet)?.value).toBe('#f1f2f4');
+        expect(winner(code, ['padding-inline', 'padding'], sheet)?.value).toBe('2px');
+    });
+
+    it('hydrates the HTML the server drew, with no mismatch', async () => {
+        const { errors, recovered, container } = await serverThenHydrate(<FieldTable head={head} rows={rows} />);
+
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
+        expect(container.querySelectorAll('tbody > tr[id]')).toHaveLength(8);
+        container.remove();
     });
 });
 

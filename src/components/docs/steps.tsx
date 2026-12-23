@@ -1,5 +1,5 @@
-import { Children, isValidElement } from 'react';
-import type { ReactNode } from 'react';
+import { Children, Fragment, isValidElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 export type StepsProps = {
     /** The first step's number. */
@@ -16,6 +16,27 @@ export type StepProps = {
 };
 
 /**
+ * The steps among `children`, each with a key of its own: those inside a
+ * fragment count one by one, and what is not an element, such as a
+ * condition that is false, is skipped.
+ */
+function stepsOf(children: ReactNode, prefix = ''): { key: string; step: ReactElement }[] {
+    return Children.toArray(children).flatMap((child) => {
+        if (!isValidElement(child)) {
+            return [];
+        }
+
+        const key = `${prefix}${String(child.key)}`;
+
+        if (child.type === Fragment) {
+            return stepsOf((child.props as { children?: ReactNode }).children, `${key}/`);
+        }
+
+        return [{ key, step: child }];
+    });
+}
+
+/**
  * Steps: a numbered list where each step may hold a command, a code block or
  * a terminal, kept inside the step.
  *
@@ -26,18 +47,24 @@ export type StepProps = {
  *     </Step>
  * </Steps>
  * ```
+ *
+ * The list sits in the article, and a step's text and content keep the
+ * article's styles: the list resets the article's numbers, margins and
+ * indents with utilities, and only the number is `not-prose`. A screen
+ * reader hears "Step 3" for the third step, from `start` on.
  */
 export function Steps({ start = 1, children }: StepsProps) {
-    const steps = Children.toArray(children).filter(isValidElement);
-
     return (
-        <ol className="not-prose my-6 space-y-5">
-            {steps.map((step, n) => (
-                <li key={step.key ?? n} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
-                    <span
-                        aria-hidden="true"
-                        className="mt-[3px] flex size-6 items-center justify-center rounded-full border border-docs-ink/20 bg-white font-mono text-[12px] text-docs-ink"
-                    >
+        // role="list": Safari leaves out the list role of a list drawn with no markers.
+        <ol
+            start={start}
+            role="list"
+            className="mt-6 mb-6 flex list-none flex-col gap-5 ps-0 [&>li]:mt-0 [&>li]:mb-0 [&>li]:ps-0"
+        >
+            {stepsOf(children).map(({ key, step }, n) => (
+                <li key={key} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
+                    <span className="not-prose mt-[3px] flex size-6 items-center justify-center rounded-full border border-docs-ink/20 bg-white font-mono text-[12px] text-docs-ink">
+                        <span className="sr-only">Step </span>
                         {start + n}
                     </span>
                     {step}
@@ -51,13 +78,9 @@ export function Steps({ start = 1, children }: StepsProps) {
 export function Step({ lead, children }: StepProps) {
     return (
         <div className="min-w-0">
-            <div className="text-[16px] leading-[1.7] text-docs-body [&_a]:font-medium [&_a]:text-docs-accent [&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-docs-ink">
-                {lead}
-            </div>
+            <div className="text-[16px] leading-[1.7] text-docs-body [&_p]:mt-1 [&_p]:mb-1">{lead}</div>
             {Children.toArray(children).length > 0 && (
-                <div className="docs-prose prose max-w-none [&>*:first-child]:mt-3 [&>*:last-child]:mb-0">
-                    {children}
-                </div>
+                <div className="[&>*:first-child]:mt-3 [&>*:last-child]:mb-0">{children}</div>
             )}
         </div>
     );
