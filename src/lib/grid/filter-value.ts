@@ -37,3 +37,41 @@ export function toRaw(value: ColumnFilterValue | undefined): string {
 
     return String(value.value);
 }
+
+/** The value a condition's raw text sends: parsed by its column's type, or trimmed for a field with none (a floating one). */
+export function valueOfRaw(
+    raw: string,
+    operator: FilterOperator,
+    type: GridColumnSchema['type'] | undefined,
+): unknown {
+    return type ? parseValue(raw, operator, type) : raw.trim();
+}
+
+/**
+ * Whether an editor's text box can show a committed value: its raw text
+ * (`toRaw`) sends the same value back, compared as JSON. A list holding null,
+ * as a quick filter's "No role" chip (`in [null]`) sends, or an entry holding
+ * a comma cannot: an editor keeps such a value on its untouched condition.
+ */
+export function showsValue(
+    value: ColumnFilterValue,
+    type: GridColumnSchema['type'] | undefined,
+): boolean {
+    return (
+        JSON.stringify(valueOfRaw(toRaw(value), value.operator, type)) ===
+        JSON.stringify(value.value)
+    );
+}
+
+/** A value in words, for a box that cannot hold it as text: a list's entries joined with commas, null as "(none)". */
+export function describeValue(value: unknown): string {
+    return (Array.isArray(value) ? value : [value])
+        .map((entry) =>
+            entry === null || entry === undefined
+                ? '(none)'
+                : typeof entry === 'object'
+                  ? JSON.stringify(entry)
+                  : String(entry),
+        )
+        .join(', ');
+}

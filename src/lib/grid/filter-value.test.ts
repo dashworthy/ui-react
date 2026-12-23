@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FilterOperator } from '../../headless';
-import { parseValue, toRaw } from './filter-value';
+import { describeValue, parseValue, showsValue, toRaw } from './filter-value';
 import type { GridColumnSchema } from './types';
 
 describe('parseValue', () => {
@@ -87,5 +87,39 @@ describe('toRaw', () => {
             const raw = toRaw({ operator, value });
             expect(parseValue(raw, operator, type)).toEqual(value);
         }
+    });
+});
+
+describe('showsValue', () => {
+    it.each([
+        ['an in list of text', { operator: FilterOperator.In, value: ['admin', 'member'] }, 'chip'],
+        ['text', { operator: FilterOperator.Contains, value: 'Ada' }, 'text'],
+        ['a number', { operator: FilterOperator.GreaterThan, value: 10 }, 'number'],
+        ['a boolean', { operator: FilterOperator.Equals, value: true }, 'boolean'],
+    ] as const)('is true for %s, which its raw text sends back', (_label, value, type) => {
+        expect(showsValue(value, type)).toBe(true);
+    });
+
+    it.each([
+        ['an in list holding null', { operator: FilterOperator.In, value: [null] }],
+        ['a notIn list holding null', { operator: FilterOperator.NotIn, value: [null] }],
+        ['a list with null beside text', { operator: FilterOperator.In, value: ['admin', null] }],
+        ['an entry holding a comma', { operator: FilterOperator.In, value: ['a,b'] }],
+    ] as const)('is false for %s, which its raw text cannot send back', (_label, value) => {
+        expect(showsValue(value, 'chip')).toBe(false);
+    });
+
+    it('reads a field with no column type, a floating one, as its trimmed text', () => {
+        expect(showsValue({ operator: FilterOperator.GreaterThanOrEqualTo, value: '2026-01-01' }, undefined)).toBe(true);
+        expect(showsValue({ operator: FilterOperator.In, value: [null] }, undefined)).toBe(false);
+    });
+});
+
+describe('describeValue', () => {
+    it('names null "(none)", and joins a list with commas', () => {
+        expect(describeValue([null])).toBe('(none)');
+        expect(describeValue(['admin', null])).toBe('admin, (none)');
+        expect(describeValue('Ada')).toBe('Ada');
+        expect(describeValue(null)).toBe('(none)');
     });
 });

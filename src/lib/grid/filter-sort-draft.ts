@@ -5,7 +5,7 @@ import {
 import type { FilterSetPayload } from '../../headless';
 import { FLOATING_OPERATORS, isFloatingField } from './filter-set-ownership';
 import { OPERATORS_BY_TYPE } from './filter-operators';
-import { parseValue, toRaw } from './filter-value';
+import { showsValue, toRaw, valueOfRaw } from './filter-value';
 import { hasRangeValue } from './floating-range-format';
 import type { FloatingRangeValue } from './floating-range-format';
 import { floatingValueOf, MAX_RELATIVE_DAYS, parseRelativeDays, savedRangeOf } from './saved-state';
@@ -24,6 +24,12 @@ export type DraftFilterCondition = {
     field: string;
     operator: FilterOperator | null;
     raw: string;
+    /**
+     * The committed value, when the text box cannot show it (see
+     * `showsValue`), such as a quick filter's `[null]`: sent again as it was,
+     * and complete, until the condition is edited, which drops it.
+     */
+    kept?: { value: unknown };
 };
 
 export type DraftRangeCondition = {
@@ -117,8 +123,13 @@ function rangeIn(set: FilterSetPayload, field: string): FloatingRangeValue | nul
     });
 }
 
-/** The draft for a grid's filter sets, in their order. */
-export function draftOf(sets: FilterSetPayload[], makeId: () => string = createId): DraftSet[] {
+/**
+ * The draft for a grid's filter sets, in their order. Given the schema, a
+ * condition whose value its text box cannot show keeps that value (`kept`).
+ */
+export function draftOf(sets: FilterSetPayload[], makeId: () => string = createId, schema?: Schema): DraftSet[] {
+    const types = new Map((schema?.columns ?? []).map((column) => [column.field, column.type]));
+
     return sets.map((set) => {
         const folded = new Set<string>();
         const conditions: DraftCondition[] = [];
@@ -140,12 +151,15 @@ export function draftOf(sets: FilterSetPayload[], makeId: () => string = createI
                 continue;
             }
 
+            const committed = { operator: filter.filter_operator, value: filter.value };
+
             conditions.push({
                 id: makeId(),
                 kind: 'filter',
                 field: filter.field,
                 operator: filter.filter_operator,
-                raw: toRaw({ operator: filter.filter_operator, value: filter.value }),
+                raw: toRaw(committed),
+                ...(schema && !showsValue(committed, types.get(filter.field)) ? { kept: { value: filter.value } } : {}),
             });
         }
 
@@ -172,16 +186,18 @@ export function filterSetsOf(draft: DraftSet[], schema: Schema): FilterSetPayloa
                 ];
             }
 
+            if (condition.kept && condition.field && condition.operator) {
+                return [{ field: condition.field, value: condition.kept.value, filter_operator: condition.operator }];
+            }
+
             if (!condition.field || !condition.operator || condition.raw.trim() === '') {
                 return [];
             }
 
-            const type = types.get(condition.field);
-
             return [
                 {
                     field: condition.field,
-                    value: type ? parseValue(condition.raw, condition.operator, type) : condition.raw.trim(),
+                    value: valueOfRaw(condition.raw, condition.operator, types.get(condition.field)),
                     filter_operator: condition.operator,
                 },
             ];
@@ -272,8 +288,10 @@ export function updateCondition(
                 return { ...condition, ...(patch.value ? { value: patch.value } : {}) };
             }
 
+            // An edit drops a kept value: the condition now sends what its box holds.
+            const { kept: _kept, ...edited } = condition;
             const next: DraftFilterCondition = {
-                ...condition,
+                ...edited,
                 ...(patch.field !== undefined ? { field: patch.field } : {}),
                 ...(patch.operator !== undefined ? { operator: patch.operator } : {}),
                 ...(patch.raw !== undefined ? { raw: patch.raw } : {}),
@@ -297,7 +315,10 @@ function isRollingDays(days: number | null): boolean {
     return days !== null && days >= 1 && days <= MAX_RELATIVE_DAYS;
 }
 
-/** The conditions Apply waits on: a filter without a field, operator or value, or an empty range. */
+/**
+ * The conditions Apply waits on: a filter without a field, operator or value,
+ * or an empty range. A condition that keeps its committed value is complete.
+ */
 export function incompleteConditionIds(draft: DraftSet[]): Set<string> {
     return new Set(
         draft.flatMap((set) =>
@@ -305,13 +326,15 @@ export function incompleteConditionIds(draft: DraftSet[]): Set<string> {
                 .filter((condition) =>
                     condition.kind === 'range'
                         ? !hasRangeValue(condition.value)
-                        : !condition.field ||
-                          !condition.operator ||
-                          condition.raw.trim() === '' ||
-                          // A rolling value is 1 to MAX_RELATIVE_DAYS days; "-" (still being typed) is none.
-                          (isFloatingField(condition.field) &&
-                              condition.raw.startsWith('-') &&
-                              !isRollingDays(parseRelativeDays(condition.raw))),
+                        : condition.kept
+                          ? !condition.field || !condition.operator
+                          : !condition.field ||
+                            !condition.operator ||
+                            condition.raw.trim() === '' ||
+                            // A rolling value is 1 to MAX_RELATIVE_DAYS days; "-" (still being typed) is none.
+                            (isFloatingField(condition.field) &&
+                                condition.raw.startsWith('-') &&
+                                !isRollingDays(parseRelativeDays(condition.raw))),
                 )
                 .map((condition) => condition.id),
         ),

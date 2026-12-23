@@ -6,8 +6,12 @@ import { modeColor, over, paint, ratio, stateColor } from '../test-contrast';
 import type { Rgb, ThemeMode } from '../test-contrast';
 import { renderWithAdapter } from '../test-support';
 import { Checkbox } from './checkbox';
+import { FilterOperator } from '../headless';
 import { DateRangeFilter } from './grid/floating-filter-sidebar';
 import { FilterValueInput } from './grid/filter-value-input';
+import { GridQuickFilterChips } from './grid/grid-quick-filter';
+import { GridRowMenu } from './grid/grid-row-menu';
+import { GridSearchInput } from './grid/grid-search';
 import { Input } from './input';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from './input-otp';
 import { Select, SelectTrigger, SelectValue } from './select';
@@ -360,5 +364,124 @@ describe('Non-text contrast', () => {
                 NON_TEXT,
             );
         }
+    });
+});
+
+/*
+ * The grid's quick search, chips and row ⋯ button sit on the page, on the
+ * toolbar (muted/50) and on a row, striped (muted/40), hovered (muted/70) or
+ * selected (muted). A focus outline, a control's boundary and an icon need
+ * 3:1 against each, in light and dark.
+ */
+const GRID_SURFACES = ['background', 'muted/50', 'muted/40', 'muted/70', 'muted'];
+
+/** A surface as drawn on the page. */
+function surface(name: string, mode: ThemeMode): Rgb {
+    const { rgb, alpha } = paint(name, mode);
+
+    return over(rgb, alpha, page(mode));
+}
+
+/** A solid colour's contrast against each grid surface below `minimum`, as `colour on surface in mode: ratio`. */
+function belowOnSurfaces(color: string, minimum: number, surfaces: readonly string[] = GRID_SURFACES): string[] {
+    return MODES.flatMap((mode) => {
+        const { rgb, alpha } = paint(color, mode);
+
+        return surfaces
+            .map((name): [string, number] => [name, ratio(alpha === 1 ? rgb : over(rgb, alpha, surface(name, mode)), surface(name, mode))])
+            .filter(([, value]) => value < minimum)
+            .map(([name, value]) => `${color} on ${name} in ${mode}: ${value.toFixed(2)}`);
+    });
+}
+
+/** The grid's quick search (with text, so its clear button shows), two chips (the second pressed) and a row's ⋯ button. */
+function gridControls() {
+    render(
+        <>
+            <GridSearchInput label="Search" value="ada" onSearch={() => {}} />
+            <GridQuickFilterChips
+                quickFilter={{
+                    label: 'Status',
+                    field: 'column_status',
+                    options: [
+                        { label: 'All', filter: null },
+                        { label: 'Active', filter: { operator: FilterOperator.In, value: ['active'] } },
+                    ],
+                }}
+                pressed={1}
+                onPick={() => {}}
+            />
+            <GridRowMenu row={{}} label="Ada" items={() => [{ label: 'Rename', run: () => {} }]} />
+        </>,
+    );
+
+    return {
+        'search box': screen.getByRole('searchbox', { name: 'Search' }),
+        'clear button': screen.getByRole('button', { name: 'Clear search' }),
+        'unpressed chip': screen.getByRole('button', { name: 'All' }),
+        'pressed chip': screen.getByRole('button', { name: 'Active' }),
+        'row ⋯ button': screen.getByRole('button', { name: 'Actions for Ada' }),
+    };
+}
+
+type GridControlName = keyof ReturnType<typeof gridControls>;
+
+describe("The grid's quick search, quick filter and row menu", () => {
+    it.each(['search box', 'clear button', 'unpressed chip', 'pressed chip', 'row ⋯ button'] as GridControlName[])(
+        "draws the %s's focus as a solid 2px outline, at 3:1 on the page, the toolbar and each row, in light and dark",
+        (name) => {
+            const classes = classesOf(gridControls()[name]);
+            const color = stateColor(classes, 'focus-visible:', 'outline');
+
+            expect(classes).toContain('focus-visible:outline-solid');
+            expect(classes).toContain('focus-visible:[outline-width:2px]');
+            // A ring or outline-2 reads Tailwind variables a shadow root never sets.
+            expect(classes.filter((token) => /(^|:)(ring(-.+)?|outline-\d+)$/.test(token))).toEqual([]);
+            expect(color, `the ${name}'s focus outline colour`).not.toBeNull();
+            expect(belowOnSurfaces(color as string, NON_TEXT)).toEqual([]);
+        },
+    );
+
+    it("gives the search box's and an unpressed chip's border 3:1 on the page and the toolbar, in light and dark", () => {
+        const controls = gridControls();
+
+        for (const name of ['search box', 'unpressed chip'] as const) {
+            const classes = classesOf(controls[name]);
+            const border = stateColor(classes, '', 'border');
+
+            expect(classes).toContain('border-solid');
+            expect(border, `the ${name}'s border`).not.toBeNull();
+            expect(belowOnSurfaces(border as string, NON_TEXT, ['background', 'muted/50'])).toEqual([]);
+        }
+    });
+
+    it('fills a pressed chip at 3:1 on the page and the toolbar, with its text at 4.5:1 on that fill, in light and dark', () => {
+        const classes = classesOf(gridControls()['pressed chip']);
+        const fill = stateColor(classes, 'data-[state=on]:', 'bg');
+        const text = stateColor(classes, 'data-[state=on]:', 'text');
+
+        expect(fill).not.toBeNull();
+        expect(belowOnSurfaces(fill as string, NON_TEXT, ['background', 'muted/50'])).toEqual([]);
+        expect(belowOnSurfaces(text as string, TEXT, [fill as string])).toEqual([]);
+    });
+
+    it("draws the row's ⋯ icon at 3:1 on each row, in light and dark", () => {
+        const classes = classesOf(gridControls()['row ⋯ button']);
+
+        expect(belowOnSurfaces(stateColor(classes, '', 'text') as string, NON_TEXT)).toEqual([]);
+    });
+
+    it("outlines a menu's highlighted item at 3:1 on its own fill and on the menu, in light and dark", async () => {
+        const { 'row ⋯ button': button } = gridControls();
+
+        await userEvent.click(button);
+
+        const classes = classesOf(await screen.findByRole('menuitem', { name: 'Rename' }));
+        const outline = stateColor(classes, 'data-[highlighted]:', 'outline');
+        const fill = stateColor(classes, 'data-[highlighted]:', 'bg');
+
+        expect(classes).toContain('data-[highlighted]:outline-solid');
+        expect(classes).toContain('data-[highlighted]:[outline-width:2px]');
+        expect(belowOnSurfaces(outline as string, NON_TEXT, [fill as string, 'popover'])).toEqual([]);
     });
 });

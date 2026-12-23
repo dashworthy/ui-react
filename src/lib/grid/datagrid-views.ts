@@ -10,6 +10,7 @@ import type {
 import type { Route } from '../../adapter';
 import { SortOperator } from '../../headless';
 import type {
+    FilterOperator,
     FilterSetPayload,
     SortPayload,
 } from '../../headless';
@@ -104,7 +105,8 @@ export function sortDatagridViews(views: DatagridView[]): DatagridView[] {
  * field no longer takes) is dropped, and only that part (see
  * `pruneFilterSets`).
  * A view whose saved sorts are all stale keeps the schema's sorts, as a
- * dashboard widget does.
+ * dashboard widget does. `added` gives the operators the page sends beyond a
+ * field's type (its quick filter's and quick search's), which a view keeps.
  */
 export function tableStateOf(
     schema: GridSchema,
@@ -113,6 +115,7 @@ export function tableStateOf(
         'filter_sets' | 'sorts' | 'visibility' | 'page_size'
     > | null,
     pageSize: number,
+    added?: ReadonlyMap<string, readonly FilterOperator[]>,
 ): GridTableState {
     const sortable = new Set(
         schema.columns.filter((c) => c.is_sortable).map((c) => c.field),
@@ -143,7 +146,7 @@ export function tableStateOf(
                 .filter((column) => column.is_hidden)
                 .map((column) => [column.field, false]),
         ),
-        filterSets: pruneFilterSets(view?.filter_sets ?? [], schema),
+        filterSets: pruneFilterSets(view?.filter_sets ?? [], schema, added),
         pageSize: view?.page_size ?? pageSize,
     };
 }
