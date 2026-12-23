@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stylesheetFor } from '../../lib/docs/cascade';
 import { FOCUS } from '../../lib/docs/tokens';
@@ -9,6 +9,7 @@ import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import { ShellCliProvider } from './shell-code';
 import type { ShellCli } from './shell-code';
 import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { TroubleshootCards } from './troubleshoot';
 
 const loom: ShellCli = {
@@ -342,5 +343,59 @@ describe('TroubleshootCards', () => {
 
         expect(container.querySelector('details')).toBeNull();
         expect(container.querySelector('pre')?.textContent).toBe(source);
+    });
+});
+
+describe('TroubleshootCards in a shadow root', () => {
+    // A browser looks up a URL's fragment in the document only, so in a shadow root the cards scroll to a linked row themselves.
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = function (this: Element) {
+            scrolled(this);
+        };
+    });
+
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+        scrolled.mockReset();
+        window.history.replaceState(null, '', '/');
+        document.body.replaceChildren();
+    });
+
+    it('opens the row the page loads on and scrolls to it', () => {
+        window.history.replaceState(null, '', '/#trouble-the-run-has-ended');
+        const { shadow, mount } = inShadow();
+
+        render(<TroubleshootCards source={entries} />, { container: mount });
+
+        const row = shadow.getElementById('trouble-the-run-has-ended');
+
+        expect(row).toHaveAttribute('open');
+        expect(scrolled).toHaveBeenCalledWith(row);
+    });
+
+    it('opens the row a link moves the hash to and scrolls to it', () => {
+        const { shadow, mount } = inShadow();
+
+        render(<TroubleshootCards source={`${entries}\n\n${entries.split('\n\n')[1]}`} />, { container: mount });
+        act(() => {
+            window.history.pushState(null, '', '/#trouble-the-run-has-ended-2');
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+        });
+
+        const row = shadow.getElementById('trouble-the-run-has-ended-2');
+
+        expect(row).toHaveAttribute('open');
+        expect(scrolled).toHaveBeenCalledWith(row);
+    });
+
+    it('leaves the scroll to the browser in the page itself', () => {
+        window.history.replaceState(null, '', '/#trouble-the-run-has-ended');
+
+        render(<TroubleshootCards source={entries} />);
+
+        expect(row('The run has ended')).toHaveAttribute('open');
+        expect(scrolled).not.toHaveBeenCalled();
     });
 });

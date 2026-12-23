@@ -962,8 +962,9 @@ like a mark or a spec line, such as `$ 5`, `# a heading` or `caption: none`, sta
 which is left out.
 
 Each row of `TroubleshootCards` has an id made from its symptom, such as
-`trouble-the-run-has-ended` for "The run has ended", so a link to that id opens the row. A second
-row with the same id gets `-2` after it.
+`trouble-the-run-has-ended` for "The run has ended", so a link to that id opens the row and goes to
+it, in a shadow root too, where the browser would not. A second row with the same id gets `-2`
+after it.
 
 ## Develop
 

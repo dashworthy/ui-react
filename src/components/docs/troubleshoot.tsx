@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 
+import { fragmentTarget, showTarget } from '../../lib/docs/fragment';
 import { FOCUS } from '../../lib/docs/tokens';
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import type { TroubleshootEntry } from '../../lib/docs/troubleshoot-spec';
@@ -14,7 +15,9 @@ import { OUTPUT_LEAD, TERMINAL_TOKEN_CLASSES, TerminalPrefix } from './terminal'
  * terminal with the mistake, then the right way. A screen reader hears
  * "Wrong:" before the mistake and "Right:" before the right way, which the
  * eye tells apart by the dashed rule between them. Each row has an id from
- * its symptom, so a link to `#trouble-<symptom>` opens it.
+ * its symptom, so a link to `#trouble-<symptom>` opens it and, in a shadow
+ * root, where the browser looks the fragment up in the document only, goes
+ * to it with fragment.ts.
  */
 
 /** A row's id: `trouble-` and its symptom in lower case, with a dash for each run of other characters. */
@@ -150,12 +153,24 @@ function TroubleEntry({
     cli: ShellCli | null;
 }) {
     const [isOpen, setIsOpen] = useState(first);
+    const row = useRef<HTMLDetailsElement>(null);
 
     // A link to the row opens it: when the page loads on its hash, and when the hash moves to it.
     useEffect(() => {
         const openIfLinked = () => {
-            if (window.location.hash.slice(1) === id) {
-                setIsOpen(true);
+            const details = row.current;
+
+            if (details === null || window.location.hash.slice(1) !== id) {
+                return;
+            }
+
+            setIsOpen(true);
+
+            // A browser looks a fragment up in the document only, so in a shadow root it scrolls nowhere: go to the row as it would.
+            const root = details.getRootNode();
+
+            if (root instanceof ShadowRoot && fragmentTarget(root, window.location.hash) === details) {
+                showTarget(root, details);
             }
         };
 
@@ -167,6 +182,7 @@ function TroubleEntry({
 
     return (
         <details
+            ref={row}
             id={id}
             open={isOpen}
             onToggle={(event) => setIsOpen(event.currentTarget.open)}
