@@ -23,6 +23,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/handoff` | `HandoffRelay`, a run's steps in order with what each handed on to the next, and the types it takes |
 | `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
+| `@dashworthy/ui-react/crew` | `RunCrew`, a crew as a tree of cards with what each member is doing, its context, tools and last handoff, and the types it takes |
 
 ## Install
 
@@ -1199,9 +1200,9 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
-diagram and the `./timeline` Gantt are built so far. The planned views, each its own entry taking
-the same shapes, are `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its
+one app's. `./run-tree`, `./crew`, `./time-split`, `./lanes`, the `./handoff` relay, the
+`./sequence` diagram and the `./timeline` Gantt are built so far. The planned views, each its own
+entry taking the same shapes, are `./branch-graph`, `./fleet` and `./inbox`. A view shows only what its
 data holds, and shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
@@ -1374,6 +1375,111 @@ scrolls sideways in its own box.
   when it is in one, so the tree draws in a shadow root too. A reason dialog opens with focus on
   what it says. Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
+
+### Crew
+
+```tsx
+import { RunCrew } from '@dashworthy/ui-react/crew';
+
+<RunCrew run={crew} onSelect={(member) => openWorker(member.id)} />;
+```
+
+A crew of workers, such as a lead agent and the agents it hands work to, as a tree of cards: the
+lead at the top, the members it leads side by side under it, each over its own, joined by lines.
+It takes a `RunNode`, as the run tree does: the lead is the root, and a member's `children` are the
+members it leads. A card shows a member's name, its `caption` (a model, a role), a visit or attempt
+badge, its status, its `activity` and a bar of its `context`, and, on a tray under it, its `tools`
+and the last `handoff` it was given, with who gave it. When a member is given a new handoff, the
+lines from the member that gave it light up to its card. Opening a card opens its details, where
+the app's answer and steering buttons are. In a box under 42rem wide, each level is indented under
+the one above and the cards fill the width, as on a phone: a container query, so a crew in a
+narrow panel of a wide page lays out the same way.
+
+| Prop | |
+| --- | --- |
+| `run` | The crew: the lead, with the members it leads as its `children`, and theirs under them. |
+| `onSelect` | Called with a member when its card is opened, by a click, Enter or Space. Without it, cards are not selectable; they still open their details. |
+| `selectedId` | The selected member's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `onAnswer` | Shows Approve and Reject in the details of a member that needs a person. A gate takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails. It is for the gate answered last, and lets that gate take an answer again. |
+| `onSteer` | Shows Stop in a live member's details, Retry in a failed or stopped one's, and Message in any member's, called with `{ type: 'stop' }`, `{ type: 'retry' }` or `{ type: 'message', text }`. |
+| `steerError` | The host's message on why the last Stop, Retry or message was not taken. It is for the member steered last, lets its Retry take a press again, and puts a message back in the field. |
+| `now` | The app's clock, such as its server's time, for a member's time in its details. Without it, the viewer's clock. |
+| `timeZone` | The zone the times in a member's details are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `formatCost` | How a cost is written in a member's details and the bar over the crew; US dollars by default. |
+| `label` | The crew's accessible name; the lead's name by default. |
+
+- **Cards.** Each line of a card keeps its height whether its value is there or not, so the cards
+  of a row stand alike, and an activity, context or handoff that comes, grows or goes never moves
+  a card or a line. A tray names three tools and counts the rest. The context bar shows the share
+  used, in the info colour, then amber from 80% and red from 95%, with its tokens (`41k/200k`); a
+  context whose `used` and `limit` are not finite numbers, `used` 0 or more and `limit` over 0, is
+  left out. A card shows no time, cost or tokens: its details do, so nothing on a card ticks.
+- **Details.** Opening a card opens a dialog with the member's status, its time (from its start to
+  its end, or to now while it is live), its reason (why it failed or stopped, what it asks, what it
+  waits on), its activity, its context in tokens and as a share, its cost and tokens (and, for a
+  member that leads others, theirs with it), every tool by name (the first 50, then a count), and
+  its last handoff, with who gave it and when. The dialog opens with focus on what it says, so a
+  held key presses nothing; Escape closes it and gives focus back to the card. In a shadow root it
+  opens inside that root.
+- **Answers and steering.** Approve and Reject show for a member that needs a person, with
+  `onAnswer`; Stop while a member is live, Retry once it has failed or stopped, and Message at any
+  time, with `onSteer`. Message opens a field for a short instruction: Enter or Send sends it,
+  trimmed, and never empty, and a held Enter sends it once; Escape closes the field first, then the
+  details. A send closes the details, gives focus back to the card, and tells a screen reader what
+  was sent ("Message sent to Compare."). The buttons, Send among them, take the run views' guards
+  (see [Buttons](#buttons)). A Stop and a message are not held, so each press sends; Retry and an
+  answer are held until the host says they were not taken, the member moves on, or another run
+  comes. The host's message shows under the card it was for (over the crew when that card is not
+  drawn, or nothing was sent in this run), and in its details; a message not taken goes back in the
+  field, to send again.
+- **Handoffs.** When a member is given a new handoff, the lines from its giver to it light up for a
+  moment, through the cards between, and its card shows a ring. Between members of one lead, the
+  light runs along their bar and does not climb to the lead. Handoffs already there when the crew
+  first draws do not light, nor do those of the first data after a crew drawn empty (a lead with no
+  members, as while it loads), nor those of a crew with another lead. A handoff with no `id` is told
+  apart by its giver and `at`, never its text. One update lights at most 100 handoffs, the most
+  recent by `at`.
+- **Summary.** A bar over the crew counts its members, the lead among them, and those running,
+  needing a person and failed, each by its own status: in a crew each card is a worker, so a lead
+  at work while its members work is one more at work. Then the crew's cost and tokens, when it has
+  them.
+- **What a screen reader hears.** One polite live region tells what arrived (who handed what to
+  whom, the first three, each cut to 200 characters, and how many more), what the person sent, and
+  how the counts moved, gathered for a second and told together. The crew's first data, and a crew
+  drawn empty that fills, are told nothing of: only what changes after.
+- **Many members.** At most 2,000 cards are drawn, breadth first from the lead, as the run tree
+  draws at most 2,000. A card whose members are not all drawn says how many under it are not. A
+  "Show more" button draws the next 2,000, tells a screen reader how many, and takes focus to the
+  first of them. At most 64 levels are drawn, as React draws nested elements by recursion; the
+  deepest card says how many are nested under it. No card shows a time, so a tick draws none of
+  them again, and a focus move draws again only the two cards it changes.
+- **Keyboard.** The crew is one Tab stop, as the WAI-ARIA tree pattern has it. On a card, Down
+  and Up move through the cards in reading order, Right goes to its first member, Left to the
+  member that leads it, Home and End to the lead and the last card, and Enter or Space opens its
+  details (once for a key held down). The focused card has an outline of its own, 4px out; a
+  selected card has a primary outline on its edge.
+- **Colour.** The lines between cards, a lit line at the faintest of its pulse, the context bar's
+  fill and edge, the focus and selection outlines and a lit card's ring are 3:1 or more against what
+  they are drawn on, in light and dark, and text is 4.5:1 or more, on the tray too. Every border and
+  outline has a style of its own, and a card's shadow and lit ring are written out, so the crew
+  draws in a shadow root as well.
+- **Text from the data.** Names, captions, activities, tools, handoffs and reasons are each
+  isolated (`dir="auto"` with `unicode-bidi: isolate`), and the bidirectional controls and marks
+  are left out of tooltips, labels and what a screen reader hears; a tooltip sets each part of the
+  host's text apart between U+2068 and U+2069. Text that is not a string is drawn as the run tree
+  draws it: a number as itself, anything else as none, and a member with no name by its id. A
+  member that is not an object with an id, tools that are not a list, and a handoff that is not an
+  object are left out.
+- **Repeated ids.** Each id keeps its first member, depth first; a later one is left out, with
+  those under it. In development, the crew warns once for each set of ids given twice, naming the
+  first 20, their controls written as escapes.
+- **Server rendering.** No card shows a time, so a crew drawn on a server hydrates in the browser
+  as it is; a member's details, which show its time, open only in the browser.
+
+A host whose workers carry no context, tools or handoffs passes none, and those lines stay blank,
+each card keeping its height. A host that only watches passes neither `onAnswer` nor `onSteer`,
+and a member's details then show what it holds with nothing to press.
 
 ### Time split
 
