@@ -28,10 +28,10 @@ describe('problemsFromErrors', () => {
                 resolve,
             ),
         ).toEqual([
-            { id: 'stages.0.routes.0.to', path: 'stages.0.routes.0.to', severity: 'error', message: 'No stage is named ship.', target: route, field: 'To' },
-            { id: 'stages.0', path: 'stages.0', severity: 'error', message: 'No route reaches review from start.', target: review },
+            { id: '["stages.0.routes.0.to",0]', path: 'stages.0.routes.0.to', severity: 'error', message: 'No stage is named ship.', target: route, field: 'To' },
+            { id: '["stages.0",0]', path: 'stages.0', severity: 'error', message: 'No route reaches review from start.', target: review },
             {
-                id: 'stages.0.prompt',
+                id: '["stages.0.prompt",0]',
                 path: 'stages.0.prompt',
                 severity: 'error',
                 message: 'The prompt uses {{plan.summary}}, which no earlier stage records.',
@@ -44,18 +44,25 @@ describe('problemsFromErrors', () => {
 
     it('keeps an error whose path the resolver does not know, about the whole, rather than dropping it', () => {
         expect(problemsFromErrors({ 'meta.version': 'The format version must be 1.' }, resolve)).toEqual([
-            { id: 'meta.version', path: 'meta.version', severity: 'error', message: 'The format version must be 1.' },
+            { id: '["meta.version",0]', path: 'meta.version', severity: 'error', message: 'The format version must be 1.' },
         ]);
         expect(problemsFromErrors({ name: 'The name is required.' }, () => undefined)).toEqual([
-            { id: 'name', path: 'name', severity: 'error', message: 'The name is required.' },
+            { id: '["name",0]', path: 'name', severity: 'error', message: 'The name is required.' },
         ]);
     });
 
     it('makes one problem of each message when a path holds several', () => {
         expect(problemsFromErrors({ 'stages.0': ['First.', 'Second.'] }, resolve)).toEqual([
-            { id: 'stages.0#0', path: 'stages.0', severity: 'error', message: 'First.', target: review },
-            { id: 'stages.0#1', path: 'stages.0', severity: 'error', message: 'Second.', target: review },
+            { id: '["stages.0",0]', path: 'stages.0', severity: 'error', message: 'First.', target: review },
+            { id: '["stages.0",1]', path: 'stages.0', severity: 'error', message: 'Second.', target: review },
         ]);
+    });
+
+    it('gives each message an id no other message of the bag can have', () => {
+        const ids = problemsFromErrors({ x: ['a', 'b'], 'x#0': 'c', 'x#1': ['d'], '["x",0]': 'e' }, () => null).map((problem) => problem.id);
+
+        expect(ids).toEqual(['["x",0]', '["x",1]', '["x#0",0]', '["x#1",0]', '["[\\"x\\",0]",0]']);
+        expect(new Set(ids).size).toBe(5);
     });
 
     it('takes the severity the resolver gives, and error otherwise', () => {

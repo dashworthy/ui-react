@@ -21,6 +21,7 @@ export function severityOf(problem: Pick<Problem, 'severity'>): ProblemSeverity 
  * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. `resolve` says
  * where each path is; a path it does not know (it answers `null` or `undefined`) gives a problem
  * about the whole, so no error is dropped. A path with several messages gives a problem for each.
+ * Each problem's id is its path and its place among the path's messages, as JSON: `["name",0]`.
  */
 export function problemsFromErrors(
     errors: ProblemErrorBag,
@@ -31,7 +32,8 @@ export function problemsFromErrors(
         const { severity, ...location } = resolve(path) ?? {};
 
         return messages.map((message, index) => ({
-            id: messages.length > 1 ? `${path}#${index}` : path,
+            // JSON, so that no other path and place can give the same id, as `${path}#${index}` could.
+            id: JSON.stringify([path, index]),
             path,
             severity: severityOf({ severity }),
             message,

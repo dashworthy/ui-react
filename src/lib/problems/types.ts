@@ -16,7 +16,7 @@ export type ProblemTarget = {
 
 /** One thing wrong. */
 export type Problem = {
-    /** A key unique among the problems; the list uses the problem's place when there is none. */
+    /** The host's own key for it, such as a database id. The list keys its rows by place, so it need not be unique. */
     id?: string;
     severity: ProblemSeverity;
     message: string;

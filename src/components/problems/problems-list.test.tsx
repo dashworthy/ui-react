@@ -163,6 +163,70 @@ describe('ProblemsList', () => {
         expect(screen.getByRole('button', { name: 'Error Name: The name is required.' })).toBeInTheDocument();
     });
 
+    describe('after an update', () => {
+        const rows = (group: string) =>
+            within(screen.getByRole('list', { name: group }))
+                .getAllByRole('listitem')
+                .map((item) => item.textContent);
+        const allRows = () => screen.getAllByRole('list', { name: /./ }).flatMap((list) => within(list).getAllByRole('listitem'));
+
+        it('keeps the rows right when an id equals another problem’s place', () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const a: Problem = { id: '1', severity: 'error', message: 'A.' };
+            const b: Problem = { severity: 'warning', message: 'B.' };
+            const c: Problem = { severity: 'error', message: 'C.' };
+
+            try {
+                const { rerender } = render(<ProblemsList problems={[a, b]} />);
+                rerender(<ProblemsList problems={[b, a, c]} />);
+
+                expect(screen.getByRole('heading', { name: '3 problems: 2 errors, 1 warning' })).toBeInTheDocument();
+                expect(rows('General')).toEqual(['WarningB.', 'ErrorA.', 'ErrorC.']);
+                expect(allRows()).toHaveLength(3);
+                expect(errors).not.toHaveBeenCalled();
+            } finally {
+                errors.mockRestore();
+            }
+        });
+
+        it('takes a fixed problem off the list when two problems share an id', () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const stage: ProblemTarget = { id: 'stages.0', kind: 'Stage', label: 'a' };
+            const server: Problem = { id: 'name', severity: 'error', message: 'Server: A.', target: stage };
+            const client: Problem = { id: 'name', severity: 'warning', message: 'Client: B.', target: stage };
+            const other: Problem = { id: 'other', severity: 'error', message: 'C.', target: stage };
+
+            try {
+                const { rerender } = render(<ProblemsList problems={[server, client, other]} />);
+                rerender(<ProblemsList problems={[other, client]} />);
+
+                expect(screen.getByRole('heading', { name: '2 problems: 1 error, 1 warning' })).toBeInTheDocument();
+                expect(rows('Stage a')).toEqual(['ErrorC.', 'WarningClient: B.']);
+                expect(screen.queryByText('Server: A.')).not.toBeInTheDocument();
+            } finally {
+                errors.mockRestore();
+            }
+        });
+
+        it('draws as many rows as the heading counts, when ids repeat across the list', () => {
+            const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const a: Problem = { id: 'r1', severity: 'error', message: 'A' };
+            const b: Problem = { id: 'r2', severity: 'error', message: 'B' };
+            const c: Problem = { id: 'r1', severity: 'warning', message: 'C' };
+
+            try {
+                const { rerender } = render(<ProblemsList problems={[a, b, c]} />);
+                rerender(<ProblemsList problems={[b, c]} />);
+
+                expect(screen.getByRole('heading', { name: '2 problems: 1 error, 1 warning' })).toBeInTheDocument();
+                expect(allRows()).toHaveLength(2);
+                expect(screen.queryByText('A')).not.toBeInTheDocument();
+            } finally {
+                errors.mockRestore();
+            }
+        });
+    });
+
     describe('a severity it does not know', () => {
         const levels: [string, unknown][] = [
             ['info', 'info'],

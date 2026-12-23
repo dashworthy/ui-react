@@ -257,7 +257,7 @@ A `Problem` is `{ severity, message }`, with what else you have:
 | `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
 | `line` | `number?` | Its line in the document's text, from 1. |
 | `path` | `string?` | The error bag's path it came from. |
-| `id` | `string?` | A key unique among the problems. |
+| `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place. `problemsFromErrors` gives `["<path>",<n>]`. |
 
 - **From an error bag.** `problemsFromErrors(errors, resolve)` takes a flat bag of dotted paths
   to messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and

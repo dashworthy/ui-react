@@ -167,7 +167,9 @@ function ProblemGroupItem({
             </p>
             <ul aria-labelledby={labelId} className="space-y-1">
                 {problems.map((problem, index) => (
-                    <li key={problem.id ?? index}>
+                    // The place first, so a host's id can neither equal another row's key nor repeat
+                    // one; the rows hold no state of their own.
+                    <li key={`${index}:${problem.id ?? ''}`}>
                         {target && onSelect ? (
                             <button
                                 type="button"
