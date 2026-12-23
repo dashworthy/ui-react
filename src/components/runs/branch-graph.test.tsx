@@ -556,6 +556,20 @@ describe('BranchGraph announcements', () => {
         expect(announcer().textContent).toBe('');
     });
 
+    it('tells once that the run ended when a reload passes it ended with nothing started, then the full data', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<BranchGraph run={two('running')} now={T0} />);
+
+        rerender(<BranchGraph run={{ id: 'run', name: 'run', status: 'done' }} now={T0} />);
+        rerender(<BranchGraph run={{ ...two('done'), status: 'done', end: at(60) }} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent?.match(/run ended/g) ?? []).toHaveLength(1);
+    });
+
     it('tells the same words again when a second visit of a parallel stage comes back as the first did', () => {
         vi.useFakeTimers({ now: T0 });
 
@@ -698,5 +712,16 @@ describe('BranchGraph budget', () => {
         // 2,003 items: 1,900 queued and 103 with a time. Only 100 of the 103 are drawn today, and the run's own lane is not.
         expect(document.querySelectorAll('[data-drawn="true"]').length).toBe(103);
         expect(document.querySelector('[data-item-id="run"]')?.getAttribute('data-drawn')).toBe('true');
+    }, 120_000);
+
+    it('keeps focus in the graph when Show more adds only queued items, which are listed and not drawn, and says how many have not started', async () => {
+        render(<BranchGraph run={queued()} now={T0 + 300 * SECOND} timeZone="UTC" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Show 103 more items' }));
+
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement?.closest('[data-slot="branch-graph"]')).not.toBeNull();
+        expect(document.querySelector('[data-slot="branch-graph-announcer"]')).toHaveTextContent('103 more items shown, 103 of them not started yet.');
+        expect(document.querySelector('[data-slot="branch-graph-announcer"]')).not.toHaveTextContent('earlier');
     }, 120_000);
 });
