@@ -11,7 +11,8 @@ import { SequenceDiagram } from './sequence-diagram';
  | 4.5:1 (1.4.3). jsdom computes no colour, so the colour is read from the
  | class an element takes and the theme's own tokens, in light and in dark,
  | as #26's run-tree-contrast.test.tsx reads them. A colour mixed from two
- | tokens (`color-mix(in oklab, …)`) is mixed here the same way.
+ | tokens (`color-mix(in oklab, …)`), should one be drawn, is mixed here the
+ | same way.
  |
  | The lifelines and the participants' card borders take the library's
  | `border` token, as #26's cards do: they are guides, and each column is
@@ -250,3 +251,25 @@ describe.each(['light', 'dark'] as const)('SequenceDiagram’s contrast in %s', 
         expect(focus).toEqual(expect.arrayContaining(['outline-2', 'outline-solid']));
     });
 });
+
+/*
+ | A message waiting on a person is drawn in #33's --warning-line, a warning
+ | colour for a mark on the background, set in both themes, in place of a
+ | colour mixed here. #32 and #33 add the same lines to theme.css.
+ */
+describe('SequenceDiagram’s amber', () => {
+    it('draws a message waiting on a person in the --warning-line token, set in both themes', () => {
+        render(<SequenceDiagram sequence={everything()} now={T0 + 60_000} />);
+
+        const line = document.querySelector('[data-message-id="needs-person-call"] [data-part="line"]')!;
+        const head = document.querySelector('[data-message-id="needs-person-call"] [data-part="arrowhead"]')!;
+
+        expect(line).toHaveClass('border-warning-line');
+        expect(head).toHaveClass('text-warning-line');
+        expect(MODES.light.get('warning-line')).toMatch(/^oklch\(/);
+        expect(MODES.dark.get('warning-line')).toMatch(/^oklch\(/);
+        expect(theme).toContain('--color-warning-line: var(--warning-line);');
+        expect(document.body.innerHTML).not.toContain('color-mix');
+    });
+});
+

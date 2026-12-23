@@ -171,13 +171,12 @@ const FRAME_TABS: ReadonlyMap<string, string> = new Map<SequenceFrame['kind'], s
 ]);
 
 /*
- | A message waiting on a person is amber. The theme's warning amber is 2:1
- | on a light page, under the 3:1 a line needs, and no token is darker, so
- | the line is the warning mixed 70% with the foreground: still amber, about
- | 4.2:1 on a light page and 9:1 on a dark one.
+ | A message waiting on a person is amber: the theme's --warning-line, the
+ | warning colour for a mark on the background, 3:1 or more against it in
+ | both themes (the warning fill itself is 2:1 on a light page). The time
+ | split draws a person's turn in it too.
  */
-const NEEDS_PERSON =
-    'border-[color-mix(in_oklab,var(--warning)_70%,var(--foreground))] text-[color-mix(in_oklab,var(--warning)_70%,var(--foreground))]';
+const NEEDS_PERSON = 'border-warning-line text-warning-line';
 
 /**
  * The colour of a message's line and its arrowhead, by status, each 3:1 or

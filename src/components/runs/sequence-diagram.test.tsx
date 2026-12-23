@@ -244,16 +244,14 @@ describe('SequenceDiagram messages', () => {
         expect(part('build-deploy', 'cross')).toBeNull();
     });
 
-    /* Amber: the warning colour mixed with the foreground, for 3:1 on a light page (see the contrast tests). */
+    /* Amber: the theme's --warning-line, 3:1 or more on the page in both themes (see the contrast tests). */
     it('draws a message waiting on a person amber, badged Needs you', () => {
         render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
 
-        const amber = 'color-mix(in_oklab,var(--warning)_70%,var(--foreground))';
-
-        expect(part('review-ask', 'line')).toHaveClass(`border-[${amber}]`);
-        expect(part('review-ask', 'arrowhead')).toHaveClass(`text-[${amber}]`);
+        expect(part('review-ask', 'line')).toHaveClass('border-warning-line');
+        expect(part('review-ask', 'arrowhead')).toHaveClass('text-warning-line');
         expect(within(row('review-ask')).getByText('Needs you')).toBeInTheDocument();
-        expect(part('publish-wait', 'line')).not.toHaveClass(`border-[${amber}]`);
+        expect(part('publish-wait', 'line')).not.toHaveClass('border-warning-line');
         expect(within(row('publish-wait')).getByText('Waiting')).toBeInTheDocument();
     });
 
