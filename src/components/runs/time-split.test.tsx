@@ -489,6 +489,39 @@ describe('TimeSplit', () => {
     });
 
     /*
+     | A row that goes while the pointer is on it gets no pointerleave, so
+     | the split lets go of it itself: nothing stays dimmed, and the part
+     | does not light again if it comes back with the pointer elsewhere.
+     */
+    it('lets go of a pointed-at part when the host drops it, and lights nothing when it comes back', () => {
+        const all = [slice('a', MINUTE), slice('b', 2 * MINUTE), slice('c', 3 * MINUTE)];
+        const { container, rerender } = render(<TimeSplit slices={all} />);
+
+        fireEvent.pointerEnter(screen.getByText('b', { selector: '[data-part="name"] *' }).closest('li')!);
+        expect(container.querySelectorAll('[data-dimmed="true"]').length).toBeGreaterThan(0);
+
+        rerender(<TimeSplit slices={[all[0]!, all[2]!]} />);
+        expect(container.querySelectorAll('[data-dimmed="true"]')).toHaveLength(0);
+        expect(container.querySelectorAll('li[data-active="true"]')).toHaveLength(0);
+
+        rerender(<TimeSplit slices={all} />);
+        expect(container.querySelectorAll('[data-dimmed="true"]')).toHaveLength(0);
+        expect(container.querySelectorAll('li[data-active="true"]')).toHaveLength(0);
+    });
+
+    it('lets go of a pointed-at part when it falls into the parts summed together', () => {
+        const many = Array.from({ length: 52 }, (_, index) => slice(`s${index}`, (index + 10) * 1_000));
+        const { container, rerender } = render(<TimeSplit slices={many} />);
+
+        fireEvent.pointerEnter(screen.getByText('s20', { selector: '[data-part="name"] *' }).closest('li')!);
+        expect(container.querySelectorAll('[data-dimmed="true"]').length).toBeGreaterThan(0);
+
+        rerender(<TimeSplit slices={many.map((part) => (part.id === 's20' ? { ...part, ms: 1 } : part))} />);
+        expect(screen.queryByText('s20', { selector: '[data-part="name"] *' })).toBeNull();
+        expect(container.querySelectorAll('[data-dimmed="true"]')).toHaveLength(0);
+    });
+
+    /*
      | A host's JSON may send anything where a name goes. #26's guard reads a
      | number as text and anything else as none, and a part whose name then
      | has no text shows its id, as the run tree's cards do.

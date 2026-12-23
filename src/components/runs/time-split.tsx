@@ -226,6 +226,18 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
         }));
     }, [entries, clock, strip]);
 
+    /*
+     | A row that goes while the pointer is on it (the host drops its part,
+     | or it falls into the parts summed together) gets no pointerleave. Let
+     | go of it here, as the split draws, so nothing stays dimmed and the
+     | part does not light again if it comes back.
+     */
+    const pointedAt = active !== null && parts.some((part) => part.key === active) ? active : null;
+
+    if (pointedAt !== active) {
+        setActive(null);
+    }
+
     const total = parts.reduce((sum, part) => sum + part.ms, 0);
     const filled = parts.reduce((sum, part) => sum + part.ticks, 0);
     const listLabel = `${label}, by part`;
@@ -269,11 +281,11 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
                             data-part="tick"
                             data-slice={part.slice === null ? undefined : String(part.slice.id)}
                             data-more={part.slice === null ? 'true' : undefined}
-                            data-dimmed={active !== null && active !== part.key ? 'true' : undefined}
+                            data-dimmed={pointedAt !== null && pointedAt !== part.key ? 'true' : undefined}
                             className={cn(
                                 'min-w-[2px] flex-1 rounded-full transition-opacity',
                                 part.colour,
-                                active !== null && active !== part.key && 'opacity-30',
+                                pointedAt !== null && pointedAt !== part.key && 'opacity-30',
                             )}
                             {...pointerOn(part.key)}
                         />
@@ -295,11 +307,11 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
                     {parts.map((part) => (
                         <li
                             key={part.key}
-                            data-active={active === part.key ? 'true' : undefined}
+                            data-active={pointedAt === part.key ? 'true' : undefined}
                             data-more={part.slice === null ? 'true' : undefined}
                             className={cn(
                                 'flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors',
-                                active === part.key && 'bg-accent',
+                                pointedAt === part.key && 'bg-accent',
                             )}
                             {...pointerOn(part.key)}
                         >
@@ -320,7 +332,7 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
                                 data-part="time"
                                 className={cn(
                                     'tabular-nums',
-                                    active === part.key ? 'text-foreground' : 'text-muted-foreground',
+                                    pointedAt === part.key ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                             >
                                 {formatDuration(part.ms)}
