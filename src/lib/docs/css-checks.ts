@@ -6,7 +6,7 @@ import { compile, optimize } from '@tailwindcss/node';
  * For tests: the docs' CSS compiled as a site compiles it, after Tailwind
  * and the theme, and the colours a component's classes draw with, measured
  * as WCAG measures contrast. docs-contrast.test.tsx reads colours the same
- * way: from theme.css's `:root` and Tailwind's own theme.
+ * way: from theme.css's `:root` blocks and Tailwind's own theme.
  */
 
 const read = (path: string) => readFileSync(resolve(__dirname, '../..', path), 'utf8');
@@ -17,8 +17,11 @@ function properties(css: string): Record<string, string> {
 }
 
 const themeCss = read('theme.css');
-const rootStart = themeCss.indexOf(':root {');
-const root = properties(themeCss.slice(rootStart, themeCss.indexOf('}', rootStart)));
+// Every block for :root, such as `:root, :host`, where the --docs-* colours are set.
+const root = Object.assign(
+    {},
+    ...[...themeCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(:root\b[^{}]*)\{([^}]*)\}/g)].map((block) => properties(block[2])),
+) as Record<string, string>;
 const tailwind = properties(read('../node_modules/tailwindcss/theme.css'));
 
 /** The backgrounds the docs components sit on, as colours this module reads. */
