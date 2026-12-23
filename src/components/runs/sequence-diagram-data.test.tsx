@@ -180,3 +180,42 @@ describe('SequenceDiagram text that is not a string', () => {
         expect(head(2).querySelector('[title]')).toHaveAttribute('title', 'c');
     });
 });
+
+/*
+ | A host's JSON may hold a null where a message, a participant or a frame
+ | goes, or something other than a list where a list goes. As #26's run
+ | tree skips a child that is not an object with an id, and #30, #31 and
+ | #33 skip such entries too, the diagram reads the sequence once and draws
+ | what is left, rather than throw.
+ */
+describe('SequenceDiagram entries that are not what the types say', () => {
+    const ok = { id: 'm1', from: 'a', to: 'b', label: 'x' };
+    const parts = [
+        { id: 'a', name: 'A', kind: 'worker' },
+        { id: 'b', name: 'B', kind: 'worker' },
+    ];
+    const cases: [string, unknown, string[]][] = [
+        ['a null message', { participants: parts, messages: [null, ok] }, ['m1']],
+        ['a message with no id', { participants: parts, messages: [{ from: 'a', to: 'b', label: 'y' }, ok] }, ['m1']],
+        ['a null participant', { participants: [null, ...parts], messages: [ok] }, ['m1']],
+        ['frames that are an object', { participants: parts, messages: [{ ...ok, frames: {} }] }, ['m1']],
+        ['frames that are a number', { participants: parts, messages: [{ ...ok, frames: 5 }] }, ['m1']],
+        ['a null frame', { participants: parts, messages: [{ ...ok, frames: [null] }] }, ['m1']],
+        ['messages that are not a list', { participants: parts, messages: 'abc' }, []],
+        ['participants that are not a list', { participants: {}, messages: [ok] }, ['m1']],
+    ];
+
+    it.each(cases)('draws %s, leaving it out', (_name, data, drawn) => {
+        expect(() => render(<SequenceDiagram sequence={loose<RunSequence>(data)} now={T0} />)).not.toThrow();
+        expect([...document.querySelectorAll<HTMLElement>('[data-message-id]')].map((element) => element.dataset.messageId)).toEqual(drawn);
+    });
+
+    it('keeps the frames of a list that are objects with an id, and drops the rest', () => {
+        const frames = loose<SequenceFrame[]>([null, { kind: 'loop' }, { id: 'l', kind: 'loop', label: 'Kept' }, 7]);
+
+        render(<SequenceDiagram sequence={{ participants: [worker('a'), worker('b')], messages: [message('m', 'a', 'b', { frames })] }} now={T0} />);
+
+        expect(row('m').querySelectorAll('[data-part="frame"]')).toHaveLength(1);
+        expect(row('m')).toHaveTextContent('In a loop: Kept.');
+    });
+});

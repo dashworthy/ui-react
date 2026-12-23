@@ -26,6 +26,8 @@ import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
 import {
+    cleanMessages,
+    cleanParticipants,
     columnFinder,
     describeMessage,
     duplicateWarning,
@@ -917,9 +919,18 @@ export function SequenceDiagram({
     timeZone,
     className,
 }: SequenceDiagramProps) {
-    const columns = useMemo(() => sequenceColumns(sequence), [sequence]);
-    const columnOf = useMemo(() => columnFinder(sequence, columns), [sequence, columns]);
-    const first = useMemo(() => firstMessages(sequence.messages), [sequence.messages]);
+    /*
+     | The host's data, read once: a list that is not an array is empty, and
+     | an entry that is not an object with an id is left out (see
+     | `cleanSequence`), before any column, message or frame is worked out.
+     */
+    const given = (typeof sequence === 'object' && sequence !== null ? sequence : {}) as Partial<RunSequence>;
+    const participants = useMemo(() => cleanParticipants(given.participants), [given.participants]);
+    const messages = useMemo(() => cleanMessages(given.messages), [given.messages]);
+    const data = useMemo<RunSequence>(() => ({ participants, messages }), [participants, messages]);
+    const columns = useMemo(() => sequenceColumns(data), [data]);
+    const columnOf = useMemo(() => columnFinder(data, columns), [data, columns]);
+    const first = useMemo(() => firstMessages(messages), [messages]);
     const ordered = useMemo(() => orderMessages(first.messages), [first]);
     const warned = useRef<string | null>(null);
 
@@ -953,14 +964,14 @@ export function SequenceDiagram({
     const names = useMemo(() => {
         const map = new Map<string, string>();
 
-        for (const participant of sequence.participants) {
+        for (const participant of participants) {
             if (!map.has(String(participant.id))) {
                 map.set(String(participant.id), nodeName(participant));
             }
         }
 
         return map;
-    }, [sequence.participants]);
+    }, [participants]);
     const nameOf = useCallback((id: string) => names.get(String(id)) ?? String(id), [names]);
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const shownSelectedId = selectedId !== undefined ? (selectedId === null ? null : String(selectedId)) : ownSelectedId;

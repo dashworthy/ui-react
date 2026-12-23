@@ -5,6 +5,56 @@ import { toMs } from './time';
 import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from './types';
 import { nameIds } from './warnings';
 
+/** An object with a string or number id: an entry the diagram can draw. */
+function hasId(value: unknown): value is { id: string | number } {
+    if (typeof value !== 'object' || value === null) {
+        return false;
+    }
+
+    const { id } = value as { id?: unknown };
+
+    return typeof id === 'string' || typeof id === 'number';
+}
+
+/** The participants a host's data holds, as the diagram reads them: each that is an object with an id; none from what is not a list. */
+export function cleanParticipants(participants: unknown): SequenceParticipant[] {
+    return Array.isArray(participants) ? (participants.filter(hasId) as SequenceParticipant[]) : [];
+}
+
+/**
+ * The messages a host's data holds, as the diagram reads them: each that
+ * is an object with an id, with only the frames that are objects with an
+ * id (none when `frames` is not a list). A message whose frames are all
+ * fine is the host's own object, so `onSelect` gets it back as it came.
+ */
+export function cleanMessages(messages: unknown): SequenceMessage[] {
+    if (!Array.isArray(messages)) {
+        return [];
+    }
+
+    return (messages.filter(hasId) as SequenceMessage[]).map((message) => {
+        const frames: unknown = message.frames;
+
+        if (frames === undefined || frames === null || (Array.isArray(frames) && frames.every(hasId))) {
+            return message;
+        }
+
+        return { ...message, frames: Array.isArray(frames) ? (frames.filter(hasId) as SequenceFrame[]) : [] };
+    });
+}
+
+/**
+ * A sequence as the diagram reads it, once, before it works out columns,
+ * messages and frames: a list that is not an array is empty, and an entry
+ * that is not an object with an id is left out, as the run tree leaves out
+ * a child that is not one (see `cleanParticipants`, `cleanMessages`).
+ */
+export function cleanSequence(sequence: unknown): RunSequence {
+    const given = (typeof sequence === 'object' && sequence !== null ? sequence : {}) as { participants?: unknown; messages?: unknown };
+
+    return { participants: cleanParticipants(given.participants), messages: cleanMessages(given.messages) };
+}
+
 /** The most columns the diagram draws: past it, the rest fold into one "N more" column. */
 export const MAX_COLUMNS = 24;
 
@@ -232,7 +282,8 @@ export type FrameRow = { pieces: FramePiece[]; opening: number; closing: number;
 
 /** The frames a message is drawn in: the first of each id, at most 8, and how many more it lists. */
 export function messageFrames(message: SequenceMessage): { frames: SequenceFrame[]; more: number } {
-    const all = message.frames ?? [];
+    /* Read as `cleanMessages` reads them: a list's entries that are objects with an id. */
+    const all = Array.isArray(message.frames) ? (message.frames.filter(hasId) as SequenceFrame[]) : [];
 
     if (all.length === 0) {
         return { frames: [], more: 0 };
