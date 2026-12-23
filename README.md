@@ -349,17 +349,17 @@ import { RunTimeline } from '@dashworthy/ui-react/run-timeline';
 <RunTimeline run={run} timeZone={adapter.timezone} onSelect={(step) => openLogs(step.id)} />;
 ```
 
-The run tree shows how a run is built, and the `./timeline` Gantt shows its steps on a time axis.
-The run timeline tells it as a story: an ordered list of its steps, from top to bottom in the
-order they started. Each step has a status marker on a rail, and shows its name, its status in
-words, who ran it, when it started (how long ago, and the time of day in the zone), how long it
-took, the handoff it was given, and what it came to or why it failed.
+The run tree shows how a run is built. The run timeline tells it as a story: an ordered list of
+its steps, from top to bottom in the order they started. Each step has a status marker on a rail,
+and shows its name, its status in words, who ran it, when it started (how long ago, and the time
+of day in the zone), how long it took, the handoff it was given, and what it came to or why it
+failed.
 
 It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` that can also hold:
 
 | Field | Type | |
 | --- | --- | --- |
-| `by` | `RunActor?` | Who ran it: a `name`, a `kind` (`person`, `worker`, `tool` or `external`, as in `./sequence`) and a `caption`, such as a worker's agent or model. |
+| `by` | `RunActor?` | Who ran it: a `name`, a `kind` (`person`, `worker`, `tool` or `external`) and a `caption`, such as a worker's agent or model. |
 | `gate` | `RunGate?` | The gate it stops at: its `question` and, once it is answered, the `answer` (`approve` or `reject`), who answered (`by`), when (`at`) and why (`reason`). |
 | `attempt`, `maxAttempts` | `number?` | Which attempt this is, and how many it may take, for "Attempt 2 of 3". |
 | `earlierAttempts` | `RunTimelineStep[]?` | The attempts before this one, oldest first, each with an id of its own. Keep the step's own id from one attempt to the next. |
@@ -367,11 +367,11 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 | Prop | |
 | --- | --- |
 | `run` | The root step; its children are the steps. Null while it loads. |
-| `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable. |
+| `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable and their names are not buttons. |
 | `selectedId` | The selected step's id, when the app holds the selection (`null` for none). Without it, the timeline remembers the last step selected. |
 | `onAnswer` | Shows Approve and Reject on a gate that waits. |
 | `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
 | `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
 | `loading` | With no run yet, the steps' place holds a skeleton. |
@@ -380,28 +380,56 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 
 - **Rail.** The connector under a step is solid where the run has gone on past it and dashed where
   it has not yet. Steps not started yet are muted. A run that has ended has an end marker with
-  its status and when it ended.
+  its status, when it ended and its `reason`, with steps or without. "No steps yet." shows only
+  while a run with no steps has not ended; the summary over the list shows either way.
 - **Clock.** A live step's time ticks each second, and only the times draw again on a tick. When
   nothing is live, how long ago each step started moves on each half minute.
 - **Gates.** A gate that waits is in an amber box that says "Waiting for an answer", with its
-  question and, with `onAnswer`, Approve and Reject. An answered gate shows Approved or Rejected,
-  who answered, when, and their reason. A `needs-person` step with no `gate` shows its `reason`
-  as the question.
+  question and, with `onAnswer`, Approve and Reject. A gate takes one answer: once one is
+  pressed, both buttons are disabled, and the one pressed says "Approving…" or "Rejecting…", until
+  the gate is answered or the step moves on. When `error` comes, or Try again is pressed, and the
+  gate still waits, the buttons work again. An answered gate shows Approved or Rejected, who
+  answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
+  "Answered" with its text, cut to 40 characters, and an empty one is no answer, so the gate still
+  waits. A `needs-person` step with no `gate` shows its `reason` as the question.
 - **Retries.** A step on a second or later attempt says "Attempt 2 of 3", and a button under it
-  opens its earlier attempts, each with why it failed.
+  opens its earlier attempts, each with why it failed. Earlier attempts are history: nothing in
+  them, at any depth, has Approve, Reject, Stop or Retry, and their gates show only the question
+  and the answer.
 - **Sub-steps.** A group's stages, a parallel stage's branches and a child run's steps are behind
-  a button that counts them. A branch with something running, waiting, needing a person or failed
-  opens by itself once; if the reader closes it, it stays closed.
+  a button that counts them. Closed, the button shows the icon and the words of the most urgent
+  status under it. A branch with something running, waiting, needing a person or failed opens by
+  itself, down to 8 levels under the run; if the reader closes it, it stays closed until a step
+  under it newly needs a person or fails. A step 64 levels under the run, or deeper, starts closed,
+  its button saying how many more are nested, and opens one level at a time: React commits nested
+  elements by recursion, so a chain drawn open overflows the stack a few hundred levels down.
 - **Live updates.** Map again whenever the run changes and pass the new run. The timeline keeps
-  what is open and selected by id, and does not scroll: new steps go on at the end. A screen
+  what is open and selected by id, and does not scroll. Steps keep to the order they started, so a
+  step that arrives late with an earlier start goes in by its start, not at the end. A Stop,
+  Retry, Approve or Reject button that has just appeared, or whose step has just moved, takes a
+  pointer's click only once it has stood for half a second and been pressed since, so a click
+  meant for what was there before does not land on it; a key press is not delayed. A screen
   reader hears each change of status, politely, but never a clock tick and nothing on the first
-  load.
+  load: the first three changes that arrive together, each cut to 200 characters, and how many
+  more. A run with another id starts afresh, with nothing open, selected, pending or heard.
+- **Text from the data.** Names, captions, handoffs, questions, answers and reasons are each
+  isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
+  not reorder the words after it, and the bidirectional controls are left out of tooltips and
+  labels. A name cut short has its whole text in its tooltip, and a failure longer than three lines
+  has a Show all button.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a step
+  shows no "ago" and a live step no running time, and the times of day are written in `timeZone`,
+  or UTC without one, until the page has hydrated; then the browser fills them in, on the viewer's
+  clock and in the viewer's zone. Pass `now` to draw them on the server too, but the timeline then
+  keeps to that clock and does not tick, so pass a moving one.
 - **Motion.** The spinner of a running step and the fade-in of a new step play only when the
   viewer has not asked for reduced motion. The loading skeleton does not pulse then either.
-- **Keyboard.** Tab goes through each step's name and buttons in reading order. On a name, Down
-  and Up go to the next and previous step's name, Home and End to the first and last, and Enter
-  or Space selects. When an answer, Stop or Retry moves a step on, so the button pressed goes,
-  focus goes back to the step.
+- **Keyboard.** Tab goes through each step's buttons in reading order. With `onSelect`, each name
+  is a button too: on a name, Down and Up go to the next and previous step's name, Home and End to
+  the first and last, and Enter or Space selects. When an answer, Stop or Retry moves a step on, so
+  the button pressed goes, focus goes back to the step's name, or to the step when names are not
+  buttons. A focused name, Show all, button that opens sub-steps or attempts, or step has an
+  outline of its own, apart from the selected step's ring.
 
 For a gate, an attempt and who ran a step, add to the tree that [Mapping your runs](#mapping-your-runs)
 builds:
