@@ -399,6 +399,13 @@ result goes there through the router's `navigate`, which follows only web pages,
 whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
 other docs components.
 
+### Version select
+
+`VersionSelect` shows "Version 0.x" for the version being read, on the server too, and lists
+`versions`, each with the URL of the same page in that version, or `null` when it has none. A
+version with no URL is listed but cannot be picked. Picking one goes there through the router's
+`navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
+
 ## Develop
 
 ```bash
