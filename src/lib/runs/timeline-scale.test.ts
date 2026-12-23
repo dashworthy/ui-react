@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     chooseTickStep,
     DAY,
@@ -62,17 +62,27 @@ describe('chooseTickStep', () => {
         expect(chosen.ms * pxPerMs).toBeGreaterThanOrEqual(MIN_TICK_PX);
     });
 
-    it('takes the largest step when even it is too narrow', () => {
-        expect(chooseTickStep(scale(2, DAY)).ms).toBe(7 * DAY);
+    /* A week too narrow: a month, then a quarter, then a year, then several years. */
+    it.each([
+        ['a day at 2.5px', scale(2.5, DAY), 1],
+        ['a day at 2px', scale(2, DAY), 3],
+        ['a year at 70px', scale(70, 365 * DAY), 12],
+        ['a year at 20px', scale(20, 365 * DAY), 60],
+        ['a year at 0.01px', scale(0.01, 365 * DAY), 120_000],
+    ])('takes a step of months or years for %s', (_case, pxPerMs, months) => {
+        const chosen = chooseTickStep(pxPerMs);
+
+        expect(chosen.months).toBe(months);
+        expect(chosen.ms * pxPerMs).toBeGreaterThanOrEqual(MIN_TICK_PX);
     });
 
     it('takes a second at most, however far in', () => {
         expect(chooseTickStep(scale(5_000, SECOND)).ms).toBe(SECOND);
     });
 
-    it('takes the largest step for a scale that is not a positive number', () => {
-        expect(chooseTickStep(0).ms).toBe(7 * DAY);
-        expect(chooseTickStep(Number.NaN).ms).toBe(7 * DAY);
+    it('takes a year for a scale that is not a positive number', () => {
+        expect(chooseTickStep(0).months).toBe(12);
+        expect(chooseTickStep(Number.NaN).months).toBe(12);
     });
 });
 
@@ -304,5 +314,259 @@ describe('timelineWindow', () => {
             start: T0 - 200,
             end: T0 + 10_200,
         });
+    });
+});
+
+/*
+ | A loop that never ends would hang the test run rather than fail it. Each
+ | zone read spends from a budget, and one past it throws, so such a loop
+ | fails the test that runs it.
+ */
+function withinBudget<T>(read: () => T, calls = 200_000): T {
+    let left = calls;
+    const spend = () => {
+        left -= 1;
+
+        if (left < 0) {
+            throw new Error(`More than ${calls} zone reads: a loop that does not end.`);
+        }
+    };
+    const offset = Date.prototype.getTimezoneOffset;
+    const parts = Intl.DateTimeFormat.prototype.formatToParts;
+    const spies = [
+        vi.spyOn(Date.prototype, 'getTimezoneOffset').mockImplementation(function (this: Date) {
+            spend();
+
+            return offset.call(this);
+        }),
+        vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockImplementation(function (
+            this: Intl.DateTimeFormat,
+            date?: Date | number,
+        ) {
+            spend();
+
+            return parts.call(this, date);
+        }),
+    ];
+
+    try {
+        return read();
+    } finally {
+        spies.forEach((spy) => spy.mockRestore());
+    }
+}
+
+/** The furthest a Date holds a moment from the epoch, either way. */
+const FURTHEST = 8.64e15;
+
+describe('the scale at the ends of what a Date holds', () => {
+    it.each([undefined, 'UTC'])('gives no ticks or cells for a range it cannot read, in %s', (zone) => {
+        withinBudget(() => {
+            expect(minorTicks(Number.NaN, Number.NaN, TICK_STEPS[0], zone)).toEqual([]);
+            expect(minorTicks(0, Number.POSITIVE_INFINITY, TICK_STEPS[0], zone)).toEqual([]);
+            expect(majorCells(Number.NaN, Number.NaN, TICK_STEPS[0], zone)).toEqual([]);
+        });
+    });
+
+    it.each([undefined, 'UTC', 'America/New_York', 'Asia/Kolkata'])(
+        'ticks the last and the first seconds a Date holds, and returns, in %s',
+        (zone) => {
+            withinBudget(() => {
+                for (const [from, to] of [
+                    [FURTHEST - 10_200, FURTHEST],
+                    [-FURTHEST, -FURTHEST + 10_200],
+                ]) {
+                    expect(Array.isArray(minorTicks(from, to, step(SECOND), zone))).toBe(true);
+                    expect(Array.isArray(majorCells(from, to, step(SECOND), zone))).toBe(true);
+                }
+            });
+        },
+    );
+
+    it('reads no offset for a time that is no moment, rather than throw', () => {
+        for (const ms of [Number.NaN, 1e20, -1e20, FURTHEST + 1]) {
+            expect(zoneOffset(ms, 'UTC')).toBe(0);
+            expect(zoneOffset(ms, 'America/New_York')).toBe(0);
+            expect(zoneOffset(ms)).toBe(0);
+        }
+    });
+
+    it('keeps the window, room and all, inside what a Date holds', () => {
+        expect(timelineWindow([{ start: FURTHEST - 1_000, end: FURTHEST - 500 }])!.end).toBeLessThanOrEqual(FURTHEST);
+        expect(timelineWindow([{ start: -FURTHEST, end: -FURTHEST + 10 }])!.start).toBeGreaterThanOrEqual(-FURTHEST);
+    });
+
+    /* A spread into Math.min or Math.max overflows the stack past about 120,000 arguments. */
+    it('takes the window of 200,000 bars', () => {
+        const spans = Array.from({ length: 200_000 }, (_, i) => ({ start: T0 + i, end: T0 + i + 1 }));
+
+        expect(timelineWindow(spans)).toEqual({ start: T0 - 4_000, end: T0 + 204_000 });
+    });
+});
+
+/*
+ | At a clock change the wall clock skips an hour (spring forward) or runs
+ | one twice (fall back). Ticks fall on the zone's own minutes, hours and
+ | days through both, each labelled by the wall clock at its moment.
+ */
+describe('the scale at a zone’s clock change', () => {
+    /* Berlin falls back at 01:00Z on October 25th 2026: 03:00 summer time becomes 02:00 winter time. */
+    it('ticks both runs of an hour the clocks go through twice, by the second', () => {
+        const berlin = (from: string, to: string) =>
+            minorTicks(Date.parse(from), Date.parse(to), step(5 * SECOND), 'Europe/Berlin');
+
+        expect(berlin('2026-10-25T00:30:00Z', '2026-10-25T00:31:00Z')).toHaveLength(13);
+        expect(berlin('2026-10-25T00:50:00Z', '2026-10-25T00:51:00Z')).toHaveLength(13);
+        expect(
+            ticksOf(Date.parse('2026-10-25T01:30:00Z'), Date.parse('2026-10-25T01:30:10Z'), 5 * SECOND, 'Europe/Berlin'),
+        ).toEqual([
+            ['2026-10-25T01:30:00.000Z', ':00'],
+            ['2026-10-25T01:30:05.000Z', ':05'],
+            ['2026-10-25T01:30:10.000Z', ':10'],
+        ]);
+    });
+
+    /* New York falls back at 06:00Z on November 1st 2026: 1 AM comes twice, an hour apart. */
+    it('ticks the second 1 AM of New York’s fall back, by the hour and by the minute', () => {
+        expect(ticksOf(Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 10, 1, 8), HOUR, 'America/New_York')).toEqual([
+            ['2026-11-01T04:00:00.000Z', '12 AM'],
+            ['2026-11-01T05:00:00.000Z', '1 AM'],
+            ['2026-11-01T06:00:00.000Z', '1 AM'],
+            ['2026-11-01T07:00:00.000Z', '2 AM'],
+            ['2026-11-01T08:00:00.000Z', '3 AM'],
+        ]);
+        expect(
+            minorTicks(Date.UTC(2026, 10, 1, 6, 30), Date.UTC(2026, 10, 1, 6, 32), step(MINUTE), 'America/New_York').map(
+                (tick) => tick.label,
+            ),
+        ).toEqual(['1:30', '1:31', '1:32']);
+    });
+
+    it('gives each run of a repeated minute its own header cell, none ending before it starts', () => {
+        const cells = majorCells(
+            Date.UTC(2026, 10, 1, 6, 30),
+            Date.UTC(2026, 10, 1, 6, 31, 30),
+            step(5 * SECOND),
+            'America/New_York',
+        );
+
+        expect(cells.map((cell) => [new Date(cell.start).toISOString(), new Date(cell.end).toISOString(), cell.label])).toEqual([
+            ['2026-11-01T06:30:00.000Z', '2026-11-01T06:31:00.000Z', '1:30 AM'],
+            ['2026-11-01T06:31:00.000Z', '2026-11-01T06:31:30.000Z', '1:31 AM'],
+        ]);
+    });
+
+    /* New York springs forward at 07:00Z on March 8th 2026: 2 AM never comes. */
+    it('gives no header cell to an hour the clocks skip', () => {
+        expect(cellsOf(Date.UTC(2026, 2, 8, 5), Date.UTC(2026, 2, 8, 9), 5 * MINUTE, 'America/New_York')).toEqual([
+            ['2026-03-08T05:00:00.000Z', '2026-03-08T06:00:00.000Z', 'Mar 8, 12 AM'],
+            ['2026-03-08T06:00:00.000Z', '2026-03-08T07:00:00.000Z', 'Mar 8, 1 AM'],
+            ['2026-03-08T07:00:00.000Z', '2026-03-08T08:00:00.000Z', 'Mar 8, 3 AM'],
+            ['2026-03-08T08:00:00.000Z', '2026-03-08T09:00:00.000Z', 'Mar 8, 4 AM'],
+        ]);
+    });
+
+    /* Santiago springs forward at 04:00Z on September 6th 2026, from midnight straight to 1 AM. */
+    it('starts a day whose midnight the clocks skip at the jump', () => {
+        const cells = cellsOf(Date.UTC(2026, 8, 5, 12), Date.UTC(2026, 8, 6, 12), 3 * HOUR, 'America/Santiago');
+
+        expect(cells.map(([, , label]) => label)).toEqual(['Sat, Sep 5', 'Sun, Sep 6']);
+        expect(cells[1][0]).toBe('2026-09-06T04:00:00.000Z');
+        expect(cells[0][1]).toBe('2026-09-06T04:00:00.000Z');
+    });
+});
+
+/*
+ | A run of months or years ticks by the month, the quarter or the year,
+ | and by several years when even a year is too close for its label.
+ */
+describe('the scale of a long run', () => {
+    it('ticks a run of three years on a 1,022px axis far enough apart for their labels', () => {
+        const pxPerMs = 1_022 / (3 * 365 * DAY);
+        const chosen = chooseTickStep(pxPerMs);
+
+        expect(chosen.ms * pxPerMs).toBeGreaterThanOrEqual(MIN_TICK_PX);
+
+        const ticks = minorTicks(T0, T0 + 3 * 365 * DAY, chosen, 'UTC');
+
+        for (let i = 1; i < ticks.length; i += 1) {
+            expect((ticks[i].ms - ticks[i - 1].ms) * pxPerMs).toBeGreaterThanOrEqual(MIN_TICK_PX);
+        }
+    });
+
+    it('ticks by the month on the first of each, grouped by the year', () => {
+        const pxPerMs = 80 / (28 * DAY);
+        const chosen = chooseTickStep(pxPerMs);
+
+        expect(ticksOf(Date.UTC(2026, 10, 15), Date.UTC(2027, 1, 10), chosen.ms, 'UTC')).toEqual([
+            ['2026-12-01T00:00:00.000Z', 'Dec'],
+            ['2027-01-01T00:00:00.000Z', 'Jan'],
+            ['2027-02-01T00:00:00.000Z', 'Feb'],
+        ]);
+        expect(majorCells(Date.UTC(2026, 10, 15), Date.UTC(2027, 1, 10), chosen, 'UTC').map((cell) => cell.label)).toEqual([
+            '2026',
+            '2027',
+        ]);
+    });
+
+    /* A bar that starts at the epoch, as a database's default would, and one that ends now. */
+    it('ticks the whole axis of a run from the epoch to now, far enough apart for their labels', () => {
+        const window = timelineWindow([{ start: 0, end: T0 }])!;
+        const pxPerMs = 1_022 / (window.end - window.start);
+        const chosen = chooseTickStep(pxPerMs);
+        const ticks = minorTicks(window.start, window.end, chosen, 'UTC');
+
+        expect(ticks.length).toBeGreaterThan(1);
+        expect(ticks[ticks.length - 1].ms).toBeGreaterThan(window.end - 1.01 * chosen.ms);
+
+        for (let i = 1; i < ticks.length; i += 1) {
+            expect((ticks[i].ms - ticks[i - 1].ms) * pxPerMs).toBeGreaterThanOrEqual(MIN_TICK_PX);
+        }
+    });
+});
+
+describe('packing lanes', () => {
+    /*
+     | A bar is drawn at least a few pixels wide: a gate answered in the
+     | second it opened, and a command that starts in that second, would sit
+     | one on the other in one lane.
+     */
+    it('packs a bar by the stretch it is drawn over, at least the length given', () => {
+        expect(
+            packLanes(
+                [
+                    { start: 1_000, end: 1_000 },
+                    { start: 1_000, end: 61_000 },
+                ],
+                500,
+            ),
+        ).toEqual({ lanes: [0, 1], count: 2 });
+    });
+
+    /* Packing n bars that all overlap takes about n log n, not n². */
+    it('packs many overlapping bars in near-linear time', () => {
+        const spans = (count: number) => Array.from({ length: count }, (_, i) => ({ start: i, end: 1e9 }));
+        const small = spans(20_000);
+        const large = spans(80_000);
+        const time = (input: typeof small) => {
+            const started = performance.now();
+
+            packLanes(input);
+
+            return performance.now() - started;
+        };
+        // The fastest of seven runs each, taken in turns: on a busy machine a
+        // slow run says more about the machine than about the packing.
+        let fastestSmall = Number.POSITIVE_INFINITY;
+        let fastestLarge = Number.POSITIVE_INFINITY;
+
+        time(spans(5_000));
+
+        for (let run = 0; run < 7; run += 1) {
+            fastestSmall = Math.min(fastestSmall, time(small));
+            fastestLarge = Math.min(fastestLarge, time(large));
+        }
+
+        expect(fastestLarge / fastestSmall).toBeLessThan(8);
     });
 });
