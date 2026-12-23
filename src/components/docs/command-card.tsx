@@ -194,7 +194,7 @@ function ModeTabs({
                     aria-pressed={building === build}
                     onClick={() => onChange(build)}
                     className={cn(
-                        'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 aria-pressed:bg-white/10 aria-pressed:text-white',
+                        'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 motion-safe:transition-[color,background-color] hover:text-slate-200 aria-pressed:bg-white/10 aria-pressed:text-white',
                         FOCUS.ring,
                     )}
                 >

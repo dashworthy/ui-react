@@ -1,4 +1,6 @@
+import { resolve } from 'node:path';
 import { act, render, screen, within } from '@testing-library/react';
+import { compile, optimize } from '@tailwindcss/node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { textPairs } from '../../lib/docs/text-colours';
@@ -236,6 +238,25 @@ describe('FlowDiagram layout', () => {
     });
 });
 
+describe('FlowDiagram in an article', () => {
+    it("sets the line height its labels' layout assumes, so an article's prose leading (1.75) leaves them alone", async () => {
+        const { container } = render(
+            <article className="prose docs-prose">
+                <FlowDiagram source={gates} />
+            </article>,
+        );
+        const canvas = container.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+        const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n", {
+            base: resolve(__dirname, '../..'),
+            onDependency: () => {},
+        });
+        const css = optimize(compiler.build(canvas.className.split(/\s+/))).code;
+
+        expect(canvas.className.split(/\s+/)).toContain('leading-[1.5]');
+        expect(css).toMatch(/line-height:\s*1\.5\b/);
+    });
+});
+
 describe('FlowDiagram play length', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
@@ -386,7 +407,7 @@ function apart(a: Box, b: Box): number {
     return Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
 }
 
-/** A label line's height: 10.5px mono at the page's 1.5 leading. */
+/** A label line's height: 10.5px mono at the canvas's 1.5 leading. */
 const LABEL_H = 16;
 
 /**

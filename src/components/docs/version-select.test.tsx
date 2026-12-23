@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { DocsRouterProvider } from './docs-router';
 import { VersionSelect } from './version-select';
 import type { DocsVersion } from './version-select';
@@ -138,7 +139,9 @@ function parts(name: string): { variants: string; utility: string } {
  * colour of its own, which takes the theme's --border. As in docs-search.test.tsx.
  */
 function darkened(root: Element): string[] {
-    const colourOf = (utility: string) => /^(?:bg|text|border(?:-[xytrbl])?|outline|ring|fill|stroke|divide)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
+    // Every utility that takes a colour; ring-offset and the two-word shadows before ring and shadow, so ring-offset-x reads x.
+    const colourOf = (utility: string) =>
+        /^(?:bg|text|border(?:-[xytrbl])?|outline|ring-offset|ring|fill|stroke|divide|caret|accent|decoration|inset-shadow|drop-shadow|shadow|from|via|to)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
     const themed = (colour: string | undefined) =>
         colour !== undefined && colorValue(colour, 'light') !== null && colorValue(colour, 'light') !== colorValue(colour, 'dark');
 
@@ -170,6 +173,36 @@ describe('the colours', () => {
         // The list's own box: Radix puts the listbox inside the content it paints.
         return list.closest<HTMLElement>('[data-radix-popper-content-wrapper] > *') ?? list;
     }
+
+    it('finds each kind of class that .dark would change', () => {
+        const element = document.createElement('div');
+        const kinds = [
+            'bg-popover',
+            'text-foreground',
+            'border-input',
+            'border-b-border',
+            'outline-ring',
+            'ring-ring',
+            'ring-offset-background',
+            'fill-primary',
+            'stroke-primary',
+            'divide-border',
+            'caret-primary',
+            'accent-primary',
+            'decoration-primary',
+            'shadow-primary',
+            'inset-shadow-primary',
+            'drop-shadow-primary',
+            'from-primary',
+            'via-primary',
+            'to-primary',
+            'dark:bg-white',
+        ];
+
+        element.className = [...kinds, 'bg-docs-surface', 'text-slate-500', 'caret-docs-accent', 'ring-offset-white', 'shadow-lg', 'text-sm'].join(' ');
+
+        expect(darkened(element)).toEqual(kinds);
+    });
 
     it('draws the button and the list in the docs colours, which .dark leaves light', async () => {
         const { user } = draw();
@@ -224,6 +257,36 @@ describe('the colours', () => {
             expect(mark.filter((token) => !option.classList.contains(token)), option.textContent!).toEqual([]);
             expect([...option.classList].filter((token) => /(?:^|:)(?:outline-\d+|ring(?:-.+)?)$/.test(token))).toEqual([]);
         }
+    });
+});
+
+describe('in a shadow root', () => {
+    afterEach(() => {
+        cleanup();
+        document.body.replaceChildren();
+    });
+
+    it("opens its list inside its own shadow root, where the docs CSS and the host's --docs-* colours are, and still goes to the version picked", async () => {
+        const { shadow, mount } = inShadow();
+        const navigate = vi.fn();
+        const user = userEvent.setup();
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <VersionSelect version="0.x" versions={versions} />
+            </DocsRouterProvider>,
+            { container: mount },
+        );
+        await user.click(within(mount).getByRole('combobox', { name: 'Docs version' }));
+
+        const list = shadow.querySelector<HTMLElement>('[role="listbox"]') ?? document.querySelector<HTMLElement>('[role="listbox"]');
+
+        expect(list).not.toBeNull();
+        expect(list!.getRootNode()).toBe(shadow);
+
+        await user.click(within(list!).getByRole('option', { name: /Version 1\.x/ }));
+
+        expect(navigate).toHaveBeenCalledWith('/docs/1.x/gates');
     });
 });
 

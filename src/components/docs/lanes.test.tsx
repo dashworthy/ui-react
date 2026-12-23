@@ -295,6 +295,19 @@ describe('Lanes', () => {
         expect(await readsTailwindBorderStyle(plain.container)).toEqual([]);
     });
 
+    it('places its lifelines, arrowheads and loop heads from no one-axis translate, so they sit right in a shadow root', async () => {
+        const { container } = render(<Lanes source={'lanes: agent | loom\nagent -> loom: next\nloom -> agent: the stage\nagent -> agent: plans'} />);
+        const { rules } = await stylesheetFor(container);
+
+        // -translate-y-1/2 sets --tw-translate-y but reads --tw-translate-x, which only an @property rule gives a value,
+        // and a shadow root registers none: there its translate is none, and an arrowhead hangs below its arrow.
+        expect(
+            rules
+                .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-translate-[xyz]\s*\)/.test(declaration.value)))
+                .map((rule) => rule.selector),
+        ).toEqual([]);
+    });
+
     it('takes a spec the host read itself', () => {
         render(<Lanes spec={parseLanes('lanes: agent | loom\nagent -> loom: next')!} />);
 

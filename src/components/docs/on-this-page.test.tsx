@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetStored } from '../../lib/docs/stored';
 import { below, docsColor, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { OnThisPage } from './on-this-page';
 import type { TocEntry } from './on-this-page';
 import { progressKey, StepHeading, TutorialProvider, useProgress } from './tutorial';
@@ -353,5 +354,53 @@ describe('the tutorial rail', () => {
         expect(screen.queryAllByRole('button')).toHaveLength(0);
         expect(screen.queryByRole('progressbar')).toBeNull();
         expect(entry('1-write-the-flow').textContent).toBe('1. Write the flow');
+    });
+});
+
+describe('in a shadow root', () => {
+    /** The rail and its headings in an open shadow root, the headings in a <main> there that scrolls. */
+    function shadowed(tops: Record<string, number>) {
+        const { host, shadow, mount } = inShadow();
+        const main = document.createElement('main');
+
+        // The afterEach takes the host away, with all it holds.
+        host.dataset.testHeading = '';
+        shadow.append(main);
+
+        const measure = headings(tops, main);
+
+        render(<OnThisPage toc={ABC} />, { container: mount });
+
+        const link = (name: string) => within(mount).getByRole('link', { name });
+
+        return { shadow, main, measure, link };
+    }
+
+    afterEach(() => history.replaceState(null, '', location.pathname));
+
+    it('finds its headings in the root, and follows a scroll there, which never reaches the document', () => {
+        const tops: Record<string, number> = { a: -400, b: 80, c: 600 };
+        const { main, link } = shadowed(tops);
+
+        expect(link('B')).toHaveAttribute('aria-current', 'location');
+
+        tops.c = 100;
+        // A scroll event is not composed: it stays in the shadow root, and does not bubble.
+        act(() => main.dispatchEvent(new Event('scroll')));
+        nextFrame();
+
+        expect(link('C')).toHaveAttribute('aria-current', 'location');
+    });
+
+    it('scrolls to the heading an entry links to, as a browser looks for a fragment outside the root', () => {
+        const { shadow, link } = shadowed({ a: 0, b: 0, c: 0 });
+        const heading = shadow.getElementById('b')!;
+
+        heading.scrollIntoView = vi.fn();
+        fireEvent.click(link('B'));
+
+        expect(heading.scrollIntoView).toHaveBeenCalledTimes(1);
+        expect(heading).toHaveAttribute('data-targeted');
+        expect(location.hash).toBe('#b');
     });
 });

@@ -1,12 +1,15 @@
+import { resolve } from 'node:path';
+import { compile, optimize } from '@tailwindcss/node';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stylesheetFor, winner } from '../../lib/docs/cascade';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { below, DOCS_BACKGROUNDS, docsColor, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { FieldTable } from './field-table';
 import type { FieldTableNested, FieldTableRow } from './field-table';
 
@@ -242,6 +245,22 @@ describe('FieldTable, drawn', () => {
         expect(focusRingFaults(container, '[data-cell] a')).toEqual([]);
     });
 
+    it("fades no focus outline in, as its toggles' transition leaves the outline colour out", async () => {
+        render(<FieldTable head={head} rows={rows} />);
+        const required = screen.getByRole('button', { name: 'Required' });
+        // The CSS the toggle's classes build, @media blocks too: its transition runs only for those who ask for motion.
+        const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n@import './docs.css';\n", {
+            base: resolve(__dirname, '../..'),
+            onDependency: () => {},
+        });
+        const css = optimize(compiler.build([...required.classList])).code;
+        const transitions = [...css.matchAll(/transition-property:\s*([^;}]+)/g)].map((match) => match[1]!.trim());
+
+        // transition-colors includes outline-color: the ring would fade in from the text's colour.
+        expect(transitions.length).toBeGreaterThan(0);
+        expect(transitions.filter((value) => value.includes('outline-color'))).toEqual([]);
+    });
+
     it('draws every border with a style of its own, so it shows in a shadow root too', async () => {
         const { container } = render(<FieldTable head={head} rows={rows} />);
 
@@ -329,5 +348,102 @@ describe('FieldTable, short', () => {
         expect(screen.getAllByRole('row')[1]).toHaveTextContent('Default 24h');
         expect(screen.getAllByRole('row')[2]).not.toHaveTextContent('Default');
         expect(screen.queryByRole('group', { name: 'Show' })).toBeNull();
+    });
+});
+
+describe('FieldTable, in a shadow root', () => {
+    // A browser looks up a URL's fragment in the document only, so the table follows its own in-page links there.
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = function (this: Element) {
+            scrolled(this);
+        };
+    });
+
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+        scrolled.mockReset();
+        history.replaceState(null, '', '/');
+        document.body.replaceChildren();
+    });
+
+    /** The table drawn in a shadow root, with a section of the page beside it. */
+    function drawnInShadow() {
+        const { shadow, mount } = inShadow();
+        const section = document.createElement('h2');
+
+        section.id = 'routes';
+        shadow.append(section);
+        render(<FieldTable head={head} rows={rows} />, { container: mount });
+
+        const row = (id: string) => shadow.getElementById(id)!;
+        const link = (name: string) =>
+            within(mount).getByRole('link', { name: `Link to ${name}` });
+
+        return { shadow, mount, section, row, link };
+    }
+
+    it("scrolls to a row when its link is followed, puts its hash in the address, and marks it as the page's target", () => {
+        const { row, link } = drawnInShadow();
+
+        expect(fireEvent.click(link('cwd'))).toBe(false);
+        expect(scrolled).toHaveBeenCalledWith(row('agent-stages-cwd'));
+        expect(location.hash).toBe('#agent-stages-cwd');
+        expect(row('agent-stages-cwd')).toHaveAttribute('data-targeted');
+    });
+
+    it('moves the mark to the row of the next link that is followed', () => {
+        const { row, link } = drawnInShadow();
+
+        fireEvent.click(link('cwd'));
+        fireEvent.click(link('records'));
+
+        expect(row('agent-stages-cwd')).not.toHaveAttribute('data-targeted');
+        expect(row('agent-stages-records')).toHaveAttribute('data-targeted');
+        expect(location.hash).toBe('#agent-stages-records');
+    });
+
+    it('scrolls to the section of an open table when "Go to the section" is followed', async () => {
+        const { mount, section } = drawnInShadow();
+
+        await userEvent.click(within(mount).getByRole('button', { name: 'Show the fields of Routes' }));
+        fireEvent.click(within(mount).getByRole('link', { name: 'Go to the section' }));
+
+        expect(scrolled).toHaveBeenCalledWith(section);
+        expect(location.hash).toBe('#routes');
+    });
+
+    it('leaves a click with a modifier key to the browser, which opens the link elsewhere', () => {
+        const { row, link } = drawnInShadow();
+
+        expect(fireEvent.click(link('cwd'), { ctrlKey: true })).toBe(true);
+        expect(fireEvent.click(link('cwd'), { metaKey: true })).toBe(true);
+        expect(scrolled).not.toHaveBeenCalled();
+        expect(row('agent-stages-cwd')).not.toHaveAttribute('data-targeted');
+    });
+
+    it('leaves a link outside a shadow root to the browser', () => {
+        render(<FieldTable head={head} rows={rows} />);
+
+        expect(fireEvent.click(screen.getByRole('link', { name: 'Link to cwd' }))).toBe(true);
+        expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it('marks and scrolls to the row that the address names as it is drawn, and as the hash changes, as a shared link and Back do', () => {
+        history.replaceState(null, '', '#agent-stages-cwd');
+
+        const { row } = drawnInShadow();
+
+        expect(scrolled).toHaveBeenCalledWith(row('agent-stages-cwd'));
+        expect(row('agent-stages-cwd')).toHaveAttribute('data-targeted');
+
+        act(() => {
+            history.replaceState(null, '', '#agent-stages-gates');
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+        });
+
+        expect(row('agent-stages-gates')).toHaveAttribute('data-targeted');
+        expect(row('agent-stages-cwd')).not.toHaveAttribute('data-targeted');
     });
 });
