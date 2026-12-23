@@ -608,7 +608,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
         });
     });
 
-    describe('a release published as a release, which GitHub also sends as released', () => {
+    describe('a released event for a version that is already at latest', () => {
         let run: WorkflowRun;
 
         beforeAll(async () => {
@@ -629,7 +629,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
         });
     });
 
-    describe('a pre-release that became a release while its published run still builds it', () => {
+    describe('a released event while the published run still builds the version, as for every release published as a release', () => {
         let run: WorkflowRun;
 
         beforeAll(async () => {

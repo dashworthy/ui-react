@@ -397,14 +397,15 @@ When you untick **Set as a pre-release** on a published release, GitHub sends `r
 workflow's **check-latest** job, with the read token and no lock, checks whether `latest` must
 move: to that version if it is published and above `latest`. Only then does the **move-latest**
 job run, under the lock, read the registry again, and move `latest` and the version's line tag.
-Both check out the release commit the same way, and install and build nothing. GitHub also sends
-`released` with every release published as a release; `latest` then stays, and move-latest does
-not run.
+Both check out the release commit the same way, and install and build nothing.
 
-If you untick the box while the release's publish job has not run yet, the publish job reads it
-unticked and publishes under `latest`. check-latest finds the version not published yet and says
-so as a warning: if `latest` is not at the version once it is published, open the run of the
-`released` event and choose **Re-run all jobs**.
+GitHub also sends `released` with every release published as a release, at the same time as
+`published`. check-latest then runs while the build is still going, finds the version not
+published yet, and says so as a warning, and move-latest does not run. The publish job publishes
+the version under `latest` itself, so the warning needs nothing from you once it has. The same
+holds when you untick the box before the release's publish job has run: the publish job reads it
+unticked and publishes under `latest`. If `latest` is not at the version once it is published,
+open the run of the `released` event and choose **Re-run all jobs**.
 
 The publish and move-latest jobs share one lock, so two never act on the dist-tags at once. A
 later release's publish job publishes under the dist-tag it chooses under the lock: if a higher
