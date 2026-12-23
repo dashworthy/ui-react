@@ -102,7 +102,7 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                             <CollapsibleTrigger
                                 aria-controls={`${listId}-group-${index}`}
                                 className={cn(
-                                    'group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-colors hover:text-docs-ink data-[state=open]:text-docs-ink',
+                                    'group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-[color,background-color,border-color] hover:text-docs-ink data-[state=open]:text-docs-ink',
                                     // Inside its edge, as a sidebar that scrolls clips what is outside it.
                                     FOCUS.ring,
                                     'focus-visible:-outline-offset-2',
@@ -117,7 +117,7 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                             {/* Outside the button, so its name stays the group's title; clicks pass through to it. */}
                             <span
                                 aria-hidden="true"
-                                className="pointer-events-none absolute top-1/2 right-5 -translate-y-1/2 font-mono text-[11px] leading-4 text-slate-500 tabular-nums"
+                                className="pointer-events-none absolute top-1/2 right-5 [translate:0_-50%] font-mono text-[11px] leading-4 text-slate-500 tabular-nums"
                             >
                                 {group.items.length}
                             </span>
@@ -141,7 +141,7 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                                                 onClick={onNavigate}
                                                 aria-current={item.current ? 'page' : undefined}
                                                 className={cn(
-                                                    '-ml-px flex items-start gap-2 [border-left-style:solid] [border-left-width:1px] py-1 pl-3.5 leading-5 transition-colors',
+                                                    '-ml-px flex items-start gap-2 [border-left-style:solid] [border-left-width:1px] py-1 pl-3.5 leading-5 transition-[color,background-color,border-color]',
                                                     FOCUS.ring,
                                                     'focus-visible:-outline-offset-2',
                                                     item.current
