@@ -10,13 +10,20 @@ import type {
     FieldTableProps,
     FieldTableRow,
     LineKind,
+    OnThisPageProps,
+    PageFooterProps,
+    ProgressBarProps,
+    StepHeadingProps,
     StepProps,
     StepsProps,
     TermCardsProps,
     TermDefinition,
     TerminalToken,
     TermProps,
+    TocEntry,
     TokenColour,
+    TutorialIntroProps,
+    TutorialProviderProps,
 } from './docs';
 
 // tsc (npm run typecheck) fails here if the docs entry stops exporting one of its public types.
@@ -39,4 +46,11 @@ export type DocsPublicTypes = [
     TermCardsProps,
     TermDefinition,
     TermProps,
+    TutorialProviderProps,
+    StepHeadingProps,
+    TutorialIntroProps,
+    ProgressBarProps,
+    PageFooterProps,
+    OnThisPageProps,
+    TocEntry,
 ];

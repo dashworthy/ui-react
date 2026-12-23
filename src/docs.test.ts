@@ -36,6 +36,15 @@ describe('the docs entry', () => {
                 'useDocsRouter',
                 'useStored',
                 'writeStored',
+                'PageFooter',
+                'ProgressBar',
+                'StepHeading',
+                'TutorialIntro',
+                'TutorialProvider',
+                'parseProgress',
+                'progressKey',
+                'useProgress',
+                'OnThisPage',
             ].sort(),
         );
     });

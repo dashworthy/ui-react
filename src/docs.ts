@@ -35,3 +35,20 @@ export { CommandFilter } from './components/docs/command-filter';
 export type { CommandFilterGroup, CommandFilterProps, CommandFilterRow } from './components/docs/command-filter';
 export { Term, TermCards } from './components/docs/term-cards';
 export type { TermCardsProps, TermDefinition, TermProps } from './components/docs/term-cards';
+export {
+    PageFooter,
+    ProgressBar,
+    StepHeading,
+    TutorialIntro,
+    TutorialProvider,
+} from './components/docs/tutorial';
+export type {
+    PageFooterProps,
+    ProgressBarProps,
+    StepHeadingProps,
+    TutorialIntroProps,
+    TutorialProviderProps,
+} from './components/docs/tutorial';
+export { parseProgress, progressKey, useProgress } from './lib/docs/tutorial';
+export { OnThisPage } from './components/docs/on-this-page';
+export type { OnThisPageProps, TocEntry } from './components/docs/on-this-page';
