@@ -1529,7 +1529,9 @@ narrow panel of a wide page lays out the same way.
 - **What a screen reader hears.** One polite live region tells what arrived (who handed what to
   whom, the first three, each cut to 200 characters, and how many more), what the person sent, and
   how the counts moved, gathered for a second and told together. The crew's first data, and a crew
-  drawn empty that fills, are told nothing of: only what changes after.
+  drawn empty that fills, are told nothing of: only what changes after. A lead drawn with no
+  members for a while, as the host reloads, is no change, and the same words told twice are heard
+  twice.
 - **Many members.** At most 2,000 cards are drawn, breadth first from the lead, as the run tree
   draws at most 2,000. A card whose members are not all drawn says how many under it are not. A
   "Show more" button draws the next 2,000, tells a screen reader how many, and takes focus to the

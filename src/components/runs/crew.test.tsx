@@ -964,3 +964,73 @@ describe('RunCrew details as a modal, in the page and in a shadow root', () => {
         }
     });
 });
+
+describe('RunCrew announcements across a reload, and the same words again', () => {
+    /* review #38 L1 */
+    it('tells nothing when the host passes the lead with no members for a moment, then the same crew', () => {
+        vi.useFakeTimers();
+
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} />);
+
+        rerender(<RunCrew run={{ ...run, children: [] }} now={T0} />);
+        rerender(<RunCrew run={{ ...run }} now={T0} />);
+        act(() => vi.advanceTimersByTime(TELL_MS * 2));
+
+        expect(announcer()).toBeEmptyDOMElement();
+    });
+
+    it('tells nothing while the lead stands alone in a slow reload, nor when the same members come back', () => {
+        vi.useFakeTimers();
+
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} />);
+
+        rerender(<RunCrew run={{ ...run, children: [] }} now={T0} />);
+        act(() => vi.advanceTimersByTime(TELL_MS * 2));
+        rerender(<RunCrew run={{ ...run }} now={T0} />);
+        act(() => vi.advanceTimersByTime(TELL_MS * 2));
+
+        expect(announcer()).toBeEmptyDOMElement();
+    });
+
+    it('tells a count that changed across the empty reload', () => {
+        vi.useFakeTimers();
+
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} />);
+
+        rerender(<RunCrew run={{ ...run, children: [] }} now={T0} />);
+        rerender(<RunCrew run={withMember(run, 'compare', { status: 'failed' })} now={T0} />);
+        act(() => vi.advanceTimersByTime(TELL_MS * 2));
+
+        expect(announcer()).toHaveTextContent('Now 1 running, 1 needs you, 2 failed.');
+    });
+
+    /* review #38 L2 */
+    it('tells the same words again, as a second message sent to the same member, changing the region by a no-break space', async () => {
+        const user = userEvent.setup();
+
+        render(<RunCrew run={crewRun(T0)} now={T0} onSteer={vi.fn()} />);
+
+        const send = async () => {
+            await user.click(part('compare', 'name'));
+            await user.click(within(dialog()).getByRole('button', { name: 'Message' }));
+            await user.type(within(dialog()).getByRole('textbox'), 'Keep it short{Enter}');
+            await act(() => new Promise((resolve) => setTimeout(resolve, TELL_MS + 50)));
+        };
+
+        await send();
+        expect(announcer()).toHaveTextContent('Message sent to Compare.');
+
+        const changes: MutationRecord[] = [];
+        const observer = new MutationObserver((records) => changes.push(...records));
+
+        observer.observe(announcer(), { childList: true, characterData: true, subtree: true });
+        await send();
+        observer.disconnect();
+
+        expect(changes.length).toBeGreaterThan(0);
+        expect(announcer().textContent).toBe('Message sent to Compare. ');
+    });
+});

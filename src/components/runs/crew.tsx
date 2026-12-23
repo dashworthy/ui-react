@@ -558,7 +558,9 @@ function handoffsSaid(index: RunIndex, ids: readonly string[]): string[] {
  * update that brings many at once is one announcement. The first data of a
  * run that holds anything (a member under the lead) is told nothing of: a
  * crew drawn empty while it loads is not news when it fills, nor is
- * another run. A count is told only when it changes after that.
+ * another run. A count is told only when it changes after that, and a
+ * crew drawn with no members for a while, as it reloads, is no change. The
+ * same words told again are heard again.
  */
 function useAnnouncer(index: RunIndex, runId: unknown, arrivals: readonly string[], counts: CrewCounts): { told: string; say: (sentence: string) => void } {
     const [told, setTold] = useState('');
@@ -581,8 +583,9 @@ function useAnnouncer(index: RunIndex, runId: unknown, arrivals: readonly string
 
         pending.current = { runId: gathered.runId, arrivals: [], said: [], counts: null };
 
+        /* The same words again change the region by a no-break space, so a screen reader hears them again. */
         if (text !== '') {
-            setTold(text);
+            setTold((was) => (was === text ? `${text}\u00a0` : text));
         }
     }, []);
     const queue = useCallback(() => {
@@ -615,6 +618,11 @@ function useAnnouncer(index: RunIndex, runId: unknown, arrivals: readonly string
         const key = COUNTED.map(({ status }) => counts[status]).join(',');
         const held = index.nodes.size > 1;
         const before = seen.current;
+
+        /* Drawn with no members again, as it reloads: the same members back are no news, and a count changed across it is. */
+        if (!held && before !== null && Object.is(before.runId, runId) && before.held) {
+            return;
+        }
 
         seen.current = { runId, key, held: held || (before !== null && Object.is(before.runId, runId) && before.held) };
 
