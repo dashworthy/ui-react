@@ -13,8 +13,10 @@ describe('the docs entry', () => {
         expect(Object.keys(api).sort()).toEqual(
             [
                 'Callout',
+                'CommandFilter',
                 'DocsLink',
                 'DocsRouterProvider',
+                'FieldTable',
                 'FigureFrame',
                 'OUTPUT_LEAD',
                 'OutputLine',
@@ -27,6 +29,8 @@ describe('the docs entry', () => {
                 'lineStyle',
                 'outputTokens',
                 'specLines',
+                'Step',
+                'Steps',
                 'useDocsRouter',
                 'useStored',
                 'writeStored',

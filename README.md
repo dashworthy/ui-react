@@ -751,6 +751,34 @@ A `Problem` is `{ severity, message }`, with what else you have:
 | `wholeLabel` | The name of the group about the whole. |
 | `className` | Classes for the list's outer box, such as its margin. Dropped while `empty="hidden"` shows nothing. |
 
+### Field tables
+
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
+### Command filters
+
+`CommandFilter` lists every command of a CLI, with a text filter and a toggle for each group. A
+row whose `href` is a hash, such as `#loom-next`, links to a section of the same page, and any
+other `href` goes through the host's router. Those in-page links work inside a shadow root too,
+where a browser finds no fragment: the row scrolls to its section in the same root, and puts the
+hash in the address.
+
 ## Develop
 
 ```bash
