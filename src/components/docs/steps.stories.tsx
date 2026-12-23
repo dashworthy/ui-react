@@ -82,7 +82,7 @@ export const WithNestedBlocks: Story = {
                 <Step lead="Loom is not on npm yet. Build it from source:">
                     <Output>
                         {[
-                            'git clone https://git.example.com/acme/loom.git && cd loom',
+                            'git clone https://github.com/workflowable/loom.git && cd loom',
                             'npm ci                                        # also builds Loom',
                             'ln -s "$PWD/dist/bin/cli.js" ~/.local/bin/loom    # any folder on your PATH',
                         ].join('\n')}

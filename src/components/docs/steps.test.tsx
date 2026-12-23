@@ -174,7 +174,7 @@ describe('Steps in an article', () => {
                         }
                     >
                         <pre>
-                            <code>git clone https://git.example.com/acme/loom.git && cd loom</code>
+                            <code>git clone https://github.com/workflowable/loom.git && cd loom</code>
                         </pre>
                     </Step>
                     <Step lead="Run it." />
