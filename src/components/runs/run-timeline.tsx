@@ -1,9 +1,9 @@
-import { CircleAlertIcon } from 'lucide-react';
+import { ChevronRightIcon, CircleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Isolated } from '../../lib/runs/isolated';
-import { changedSteps, describeChanges, indexTimeline, passedSteps } from '../../lib/runs/run-timeline';
-import type { StepState, TimelineIndex } from '../../lib/runs/run-timeline';
+import { changedSteps, describeChanges, drawnCounts, indexTimeline, listKey, passedSteps, STEP_BUDGET } from '../../lib/runs/run-timeline';
+import type { StepState, TimelineEntry, TimelineIndex } from '../../lib/runs/run-timeline';
 import { useActionLatch } from '../../lib/runs/action-latch';
 import { SettleLayoutContext } from '../../lib/runs/settled-click';
 import type { SettleLayout } from '../../lib/runs/settled-click';
@@ -17,7 +17,19 @@ import { cn } from '../../lib/utils';
 import { Alert, AlertTitle } from '../alert';
 import { Button } from '../button';
 import { Skeleton } from '../skeleton';
-import { Duration, Facts, Marker, Moment, NOTHING_OPEN, NotTaken, Started, StepItem, TimelineContext } from './run-timeline-step';
+import {
+    Duration,
+    Facts,
+    HistoryContext,
+    Marker,
+    Moment,
+    MoreSteps,
+    NOTHING_OPEN,
+    NotTaken,
+    Started,
+    StepItem,
+    TimelineContext,
+} from './run-timeline-step';
 import type { OpenKind, OpenSets, TimelineClock, TimelineContextValue } from './run-timeline-step';
 
 export type RunTimelineProps = {
@@ -163,10 +175,20 @@ type TimelineView = {
     index: TimelineIndex | null;
     /** The keys of the steps whose sub-steps show. */
     steps: ReadonlySet<string>;
+    /**
+     * The keys of the steps whose sub-steps the reader opened, by hand or
+     * by opening the timeline from them: past `FOLD_DEPTH`, only these stay
+     * open as the run moves on.
+     */
+    ownSteps: ReadonlySet<string>;
     /** The keys of the steps whose earlier attempts show: apart from the sub-steps, so no id can open both. */
     attempts: ReadonlySet<string>;
     /** The steps that opened by themselves already, which a reader may since have closed. */
     opened: ReadonlySet<string>;
+    /** The key of the step the timeline is drawn from, once the reader opens a deep step from there; null for the run. */
+    drawnFrom: string | null;
+    /** How many more of a list the reader asked to draw, past the budget, by `listKey`. */
+    more: ReadonlyMap<string, number>;
     /** What a screen reader was told of the last changes. */
     heard: string;
     /**
@@ -200,8 +222,11 @@ function freshView(index: TimelineIndex | null, defaultExpanded: readonly string
         runId: index?.root.step.id ?? null,
         index,
         steps,
+        ownSteps: new Set(),
         attempts: new Set(),
         opened: new Set(index?.autoOpen),
+        drawnFrom: null,
+        more: new Map(),
         heard: '',
         unheard: null,
         ownSelectedKey: null,
@@ -211,8 +236,10 @@ function freshView(index: TimelineIndex | null, defaultExpanded: readonly string
 /**
  * The view as the same run moves on: a branch that starts to run, wait or
  * fail opens once, and one with a step under it that newly needs a person
- * or fails opens once more, each down to `AUTO_OPEN_DEPTH`; what changed is
- * gathered for a screen reader (see `tell`).
+ * or fails opens once more, each down to `AUTO_OPEN_DEPTH`; a step now
+ * `FOLD_DEPTH` levels under the run or deeper stays open only if the
+ * reader opened it; what changed is gathered for a screen reader (see
+ * `tell`).
  */
 function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
     const before = view.index!;
@@ -235,13 +262,73 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
                   changed: new Set([...(view.unheard?.changed ?? []), ...said]),
               };
 
+    const steps = changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps;
+    const isDeep = (key: string) => (index.entries.get(key)?.depth ?? 0) >= FOLD_DEPTH && !view.ownSteps.has(key);
+    const kept = [...steps].some(isDeep) ? new Set([...steps].filter((key) => !isDeep(key))) : steps;
+
     return {
         ...view,
         index,
-        steps: changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps,
+        steps: kept,
         opened: newlyOpening.length > 0 ? new Set([...view.opened, ...newlyOpening]) : view.opened,
         unheard,
     };
+}
+
+/** How many of the levels over the step the timeline is drawn from are named above it. */
+const LEVELS_NAMED = 3;
+
+/** What a step is called in the row over the timeline: an earlier attempt by its number. */
+const entryName = (entry: TimelineEntry) => (entry.attempt !== null ? `Attempt ${entry.attempt}` : entry.texts.name);
+
+/**
+ * The row over a timeline drawn from a deep step, as the run tree's: Back
+ * to the top, how many levels lie between, and the nearest few over the
+ * step, each of which draws the timeline from itself.
+ */
+function LevelsAbove({ index, from, openFrom }: { index: TimelineIndex; from: TimelineEntry; openFrom: (key: string | null) => void }) {
+    const named: TimelineEntry[] = [];
+
+    for (let entry = from; entry.parent !== null && named.length < LEVELS_NAMED; ) {
+        entry = index.entries.get(entry.parent)!;
+
+        if (entry.parent === null) {
+            break;
+        }
+
+        named.unshift(entry);
+    }
+
+    const more = from.depth - 1 - named.length;
+    const link =
+        'cursor-pointer rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+    const between = <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />;
+
+    return (
+        <nav data-slot="run-timeline-levels" aria-label={`Levels above ${plainText(entryName(from))}`}>
+            <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                <li>
+                    <button type="button" className={link} onClick={() => openFrom(null)}>
+                        Back to the top
+                    </button>
+                </li>
+                {more > 0 ? (
+                    <li data-part="more-levels" className="flex items-center gap-1.5">
+                        {between}
+                        {more} more {more === 1 ? 'level' : 'levels'}
+                    </li>
+                ) : null}
+                {named.map((entry) => (
+                    <li key={entry.key} className="flex min-w-0 items-center gap-1.5">
+                        {between}
+                        <button type="button" className={cn(link, 'max-w-48 truncate')} onClick={() => openFrom(entry.key)}>
+                            <Isolated>{entryName(entry)}</Isolated>
+                        </button>
+                    </li>
+                ))}
+            </ol>
+        </nav>
+    );
 }
 
 /** Tells a screen reader what changed in the second just gone: each step once, as it now is. */
@@ -291,9 +378,9 @@ function End({ index }: { index: TimelineIndex }) {
                     </span>
                 ) : null}
             </Facts>
-            {run.reason ? (
+            {index.root.texts.reason ? (
                 <p data-part="end-reason" className="col-start-2 mt-1 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    <Isolated>{run.reason}</Isolated>
+                    <Isolated>{index.root.texts.reason}</Isolated>
                 </p>
             ) : null}
         </div>
@@ -472,14 +559,62 @@ export function RunTimeline({
             setView((current) => {
                 const keys = new Set(current[kind]);
 
-                if (!keys.delete(key)) {
-                    keys.add(key);
+                if (kind === 'attempts') {
+                    return keys.delete(key) ? { ...current, attempts: keys } : { ...current, attempts: keys.add(key) };
                 }
 
-                return kind === 'steps' ? { ...current, steps: keys } : { ...current, attempts: keys };
+                const own = new Set(current.ownSteps);
+
+                if (keys.delete(key)) {
+                    own.delete(key);
+                } else {
+                    keys.add(key);
+                    own.add(key);
+                }
+
+                return { ...current, steps: keys, ownSteps: own };
             }),
         [],
     );
+    /** Set when the reader draws the timeline from another step: the first step drawn then takes focus, as the button pressed has gone. */
+    const focusOnceDrawn = useRef(false);
+    const openFrom = useCallback((key: string | null) => {
+        focusOnceDrawn.current = true;
+        setView((current) => {
+            const entry = key === null ? undefined : current.index?.entries.get(key);
+
+            if (entry === undefined || entry.depth === 0) {
+                return { ...current, drawnFrom: null };
+            }
+
+            return {
+                ...current,
+                drawnFrom: entry.key,
+                steps: entry.children.length > 0 ? new Set(current.steps).add(entry.key) : current.steps,
+                ownSteps: entry.children.length > 0 ? new Set(current.ownSteps).add(entry.key) : current.ownSteps,
+                attempts: entry.attempts.length > 0 ? new Set(current.attempts).add(entry.key) : current.attempts,
+            };
+        });
+    }, []);
+    const more = useCallback(
+        (list: string) =>
+            setView((current) => ({ ...current, more: new Map(current.more).set(list, (current.more.get(list) ?? 0) + STEP_BUDGET) })),
+        [],
+    );
+    /*
+     | What is drawn: the run's own steps, or the one step the reader opened
+     | the timeline from, and of each open list what the budget leaves it.
+     */
+    const fromEntry = view.drawnFrom !== null ? index?.entries.get(view.drawnFrom) : undefined;
+    const drawnFrom = fromEntry !== undefined && fromEntry.depth > 0 ? fromEntry : null;
+    const base = drawnFrom === null ? 0 : drawnFrom.depth - 1;
+    const tops = useMemo(() => (drawnFrom !== null ? [drawnFrom] : (index?.root.children ?? [])), [drawnFrom, index]);
+    const topList = drawnFrom !== null ? listKey('from', drawnFrom.key) : listKey('steps', index?.root.key ?? '');
+    const drawn = useMemo(
+        () => drawnCounts(tops, topList, { steps: view.steps, attempts: view.attempts }, view.more, base),
+        [tops, topList, view.steps, view.attempts, view.more, base],
+    );
+    const topsDrawn = drawn.get(topList) ?? 0;
     const selectable = onSelect !== undefined;
     const answering = onAnswer !== undefined;
     const steers = onSteer !== undefined;
@@ -491,6 +626,9 @@ export function RunTimeline({
             runId: runId ?? '',
             select: selectable ? select : undefined,
             toggle,
+            openFrom,
+            more,
+            base,
             answer: answering ? answer : undefined,
             sentAnswer: answers.pending,
             answerError: answers.failure,
@@ -508,6 +646,9 @@ export function RunTimeline({
             selectable,
             select,
             toggle,
+            openFrom,
+            more,
+            base,
             answering,
             answer,
             answers.pending,
@@ -522,10 +663,9 @@ export function RunTimeline({
         ],
     );
 
-    const tops = index?.root.children ?? [];
     const ended = run !== null && isEnded(run.status);
     const passed = useMemo(() => passedSteps(tops.map((top) => top.step), ended), [tops, ended]);
-    const open = useMemo<OpenSets>(() => ({ steps: view.steps, attempts: view.attempts }), [view.steps, view.attempts]);
+    const open = useMemo<OpenSets>(() => ({ steps: view.steps, attempts: view.attempts, drawn }), [view.steps, view.attempts, drawn]);
     /** The run's own steps with something open in their branch, which alone take the open keys. */
     const openTops = useMemo(() => {
         const found = new Set<string | null>();
@@ -572,6 +712,21 @@ export function RunTimeline({
 
     const showsLoading = loading && run === null;
     const hasSteps = tops.length > 0;
+    const listId = JSON.stringify([runId, drawnFrom?.key ?? null]);
+
+    /* Once drawn from another step, the first step drawn takes focus: its name, or the step itself. */
+    useLayoutEffect(() => {
+        if (!focusOnceDrawn.current) {
+            return;
+        }
+
+        focusOnceDrawn.current = false;
+
+        const first = list.current?.querySelector<HTMLElement>(':scope > li');
+        const name = first?.querySelector<HTMLElement>('[data-timeline-focus]');
+
+        (name?.closest('[data-step-id]') === first ? name : first)?.focus();
+    });
 
     useEffect(() => {
         if (typeof ResizeObserver === 'undefined') {
@@ -587,7 +742,7 @@ export function RunTimeline({
         }
 
         return () => observer.disconnect();
-    }, [layout, runId, hasSteps]);
+    }, [layout, listId, hasSteps]);
 
     return (
         <TimelineContext.Provider value={context}>
@@ -616,28 +771,39 @@ export function RunTimeline({
                     {answerError && answers.failure === null ? <NotTaken title="The answer was not taken" text={answerError} /> : null}
                     {steerNow.text !== null && steeredHere === null ? <NotTaken title="The step was not steered" text={steerNow.text} /> : null}
                     {showsLoading ? <Loading /> : null}
-                    {run !== null && hasSteps ? (
+                    {index !== null && drawnFrom !== null ? <LevelsAbove index={index} from={drawnFrom} openFrom={openFrom} /> : null}
+                    {run !== null && index !== null && hasSteps ? (
                         <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
-                            <ol
-                                key={runId ?? ''}
-                                ref={list}
-                                role="list"
-                                aria-label={plainText(label ?? run.name)}
-                                onKeyDown={onKeyDown}
-                                className="flex flex-col"
-                            >
-                                {tops.map((top, position) => (
-                                    <StepItem
-                                        key={top.key}
-                                        entry={top}
-                                        passed={position < tops.length - 1 || ended ? passed[position] : null}
-                                        open={openTops.has(top.key) ? open : NOTHING_OPEN}
-                                        selectedKey={selectedTop === top.key ? selectedKey : null}
-                                        place={JSON.stringify([runId, position])}
-                                    />
-                                ))}
-                            </ol>
-                            {ended ? <End index={index!} /> : null}
+                            <HistoryContext.Provider value={drawnFrom?.history ?? false}>
+                                <ol
+                                    key={listId}
+                                    ref={list}
+                                    role="list"
+                                    aria-label={plainText(label ?? index.root.texts.name)}
+                                    onKeyDown={onKeyDown}
+                                    className="flex flex-col"
+                                >
+                                    {tops.slice(0, topsDrawn).map((top, position) => (
+                                        <StepItem
+                                            key={top.key}
+                                            entry={top}
+                                            passed={drawnFrom === null && (position < tops.length - 1 || ended) ? passed[position] : null}
+                                            open={openTops.has(top.top) ? open : NOTHING_OPEN}
+                                            selectedKey={selectedTop === top.top ? selectedKey : null}
+                                            place={JSON.stringify([runId, drawnFrom?.key ?? null, position])}
+                                        />
+                                    ))}
+                                </ol>
+                            </HistoryContext.Provider>
+                            {topsDrawn < tops.length ? (
+                                <MoreSteps
+                                    rest={tops.length - topsDrawn}
+                                    what={['step', 'steps']}
+                                    label="the run’s steps"
+                                    onMore={() => more(topList)}
+                                />
+                            ) : null}
+                            {ended && drawnFrom === null ? <End index={index} /> : null}
                         </div>
                     ) : null}
                     {index !== null && !hasSteps && ended ? <End index={index} /> : null}

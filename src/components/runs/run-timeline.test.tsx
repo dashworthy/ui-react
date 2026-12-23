@@ -1089,6 +1089,85 @@ describe('RunTimeline with values the model does not expect', () => {
     });
 });
 
+describe('RunTimeline with text that is not a string', () => {
+    /*
+     | A host's adapter may pass an object, a number or null where text goes:
+     | an Error as a reason, a count as an activity. The timeline makes each
+     | text field text once, as it indexes the run: a string as it is, a
+     | number written out, and anything else as no text. A step with no
+     | name shows its id.
+     */
+    const thing = { message: 'boom' } as unknown as string;
+    const done = { start: at(0), end: at(5) };
+
+    it.each([
+        ['an object as a failed step’s reason', node('build', 'failed', { ...done, reason: thing })],
+        ['an object as a waiting gate’s question', node('build', 'needs-person', { start: at(0), gate: { question: thing } })],
+        ['an object as who answered a gate', node('build', 'done', { ...done, gate: { question: 'Ship it?', answer: 'approve', by: thing } })],
+        ['an object as why a gate was answered', node('build', 'done', { ...done, gate: { question: 'Ship it?', answer: 'approve', reason: thing } })],
+        ['an object as the name of who ran a step', node('build', 'done', { ...done, by: { name: thing, kind: 'worker' } })],
+        ['an object as what who ran a step ran on', node('build', 'done', { ...done, by: { name: 'ci', caption: thing } })],
+        ['an object as a step’s caption', node('build', 'done', { ...done, caption: thing })],
+        ['an object as a handoff’s text', node('build', 'done', { ...done, handoff: { from: 'build', text: thing } })],
+        ['an object as a step’s name', node('build', 'done', { ...done, name: thing })],
+        ['an object as a step’s activity', node('build', 'running', { start: at(0), activity: thing })],
+    ])('draws a step with %s', (_case, built) => {
+        render(<RunTimeline run={run([built])} now={T0 + 10_000} onAnswer={() => {}} onSteer={() => {}} onSelect={() => {}} />);
+
+        expect(step('build')).not.toHaveTextContent('[object Object]');
+        expect(screen.getByRole('button', { name: 'build' })).toBeInTheDocument();
+    });
+
+    it('draws an ended run with an object as its reason', () => {
+        render(<RunTimeline run={run([node('build', 'failed', done)], { status: 'failed', end: at(5), reason: thing })} now={T0 + 10_000} />);
+
+        expect(document.querySelector('[data-part="end"]')).toHaveTextContent('Failed');
+        expect(document.querySelector('[data-part="end-reason"]')).toBeNull();
+    });
+
+    it('writes a number given as an activity, or as a stopped step’s reason', () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('count', 'done', { ...done, activity: 7 as unknown as string }),
+                    node('halt', 'stopped', { start: at(6), end: at(7), reason: 404 as unknown as string }),
+                ])}
+                now={T0 + 10_000}
+            />,
+        );
+
+        expect(partOf('count', 'outcome')).toHaveTextContent('7');
+        expect(partOf('count', 'outcome')).toHaveAttribute('title', '7');
+        expect(partOf('halt', 'outcome')).toHaveTextContent('404');
+    });
+
+    it('names a step with no name by its id, on its gate’s buttons and on Retry', () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('sign-off', 'needs-person', { start: at(0), name: null as unknown as string, gate: { question: 'Ship it?' } }),
+                    node('build', 'failed', { ...done, name: null as unknown as string }),
+                ])}
+                now={T0 + 10_000}
+                onAnswer={() => {}}
+                onSteer={() => {}}
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'Approve sign-off' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reject sign-off' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Retry build' })).toBeInTheDocument();
+        expect(within(step('build')).getByText('build')).toHaveAttribute('dir', 'auto');
+        expect(within(step('build')).getByTitle('build')).toBeInTheDocument();
+    });
+
+    it('names the list by the run’s id when the run has no name and the app passes no label', () => {
+        render(<RunTimeline run={run([node('build', 'done', done)], { name: null as unknown as string })} now={T0 + 10_000} />);
+
+        expect(screen.getByRole('list', { name: 'Run 81' })).toBeInTheDocument();
+    });
+});
+
 describe('RunTimeline isolates the data’s text', () => {
     /*
      | A right-to-left override in a name would reverse the words after it.
@@ -1116,9 +1195,24 @@ describe('RunTimeline isolates the data’s text', () => {
         const isolated = [...handoff.querySelectorAll('[dir="auto"]')].map((element) => element.textContent);
 
         expect(isolated).toEqual(['Plan‮', 'approved by security']);
-        expect(handoff).toHaveAttribute('title', 'From Plan: approved by security');
+        expect(handoff).toHaveAttribute('title', 'From \u2068Plan\u2069: \u2068approved by security\u2069');
         expect(screen.getByRole('button', { name: 'Approve Ship' })).toHaveAttribute('aria-label', 'Approve Ship');
         expect(screen.getByRole('list', { name: 'Run 81' })).toBeInTheDocument();
+    });
+
+    /* The security review's case: a mark is stripped from a title, and the data in it is set apart from the view's words. */
+    it('sets the data apart in a handoff’s title, without the right-to-left mark', () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('plan', 'done', { name: 'Plan\u200F', start: at(0), end: at(5) }),
+                    node('ship', 'done', { start: at(6), end: at(7), handoff: { from: 'plan', text: 'approved\u200F' } }),
+                ])}
+                now={T0 + 10_000}
+            />,
+        );
+
+        expect(partOf('ship', 'handoff')).toHaveAttribute('title', 'From \u2068Plan\u2069: \u2068approved\u2069');
     });
 });
 

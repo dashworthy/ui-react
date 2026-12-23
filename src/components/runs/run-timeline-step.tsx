@@ -1,6 +1,7 @@
 import {
     BotIcon,
     ChevronRightIcon,
+    ChevronsDownIcon,
     CircleAlertIcon,
     CircleCheckIcon,
     CircleXIcon,
@@ -25,17 +26,17 @@ import {
     useState,
     useSyncExternalStore,
 } from 'react';
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent } from 'react';
 import { formatAgo, formatClockTime, formatDuration, formatMoment } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
-import { attemptNumber, attemptText, gateOf, passedSteps } from '../../lib/runs/run-timeline';
-import type { ShownGate, TimelineEntry } from '../../lib/runs/run-timeline';
+import { attemptNumber, attemptText, listKey, passedSteps, STEP_BUDGET } from '../../lib/runs/run-timeline';
+import type { ShownGate, StepTexts, TimelineEntry } from '../../lib/runs/run-timeline';
 import { useSettledClick } from '../../lib/runs/settled-click';
 import { statusIcon, statusLabel } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { isolate, plainText } from '../../lib/runs/text';
 import { isMomentMs, spanMs } from '../../lib/runs/time';
 import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
-import type { RunActor, RunAnswer, RunStatus, RunSteer, RunTimelineStep, SequenceParticipantKind } from '../../lib/runs/types';
+import type { RunAnswer, RunStatus, RunSteer, RunTimelineStep, SequenceParticipantKind } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
 import { Alert, AlertTitle } from '../alert';
 import { Badge } from '../badge';
@@ -56,13 +57,17 @@ export type TimelineClock = {
 /** Which of a step's lists a key opens: its sub-steps, or its earlier attempts. Each has its own set of keys. */
 export type OpenKind = 'steps' | 'attempts';
 
-/** The keys of the steps whose sub-steps, and whose earlier attempts, show. */
+/**
+ * The keys of the steps whose sub-steps, and whose earlier attempts, show,
+ * and how many of each open list are drawn, by `listKey` (see `drawnCounts`).
+ */
 export type OpenSets = {
     readonly steps: ReadonlySet<string>;
     readonly attempts: ReadonlySet<string>;
+    readonly drawn: ReadonlyMap<string, number>;
 };
 
-export const NOTHING_OPEN: OpenSets = { steps: new Set(), attempts: new Set() };
+export const NOTHING_OPEN: OpenSets = { steps: new Set(), attempts: new Set(), drawn: new Map() };
 
 export type TimelineContextValue = {
     clock: TimelineClock;
@@ -79,6 +84,12 @@ export type TimelineContextValue = {
     select?: (step: RunTimelineStep, key: string) => void;
     /** Opens or closes a step's sub-steps or its earlier attempts, by its entry's key. */
     toggle: (kind: OpenKind, key: string) => void;
+    /** Draws the timeline from a step, by its entry's key, with its lists open: for one too deep to open in place. */
+    openFrom: (key: string) => void;
+    /** Draws up to `STEP_BUDGET` more of a list, by its `listKey`. */
+    more: (list: string) => void;
+    /** The depth over the drawing's first level: 0 for the run, else one less than the step it is drawn from. */
+    base: number;
     /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`). */
     answer?: (gate: string, step: RunTimelineStep, answer: RunAnswer) => void;
     /** The answer sent to a gate that still waits on the host, or null (see `useActionLatch`). */
@@ -103,7 +114,7 @@ export const TimelineContext = createContext<TimelineContextValue | null>(null);
  * True under an earlier attempt, at any depth: what is drawn there is
  * history, so it offers no answer and no steering.
  */
-const HistoryContext = createContext(false);
+export const HistoryContext = createContext(false);
 
 function useTimeline(): TimelineContextValue {
     return useContext(TimelineContext)!;
@@ -291,12 +302,12 @@ const KINDS: Readonly<Record<string, { icon: LucideIcon; text: string }>> = Obje
 );
 
 /** Who or what ran a step: its kind's icon, its name, and what it ran on. */
-function By({ actor }: { actor: RunActor }) {
+function By({ actor }: { actor: NonNullable<StepTexts['by']> }) {
     const kind = actor.kind && Object.hasOwn(KINDS, actor.kind) ? KINDS[actor.kind] : null;
     const Icon = kind?.icon;
 
     return (
-        <span data-part="by" data-kind={actor.kind ?? undefined} className="inline-flex min-w-0 items-center gap-1">
+        <span data-part="by" data-kind={actor.kind || undefined} className="inline-flex min-w-0 items-center gap-1">
             <span>by </span>
             {Icon ? <Icon aria-hidden="true" className="size-3 shrink-0" /> : null}
             <span className="truncate font-medium text-foreground">
@@ -380,9 +391,9 @@ function Failure({ text }: { text: string }) {
  * for a failed step; for the rest the last thing it did, or why it was
  * stopped. A gate still waiting says it in its own box.
  */
-function Outcome({ step, gate }: { step: RunTimelineStep; gate: ShownGate | null }) {
+function Outcome({ step, texts, gate }: { step: RunTimelineStep; texts: StepTexts; gate: ShownGate | null }) {
     if (step.status === 'failed') {
-        const message = step.reason || step.activity;
+        const message = texts.reason || texts.activity;
 
         return message ? <Failure text={message} /> : null;
     }
@@ -391,7 +402,7 @@ function Outcome({ step, gate }: { step: RunTimelineStep; gate: ShownGate | null
         return null;
     }
 
-    const text = (step.status === 'stopped' && step.reason) || step.activity;
+    const text = (step.status === 'stopped' && texts.reason) || texts.activity;
 
     return text ? (
         <p data-part="outcome" title={plainText(text)} className="mt-1 truncate text-sm">
@@ -400,21 +411,24 @@ function Outcome({ step, gate }: { step: RunTimelineStep; gate: ShownGate | null
     ) : null;
 }
 
-/** The handoff a step was given, and the step that gave it when it is in the run, each set apart. */
-function Handoff({ step }: { step: RunTimelineStep }) {
+/**
+ * The handoff a step was given, and the step that gave it when it is in the
+ * run, each set apart: isolated where they show, and in the title, which
+ * joins them with the view's own words (see `isolate`).
+ */
+function Handoff({ handoff }: { handoff: StepTexts['handoff'] }) {
     const { nameOf } = useTimeline();
-    const handoff = step.handoff;
-    const giver = typeof handoff?.from === 'string' ? nameOf(handoff.from) : null;
-    const text = handoff?.text ?? null;
+    const giver = handoff?.from != null ? nameOf(handoff.from) : null;
+    const text = handoff?.text ?? '';
 
-    if (!handoff || (!giver && !text)) {
+    if (handoff === null || (!giver && !text)) {
         return null;
     }
 
-    const line = `${giver ? `From ${giver}` : 'Handed on'}${text ? `: ${text}` : ''}`;
+    const title = `${giver ? `From ${isolate(plainText(giver))}` : 'Handed on'}${text ? `: ${isolate(plainText(text))}` : ''}`;
 
     return (
-        <p data-part="handoff" title={plainText(line)} className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        <p data-part="handoff" title={title} className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
             <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">
                 {giver ? (
@@ -465,13 +479,25 @@ const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
  * once the buttons have stood half a second where they are (see
  * `useSettledClick`). Once the gate moves on, focus goes back to its step.
  */
-function GateAnswers({ step, gate, place, handBack }: { step: RunTimelineStep; gate: string; place: string; handBack: () => void }) {
+function GateAnswers({
+    step,
+    stepName,
+    gate,
+    place,
+    handBack,
+}: {
+    step: RunTimelineStep;
+    stepName: string;
+    gate: string;
+    place: string;
+    handBack: () => void;
+}) {
     const { answer, sentAnswer, answerError } = useTimeline();
     const buttons = useRef<HTMLDivElement>(null);
     const settled = useSettledClick(place, buttons);
     const sending = sentAnswer(gate);
     const attempt = attemptNumber(step);
-    const name = attempt > 1 ? `${plainText(step.name)}, attempt ${attempt}` : plainText(step.name);
+    const name = attempt > 1 ? `${stepName}, attempt ${attempt}` : stepName;
 
     useHandBackFocus([buttons], handBack);
 
@@ -551,12 +577,15 @@ function AnswerBadge({ gate }: { gate: ShownGate }) {
  */
 function Gate({
     step,
+    stepName,
     entryKey,
     gate,
     place,
     handBack,
 }: {
     step: RunTimelineStep;
+    /** Its step's name, for a label (see `plainText`). */
+    stepName: string;
     entryKey: string;
     gate: ShownGate;
     place: string;
@@ -589,8 +618,9 @@ function Gate({
                 {question}
                 {answer ? (
                     <GateAnswers
-                        key={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, gate.question, plainText(step.name)])}
+                        key={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, gate.question, stepName])}
                         step={step}
+                        stepName={stepName}
                         gate={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1])}
                         place={place}
                         handBack={handBack}
@@ -679,6 +709,66 @@ function Disclosure({
     );
 }
 
+/**
+ * In place of a step's lists, `FOLD_DEPTH` levels or more under the step
+ * the timeline is drawn from: draws the timeline from this step instead,
+ * as the run tree's fold does, and says how many more are nested and the
+ * most urgent status among them. Its title sets the name apart (see
+ * `isolate`).
+ */
+function OpenFromHere({ entry, name, onOpen }: { entry: TimelineEntry; name: string; onOpen: () => void }) {
+    const shown = entry.urgent !== null && entry.urgent !== 'done' ? entry.urgent : null;
+    const UrgentIcon = shown === null ? null : statusIcon(shown);
+    const most = shown === null ? '' : `, most urgent: ${statusLabel(shown)}`;
+    const label = (named: string) => `Open from ${named}, ${entry.nested} more nested${most}`;
+
+    return (
+        <button
+            type="button"
+            data-part="open-from"
+            data-opens-from={true}
+            data-urgent={shown ?? undefined}
+            aria-label={label(name)}
+            title={label(isolate(name))}
+            onClick={onOpen}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+        >
+            <ChevronsDownIcon aria-hidden="true" className="size-3.5" />
+            Open from here · {entry.nested} more
+            {UrgentIcon !== null ? (
+                <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                    <span aria-hidden="true">·</span>
+                    <UrgentIcon aria-hidden="true" className="size-3.5" />
+                    {statusLabel(shown!)}
+                </span>
+            ) : null}
+        </button>
+    );
+}
+
+/**
+ * Under a list drawn in part (see `STEP_BUDGET`): how many more it holds,
+ * and a button that draws up to `STEP_BUDGET` more. `what` names one and
+ * many of what it holds; `label` names the list, for the button's name.
+ */
+export function MoreSteps({ rest, what, label, onMore }: { rest: number; what: [string, string]; label: string; onMore: () => void }) {
+    const next = Math.min(rest, STEP_BUDGET);
+
+    return (
+        <p data-part="more-steps" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>{count(rest, `more ${what[0]}`, `more ${what[1]}`)} not drawn</span>
+            <button
+                type="button"
+                aria-label={`Show ${next} more of ${label}`}
+                onClick={onMore}
+                className="cursor-pointer rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+            >
+                Show {next} more
+            </button>
+        </p>
+    );
+}
+
 export type StepItemProps = {
     entry: TimelineEntry;
     /** Whether the run has gone on from it, for the connector under it; null to draw none. */
@@ -695,9 +785,6 @@ export type StepItemProps = {
     place: string;
 };
 
-/** The text of a list's key: what a step's name is in a title or a label, without bidirectional controls. */
-const labelOf = (name: ReactNode) => plainText(String(name));
-
 /**
  * One step of the timeline, a list item: its marker and connector on the
  * rail; its name, what it is, its visit and attempt, and how long it took;
@@ -706,8 +793,11 @@ const labelOf = (name: ReactNode) => plainText(String(name));
  * attempts and sub-steps behind buttons, each a list of steps drawn alike.
  * It reads all it shows of its branch from its index entry, so it draws
  * again only when its props change, and a tick redraws its times alone.
- * Past `FOLD_DEPTH`, its sub-steps start folded, behind a stub that counts
- * what is nested and opens one level at a time.
+ * `FOLD_DEPTH` levels or more under the step the timeline is drawn from,
+ * it opens neither list in place, and offers to draw the timeline from
+ * itself instead. A list draws what the budget leaves it (see
+ * `drawnCounts`): a part, with how many more, or, with none left, none,
+ * its button folded with its count.
  */
 export const StepItem = memo(function StepItem({ entry, passed, open, selectedKey, place }: StepItemProps) {
     const timeline = useTimeline();
@@ -717,21 +807,27 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
     const nameButton = useRef<HTMLButtonElement>(null);
     const [fadesIn] = useState(timeline.settled);
     const handBack = useCallback(() => (nameButton.current ?? item.current)?.focus(), []);
-    const { step, depth, children, attempt, key } = entry;
-    const small = depth > 1;
+    const { step, depth, children, attempt, key, texts, gate } = entry;
+    const level = depth - timeline.base;
+    const small = level > 1;
+    const deep = level >= FOLD_DEPTH;
     const earlier = attempt === null ? entry.attempts : [];
-    const childrenOpen = children.length > 0 && open.steps.has(key);
-    const attemptsOpen = earlier.length > 0 && open.attempts.has(key);
-    const gate = gateOf(step);
+    const childrenList = listKey('steps', key);
+    const attemptsList = listKey('attempts', key);
+    /* Open as the reader or the run left it; drawn, in part or whole, when the budget leaves it some. */
+    const childrenOpen = !deep && children.length > 0 && open.steps.has(key);
+    const attemptsOpen = !deep && earlier.length > 0 && open.attempts.has(key);
+    const childrenDrawn = childrenOpen ? (open.drawn.get(childrenList) ?? 0) : 0;
+    const attemptsDrawn = attemptsOpen ? (open.drawn.get(attemptsList) ?? 0) : 0;
     const start = entry.span.start;
-    const title = attempt !== null ? `Attempt ${attempt}` : step.name;
-    const titleText = labelOf(title);
-    const name = labelOf(step.name);
+    const title = attempt !== null ? `Attempt ${attempt}` : texts.name;
+    const titleText = plainText(title);
+    const name = plainText(texts.name);
     const attemptBadge = attempt === null ? attemptText(step) : null;
     const selected = selectedKey === key;
     /* What the run has yet to reach reads quieter than what happened, in a muted colour still 4.5:1 or more. */
     const ahead = step.status === 'not-started';
-    const { select, toggle, steer, steerCount, steerError } = timeline;
+    const { select, toggle, openFrom, more, steer, steerCount, steerError } = timeline;
     const steerHere = useCallback((node: RunTimelineStep, given: RunSteer) => steer?.(key, node, given), [steer, key]);
     /** A click on the step selects it; one on its buttons, or on a step under it, does not. */
     const onClick = select
@@ -743,12 +839,14 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
               }
           }
         : undefined;
-    const childrenPassed = childrenOpen ? passedSteps(children.map((child) => child.step), false) : [];
-    const stub = depth >= FOLD_DEPTH && !childrenOpen;
-    const branches = step.parallel ? ['parallel branch', 'parallel branches'] : ['sub-step', 'sub-steps'];
-    const childrenText = stub ? `${entry.size} more nested` : count(children.length, branches[0], branches[1]);
-    const childrenLabel = stub ? `${childrenText} under ${name}` : `${childrenText} of ${name}`;
+    const childrenPassed = childrenDrawn > 0 ? passedSteps(children.map((child) => child.step), false) : [];
+    const branches: [string, string] = step.parallel ? ['parallel branch', 'parallel branches'] : ['sub-step', 'sub-steps'];
+    const childrenText = count(children.length, branches[0], branches[1]);
+    const childrenName = `${step.parallel ? 'Parallel branches' : 'Sub-steps'} of ${name}`;
     const attemptsText = count(earlier.length, 'earlier attempt', 'earlier attempts');
+    /* A list open but left none by the budget shows folded, and a press draws it. */
+    const onChildren = childrenOpen && childrenDrawn === 0 ? () => more(childrenList) : () => toggle('steps', key);
+    const onAttempts = attemptsOpen && attemptsDrawn === 0 ? () => more(attemptsList) : () => toggle('attempts', key);
 
     return (
         <li
@@ -796,9 +894,9 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                                 <Isolated>{title}</Isolated>
                             </span>
                         )}
-                        {step.caption ? (
+                        {texts.caption ? (
                             <span className="text-xs text-muted-foreground">
-                                <Isolated>{step.caption}</Isolated>
+                                <Isolated>{texts.caption}</Isolated>
                             </span>
                         ) : null}
                         {(step.visit ?? 1) > 1 ? (
@@ -819,13 +917,13 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                     <span data-part="status" className={cn('font-medium', !ahead && 'text-foreground')}>
                         <Isolated>{statusLabel(step.status)}</Isolated>
                     </span>
-                    {step.by ? <By actor={step.by} /> : null}
+                    {texts.by ? <By actor={texts.by} /> : null}
                     {start !== null ? <Started at={start} /> : null}
                 </Facts>
 
-                <Outcome step={step} gate={gate} />
-                <Handoff step={step} />
-                {gate ? <Gate step={step} entryKey={key} gate={gate} place={place} handBack={handBack} /> : null}
+                <Outcome step={step} texts={texts} gate={gate} />
+                <Handoff handoff={texts.handoff} />
+                {gate ? <Gate step={step} stepName={name} entryKey={key} gate={gate} place={place} handBack={handBack} /> : null}
                 {steer && !history ? (
                     <SteerButtons node={step} onSteer={steerHere} handBackFocus={handBack} place={place} failures={steerCount} />
                 ) : null}
@@ -835,29 +933,35 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
 
                 {earlier.length > 0 || children.length > 0 ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
-                        {earlier.length > 0 ? (
-                            <Disclosure
-                                open={attemptsOpen}
-                                controls={`${idBase}-attempts`}
-                                text={attemptsText}
-                                label={`${attemptsText} of ${name}`}
-                                onToggle={() => toggle('attempts', key)}
-                            />
-                        ) : null}
-                        {children.length > 0 ? (
-                            <Disclosure
-                                open={childrenOpen}
-                                controls={`${idBase}-steps`}
-                                text={childrenText}
-                                label={childrenLabel}
-                                urgent={entry.urgent}
-                                onToggle={() => toggle('steps', key)}
-                            />
-                        ) : null}
+                        {deep ? (
+                            <OpenFromHere entry={entry} name={name} onOpen={() => openFrom(key)} />
+                        ) : (
+                            <>
+                                {earlier.length > 0 ? (
+                                    <Disclosure
+                                        open={attemptsDrawn > 0}
+                                        controls={`${idBase}-attempts`}
+                                        text={attemptsText}
+                                        label={`${attemptsText} of ${name}`}
+                                        onToggle={onAttempts}
+                                    />
+                                ) : null}
+                                {children.length > 0 ? (
+                                    <Disclosure
+                                        open={childrenDrawn > 0}
+                                        controls={`${idBase}-steps`}
+                                        text={childrenText}
+                                        label={`${childrenText} of ${name}`}
+                                        urgent={entry.urgent}
+                                        onToggle={onChildren}
+                                    />
+                                ) : null}
+                            </>
+                        )}
                     </div>
                 ) : null}
 
-                {attemptsOpen ? (
+                {attemptsDrawn > 0 ? (
                     <HistoryContext.Provider value={true}>
                         <ol
                             id={`${idBase}-attempts`}
@@ -865,7 +969,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                             aria-label={`Earlier attempts of ${name}`}
                             className="mt-2 flex flex-col rounded-md border border-dashed p-3"
                         >
-                            {earlier.map((each, index) => (
+                            {earlier.slice(0, attemptsDrawn).map((each, index) => (
                                 <StepItem
                                     key={each.key}
                                     entry={each}
@@ -876,27 +980,40 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                                 />
                             ))}
                         </ol>
+                        {attemptsDrawn < earlier.length ? (
+                            <MoreSteps
+                                rest={earlier.length - attemptsDrawn}
+                                what={['earlier attempt', 'earlier attempts']}
+                                label={`the earlier attempts of ${name}`}
+                                onMore={() => more(attemptsList)}
+                            />
+                        ) : null}
                     </HistoryContext.Provider>
                 ) : null}
 
-                {childrenOpen ? (
-                    <ol
-                        id={`${idBase}-steps`}
-                        role="list"
-                        aria-label={`${step.parallel ? 'Parallel branches' : 'Sub-steps'} of ${name}`}
-                        className="mt-3 flex flex-col"
-                    >
-                        {children.map((child, index) => (
-                            <StepItem
-                                key={child.key}
-                                entry={child}
-                                passed={index < children.length - 1 ? childrenPassed[index] : null}
-                                open={open}
-                                selectedKey={selectedKey}
-                                place={`${place}/${index}`}
+                {childrenDrawn > 0 ? (
+                    <>
+                        <ol id={`${idBase}-steps`} role="list" aria-label={childrenName} className="mt-3 flex flex-col">
+                            {children.slice(0, childrenDrawn).map((child, index) => (
+                                <StepItem
+                                    key={child.key}
+                                    entry={child}
+                                    passed={index < children.length - 1 ? childrenPassed[index] : null}
+                                    open={open}
+                                    selectedKey={selectedKey}
+                                    place={`${place}/${index}`}
+                                />
+                            ))}
+                        </ol>
+                        {childrenDrawn < children.length ? (
+                            <MoreSteps
+                                rest={children.length - childrenDrawn}
+                                what={branches}
+                                label={`the ${childrenName.charAt(0).toLowerCase()}${childrenName.slice(1)}`}
+                                onMore={() => more(childrenList)}
                             />
-                        ))}
-                    </ol>
+                        ) : null}
+                    </>
                 ) : null}
             </div>
         </li>

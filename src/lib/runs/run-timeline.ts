@@ -1,8 +1,8 @@
 import { isKnownStatus, statusLabel } from './status';
-import { cutText, plainText } from './text';
+import { cutText, dataText, nodeName, plainText } from './text';
 import { spanOf, toMs } from './time';
 import type { RunSpan } from './time';
-import { flattenRun, indexRun, rollUpSpan } from './tree';
+import { FOLD_DEPTH, flattenRun, indexRun, rollUpSpan } from './tree';
 import type { RunIndex, SpanParts } from './tree';
 import type { RunAnswer, RunStatus, RunTimelineStep } from './types';
 
@@ -101,12 +101,17 @@ export type ShownGate = {
     waiting: boolean;
 };
 
+/** Text from the data (see `dataText`), or null when it makes none. */
+const textOrNull = (value: unknown): string | null => dataText(value) || null;
+
 /**
  * The gate a step waits at or waited at: its own `gate`, or for a step that
  * needs a person and carries none, as a run tree's gate does, a gate asking
  * the step's `reason`. Null for a step with neither. Only `approve` and
  * `reject` are answers it knows; an empty answer is none, so the gate still
  * waits, and any other was answered in words the view shows as they are.
+ * Its texts are made text (see `dataText`): one that is not a string or a
+ * number is none.
  */
 export function gateOf(step: RunTimelineStep): ShownGate | null {
     const gate = typeof step.gate === 'object' && step.gate !== null ? step.gate : null;
@@ -117,15 +122,59 @@ export function gateOf(step: RunTimelineStep): ShownGate | null {
 
     const given = givenAnswer(gate?.answer);
     const answer = knownAnswer(given);
+    const asked = gate?.question;
 
     return {
-        question: gate?.question ?? (step.status === 'needs-person' ? (step.reason ?? null) : null),
+        question:
+            asked !== undefined && asked !== null
+                ? textOrNull(asked)
+                : step.status === 'needs-person'
+                  ? textOrNull(step.reason)
+                  : null,
         answer,
         otherAnswer: given !== null && answer === null ? cutText(given, OTHER_ANSWER_LENGTH) : null,
-        by: gate?.by ?? null,
+        by: textOrNull(gate?.by),
         at: toMs(gate?.at),
-        reason: gate?.reason ?? null,
+        reason: textOrNull(gate?.reason),
         waiting: step.status === 'needs-person' && given === null,
+    };
+}
+
+/**
+ * A step's texts as the timeline shows them, each made text once, as the
+ * run is indexed (see `dataText`): a string as it is, a number written out,
+ * and anything else (null, an object, an Error) as no text. A view draws
+ * these, never the data's own values, so nothing a host sends is drawn as
+ * an element's child.
+ */
+export type StepTexts = {
+    /** Its name, or its id when it has none (see `nodeName`). */
+    readonly name: string;
+    readonly caption: string;
+    readonly reason: string;
+    readonly activity: string;
+    /** Who or what ran it, with what it ran on and its kind; null when the data names neither. */
+    readonly by: { readonly name: string; readonly caption: string; readonly kind: string } | null;
+    /** The handoff it was given: the id of the step that gave it (null for none) and its text; null for no handoff. */
+    readonly handoff: { readonly from: string | null; readonly text: string } | null;
+};
+
+/** A step's texts (see `StepTexts`). */
+export function stepTexts(step: RunTimelineStep): StepTexts {
+    const by: unknown = step.by;
+    const actor = typeof by === 'object' && by !== null ? (by as Record<string, unknown>) : { name: by };
+    const ran = { name: dataText(actor.name), caption: dataText(actor.caption), kind: dataText(actor.kind) };
+    const handoff: unknown = step.handoff;
+    const handed = typeof handoff === 'object' && handoff !== null ? (handoff as Record<string, unknown>) : null;
+
+    return {
+        name: nodeName(step),
+        caption: dataText(step.caption),
+        reason: dataText(step.reason),
+        activity: dataText(step.activity),
+        by: ran.name !== '' || ran.caption !== '' ? ran : null,
+        handoff:
+            handed === null ? null : { from: typeof handed.from === 'string' ? handed.from : null, text: dataText(handed.text) },
     };
 }
 
@@ -184,14 +233,14 @@ function stateOf(step: RunTimelineStep): StepState {
     const shown = gateOf(step);
 
     return {
-        name: step.name,
+        name: nodeName(step),
         status: step.status,
         attempt: attemptNumber(step),
         maxAttempts: step.maxAttempts ?? null,
         visit: typeof step.visit === 'number' && Number.isFinite(step.visit) ? step.visit : 1,
         asks: shown !== null && shown.waiting ? (shown.question ?? '') : null,
         answer: givenAnswer(gate?.answer),
-        answeredBy: gate?.by ?? null,
+        answeredBy: textOrNull(gate?.by),
     };
 }
 
@@ -308,6 +357,12 @@ export type TimelineEntry = {
     readonly key: string;
     /** How far under the run it sits: 1 for the run's own steps; an earlier attempt sits one under its step. */
     readonly depth: number;
+    /** The key of the step it is under, or of the step it is an earlier attempt of; null for the run. */
+    readonly parent: string | null;
+    /** Its texts, made text once (see `StepTexts`). */
+    readonly texts: StepTexts;
+    /** Its gate, read once (see `gateOf`). */
+    readonly gate: ShownGate | null;
     /** The key of the run's own step it is under, its own for one of those; null for the run. */
     readonly top: string | null;
     /** True for an earlier attempt and every step under one: history, which the view does not act on. */
@@ -320,6 +375,8 @@ export type TimelineEntry = {
     readonly attempt: number | null;
     /** How many steps are under it. */
     readonly size: number;
+    /** How many entries are under it: its sub-steps and its earlier attempts, with all that is under each. */
+    readonly nested: number;
     /** The most urgent status under it, not its own, or null with nothing under it. */
     readonly urgent: RunStatus | null;
     /** What its branch's time is made of: `spanAt(entry.span, now)` is its span as of now. */
@@ -384,6 +441,8 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
     const alerts = new Map<string, RunStatus>();
     const owners: MutableEntry[] = [];
     const lists: TimelineEntry[][] = [];
+    /* Every entry as it is made, with the one it is under: each comes after that one. */
+    const order: [MutableEntry, MutableEntry | null][] = [];
 
     /*
      | Takes one scope in: the run, or an earlier attempt and what is under
@@ -412,12 +471,16 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
                 step,
                 key,
                 depth,
+                parent: (parent ?? owner)?.key ?? null,
+                texts: stepTexts(step),
+                gate: gateOf(step),
                 top,
                 history,
                 children: [],
                 attempts: [],
                 attempt: parent === null ? attempt : null,
                 size: indexed.size,
+                nested: 0,
                 urgent: indexed.urgent,
                 span: indexed.span,
                 opens,
@@ -427,13 +490,14 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
             made.set(id, entry);
             first ??= entry;
             parent?.children.push(entry);
+            order.push([entry, parent ?? owner]);
 
             if (!entries.has(key)) {
                 entries.set(key, entry);
             }
 
             if (!names.has(id)) {
-                names.set(id, step.name);
+                names.set(id, entry.texts.name);
             }
 
             if (!keys.has(id)) {
@@ -487,6 +551,15 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
         sortByStart(list, (entry) => entry.span.start);
     }
 
+    // Back up, the last made first: what is under an entry is counted before the entry is taken in.
+    for (let i = order.length - 1; i >= 0; i -= 1) {
+        const [entry, over] = order[i];
+
+        if (over !== null) {
+            over.nested += 1 + entry.nested;
+        }
+    }
+
     const rootSpan = root.span;
 
     return {
@@ -500,4 +573,75 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
         states,
         live: rootSpan.start !== null && rootSpan.live,
     };
+}
+
+/**
+ * How many steps a view draws at a time, as the run tree's `CARD_BUDGET`:
+ * a wide run, or a step with many earlier attempts, draws this many, and
+ * says how many more there are. A tick costs about what is drawn, so this
+ * keeps it short however wide the run.
+ */
+export const STEP_BUDGET = 2_000;
+
+/** The key of one of a step's lists, for how much of it is drawn: `steps` its sub-steps, `attempts` its earlier attempts. */
+export const listKey = (kind: 'steps' | 'attempts' | 'from', key: string): string => JSON.stringify([kind, key]);
+
+/** The lists a view has open (see `listKey`): the keys of the steps whose sub-steps, and whose earlier attempts, show. */
+export type OpenLists = {
+    readonly steps: ReadonlySet<string>;
+    readonly attempts: ReadonlySet<string>;
+};
+
+/**
+ * How many of each open list's entries a view draws, by `listKey`: breadth
+ * first from the list at the top, every list draws what is left of
+ * `STEP_BUDGET`, and as many more as the person asked for in it (`more`).
+ * A list it reaches with none left draws none: its step shows it folded,
+ * with its count. A step `FOLD_DEPTH` levels or more under the one the
+ * drawing hangs from (`base`, the depth over its first level) opens nothing
+ * in place. It walks only what it draws, so it costs about what is drawn,
+ * however wide or deep the run.
+ */
+export function drawnCounts(
+    top: readonly TimelineEntry[],
+    topKey: string,
+    open: OpenLists,
+    more: ReadonlyMap<string, number>,
+    base: number,
+): Map<string, number> {
+    const counts = new Map<string, number>();
+    const queue: TimelineEntry[] = [];
+    let left = STEP_BUDGET;
+
+    const draw = (key: string, entries: readonly TimelineEntry[]) => {
+        const shared = Math.min(entries.length, left);
+        const count = Math.min(entries.length, shared + (more.get(key) ?? 0));
+
+        left -= shared;
+        counts.set(key, count);
+
+        for (let i = 0; i < count; i += 1) {
+            queue.push(entries[i]);
+        }
+    };
+
+    draw(topKey, top);
+
+    for (let at = 0; at < queue.length; at += 1) {
+        const entry = queue[at];
+
+        if (entry.depth - base >= FOLD_DEPTH) {
+            continue;
+        }
+
+        if (entry.attempt === null && entry.attempts.length > 0 && open.attempts.has(entry.key)) {
+            draw(listKey('attempts', entry.key), entry.attempts);
+        }
+
+        if (entry.children.length > 0 && open.steps.has(entry.key)) {
+            draw(listKey('steps', entry.key), entry.children);
+        }
+    }
+
+    return counts;
 }
