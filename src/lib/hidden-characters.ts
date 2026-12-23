@@ -187,16 +187,23 @@ export const MAX_MARKS = 20;
 /** A text is cut to at most this many characters, the closing ellipsis included. */
 export const MAX_LENGTH = 500;
 
+/**
+ * At most this many UTF-16 code units of a text are read, so a text of any length costs no more
+ * than one of this length. Past them, the text is cut with "…", and a count they ended is written
+ * as a lower bound, such as ⟨U+200B ×10,000+⟩.
+ */
+export const READ_LIMIT = 10_000;
+
 /** A run of one hidden character: the same character, repeated, is one match. */
 const HIDDEN_RUN = new RegExp(`(${HIDDEN.source})\\1*`, 'gu');
 
-const counted = (count: number) => count.toLocaleString('en-US');
+const counted = (count: number, atLeast = false) => `${count.toLocaleString('en-US')}${atLeast ? '+' : ''}`;
 
-/** ⟨U+200B⟩ for one character, or ⟨U+200B ×3⟩ for a run of it. */
-function markOf(code: number, count: number): string {
+/** ⟨U+200B⟩ for one character, ⟨U+200B ×3⟩ for a run of it, or ⟨U+200B ×10,000+⟩ for a run the reading stopped in. */
+function markOf(code: number, count: number, atLeast: boolean): string {
     const name = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
 
-    return count > 1 ? `⟨${name} ×${counted(count)}⟩` : `⟨${name}⟩`;
+    return count > 1 || atLeast ? `⟨${name} ×${counted(count, atLeast)}⟩` : `⟨${name}⟩`;
 }
 
 /** The first `length` UTF-16 units of a text, without the first half of a surrogate pair at the end. */
@@ -214,15 +221,23 @@ type Part = { text: string; mark: boolean };
  * reader can tell two such names apart, and so a bidirectional control in one name cannot reorder
  * the text drawn after it. Joiners and selectors that shape a word or an emoji are left alone.
  *
- * A budget keeps the result short, whatever the text holds:
- * - a run of one character is one mark with a count, such as ⟨U+200B ×100,000⟩;
- * - at most MAX_MARKS (20) marks are drawn; where the next would be, one mark such as ⟨5 more hidden⟩
- *   counts the hidden characters left out after it, up to where the text is cut;
+ * A budget keeps the result short, and the work bounded, whatever the text holds:
+ * - only the first READ_LIMIT (10,000) code units are read, never half of a surrogate pair. A text
+ *   longer than that is cut there with "…", as if it ended there, so two texts that differ only past
+ *   it give the same result. A count that the limit stopped is written as a lower bound, with "+";
+ * - a run of one character is one mark with a count, such as ⟨U+200B ×9,000⟩;
+ * - at most MAX_MARKS (20) marks are drawn. Where the next would be, one mark such as
+ *   ⟨5 more hidden⟩ counts the hidden characters read after it: those up to the end of what is
+ *   read, or, once the plain text passes MAX_LENGTH, up to and including the first run after that;
  * - the result is cut to at most MAX_LENGTH (500) characters, ending in "…", and never inside a mark
  *   or a character.
- * It reads the text only up to where it is cut, so a long text costs no more than a short one.
+ * The reading stops once the plain text and marks pass MAX_LENGTH, or at READ_LIMIT, whichever
+ * comes first.
  */
 export function markHiddenCharacters(text: string): string {
+    // What is read: at most READ_LIMIT code units, ending before a high surrogate whose pair is past them.
+    const readable = text.length > READ_LIMIT ? cut(text, READ_LIMIT) : text;
+    const stopped = readable.length < text.length;
     const pattern = new RegExp(HIDDEN_RUN);
     const parts: Part[] = [];
     let length = 0;
@@ -230,22 +245,22 @@ export function markHiddenCharacters(text: string): string {
     let more: Part | undefined;
     let left = 0;
     let last = 0;
-    let found: RegExpExecArray | null;
+    let found: RegExpExecArray | null = null;
     const add = (part: Part) => {
         parts.push(part);
         length += part.text.length;
     };
 
-    while (length <= MAX_LENGTH && (found = pattern.exec(text))) {
+    while (length <= MAX_LENGTH && (found = pattern.exec(readable))) {
         const code = found[1].codePointAt(0)!;
         const step = found[1].length;
         const end = found.index + found[0].length;
         // A character left as it is, such as the joiner in an emoji, starts the run at most: no rule
         // leaves alone a copy of it right after it.
-        const start = isHidden(text, found.index, code) ? found.index : found.index + step;
+        const start = isHidden(readable, found.index, code) ? found.index : found.index + step;
 
         if (start > last) {
-            add({ text: text.slice(last, start), mark: false });
+            add({ text: readable.slice(last, start), mark: false });
         }
 
         last = end;
@@ -255,7 +270,7 @@ export function markHiddenCharacters(text: string): string {
         }
 
         if (marks < MAX_MARKS) {
-            add({ text: markOf(code, (end - start) / step), mark: true });
+            add({ text: markOf(code, (end - start) / step, stopped && end === readable.length), mark: true });
             marks++;
             continue;
         }
@@ -268,16 +283,19 @@ export function markHiddenCharacters(text: string): string {
         left += (end - start) / step;
     }
 
-    if (length <= MAX_LENGTH && last < text.length) {
-        add({ text: text.slice(last), mark: false });
+    // Whether the reading reached the end of what is read, rather than stopping at MAX_LENGTH.
+    const readToEnd = found === null;
+
+    if (length <= MAX_LENGTH && last < readable.length) {
+        add({ text: readable.slice(last), mark: false });
     }
 
     if (more) {
-        more.text = `⟨${counted(left)} more hidden⟩`;
+        more.text = `⟨${counted(left, stopped && readToEnd)} more hidden⟩`;
         length += more.text.length;
     }
 
-    if (length <= MAX_LENGTH) {
+    if (length <= MAX_LENGTH && !stopped) {
         return parts.map((part) => part.text).join('');
     }
 

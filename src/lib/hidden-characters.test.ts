@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markHiddenCharacters } from './hidden-characters';
+import { markHiddenCharacters, READ_LIMIT } from './hidden-characters';
 
 const bidiControls = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c];
 const zeroWidth = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff];
@@ -20,7 +20,7 @@ describe('markHiddenCharacters', () => {
         it('draws a run of one character as one mark with a count', () => {
             expect(markHiddenCharacters('\u200B\u200B\uFEFF')).toBe('⟨U+200B ×2⟩⟨U+FEFF⟩');
             expect(markHiddenCharacters('a\u200B\u200B\u200Bb')).toBe('a⟨U+200B ×3⟩b');
-            expect(markHiddenCharacters(`a${'\u200B'.repeat(100_000)}b`)).toBe('a⟨U+200B ×100,000⟩b');
+            expect(markHiddenCharacters(`a${'\u200B'.repeat(9_000)}b`)).toBe('a⟨U+200B ×9,000⟩b');
             expect(markHiddenCharacters('\u{E0041}\u{E0041}')).toBe('⟨U+E0041 ×2⟩');
         });
 
@@ -43,6 +43,42 @@ describe('markHiddenCharacters', () => {
         it('never cuts a mark or a character in half', () => {
             expect(markHiddenCharacters(`${'x'.repeat(495)}\u202Ey`)).toBe(`${'x'.repeat(495)}…`);
             expect(markHiddenCharacters(`${'x'.repeat(498)}\u{1F600}\u{1F600}`)).toBe(`${'x'.repeat(498)}…`);
+        });
+    });
+
+    describe('a limit on reading, so a long text costs no more than a short one', () => {
+        it('reads at most 10,000 code units', () => {
+            expect(READ_LIMIT).toBe(10_000);
+        });
+
+        it('reads a long text of hidden characters only so far', () => {
+            const text = '\u200C\u200D'.repeat(1_000_000);
+            const start = performance.now();
+
+            markHiddenCharacters(text);
+
+            expect(performance.now() - start).toBeLessThan(200);
+        });
+
+        it('gives the same text for two texts that differ only past the limit, cut there', () => {
+            const shared = '\u200C\u200D'.repeat(5_000);
+            const shown = `${'⟨U+200C⟩⟨U+200D⟩'.repeat(10)}⟨9,980+ more hidden⟩…`;
+
+            expect(markHiddenCharacters(`${shared}a\u202E`)).toBe(shown);
+            expect(markHiddenCharacters(`${shared}${'\u200Bb'.repeat(10)}`)).toBe(shown);
+        });
+
+        it('writes a count that reached the limit as a lower bound', () => {
+            expect(markHiddenCharacters('\u200B'.repeat(100_000))).toBe('⟨U+200B ×10,000+⟩…');
+            expect(markHiddenCharacters(`a${'\u200B'.repeat(100_000)}b`)).toBe('a⟨U+200B ×9,999+⟩…');
+        });
+
+        it('never splits a character at the limit', () => {
+            expect(markHiddenCharacters(`${'\u200B'.repeat(9_999)}\u{E0041}`)).toBe('⟨U+200B ×9,999+⟩…');
+        });
+
+        it('leaves a text of exactly 10,000 code units as it was', () => {
+            expect(markHiddenCharacters('\u200B'.repeat(10_000))).toBe('⟨U+200B ×10,000⟩');
         });
     });
 

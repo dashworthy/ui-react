@@ -73,13 +73,17 @@ const rowKey = (index: number, id: unknown) => `${index}:${typeof id === 'string
 
 /**
  * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, with the
- * characters that draw as nothing shown as marks, and cut to 500 characters (see markHiddenCharacters).
+ * characters that draw as nothing shown as marks, and cut to 500 characters, of which at most the
+ * first 10,000 code units are read (see markHiddenCharacters).
  * A span with `dir="auto"` and `unicode-bidi: isolate` isolates as `<bdi>` does, as #26's components have it.
  */
 function Data({ children }: { children: string }) {
+    // Marked once for each text, not on every draw of the list.
+    const shown = useMemo(() => markHiddenCharacters(children), [children]);
+
     return (
         <span dir="auto" className="[unicode-bidi:isolate]">
-            {markHiddenCharacters(children)}
+            {shown}
         </span>
     );
 }

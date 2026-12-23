@@ -553,10 +553,10 @@ describe('ProblemsList', () => {
             expect(screen.getByRole('list', { name: 'Stage ⟨U+200B⟩⟨U+200C⟩' })).toBeInTheDocument();
         });
 
-        it('draws a label of 100,000 zero-width characters as one mark and a count', () => {
+        it('draws a label of 100,000 zero-width characters as one mark, counted as far as it reads, and cut', () => {
             render(<ProblemsList problems={[{ severity: 'error', message: 'A.', target: { id: 's', kind: 'Stage', label: '​'.repeat(100_000) } }]} />);
 
-            expect(screen.getByRole('list', { name: 'Stage ⟨U+200B ×100,000⟩' })).toBeInTheDocument();
+            expect(screen.getByRole('list', { name: 'Stage ⟨U+200B ×10,000+⟩…' })).toBeInTheDocument();
         });
 
         it('draws at most 500 characters of a 1,000,000-character label or message', () => {
