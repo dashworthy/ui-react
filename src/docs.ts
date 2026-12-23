@@ -97,3 +97,7 @@ export { TerminalFigure } from './components/docs/terminal-figure';
 export type { TerminalFigureProps } from './components/docs/terminal-figure';
 export { parseTerminal } from './lib/docs/terminal-spec';
 export type { TermItem, TerminalSpec, TermWindow } from './lib/docs/terminal-spec';
+export { TroubleshootCards } from './components/docs/troubleshoot';
+export type { TroubleshootCardsProps } from './components/docs/troubleshoot';
+export { parseTroubleshoot } from './lib/docs/troubleshoot-spec';
+export type { TroubleshootEntry } from './lib/docs/troubleshoot-spec';

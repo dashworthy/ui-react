@@ -52,6 +52,8 @@ import type {
     TokenColour,
     TreeRowSpec,
     TreeSpec,
+    TroubleshootCardsProps,
+    TroubleshootEntry,
     TutorialIntroProps,
     TutorialProviderProps,
     ValueCheck,
@@ -117,4 +119,6 @@ export type DocsPublicTypes = [
     TermItem,
     TerminalSpec,
     TermWindow,
+    TroubleshootCardsProps,
+    TroubleshootEntry,
 ];

@@ -92,6 +92,9 @@ describe('the docs entry', () => {
                 // The terminal figure.
                 'TerminalFigure',
                 'parseTerminal',
+                // Troubleshooting cards.
+                'TroubleshootCards',
+                'parseTroubleshoot',
             ].sort(),
         );
     });
