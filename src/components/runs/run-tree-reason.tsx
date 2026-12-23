@@ -2,7 +2,7 @@ import { RotateCcwIcon, SquareIcon } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { dataText, nodeName, plainText } from '../../lib/runs/text';
 import type { RunAnswer, RunNode, RunSteer } from '../../lib/runs/types';
 import { Button } from '../button';
 import {
@@ -53,7 +53,7 @@ function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBack: (() 
  * nothing to open.
  */
 export function opensReason(node: RunNode, { onAnswer, onSteer }: RunCallbacks): boolean {
-    if (node.reason) {
+    if (dataText(node.reason) !== '') {
         return true;
     }
 
@@ -86,6 +86,8 @@ export function ReasonStatus({
 
     const failed = node.status === 'failed';
     const asks = node.status === 'needs-person';
+    const name = nodeName(node);
+    const reason = dataText(node.reason);
     const label = statusLabel(node.status);
     const act = (action: () => void) => {
         action();
@@ -116,12 +118,12 @@ export function ReasonStatus({
                 }}
             >
                 <DialogHeader>
-                    <DialogTitle aria-label={`${plainText(node.name)}: ${label}`}>
-                        <Isolated>{node.name}</Isolated>: {label}
+                    <DialogTitle aria-label={`${plainText(name)}: ${label}`}>
+                        <Isolated>{name}</Isolated>: {label}
                     </DialogTitle>
                     <DialogDescription className="whitespace-pre-wrap text-foreground">
-                        {node.reason ? (
-                            <Isolated>{node.reason}</Isolated>
+                        {reason ? (
+                            <Isolated>{reason}</Isolated>
                         ) : failed ? (
                             'It does not say why it failed.'
                         ) : (
@@ -152,7 +154,9 @@ export function ReasonStatus({
 /**
  * One steering button. Stop and Retry are each their own, so a Stop that
  * moves its card on goes, focus going back to `handBackFocus`, and a second
- * press of the same key does not retry what was just stopped.
+ * press of the same key does not retry what was just stopped. Focused, it
+ * takes the outline the card's other buttons take, 3:1 or more in both
+ * themes, as the shared `Button`'s own ring is fainter than that on a card.
  */
 function SteerButton({
     node,
@@ -179,8 +183,8 @@ function SteerButton({
             tabIndex={tabIndex}
             size="sm"
             variant="outline"
-            aria-label={`${text} ${plainText(node.name)}`}
-            className="h-7 gap-1 px-2 text-xs"
+            aria-label={`${text} ${plainText(nodeName(node))}`}
+            className="h-7 gap-1 px-2 text-xs outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
             onClick={() => onSteer(node, { type: steer })}
         >
             <Icon aria-hidden="true" className="size-3" />

@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
-import { RunTree } from './run-tree';
+import { FOLD_DEPTH, RunTree } from './run-tree';
 import * as stories from './run-tree.stories';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -403,7 +403,7 @@ describe('RunTree cards', () => {
 
         expect(within(card('lead')).getByRole('list', { name: 'Tools' })).toBe(tools);
         expect(tools).toHaveTextContent('searchfetchread+2');
-        expect(tools).toHaveAttribute('title', 'search, fetch, read, notes, table');
+        expect(tools).toHaveAttribute('title', '\u2068search\u2069, \u2068fetch\u2069, \u2068read\u2069, \u2068notes\u2069, \u2068table\u2069');
         expect(card('worker').querySelector('[data-part="tools"]')).toHaveTextContent(/^search$/);
     });
 
@@ -1364,8 +1364,8 @@ describe('RunTree on a run whose ids repeat', () => {
 /*
  | React and the browser draw nested elements by recursion of their own, so
  | a chain thousands deep overflows the stack however the tree walks its
- | data. Past a depth, a card's branch starts folded, as a stub that counts
- | what is nested in it and opens one level at a time.
+ | data. Past a depth, a card's branch is folded, as a stub that counts what
+ | is nested in it and opens from there, the tree then drawn from it.
  */
 describe('RunTree on a deep run', () => {
     const chain = (depth: number): RunNode => {
@@ -1388,13 +1388,14 @@ describe('RunTree on a deep run', () => {
 
         const stub = deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!;
 
-        expect(stub).toHaveTextContent(`${10_000 - items.length + 1} more nested`);
+        expect(stub).toHaveTextContent(`Open from here · ${10_000 - items.length + 1} more`);
 
         fireEvent.click(stub);
 
         const opened = container.querySelectorAll('[role="treeitem"]');
 
-        expect(opened).toHaveLength(items.length + 1);
+        expect(opened).toHaveLength(items.length);
+        expect(opened[0]).toHaveAttribute('data-node-id', `n${items.length - 1}`);
         expect(opened[opened.length - 1]).toHaveAttribute('aria-expanded', 'false');
     });
 });
@@ -1613,7 +1614,7 @@ describe('RunTree review fixes', () => {
 
         expect(within(card('next')).getByText(name)).toHaveAttribute('dir', 'auto');
         expect(within(card('next')).getByText(name)).toHaveClass('[unicode-bidi:isolate]');
-        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute('title', 'Gate: Over to you');
+        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute('title', '\u2068Gate\u2069: \u2068Over to you\u2069');
 
         await user.click(within(gate).getByRole('button', { name: 'Needs you: see what is asked' }));
 
@@ -1666,5 +1667,364 @@ describe('RunTree review fixes', () => {
         } finally {
             error.mockRestore();
         }
+    });
+});
+
+/*
+ | Round 2. Whether a branch is folded is decided as the tree draws, from
+ | the person's own opens and closes and otherwise from the default rule:
+ | 64 levels under the card the tree is drawn from, or a branch that would
+ | take the tree past 2,000 cards. A run that grows deep or wide in an
+ | update is folded in the same commit, never drawn open first.
+ */
+describe('RunTree folding, decided as it draws', () => {
+    /** A chain `depth` nodes under its root, `n0`, each the only child of the one over it. */
+    const deepChain = (depth: number, prefix = 'n'): RunNode => {
+        let current = node(`${prefix}${depth}`, 'running', { start: T0 });
+
+        for (let level = depth - 1; level >= 0; level -= 1) {
+            current = node(`${prefix}${level}`, 'running', { start: T0, children: [current] });
+        }
+
+        return current;
+    };
+    const items = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const deepestLevel = (container: HTMLElement) =>
+        Math.max(...items(container).map((treeitem) => Number(treeitem.getAttribute('aria-level'))));
+    const top = () => screen.getByRole('tree').querySelector<HTMLElement>(':scope > [role="treeitem"]')!;
+
+    /*
+     | Stops a render once it has made more than `most` tree items, so a test
+     | of the card budget fails at once rather than drawing 100,000 cards.
+     */
+    const drawingAtMost = <T,>(most: number, draw: () => T): T => {
+        const create = Document.prototype.createElement;
+        let made = 0;
+        const guard = vi
+            .spyOn(Document.prototype, 'createElement')
+            .mockImplementation(function (this: Document, tag: string, options?: ElementCreationOptions) {
+                if (tag.toLowerCase() === 'li' && ++made > most) {
+                    throw new Error(`The tree drew over ${most} cards`);
+                }
+
+                return create.call(this, tag, options);
+            });
+
+        try {
+            return draw();
+        } finally {
+            guard.mockRestore();
+        }
+    };
+
+    it('keeps a deep chain folded past FOLD_DEPTH when it arrives in an update to the same run', () => {
+        const { container, rerender } = render(<RunTree run={node('n0', 'running')} now={T0} />);
+
+        rerender(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+    });
+
+    it('keeps a deep chain folded past FOLD_DEPTH when it arrives as a run with another root id', () => {
+        const { container, rerender } = render(<RunTree run={node('r', 'running')} now={T0} />);
+
+        rerender(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+    });
+
+    it('never draws a folded node’s new child, not even for one commit', () => {
+        const run = (children?: RunNode[]) => node('r', 'running', { children: [node('b', 'running', { children })] });
+        const { container, rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['b']} />);
+        const observer = new MutationObserver(() => undefined);
+
+        observer.observe(container, { childList: true, subtree: true });
+        rerender(<RunTree run={run([node('c', 'running')])} now={T0} defaultFolded={['b']} />);
+
+        const added = observer
+            .takeRecords()
+            .flatMap((record) => [...record.addedNodes])
+            .flatMap((added) =>
+                added instanceof HTMLElement
+                    ? [added, ...added.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter(
+                          (element) => element.getAttribute('role') === 'treeitem',
+                      )
+                    : [],
+            )
+            .map((treeitem) => treeitem.dataset.nodeId);
+
+        observer.disconnect();
+
+        expect(added).toEqual([]);
+        expect(item('b')).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('draws at most 2,000 cards of a run 100,000 wide, its fold counting what it hides', () => {
+        const run = node('r', 'running', {
+            start: T0,
+            children: Array.from({ length: 100_000 }, (_, i) => node(`w${i}`, 'running', { start: T0 })),
+        });
+        const { container } = drawingAtMost(2_000, () => render(<RunTree run={run} now={T0} />));
+
+        expect(items(container).length).toBeLessThanOrEqual(2_000);
+        expect(screen.getByRole('button', { name: /^Unfold r, 100000 inside/ })).toBeInTheDocument();
+    });
+
+    it('draws at most 2,000 cards of 400 branches each 64 deep', () => {
+        const run = node('r', 'running', {
+            children: Array.from({ length: 400 }, (_, branch) => deepChain(63, `b${branch}-`)),
+        });
+        const { container } = drawingAtMost(2_000, () => render(<RunTree run={run} now={T0} />));
+        const folded = container.querySelectorAll('[data-part="fold"][aria-expanded="false"]');
+
+        expect(items(container).length).toBeLessThanOrEqual(2_000);
+        expect(folded.length).toBeGreaterThan(0);
+        expect(folded[0]).toHaveAccessibleName(/^Unfold b\d+-\d+, \d+ inside/);
+
+        /* A person can open a branch the budget folded: what it holds is drawn, under a budget of its own. */
+        const before = items(container).length;
+        const inside = Number(/, (\d+) inside/.exec(folded[0].getAttribute('aria-label')!)![1]);
+
+        fireEvent.click(folded[0]);
+
+        expect(items(container)).toHaveLength(before + inside);
+    });
+
+    /*
+     | A branch the person opens draws all its children, and the budget
+     | starts afresh under them, so one click cannot draw a whole subtree of
+     | thousands of branches open.
+     */
+    it('draws all the children of a branch the person opens, and folds under them past 2,000', () => {
+        const run = node('r', 'running', {
+            children: [
+                node('x', 'running', {
+                    children: Array.from({ length: 2_100 }, (_, i) =>
+                        node(`c${i}`, 'running', { children: [node(`g${i}`, 'running')] }),
+                    ),
+                }),
+            ],
+        });
+        const { container } = render(<RunTree run={run} now={T0} />);
+
+        expect(items(container)).toHaveLength(2);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Unfold x, 4200 inside/ }));
+
+        expect(items(container)).toHaveLength(2 + 2_100);
+        expect(screen.getByRole('button', { name: /^Unfold c0, 1 inside/ })).toBeInTheDocument();
+    });
+
+    /*
+     | The budget is counted as if every branch the person folded were open,
+     | so folding one never opens another by itself.
+     */
+    it('keeps a branch the budget folded folded when the person folds another', () => {
+        const leaves = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, 'done'));
+        const run = node('r', 'running', {
+            children: [node('a', 'running', { children: leaves('a', 1_500) }), node('b', 'running', { children: leaves('b', 1_000) })],
+        });
+        const { container } = render(<RunTree run={run} now={T0} />);
+
+        expect(items(container)).toHaveLength(1_503);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Fold a, 1500 inside/ }));
+
+        expect(items(container)).toHaveLength(3);
+        expect(screen.getByRole('button', { name: /^Unfold b, 1000 inside/ })).toBeInTheDocument();
+    });
+
+    /*
+     | A branch 64 levels down does not open in place, as React would then
+     | recurse past 64 levels: it opens from there, the tree drawn from that
+     | card, under a row of the levels above it.
+     */
+    it('opens a branch at FOLD_DEPTH from there, under the levels above it, and goes back up', async () => {
+        const user = userEvent.setup();
+        const { container } = render(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        await user.click(screen.getByRole('button', { name: /^Open from n64, 936 more nested/ }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+        expect(top()).toHaveAttribute('aria-level', '1');
+        expect(top()).toHaveFocus();
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+
+        const levels = screen.getByRole('navigation', { name: 'Levels above n64' });
+
+        expect(within(levels).getAllByRole('button').map((button) => button.textContent)).toEqual([
+            'Back to the top',
+            'n61',
+            'n62',
+            'n63',
+        ]);
+        expect(levels).toHaveTextContent('60 more levels');
+
+        await user.click(within(levels).getByRole('button', { name: 'n63' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n63');
+        expect(top()).toHaveFocus();
+
+        await user.click(screen.getByRole('button', { name: 'Back to the top' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n0');
+        expect(screen.queryByRole('navigation')).toBeNull();
+    });
+
+    /*
+     | Each opening draws 65 new cards, so jsdom takes a tenth of a second
+     | for one on a busy machine: 100 here, 6,400 levels down, well past the
+     | 460 at which jsdom's React overflowed. The 1,000 in headless Chromium
+     | are in the PR's Round 2 notes.
+     */
+    it('opens a branch at FOLD_DEPTH from there with Right, keeping focus on its card', async () => {
+        const user = userEvent.setup();
+        const { container } = render(<RunTree run={deepChain(200)} now={T0} />);
+
+        act(() => items(container).at(-1)!.focus());
+        await user.keyboard('{ArrowRight}');
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+        expect(top()).toHaveFocus();
+        expect(deepestLevel(container)).toBe(FOLD_DEPTH + 1);
+    });
+
+    it('never draws past FOLD_DEPTH levels, however many times a deep branch is opened', () => {
+        const { container } = render(<RunTree run={deepChain(FOLD_DEPTH * 100 + FOLD_DEPTH)} now={T0} />);
+
+        for (let click = 0; click < 100; click += 1) {
+            const deepest = items(container).at(-1)!;
+
+            fireEvent.click(deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!);
+
+            expect(deepestLevel(container)).toBeLessThanOrEqual(FOLD_DEPTH + 1);
+        }
+
+        expect(top()).toHaveAttribute('data-node-id', `n${FOLD_DEPTH * 100}`);
+    });
+});
+
+/*
+ | A run's data comes from a host, and a JSON API may send a null, a
+ | number or nothing where a string goes. A card draws it as text, or, with
+ | no name to show, takes its id as its name. A child that is no node with
+ | an id is left out.
+ */
+describe('RunTree on data that is not a string', () => {
+    it.each([
+        ['null', null, 'a'],
+        ['a number', 42, '42'],
+        ['missing', undefined, 'a'],
+    ])('draws a card whose name is %s, named by its id when it has none', (_case, name, shown) => {
+        const child = { ...node('a', 'done'), name } as unknown as RunNode;
+
+        if (name === undefined) {
+            delete (child as Partial<RunNode>).name;
+        }
+
+        render(<RunTree run={node('run', 'done', { children: [child] })} now={T0} />);
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(2);
+        expect(item(shown)).toHaveAccessibleName(`${shown}, Done`);
+        expect(within(card(shown)).getByText(shown)).toHaveAttribute('dir', 'auto');
+    });
+
+    it('draws an activity that is a number, and leaves out a child that is no node with an id', () => {
+        const run = node('run', 'done', {
+            children: [{ ...node('c', 'running'), activity: 7 }, {}, [], { id: null, name: 'x' }] as unknown as RunNode[],
+        });
+
+        render(<RunTree run={run} now={T0} />);
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(2);
+        expect(card('c').querySelector('[data-part="activity"]')).toHaveTextContent('7');
+    });
+
+    it('names a run that has no name by its label, and its card by its id', () => {
+        render(<RunTree label="Run" run={{ id: 'r', status: 'done' } as RunNode} now={T0} />);
+
+        expect(screen.getByRole('tree', { name: 'Run' })).toBeInTheDocument();
+        expect(item('r')).toHaveAccessibleName('r, Done');
+    });
+});
+
+describe('RunTree review fixes, round 2', () => {
+    /*
+     | The warning about ids given twice is for development. A production
+     | build does none of its work, and a run with thousands of them gets a
+     | short warning, its ids' controls written as escapes.
+     */
+    describe('the warning about ids given twice', () => {
+        const run = (count: number) =>
+            node('r', 'running', {
+                children: ['a‮b', 'c\nd', ...Array.from({ length: count }, (_, i) => `d${i}`)].flatMap((id) => [
+                    node(id, 'done'),
+                    node(id, 'done'),
+                ]),
+            });
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+            vi.restoreAllMocks();
+        });
+
+        it('names at most 20 ids, then counts the rest, its controls written as escapes', () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+            render(<RunTree run={run(50_000)} now={T0} defaultFolded={['r']} />);
+
+            const message = String(warn.mock.calls[0]?.[0]);
+
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(message.length).toBeLessThan(2_000);
+            expect(message).toContain('"a\\u{202E}b", "c\\u{A}d", "d0"');
+            expect(message).toContain('and 49982 more');
+            expect(message).not.toMatch(/[‪-‮⁦-⁩\n]/);
+        });
+
+        it('builds no message in production', () => {
+            vi.stubEnv('NODE_ENV', 'production');
+
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const stringify = vi.spyOn(JSON, 'stringify');
+
+            render(<RunTree run={run(10)} now={T0} defaultFolded={['r']} />);
+
+            expect(warn).not.toHaveBeenCalled();
+            expect(stringify.mock.calls.filter(([value]) => Array.isArray(value) && value.includes('d0'))).toEqual([]);
+        });
+    });
+
+    /*
+     | A title that joins a name with words of the tree's own sets the name
+     | apart (U+2068 to U+2069), so a right-to-left name, or one ending in a
+     | right-to-left mark, does not move the count or the colon.
+     */
+    it('isolates names in the fold button’s and the handoff’s titles, so the count and the colon keep their place', () => {
+        const kids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, 'done'));
+        const run = (handoff?: RunNode['handoff']) =>
+            node('run', 'running', {
+                children: [
+                    node('he', 'running', { name: 'בניה', children: kids('h', 3) }),
+                    node('rlm', 'done', { name: 'Build‏', children: kids('b', 12) }),
+                    node('next', 'running', { handoff }),
+                ],
+            });
+        const { rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['rlm']} />);
+
+        rerender(<RunTree run={run({ from: 'he', text: 'Ready‏' })} now={T0} defaultFolded={['rlm']} />);
+
+        const fold = (id: string) =>
+            screen
+                .getByRole('tree')
+                .querySelector(`[data-node-id="${id}"] > [data-slot="run-tree-card"] [data-part="fold"]`)!;
+
+        expect(fold('he')).toHaveAttribute('title', 'Fold ⁨בניה⁩, 3 inside');
+        expect(fold('rlm')).toHaveAttribute('title', 'Unfold ⁨Build⁩, 12 inside');
+        expect(fold('rlm')).toHaveAccessibleName('Unfold Build, 12 inside');
+        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute(
+            'title',
+            '⁨בניה⁩: ⁨Ready⁩',
+        );
     });
 });
