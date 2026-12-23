@@ -49,7 +49,8 @@ describe('RunLanes layout', () => {
         expect(blockIds('Writer')).toEqual(['draft', 'fix']);
         expect(blockIds('Checker')).toEqual(['check-links', 'recheck']);
         expect(blockIds('Reviewer')).toEqual(['sign-off']);
-        expect(within(laneOf('Writer')).getByText('sonnet')).toBeInTheDocument();
+        expect(laneOf('Writer').querySelector('[data-part="lane-caption"]')).toHaveTextContent('sonnet');
+        expect(laneOf('Writer')).toHaveAccessibleDescription('sonnet');
     });
 
     it('takes the app’s name for the lanes', () => {
@@ -85,7 +86,7 @@ describe('RunLanes layout', () => {
         render(<RunLanes lanes={longNameLanes(T0)} now={T0} />);
 
         const name = 'A worker with a very long name that does not fit its column';
-        const laneName = within(laneOf(name)).getByText(name);
+        const laneName = laneOf(name).querySelector('[data-part="lane-name"]');
 
         expect(laneName).toHaveClass('truncate');
         expect(laneName).toHaveAttribute('title', name);
@@ -126,6 +127,24 @@ describe('RunLanes text alternative', () => {
         );
 
         expect(blockOf('x')).toHaveTextContent('Visit 2, attempt 3. Wrote 6 sections.');
+    });
+
+    it('dates a block’s start and end when they fall on different days', () => {
+        // 11 PM on Dec 21 to 1 AM on Dec 22, in UTC.
+        render(<RunLanes lanes={[lane('a', block('x', 'done', -15 * 3_600, -13 * 3_600))]} now={T0} timeZone="UTC" />);
+
+        expect(blockOf('x')).toHaveTextContent('x. Done. From Dec 21, 11:00:00 PM to Dec 22, 1:00:00 AM, 2h 00m.');
+    });
+
+    /* A newer server's status, or a host's typo: drawn plainly, by its own name, as the run tree draws one. */
+    it('draws a block in a status it does not know plainly, and says its own name', () => {
+        render(<RunLanes lanes={[lane('a', block('x', 'paused' as RunStatus, 0, 60), block('y', '__proto__' as RunStatus, 60, 90))]} now={T0} />);
+
+        expect(blockOf('x').className).toContain('bg-card');
+        expect(blockOf('x').className).toContain('border-l-border');
+        expect(blockOf('x')).toHaveTextContent('x. paused. From');
+        expect(blockOf('y').className).toContain('bg-card');
+        expect(blockOf('y')).toHaveTextContent('y. __proto__. From');
     });
 
     it('says a block with no end that is not live has no known end', () => {
@@ -392,6 +411,120 @@ describe('RunLanes handoffs', () => {
         });
 
         expect(container.querySelectorAll('[data-lit]')).toHaveLength(0);
+    });
+
+    /* An inset ring, so a selected block keeps its own ring; the line pulses no fainter than 3:1. */
+    it('lights a block with an inset ring that leaves a selected one its ring, and its line in the line colour', () => {
+        const lanes = crewLanes(T0);
+        const withoutSignOffHandoff = lanes.map((each) =>
+            each.id === 'reviewer' ? { ...each, blocks: each.blocks.map((part) => ({ ...part, handoff: null })) } : each,
+        );
+        const { container, rerender } = render(<RunLanes lanes={withoutSignOffHandoff} now={T0} selectedId="sign-off" />);
+
+        rerender(<RunLanes lanes={lanes} now={T0} selectedId="sign-off" />);
+
+        const line = container.querySelector('[data-part="handoff"][data-to="sign-off"]')!;
+
+        expect(blockOf('sign-off').className).toContain('inset-ring-info-line');
+        expect(blockOf('sign-off').className).toContain('ring-primary');
+        expect(line.getAttribute('class')).toContain('stroke-info-line');
+        expect(line.getAttribute('class')).toContain('motion-safe:animate-lit-pulse');
+        expect(line.getAttribute('class')).not.toContain('animate-pulse ');
+        expect(container.querySelector('[data-part="now"]')!.className).toContain('border-info-line');
+    });
+
+    it('reads out the first three that arrive together, each cut to 200 characters, and how many more', () => {
+        const given = (handed: boolean) => [
+            lane(
+                'a',
+                block('x', 'done', 0, 30),
+                ...['p', 'q', 'r', 's', 't'].map((id, index) =>
+                    block(id, 'running', 30 + index, undefined, {
+                        handoff: handed ? { from: 'x', text: index === 0 ? 'y'.repeat(300) : `Part ${index}` } : null,
+                    }),
+                ),
+            ),
+        ];
+        const { container, rerender } = render(<RunLanes lanes={given(false)} now={T0 + 60 * SECOND} />);
+
+        rerender(<RunLanes lanes={given(true)} now={T0 + 60 * SECOND} />);
+
+        expect(container.querySelector('[data-slot="run-lanes-announcer"]')!.textContent).toBe(
+            [`Handoff from x to p: ${'y'.repeat(178)}…`, 'Handoff from x to q: Part 1.', 'Handoff from x to r: Part 2.', 'And 2 more.'].join(
+                ' ',
+            ),
+        );
+    });
+});
+
+/*
+ | Lane and block names, captions, what a block asks and its handoff's text
+ | are the host's. A right-to-left override in one must not reorder the
+ | words after it: each is isolated where it is shown, and left out of
+ | titles, labels and what a screen reader hears.
+ */
+describe('RunLanes text from the data', () => {
+    const RLO = '\u202E';
+    const BIDI = /[\u202A-\u202E\u2066-\u2069]/;
+    const isolated = (element: HTMLElement) =>
+        element.getAttribute('dir') === 'auto' && element.className.includes('[unicode-bidi:isolate]');
+
+    it('isolates each text where it is shown, and keeps bidirectional controls out of titles and labels', () => {
+        const lanes: RunLane[] = [
+            {
+                id: 'a',
+                name: `${RLO}Writer`,
+                caption: `${RLO}sonnet`,
+                blocks: [
+                    block('x', 'done', 0, 30, { name: `${RLO}Draft` }),
+                    block('y', 'needs-person', 30, undefined, {
+                        name: `${RLO}Sign-off`,
+                        reason: `${RLO}Publish?`,
+                        handoff: { from: 'x', text: `${RLO}notes` },
+                    }),
+                ],
+            },
+        ];
+
+        render(<RunLanes lanes={lanes} now={T0 + 60 * SECOND} onAnswer={vi.fn()} timeZone="UTC" />);
+
+        const shown = [`${RLO}Writer`, `${RLO}sonnet`, `${RLO}Draft`, `${RLO}Publish?`];
+
+        expect(shown.flatMap((text) => screen.getAllByText(text, { ignore: '[hidden], [hidden] *' })).every(isolated)).toBe(true);
+        expect(screen.getAllByText(`${RLO}Sign-off`).every(isolated)).toBe(true);
+        expect(screen.getByRole('group', { name: 'Writer' })).toHaveAccessibleDescription('sonnet');
+        expect(screen.getByRole('button', { name: 'Approve Sign-off' })).toBeInTheDocument();
+
+        const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
+
+        expect(titles).toEqual(expect.arrayContaining(['Writer', 'sonnet']));
+        expect(titles.filter((title) => BIDI.test(title))).toEqual([]);
+        expect(blockOf('y').querySelector('.sr-only')!.textContent).toBe(
+            '. Needs you. From 2:00:30 PM, still going, 30s. Handed work by Draft: notes. Asks: Publish?',
+        );
+    });
+
+    it('keeps bidirectional controls out of what a screen reader hears of an arrival', () => {
+        const given = (handoff: RunPart['handoff']) => [lane('a', block('x', 'done', 0, 30), block('y', 'running', 30, undefined, { handoff }))];
+        const { container, rerender } = render(<RunLanes lanes={given(null)} now={T0 + 60 * SECOND} />);
+
+        rerender(<RunLanes lanes={given({ from: 'x', text: `${RLO}notes` })} now={T0 + 60 * SECOND} />);
+
+        expect(container.querySelector('[data-slot="run-lanes-announcer"]')!.textContent).toBe('Handoff from x to y: notes.');
+    });
+});
+
+/* The focused block has an outline of its own, apart from a selected block's ring. */
+describe('RunLanes focus', () => {
+    it('outlines a focused block in the foreground’s colour, not a ring', () => {
+        render(<RunLanes lanes={crewLanes(T0)} now={T0} selectedId="draft" />);
+
+        const classes = blockOf('draft').className.split(' ');
+
+        expect(classes).toEqual(
+            expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground', 'ring-primary']),
+        );
+        expect(classes.filter((name) => name.startsWith('focus-visible:ring'))).toEqual([]);
     });
 });
 

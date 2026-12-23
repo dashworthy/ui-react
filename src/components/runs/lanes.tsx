@@ -1,10 +1,12 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { formatClockTime, formatDuration } from '../../lib/runs/format';
+import { formatClockRange, formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { HANDOFF_LIGHT_MS, useHandoffArrivals } from '../../lib/runs/handoffs';
+import { Isolated } from '../../lib/runs/isolated';
 import { axisTicks, formatAxisTime, handoffPath, lanesLive, lanesWindow, nearestBlock, placeSpan } from '../../lib/runs/lanes';
 import type { LanesWindow, SpanPlace } from '../../lib/runs/lanes';
 import { statusAccentClass, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
+import { cutText, plainText } from '../../lib/runs/text';
 import { spanMs, spanOf } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
@@ -28,7 +30,8 @@ export type RunLanesProps = {
     /**
      * Now, for live times: the app's clock (its server's time, or a fixed
      * moment). Without one the lanes tick on the viewer's clock, each second
-     * while a block is live.
+     * while a block is live, and on a server or until the page has hydrated
+     * a live block is a mark at its start, with no now line.
      */
     now?: RunMoment | null;
     /**
@@ -51,8 +54,9 @@ export type RunLanesProps = {
     label?: string;
     /**
      * The IANA zone the axis and a block's start and end are shown in; the
-     * viewer's own by default. It changes only how they are written: a
-     * moment with no offset is read as UTC whatever this is.
+     * viewer's own by default, which is UTC on a server and until the page
+     * has hydrated. It changes only how they are written: a moment with no
+     * offset is read as UTC whatever this is.
      */
     timeZone?: string;
     className?: string;
@@ -79,26 +83,50 @@ const NAME_COLUMN = 'grid grid-cols-[11rem_minmax(0,1fr)]';
 /** A live view leaves out an axis tick this near its right edge, where the Now label sits. */
 const NOW_LABEL_ROOM = 6;
 
-/** Whole class names, so Tailwind finds them in this file. */
-const TINTS: Record<RunStatus, string> = {
-    'not-started': 'border-dashed bg-muted/40',
-    running: 'bg-info/10',
-    'needs-person': 'bg-warning/20',
-    waiting: 'bg-muted',
-    done: 'bg-card',
-    failed: 'bg-destructive/10',
-    stopped: 'border-dashed bg-muted/40',
-};
+/*
+ | Whole class names, so Tailwind finds them in this file. Maps, not
+ | objects: a status comes from a host's data, and one the library does not
+ | know (a newer server's, or `__proto__`) finds none and is drawn plainly.
+ */
+const TINTS: ReadonlyMap<string, string> = new Map([
+    ['not-started', 'border-dashed bg-muted/40'],
+    ['running', 'bg-info/10'],
+    ['needs-person', 'bg-warning/20'],
+    ['waiting', 'bg-muted'],
+    ['done', 'bg-card'],
+    ['failed', 'bg-destructive/10'],
+    ['stopped', 'border-dashed bg-muted/40'],
+]);
 
-const GROWING_EDGES: Record<RunStatus, string> = {
-    'not-started': 'bg-border',
-    running: 'bg-info',
-    'needs-person': 'bg-warning',
-    waiting: 'bg-muted-foreground',
-    done: 'bg-success',
-    failed: 'bg-destructive',
-    stopped: 'bg-muted-foreground',
-};
+const GROWING_EDGES: ReadonlyMap<string, string> = new Map([
+    ['not-started', 'bg-border'],
+    ['running', 'bg-info'],
+    ['needs-person', 'bg-warning'],
+    ['waiting', 'bg-muted-foreground'],
+    ['done', 'bg-success'],
+    ['failed', 'bg-destructive'],
+    ['stopped', 'bg-muted-foreground'],
+]);
+
+/** A block's tint: plain card for a status the library does not know, as its badge is plain. */
+const tintOf = (status: RunStatus) => TINTS.get(status) ?? 'bg-card';
+const growingEdgeOf = (status: RunStatus) => GROWING_EDGES.get(status) ?? 'bg-border';
+
+/**
+ * A focused block's outline: the foreground's colour, 3:1 or more in both
+ * themes, as the run tree draws its own, and an outline, not a ring, so it
+ * stands apart from a selected block's ring. Tailwind's `outline-none`
+ * sets no style, so the focused one sets its own.
+ */
+const FOCUS_OUTLINE =
+    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
+/** The most arrivals a screen reader hears at once, each cut to `ANNOUNCED_LENGTH` characters; the rest are counted. */
+const ANNOUNCED = 3;
+const ANNOUNCED_LENGTH = 200;
+
+/** Nothing to subscribe to: a value that changes only from server to browser. */
+const subscribeToNothing = () => () => undefined;
 
 const COUNTED: { status: RunStatus; text: (count: number) => string }[] = [
     { status: 'running', text: (count) => `${count} running` },
@@ -111,19 +139,23 @@ function sentence(text: string): string {
     return /[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 }
 
-/** A block's time, as a person reads it; a live block's length only once there is a now. */
+/**
+ * A block's time, as a person reads it: its start and end, dated when they
+ * fall on different days in `timeZone`, the end of a live block being now,
+ * and a live block's length only once there is a now.
+ */
 function timeText(span: RunSpan, timeZone: string | undefined, hasNow: boolean): string {
-    const from = `From ${formatClockTime(span.start, timeZone)}`;
+    if (span.end === null) {
+        return `From ${formatClockTime(span.start, timeZone)}, end not known.`;
+    }
+
+    const [start, end] = formatClockRange(span.start, span.end, timeZone);
 
     if (span.live) {
-        return hasNow ? `${from}, still going, ${formatDuration(spanMs(span)!)}.` : `${from}, still going.`;
+        return hasNow ? `From ${start}, still going, ${formatDuration(spanMs(span)!)}.` : `From ${start}, still going.`;
     }
 
-    if (span.end === null) {
-        return `${from}, end not known.`;
-    }
-
-    return `${from} to ${formatClockTime(span.end, timeZone)}, ${formatDuration(span.end - span.start)}.`;
+    return `From ${start} to ${end}, ${formatDuration(span.end - span.start)}.`;
 }
 
 /** Where a block falls against the window, when it is cut or not drawn. */
@@ -149,6 +181,8 @@ function windowText(placed: Placed, timeWindow: LanesWindow | null): string | nu
  * What a block says beyond its name, in sentences: its status, its time, how
  * it falls against the window, its visit and attempt, its activity, who
  * handed it work and from which lane, and what it asks or why it failed.
+ * Without bidirectional controls, as it is a title and what a screen
+ * reader hears.
  */
 function describeBlock(
     placed: Placed,
@@ -172,7 +206,7 @@ function describeBlock(
               : null
         : null;
 
-    return [
+    const sentences = [
         `${statusLabel(block.status)}.`,
         span ? timeText(span, timeZone, hasNow) : null,
         windowText(placed, timeWindow),
@@ -181,9 +215,9 @@ function describeBlock(
         handoff ? sentence(handoff) : null,
         block.reason && block.status === 'needs-person' ? sentence(`Asks: ${block.reason}`) : null,
         block.reason && block.status === 'failed' ? sentence(`Why: ${block.reason}`) : null,
-    ]
-        .filter((part): part is string => part !== null)
-        .join(' ');
+    ];
+
+    return plainText(sentences.filter((part): part is string => part !== null).join(' '));
 }
 
 /** Each lane's track, by lane id: its top and height inside the lanes' body, for drawing handoffs. */
@@ -287,10 +321,11 @@ type BlockProps = {
 
 /**
  * A block on its lane's track, from its start to its end, or to now while
- * live, with its status's icon and colour and its name. A live block's
- * right edge pulses where motion is welcome. A block not drawn (outside
- * the window, or with no start) is in its lane's list for screen readers
- * alone.
+ * live, with its status's icon and colour and its name, isolated. A live
+ * block's right edge pulses where motion is welcome. A block just handed
+ * work shows an inset ring, so a selected one keeps its ring outside it. A
+ * block not drawn (outside the window, or with no start) is in its lane's
+ * list for screen readers alone.
  */
 function Block({ placed, description, tabStop, selected, selectable, lit, register, onFocus, onClick }: BlockProps) {
     const { block, place, span } = placed;
@@ -310,7 +345,7 @@ function Block({ placed, description, tabStop, selected, selectable, lit, regist
     if (place === null) {
         return (
             <li data-block-id={block.id} data-status={block.status} data-outside="true" className="sr-only">
-                {block.name}. {description}
+                {plainText(block.name)}. {description}
             </li>
         );
     }
@@ -329,25 +364,26 @@ function Block({ placed, description, tabStop, selected, selectable, lit, regist
             onClick={onClick}
             style={{ left: `${place.left}%`, width: `${place.width}%` }}
             className={cn(
-                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 text-card-foreground shadow-xs outline-none',
+                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 text-card-foreground shadow-xs',
                 'motion-safe:transition-[left,width] motion-safe:duration-1000 motion-safe:ease-linear',
-                'hover:z-[2] focus-visible:z-[2] focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                'hover:z-[2] focus-visible:z-[2]',
+                FOCUS_OUTLINE,
                 statusAccentClass(block.status),
-                TINTS[block.status],
+                tintOf(block.status),
                 place.clippedStart && 'rounded-l-none border-l-0',
                 place.clippedEnd && 'rounded-r-none',
                 onClick && 'cursor-pointer',
                 selectable && selected && 'ring-2 ring-primary',
-                lit && 'ring-2 ring-info',
+                lit && 'inset-ring-2 inset-ring-info-line',
             )}
         >
-            <div title={`${block.name}. ${description}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
+            <div title={`${plainText(block.name)}. ${description}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
                 <Icon
                     aria-hidden="true"
                     className={cn('size-3.5 shrink-0', block.status === 'running' && 'motion-safe:animate-spin')}
                 />
                 <span data-part="name" className="truncate text-xs font-medium">
-                    {block.name}
+                    <Isolated>{block.name}</Isolated>
                 </span>
                 <span className="sr-only">. {description}</span>
             </div>
@@ -355,7 +391,7 @@ function Block({ placed, description, tabStop, selected, selectable, lit, regist
                 <span
                     aria-hidden="true"
                     data-part="growing"
-                    className={cn('absolute inset-y-0 right-0 w-1 motion-safe:animate-pulse', GROWING_EDGES[block.status])}
+                    className={cn('absolute inset-y-0 right-0 w-1 motion-safe:animate-pulse', growingEdgeOf(block.status))}
                 />
             ) : null}
         </li>
@@ -365,7 +401,8 @@ function Block({ placed, description, tabStop, selected, selectable, lit, regist
 /**
  * Under a block waiting on a person, what it asks, from where the block
  * starts as far as fits: with Approve and Reject when the app passes
- * `onAnswer`. Its text is for sighted people; the block says it in words.
+ * `onAnswer`. Its text is for sighted people, its name and question each
+ * isolated; the block says it in words.
  */
 function Decision({
     placed,
@@ -390,18 +427,21 @@ function Decision({
             style={{ marginLeft: `max(0px, min(${place!.left}%, calc(100% - 22rem)))` }}
         >
             <p aria-hidden="true" className="min-w-0 flex-1">
-                <span className="font-medium">{block.name}</span> asks: {block.reason || 'It does not say what it asks.'}
+                <span className="font-medium">
+                    <Isolated>{block.name}</Isolated>
+                </span>{' '}
+                asks: {block.reason ? <Isolated>{block.reason}</Isolated> : 'It does not say what it asks.'}
             </p>
             {onAnswer ? (
                 <span className="flex gap-1">
-                    <Button size="sm" className="h-7 px-2 text-xs" aria-label={`Approve ${block.name}`} onClick={() => answer('approve')}>
+                    <Button size="sm" className="h-7 px-2 text-xs" aria-label={`Approve ${plainText(block.name)}`} onClick={() => answer('approve')}>
                         Approve
                     </Button>
                     <Button
                         size="sm"
                         variant="outline"
                         className="h-7 px-2 text-xs"
-                        aria-label={`Reject ${block.name}`}
+                        aria-label={`Reject ${plainText(block.name)}`}
                         onClick={() => answer('reject')}
                     >
                         Reject
@@ -436,6 +476,10 @@ export function RunLanes({
     const idBase = useId();
     const now = useNow(lanesLive(lanes), clock);
     const hasNow = now !== null;
+    const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+    const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
+    /** The zone times are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
+    const zone = resolved ?? (hydrated ? undefined : 'UTC');
     const timeWindow = lanesWindow(lanes, now, windowMs);
     const placedLanes: Placed[][] = lanes.map((lane, laneIndex) =>
         lane.blocks.map((block) => {
@@ -473,16 +517,22 @@ export function RunLanes({
         [lanes, label],
     );
     const arrivals = useHandoffArrivals(root, HANDOFF_LIGHT_MS);
-    const announcement = arrivals
+    /*
+     | Who handed what to whom, for a screen reader: the first three that
+     | arrived, each cut to 200 characters and without bidirectional
+     | controls, and how many more.
+     */
+    const arrived = arrivals
         .map((id) => byId.get(id))
         .filter((placed): placed is Placed => placed !== undefined)
         .map(({ block }) => {
             const giver = block.handoff?.from ? byId.get(block.handoff.from)?.block.name : undefined;
             const text = block.handoff?.text ? `: ${block.handoff.text}` : '';
 
-            return `Handoff ${giver ? `from ${giver} ` : ''}to ${block.name}${text}.`;
-        })
-        .join(' ');
+            return cutText(plainText(`Handoff ${giver ? `from ${giver} ` : ''}to ${block.name}${text}.`), ANNOUNCED_LENGTH);
+        });
+    const more = arrived.length - ANNOUNCED;
+    const announcement = [...arrived.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
 
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const [activeId, setActiveId] = useState<string | null>(null);
@@ -662,7 +712,7 @@ export function RunLanes({
             <Summary lanes={lanes} />
             <div data-slot="run-lanes-scroller" className="overflow-x-auto pb-2">
                 <div className="min-w-[40rem] pr-6">
-                    {timeWindow ? <Axis timeWindow={timeWindow} timeZone={timeZone} /> : null}
+                    {timeWindow ? <Axis timeWindow={timeWindow} timeZone={zone} /> : null}
                     <div ref={body} role="group" aria-label={label} onKeyDown={onKeyDown} className="relative">
                         {lanes.length === 0 ? <p className="py-3 text-sm text-muted-foreground">No lanes yet.</p> : null}
                         {lanes.map((lane, laneIndex) => {
@@ -678,23 +728,33 @@ export function RunLanes({
                                 <div
                                     key={lane.id}
                                     role="group"
-                                    aria-labelledby={nameId}
+                                    aria-label={plainText(lane.name)}
                                     aria-describedby={lane.caption ? `${nameId}-caption` : undefined}
                                     data-lane-id={lane.id}
                                     className={cn(NAME_COLUMN, 'border-b border-border/60')}
                                 >
                                     <div className="flex min-w-0 flex-col justify-center py-1.5 pr-3">
-                                        <span id={nameId} title={lane.name} className="truncate text-sm font-medium">
-                                            {lane.name}
+                                        <span
+                                            data-part="lane-name"
+                                            title={plainText(lane.name)}
+                                            className="truncate text-sm font-medium"
+                                        >
+                                            <Isolated>{lane.name}</Isolated>
                                         </span>
                                         {lane.caption ? (
-                                            <span
-                                                id={`${nameId}-caption`}
-                                                title={lane.caption}
-                                                className="truncate text-xs text-muted-foreground"
-                                            >
-                                                {lane.caption}
-                                            </span>
+                                            <>
+                                                <span
+                                                    data-part="lane-caption"
+                                                    title={plainText(lane.caption)}
+                                                    className="truncate text-xs text-muted-foreground"
+                                                >
+                                                    <Isolated>{lane.caption}</Isolated>
+                                                </span>
+                                                {/* The lane's description, without bidirectional controls. */}
+                                                <span id={`${nameId}-caption`} hidden>
+                                                    {plainText(lane.caption)}
+                                                </span>
+                                            </>
                                         ) : null}
                                     </div>
                                     <div className="min-w-0">
@@ -708,7 +768,7 @@ export function RunLanes({
                                                 <Block
                                                     key={placed.block.id}
                                                     placed={placed}
-                                                    description={describeBlock(placed, timeWindow, byId, timeZone, hasNow)}
+                                                    description={describeBlock(placed, timeWindow, byId, zone, hasNow)}
                                                     tabStop={placed.block.id === tabStop}
                                                     selected={placed.block.id === selected}
                                                     selectable={selectable}
@@ -745,7 +805,7 @@ export function RunLanes({
                                     />
                                 ))}
                                 {timeWindow.live ? (
-                                    <span data-part="now" className="absolute inset-y-0 right-0 border-r-2 border-info" />
+                                    <span data-part="now" className="absolute inset-y-0 right-0 border-r-2 border-info-line" />
                                 ) : null}
                                 <svg
                                     data-slot="run-lanes-handoffs"
@@ -773,7 +833,7 @@ export function RunLanes({
                                             markerHeight="6"
                                             orient="auto-start-reverse"
                                         >
-                                            <path d="M0,0 L6,3 L0,6 z" className="fill-info" />
+                                            <path d="M0,0 L6,3 L0,6 z" className="fill-info-line" />
                                         </marker>
                                     </defs>
                                     {handoffs.map((handoff) => (
@@ -788,7 +848,7 @@ export function RunLanes({
                                             markerEnd={`url(#${handoff.lit ? `${markerId}-lit` : markerId})`}
                                             className={cn(
                                                 handoff.lit
-                                                    ? 'stroke-info stroke-2 motion-safe:animate-pulse'
+                                                    ? 'stroke-info-line stroke-2 motion-safe:animate-lit-pulse'
                                                     : 'stroke-muted-foreground/60',
                                             )}
                                         />
