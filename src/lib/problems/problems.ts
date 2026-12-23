@@ -5,7 +5,17 @@ import type {
     ProblemGroup,
     ProblemLineMarker,
     ProblemLocation,
+    ProblemSeverity,
 } from './types';
+
+/**
+ * A problem's severity as the list shows and counts it: `warning` only when it says so, and
+ * `error` for any other level or none (problems that arrive as JSON are not checked by the
+ * types), the safe side, as an error stops a save.
+ */
+export function severityOf(problem: Pick<Problem, 'severity'>): ProblemSeverity {
+    return problem.severity === 'warning' ? 'warning' : 'error';
+}
 
 /**
  * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. `resolve` says
@@ -18,12 +28,12 @@ export function problemsFromErrors(
 ): Problem[] {
     return Object.entries(errors).flatMap(([path, value]) => {
         const messages = (typeof value === 'string' ? [value] : (value ?? [])).filter((message) => message !== '');
-        const { severity = 'error', ...location } = resolve(path) ?? {};
+        const { severity, ...location } = resolve(path) ?? {};
 
         return messages.map((message, index) => ({
             id: messages.length > 1 ? `${path}#${index}` : path,
             path,
-            severity,
+            severity: severityOf({ severity }),
             message,
             ...location,
         }));
@@ -49,11 +59,11 @@ export function groupProblems(problems: readonly Problem[]): ProblemGroup[] {
     return [...groups.values()];
 }
 
-/** Counts the problems, and those of each severity. */
+/** Counts the problems, and those of each severity, as `severityOf` reads it. */
 export function countProblems(problems: readonly Problem[]): ProblemCounts {
-    const errors = problems.filter((problem) => problem.severity === 'error').length;
+    const warnings = problems.filter((problem) => severityOf(problem) === 'warning').length;
 
-    return { total: problems.length, errors, warnings: problems.length - errors };
+    return { total: problems.length, errors: problems.length - warnings, warnings };
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -78,7 +88,7 @@ export function problemLineMarkers(problems: readonly Problem[]): ProblemLineMar
             : [
                   {
                       line: problem.line,
-                      severity: problem.severity,
+                      severity: severityOf(problem),
                       message: problem.field ? `${problem.field}: ${problem.message}` : problem.message,
                   },
               ],

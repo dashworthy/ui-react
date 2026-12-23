@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countProblems, groupProblems, problemLineMarkers, problemsFromErrors, problemsSummary } from './problems';
+import { countProblems, groupProblems, problemLineMarkers, problemsFromErrors, problemsSummary, severityOf } from './problems';
 import type { Problem, ProblemLocation, ProblemTarget } from './types';
 
 const review: ProblemTarget = { id: 'stages.0', kind: 'Stage', label: 'review' };
@@ -62,6 +62,10 @@ describe('problemsFromErrors', () => {
         expect(problemsFromErrors({ 'stages.1': 'deploy is never reached.' }, resolve)[0].severity).toBe('warning');
     });
 
+    it('takes a level the resolver gives that it does not know as an error', () => {
+        expect(problemsFromErrors({ a: 'A.' }, () => ({ severity: 'notice' }) as unknown as ProblemLocation)[0].severity).toBe('error');
+    });
+
     it('skips an empty message, and gives nothing for no errors', () => {
         expect(problemsFromErrors({ 'stages.0': '', 'stages.1': [] }, resolve)).toEqual([]);
         expect(problemsFromErrors({}, resolve)).toEqual([]);
@@ -94,6 +98,17 @@ describe('groupProblems', () => {
     });
 });
 
+describe('severityOf', () => {
+    it('reads warning as a warning, and any other level, or none, as an error, as an error stops a save', () => {
+        expect(severityOf({ severity: 'warning' })).toBe('warning');
+        expect(severityOf({ severity: 'error' })).toBe('error');
+
+        for (const severity of ['info', 'Warning', undefined, null, '__proto__', 'constructor', 'toString']) {
+            expect(severityOf({ severity } as unknown as Problem)).toBe('error');
+        }
+    });
+});
+
 describe('countProblems and problemsSummary', () => {
     it('counts the problems and each severity', () => {
         expect(
@@ -103,6 +118,19 @@ describe('countProblems and problemsSummary', () => {
                 { severity: 'error', message: 'C' },
             ]),
         ).toEqual({ total: 3, errors: 2, warnings: 1 });
+    });
+
+    it('counts a level it does not know, or none, as an error, not a warning', () => {
+        const problems = [
+            { severity: 'error', message: 'A' },
+            { severity: 'info', message: 'B' },
+            { severity: 'warning', message: 'C' },
+            { message: 'D' },
+            { severity: 'constructor', message: 'E' },
+        ] as unknown as Problem[];
+
+        expect(countProblems(problems)).toEqual({ total: 5, errors: 4, warnings: 1 });
+        expect(problemsSummary(countProblems(problems))).toBe('5 problems: 4 errors, 1 warning');
     });
 
     it('says how many problems there are, and of which kinds when both', () => {
@@ -127,5 +155,9 @@ describe('problemLineMarkers', () => {
             { line: 14, severity: 'error', message: 'Prompt: Uses {{plan.summary}}.' },
             { line: 3, severity: 'warning', message: 'Never reached.' },
         ]);
+    });
+
+    it('marks a line whose problem has a level it does not know as an error', () => {
+        expect(problemLineMarkers([{ severity: 'notice', message: 'm', line: 2 } as unknown as Problem])[0].severity).toBe('error');
     });
 });

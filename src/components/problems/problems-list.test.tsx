@@ -163,6 +163,44 @@ describe('ProblemsList', () => {
         expect(screen.getByRole('button', { name: 'Error Name: The name is required.' })).toBeInTheDocument();
     });
 
+    describe('a severity it does not know', () => {
+        const levels: [string, unknown][] = [
+            ['info', 'info'],
+            ['missing', undefined],
+            ['null', null],
+            ['__proto__', '__proto__'],
+            ['constructor', 'constructor'],
+            ['toString', 'toString'],
+        ];
+
+        it.each(levels)('shows %s as an Error rather than failing to draw', (_name, severity) => {
+            render(<ProblemsList problems={[{ id: 'a', severity, message: 'Heads up.' } as unknown as Problem]} />);
+
+            expect(screen.getByText('Error')).toBeInTheDocument();
+            expect(screen.getByText('Heads up.')).toBeInTheDocument();
+        });
+
+        it('counts each of them as an error in the heading', () => {
+            const unknown = levels.map(([, severity], index) => ({ severity, message: `M${index}.` }) as unknown as Problem);
+
+            render(<ProblemsList problems={[{ severity: 'warning', message: 'W.' }, ...unknown]} />);
+
+            expect(screen.getByRole('heading', { name: '7 problems: 6 errors, 1 warning' })).toBeInTheDocument();
+            expect(screen.getAllByText('Error')).toHaveLength(6);
+            expect(screen.getAllByText('Warning')).toHaveLength(1);
+        });
+
+        it('draws a message, field, kind or label only when it is text', () => {
+            const odd = { severity: 'error', message: { text: 'x' }, field: 7, target: { id: 't', kind: ['K'], label: { a: 1 } } };
+
+            render(<ProblemsList problems={[odd as unknown as Problem, { severity: 'warning', message: 'Fine.' }]} onSelect={vi.fn()} />);
+
+            expect(screen.getByRole('heading', { name: '2 problems: 1 error, 1 warning' })).toBeInTheDocument();
+            expect(screen.getByText('Fine.')).toBeInTheDocument();
+            expect(screen.getByText('Error')).toBeInTheDocument();
+        });
+    });
+
     describe('announcing the count', () => {
         const status = () => screen.getByRole('status');
 

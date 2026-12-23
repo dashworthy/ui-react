@@ -1,6 +1,6 @@
 import { ChevronDown, CircleX, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { countProblems, groupProblems, problemsSummary } from '../../lib/problems/problems';
+import { countProblems, groupProblems, problemsSummary, severityOf } from '../../lib/problems/problems';
 import type { Problem, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
@@ -36,7 +36,15 @@ const SEVERITY: Record<ProblemSeverity, { word: string; Icon: typeof CircleX; va
     warning: { word: 'Warning', Icon: TriangleAlert, variant: 'warning' },
 };
 
-const targetName = (target: ProblemTarget) => (target.kind ? `${target.kind} ${target.label}` : target.label);
+/** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
+const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+const targetName = (target: ProblemTarget) => {
+    const kind = text(target.kind);
+    const label = text(target.label) ?? '';
+
+    return kind ? `${kind} ${label}` : label;
+};
 
 /**
  * Announces `summary` once each time it changes after the first draw, and on the first draw only
@@ -150,8 +158,8 @@ function ProblemGroupItem({
             <p id={labelId} className="mb-1 text-xs font-medium text-muted-foreground">
                 {target ? (
                     <>
-                        {target.kind && <span className="uppercase tracking-wide">{target.kind} </span>}
-                        <span className="text-foreground">{target.label}</span>
+                        {text(target.kind) && <span className="uppercase tracking-wide">{text(target.kind)} </span>}
+                        <span className="text-foreground">{text(target.label)}</span>
                     </>
                 ) : (
                     wholeLabel
@@ -182,7 +190,8 @@ function ProblemGroupItem({
 
 /** A problem's severity in words, its field and message, and its line; `where` names its element to a screen reader. */
 function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
-    const { word, Icon, variant } = SEVERITY[problem.severity];
+    const { word, Icon, variant } = SEVERITY[severityOf(problem)];
+    const field = text(problem.field);
 
     return (
         // Two columns, so a long message wraps beside its badge rather than under it.
@@ -193,8 +202,8 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
             </Badge>
             {where && <span className="sr-only"> {where}: </span>}
             <span className="min-w-0 break-words">
-                {problem.field && <span className="font-medium">{`${problem.field}: `}</span>}
-                {problem.message}
+                {field && <span className="font-medium">{`${field}: `}</span>}
+                {text(problem.message)}
             </span>
             {problem.line !== undefined && <span className="col-start-2 text-xs text-muted-foreground">line {problem.line}</span>}
         </span>
