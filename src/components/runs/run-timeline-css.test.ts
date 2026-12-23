@@ -3,6 +3,9 @@ import { resolve } from 'node:path';
 import { compile, optimize } from '@tailwindcss/node';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { cn } from '../../lib/utils';
+import { badgeVariants } from '../badge';
+import { buttonVariants } from '../button';
 
 /*
  | The run timeline's classes, compiled as an app compiles them, after
@@ -184,5 +187,31 @@ describe('RunTimeline in a shadow root', () => {
         const lists = classLists();
 
         expect(shadowFaults(await build(lists.flat()), lists)).toEqual([]);
+    });
+});
+
+/*
+ | The timeline draws the shared Badge (its visit, attempt and Answered
+ | badges, in the outline variant) and Button (Try again, in the outline
+ | variant), and every run view is held to the same bar. Each variant's
+ | border has a style of its own, so it shows in a shadow root. Their
+ | focus rings and shadows are not checked here: those are 0.x's.
+ */
+describe('Badge and Button borders in a shadow root', () => {
+    const borderFaults = async (classes: string) => {
+        const list = cn(classes).split(/\s+/).filter(Boolean);
+
+        return shadowFaults(await build(list), [list]).filter((fault) => /border-[\w-]*style/.test(fault));
+    };
+
+    it.each(['default', 'secondary', 'destructive', 'outline', 'success', 'info', 'warning', 'contrast'] as const)(
+        'draws the %s badge’s border with a style of its own',
+        async (variant) => {
+            expect(await borderFaults(badgeVariants({ variant }))).toEqual([]);
+        },
+    );
+
+    it.each(['default', 'destructive', 'outline', 'secondary', 'ghost', 'link'] as const)('draws the %s button’s border, if it has one, with a style of its own', async (variant) => {
+        expect(await borderFaults(buttonVariants({ variant }))).toEqual([]);
     });
 });
