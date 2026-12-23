@@ -28,12 +28,25 @@ function SaveButton() {
     );
 }
 
-/** Says done once a promise it starts on mount resolves, as a story that loads its data does. */
+/** Says done once a promise it starts on mount resolves: an update in a microtask after mount. */
 function Loader() {
     const [text, setText] = useState('loading');
 
     useEffect(() => {
         void Promise.resolve().then(() => setText('done'));
+    }, []);
+
+    return <p>{text}</p>;
+}
+
+/** Says done once a zero-delay timer it starts on mount fires: an update in a timer after mount. */
+function TimerLoader() {
+    const [text, setText] = useState('loading');
+
+    useEffect(() => {
+        const timer = setTimeout(() => setText('done'), 0);
+
+        return () => clearTimeout(timer);
     }, []);
 
     return <p>{text}</p>;
@@ -86,6 +99,16 @@ it('renders a story with no play that updates after mount without an act warning
 
     await renderStory(composeStory({}, { title: 'Test/Loader', component: Loader }));
     await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByRole('paragraph')).toHaveTextContent('done');
+    expect(error).not.toHaveBeenCalled();
+});
+
+it('renders a story with no play that updates in a timer after mount without an act warning', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await renderStory(composeStory({}, { title: 'Test/TimerLoader', component: TimerLoader }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(screen.getByRole('paragraph')).toHaveTextContent('done');
     expect(error).not.toHaveBeenCalled();
