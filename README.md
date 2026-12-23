@@ -897,9 +897,11 @@ view, from `src/lib/runs`:
   pushes it along, and so does the host's page growing above the tree; and a dialog that closes
   leaves whatever stood under it under the pointer. So a pointer's click counts only once the
   button has stood half a second where it is, measured on the screen, and after a dialog in the
-  view closes; the second click of a double click on Stop or Retry never counts. A scroll does
-  not count as a move. The view measures its buttons only while the pointer is over it, and
-  takes where each stands afresh as the pointer comes in. A key press, or a screen reader's,
+  view closes; the second click of a double click on Stop or Retry never counts. A scroll that
+  can move the tree (of the page, of what holds the tree, or along it, in a shadow root too)
+  does not count as a move. The view measures its buttons only while the pointer is over it, and
+  takes where each stands afresh as the pointer comes in, unless the tree came under a mouse
+  that had not moved. In a shadow root the guard works as in the page. A key press, or a screen reader's,
   counts at once, but a repeated key does not press the dialog's buttons, and the dialog opens
   with focus on what it says, so a held or doubled Enter on a gate's status answers nothing.
 - **One press until the host answers.** After a press, a gate takes no other answer, and Approve

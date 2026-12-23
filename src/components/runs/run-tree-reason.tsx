@@ -244,9 +244,10 @@ export const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }
 };
 
 /**
- * Notes whether the last key pressed on a button was a repeat, so its
- * click can be ignored: a key held past the system's repeat delay presses
- * the button again, and an answer is not given twice that way.
+ * Notes whether the last key pressed on a button was a repeated Enter or
+ * Space, so its click can be ignored: a key held past the system's repeat
+ * delay presses the button again, and an answer is not given twice that
+ * way. Another key held, such as Tab, costs no click.
  */
 function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void; repeated: () => boolean } {
     const repeat = useRef(false);
@@ -254,7 +255,7 @@ function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => v
     return useMemo(
         () => ({
             onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-                repeat.current = event.repeat;
+                repeat.current = event.repeat && (event.key === 'Enter' || event.key === ' ');
             },
             repeated: () => {
                 const was = repeat.current;

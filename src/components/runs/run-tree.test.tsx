@@ -2553,9 +2553,17 @@ describe('RunTree review fixes, round 3', () => {
 
     describe('the guard', () => {
         /* F1: the dialog's zoom moves its footer once it has mounted. */
-        it('takes a pointer click on the dialog’s Retry a second after it opens, once its open animation has moved the footer', async () => {
-            const user = userEvent.setup();
-            const onSteer = vi.fn();
+        /*
+         | F1 (PE1): the dialog's zoom moves its footer once it has mounted.
+         | The dialog opens and its button is pressed with no pointer moving
+         | over the tree, as in a browser, where the dialog is the tree's own
+         | descendant: only the check on animationend sees the move.
+         */
+        it.each([
+            ['Retry', ended('b', 'failed', { reason: 'Two tests failed.' }), 'retry'],
+            ['Approve', live('b', { status: 'needs-person', reason: 'Ship it?' }), 'approve'],
+        ] as const)('takes a pointer click on the dialog’s %s a second after it opens, once its open animation has moved the footer', (label, shown, sent) => {
+            const onSend = vi.fn();
             let animating = true;
 
             placed((element) =>
@@ -2563,13 +2571,14 @@ describe('RunTree review fixes, round 3', () => {
             );
             render(
                 <RunTree
-                    run={node('run', 'failed', { start: at(0), end: at(30), children: [ended('b', 'failed', { reason: 'Two tests failed.' })] })}
+                    run={node('run', 'running', { start: at(0), children: [shown] })}
                     now={T0}
-                    onSteer={(_node, steer) => onSteer(steer.type)}
+                    onAnswer={(_node, answer) => onSend(answer)}
+                    onSteer={(_node, steer) => onSend(steer.type)}
                 />,
             );
             ms += 1_000;
-            await user.click(status('b'));
+            fireEvent.click(status('b'), { detail: 1 });
 
             const dialog = screen.getByRole('dialog');
 
@@ -2577,35 +2586,9 @@ describe('RunTree review fixes, round 3', () => {
             animating = false;
             fireEvent.animationEnd(dialog);
             ms += 1_000;
-            await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+            press(within(dialog).getByRole('button', { name: label }));
 
-            expect(onSteer.mock.calls).toEqual([['retry']]);
-        });
-
-        it('takes a pointer click on the dialog’s Approve a second after it opens, on a tree that does not tick', async () => {
-            const user = userEvent.setup();
-            const onAnswer = vi.fn();
-            let animating = true;
-
-            placed((element) =>
-                element.getAttribute('data-slot') === 'dialog-footer' ? (animating ? { x: 480, y: 462 } : { x: 469, y: 463 }) : null,
-            );
-            render(
-                <RunTree
-                    run={node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' })] })}
-                    now={T0}
-                    onAnswer={(_node, answer) => onAnswer(answer)}
-                />,
-            );
-            ms += 1_000;
-            await user.click(status('gate'));
-            ms += 200;
-            animating = false;
-            fireEvent.animationEnd(screen.getByRole('dialog'));
-            ms += 1_000;
-            await user.click(screen.getByRole('button', { name: 'Approve' }));
-
-            expect(onAnswer.mock.calls).toEqual([['approve']]);
+            expect(onSend.mock.calls).toEqual([[sent]]);
         });
 
         /* sec 3: a click aimed at the dialog lands on a Stop that stood under it. */
@@ -2662,21 +2645,151 @@ describe('RunTree review fixes, round 3', () => {
             expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
         });
 
-        it('takes a scroll along the tree as no move, so a Stop the scroll brings under the pointer counts at once', async () => {
-            const user = userEvent.setup();
+        /* R4-2 (PB): a log panel that scrolls itself as it opens above the tree does not take the tree's move away. */
+        it('makes a Stop wait when the tree moves on the page, though a panel elsewhere scrolls before the press', () => {
             const onSteer = vi.fn();
+            const log = document.body.appendChild(document.createElement('div'));
+            let shift = 0;
+
+            placed((element) =>
+                element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 100 + shift } : null,
+            );
+            const view = () => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view());
+
+            rerender(view());
+            ms = 1_000;
+            fireEvent.pointerOver(card('a'));
+            shift = 160;
+            fireEvent.scroll(log);
+            ms = 1_100;
+            press(button('a', 'Stop a'));
+
+            expect(onSteer).not.toHaveBeenCalled();
+            log.remove();
+        });
+
+        /* R4-3 (PC): the host's banner closes, and the tree slides under a mouse resting outside it. */
+        it('makes a Stop wait when the tree moves under a mouse that rests outside it', () => {
+            /* jsdom has no PointerEvent: this one carries a pointer's type and place, as a browser's does. */
+            vi.stubGlobal(
+                'PointerEvent',
+                class extends MouseEvent {
+                    pointerType: string;
+
+                    constructor(type: string, init: PointerEventInit = {}) {
+                        super(type, init);
+                        this.pointerType = init.pointerType ?? '';
+                    }
+                },
+            );
+
+            try {
+                const onSteer = vi.fn();
+                let shift = 0;
+
+                placed((element) =>
+                    element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 300 - shift } : null,
+                );
+                const view = () => (
+                    <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+                );
+                const { rerender } = render(view());
+
+                rerender(view());
+                ms = 1_000;
+                fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 30, clientY: 140 });
+                shift = 160;
+                ms = 1_100;
+                fireEvent.pointerOver(button('a', 'Stop a'), { pointerType: 'mouse', clientX: 30, clientY: 140 });
+                press(button('a', 'Stop a'));
+
+                expect(onSteer).not.toHaveBeenCalled();
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
+        /* R4-4: a scroll along the tree takes no move, in the page and in a shadow root, where a scroll never reaches the window. */
+        it.each(['the page', 'a shadow root'])('takes a scroll along the tree as no move in %s, so a Stop the scroll brings under the pointer counts at once', (where) => {
+            const onSteer = vi.fn();
+            const root = where === 'the page' ? null : inShadow();
+            const scope: ParentNode = root?.shadow ?? document;
             let along = 0;
 
             placed((element) => (element.getAttribute('aria-label') === 'Stop a' ? { x: 300 - along, y: 100 } : null));
-            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />);
+            render(
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />,
+                root === null ? undefined : { container: root.mount },
+            );
             ms = 1_000;
-            await user.hover(card('a'));
+            fireEvent.pointerOver(scope.querySelector('[data-node-id="a"] > [data-slot="run-tree-card"]')!);
             along = 200;
-            fireEvent.scroll(document.querySelector('[data-slot="run-tree-scroller"]')!);
-            await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-            await user.click(button('a', 'Stop a'));
+            fireEvent.scroll(scope.querySelector('[data-slot="run-tree-scroller"]')!);
+            press(scope.querySelector<HTMLElement>('[aria-label="Stop a"]')!);
 
             expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /*
+         | R4-1: in a shadow root, a release on the button reaches the window
+         | with its target the shadow host. The press must not be taken for
+         | one released elsewhere, or every guard lets every click through.
+         */
+        describe('in a shadow root', () => {
+            it('takes no pointer click on a Stop 100 ms after a Retry turned into it (PA1)', () => {
+                const onSteer = vi.fn();
+                const { shadow, mount } = inShadow();
+                const run = (shown: RunStatus) =>
+                    node('run', 'running', { start: at(0), children: [node('a', shown, { start: at(0), ...(shown === 'failed' ? { end: at(5) } : {}) })] });
+                const view = (shown: RunStatus) => <RunTree run={run(shown)} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+                const { rerender } = render(view('failed'), { container: mount });
+
+                ms = 1_000;
+                press(shadow.querySelector('[aria-label="Retry a"]')!);
+                rerender(view('running'));
+                ms = 1_100;
+                press(shadow.querySelector('[aria-label="Stop a"]')!);
+
+                expect(onSteer.mock.calls).toEqual([['a', 'retry']]);
+            });
+
+            it('takes no pointer click on the dialog’s Approve 100 ms after it opens (PA2)', () => {
+                const onAnswer = vi.fn();
+                const { shadow, mount } = inShadow();
+
+                render(
+                    <RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' })] })} now={T0} onAnswer={(gate, answer) => onAnswer(gate.id, answer)} />,
+                    { container: mount },
+                );
+                ms = 1_000;
+                fireEvent.click(shadow.querySelector('[data-node-id="gate"] [data-part="reason"]')!, { detail: 1 });
+                ms = 1_100;
+                press(within(shadow.querySelector<HTMLElement>('[role="dialog"]')!).getByRole('button', { name: 'Approve' }));
+
+                expect(onAnswer).not.toHaveBeenCalled();
+            });
+
+            it('makes a Stop under a dialog wait half a second once the host’s data closes the dialog (PA3)', () => {
+                const onSteer = vi.fn();
+                const { shadow, mount } = inShadow();
+                const run = (gate: RunStatus) => node('run', 'running', { start: at(0), children: [live('gate', { status: gate, reason: 'Ship it?' }), live('w')] });
+                const view = (gate: RunStatus) => (
+                    <RunTree run={run(gate)} now={T0} onAnswer={vi.fn()} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+                );
+                const { rerender } = render(view('needs-person'), { container: mount });
+
+                ms = 1_000;
+                fireEvent.click(shadow.querySelector('[data-node-id="gate"] [data-part="reason"]')!, { detail: 1 });
+                ms = 2_000;
+                rerender(view('running'));
+                ms = 2_100;
+                press(shadow.querySelector('[aria-label="Stop w"]')!);
+
+                expect(onSteer).not.toHaveBeenCalled();
+            });
         });
 
         /* sec 12: a draw moves nothing under a pointer that is not over the tree. */
@@ -2781,6 +2894,26 @@ describe('RunTree review fixes, round 3', () => {
 
             expect(onAnswer.mock.calls).toEqual([['gate', 'approve']]);
         });
+
+        it('ignores a click from a repeated Enter on the dialog’s Retry, but not a click after a held Tab', () => {
+            const onSteer = vi.fn();
+
+            render(<RunTree run={node('run', 'failed', { start: at(0), end: at(30), children: [ended('b', 'failed', { reason: 'Two tests failed.' })] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />);
+            fireEvent.click(status('b'), { detail: 0 });
+
+            const retry = within(screen.getByRole('dialog')).getByRole('button', { name: 'Retry' });
+
+            fireEvent.keyDown(retry, { key: 'Enter', repeat: true });
+            fireEvent.click(retry, { detail: 0 });
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(retry, { key: 'Tab', repeat: true });
+            ms = 5_000;
+            press(retry);
+
+            expect(onSteer.mock.calls).toEqual([['b', 'retry']]);
+        });
     });
 
     describe('Stop, held for a moment', () => {
@@ -2855,6 +2988,21 @@ describe('RunTree review fixes, round 3', () => {
             fireEvent.click(button('a', /^Stop/), { detail: 0 });
 
             expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /* code N3 (PF): a card that goes from failed to stopped has not moved on from Retry. */
+        it('takes one Retry while the card goes from failed to stopped', () => {
+            const onSteer = vi.fn();
+            const view = (shown: RunStatus) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [ended('a', shown)] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view('failed'));
+
+            fireEvent.click(button('a', 'Retry a'), { detail: 0 });
+            rerender(view('stopped'));
+            fireEvent.click(button('a', /^Retr/), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([['a', 'retry']]);
         });
     });
 
@@ -3030,25 +3178,20 @@ describe('RunTree review fixes, round 3', () => {
             expect(within(card('b')).getByRole('button', { name: /^Retr/ })).toHaveAttribute('aria-disabled', 'true');
         });
 
-        /* sec 9 (P10): data out of order brings a gate back to needs-person on the same visit and attempt. */
-        it('takes no second answer for a gate whose status flickers back', async () => {
-            const user = userEvent.setup();
+        /* sec 9 (PG): data out of order brings a done gate back to needs-person on the same visit and attempt. */
+        it('takes no second answer for a gate that a late poll brings back after it was done (PG)', () => {
             const onAnswer = vi.fn();
             const view = (shown: RunStatus) => (
                 <RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: shown, reason: 'Ship it?' })] })} now={T0} onAnswer={(gate, answer) => onAnswer(gate.id, answer)} />
             );
             const { rerender } = render(view('needs-person'));
 
-            ms = 1_000;
-            await user.click(status('gate'));
-            ms = 2_000;
-            await user.click(screen.getByRole('button', { name: 'Approve' }));
-            rerender(view('running'));
+            fireEvent.click(status('gate'), { detail: 0 });
+            fireEvent.click(screen.getByRole('button', { name: 'Approve' }), { detail: 0 });
+            rerender(view('done'));
             rerender(view('needs-person'));
-            ms = 5_000;
-            await user.click(status('gate'));
-            ms = 10_000;
-            await user.click(screen.getByRole('button', { name: 'Reject' }));
+            fireEvent.click(status('gate'), { detail: 0 });
+            fireEvent.click(screen.getByRole('button', { name: 'Reject' }), { detail: 0 });
 
             expect(onAnswer.mock.calls).toEqual([['gate', 'approve']]);
         });
