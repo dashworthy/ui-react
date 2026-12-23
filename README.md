@@ -238,10 +238,10 @@ operator reference.
 
 `@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
 as JSX and uses these components for the parts that are more than text: code blocks, field
-tables, diagrams, folder trees, lanes, terminal figures of an agent session, the sidebar, search
-and the "On this page" list. They share links that go through the site's router, the figure
-frame, the terminal window and the article styles in `docs.css`. Each component has stories under
-**Docs** in Storybook.
+tables, diagrams, folder trees, lanes, terminal figures of an agent session, troubleshooting
+cards, the sidebar, search and the "On this page" list. They share links that go through the
+site's router, the figure frame, the terminal window and the article styles in `docs.css`. Each
+component has stories under **Docs** in Storybook.
 
 ### Article styles
 
@@ -402,6 +402,10 @@ A `TerminalFigure`'s spec starts each window with a `window: <title>` line, and 
 with its kind, such as `$ ` for a command. Any other line is output. To print output that starts
 like a mark or a spec line, such as `$ 5`, `# a heading` or `caption: none`, start it with `\`,
 which is left out.
+
+Each row of `TroubleshootCards` has an id made from its symptom, such as
+`trouble-the-run-has-ended` for "The run has ended", so a link to that id opens the row. A second
+row with the same id gets `-2` after it.
 
 ## Develop
 
