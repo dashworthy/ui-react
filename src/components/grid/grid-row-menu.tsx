@@ -22,7 +22,7 @@ const ITEM_STEPS: Partial<Record<string, FocusStep>> = {
 const ITEM = '[role="menuitem"]:not([data-disabled])';
 
 /** `text` cut to `max` characters with an ellipsis, never through a surrogate pair. */
-export function boundedLabel(text: string, max: number = ROW_LABEL_MAX_LENGTH): string {
+function boundedLabel(text: string, max: number = ROW_LABEL_MAX_LENGTH): string {
     if (text.length <= max) {
         return text;
     }

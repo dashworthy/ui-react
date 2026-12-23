@@ -219,7 +219,7 @@ describe('ManagedDataGrid row menu', () => {
 
     it("shows the host's labels as text, and bounds a huge row label", async () => {
         const label = '<img src=x onerror=alert(1)>';
-        const huge = 'Mira '.repeat(20_000);
+        const huge = 'long label '.repeat(10_000);
 
         renderGrid({ rowActions: () => [{ label, run: vi.fn() }], rowLabel: () => huge });
         await screen.findByText(SAMPLE_PEOPLE[0]);
@@ -227,7 +227,7 @@ describe('ManagedDataGrid row menu', () => {
         const [button] = screen.getAllByRole('button', { name: /^Actions for / });
 
         expect(button.getAttribute('aria-label')!.length).toBeLessThanOrEqual(300);
-        expect(button.getAttribute('aria-label')).toMatch(/^Actions for Mira Mira .*…$/);
+        expect(button.getAttribute('aria-label')).toMatch(/^Actions for long label long label .*…$/);
 
         await userEvent.setup().click(button);
 

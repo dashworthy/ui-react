@@ -684,180 +684,180 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
 
     return (
         <GridSelectionProvider selectedRows={selectedRows}>
-            <RowMenuContext.Provider value={rowMenu}>
-                <div
-                    className={cn(
-                        'flex min-h-0 flex-1 flex-col',
-                        isEmbedded ? 'gap-0' : 'gap-3',
-                    )}
-                >
-                    {toolbar && (
-                        <div data-testid="grid-toolbar-page">{toolbar}</div>
+            <div
+                className={cn(
+                    'flex min-h-0 flex-1 flex-col',
+                    isEmbedded ? 'gap-0' : 'gap-3',
+                )}
+            >
+                {toolbar && (
+                    <div data-testid="grid-toolbar-page">{toolbar}</div>
+                )}
+
+                <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
+                    {!isEmbedded && filtersOpen && hasFloating && (
+                        <FloatingFilterSidebar
+                            floatingFilters={activeSchema.floating_filters}
+                            values={floatingValues}
+                            onChange={onFloatingChange}
+                            onClearAll={clearFloating}
+                            filteredElsewhere={filteredElsewhere}
+                            onClose={() => setFiltersOpen(false)}
+                        />
                     )}
 
-                    <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-                        {!isEmbedded && filtersOpen && hasFloating && (
-                            <FloatingFilterSidebar
-                                floatingFilters={activeSchema.floating_filters}
-                                values={floatingValues}
-                                onChange={onFloatingChange}
-                                onClearAll={clearFloating}
-                                filteredElsewhere={filteredElsewhere}
-                                onClose={() => setFiltersOpen(false)}
-                            />
+                    <div
+                        className={cn(
+                            'min-w-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible',
+                            !isEmbedded && 'rounded-md border',
                         )}
+                    >
+                        <Table>
+                            <TableHeader className="sticky top-0 z-10 bg-muted">
+                                {table.getHeaderGroups().map((headerGroup) => (
+                                    <TableRow key={headerGroup.id}>
+                                        {headerGroup.headers.map((header) => {
+                                            const columnSchema =
+                                                columnSchemas[header.column.id];
+                                            const canSort =
+                                                header.column.getCanSort();
+                                            const sorted =
+                                                header.column.getIsSorted();
 
-                        <div
-                            className={cn(
-                                'min-w-0 flex-1 overflow-auto [&_[data-slot=table-container]]:overflow-visible',
-                                !isEmbedded && 'rounded-md border',
-                            )}
-                        >
-                            <Table>
-                                <TableHeader className="sticky top-0 z-10 bg-muted">
-                                    {table.getHeaderGroups().map((headerGroup) => (
-                                        <TableRow key={headerGroup.id}>
-                                            {headerGroup.headers.map((header) => {
-                                                const columnSchema =
-                                                    columnSchemas[header.column.id];
-                                                const canSort =
-                                                    header.column.getCanSort();
-                                                const sorted =
-                                                    header.column.getIsSorted();
-
-                                                return (
-                                                    <TableHead
-                                                        key={header.id}
-                                                        className={CELL_INSET}
-                                                    >
-                                                        <div className="flex items-center gap-1">
-                                                            {canSort ? (
-                                                                <button
-                                                                    type="button"
-                                                                    className="flex items-center gap-1 font-medium"
-                                                                    onClick={() =>
-                                                                        header.column.toggleSorting()
-                                                                    }
-                                                                >
-                                                                    {flexRender(
-                                                                        header
-                                                                            .column
-                                                                            .columnDef
-                                                                            .header,
-                                                                        header.getContext(),
-                                                                    )}
-                                                                    {sorted ===
-                                                                    'asc' ? (
-                                                                        <ArrowUp className="size-3.5" />
-                                                                    ) : sorted ===
-                                                                      'desc' ? (
-                                                                        <ArrowDown className="size-3.5" />
-                                                                    ) : (
-                                                                        <ArrowUpDown className="size-3.5 opacity-50" />
-                                                                    )}
-                                                                </button>
-                                                            ) : (
-                                                                flexRender(
-                                                                    header.column
+                                            return (
+                                                <TableHead
+                                                    key={header.id}
+                                                    className={CELL_INSET}
+                                                >
+                                                    <div className="flex items-center gap-1">
+                                                        {canSort ? (
+                                                            <button
+                                                                type="button"
+                                                                className="flex items-center gap-1 font-medium"
+                                                                onClick={() =>
+                                                                    header.column.toggleSorting()
+                                                                }
+                                                            >
+                                                                {flexRender(
+                                                                    header
+                                                                        .column
                                                                         .columnDef
                                                                         .header,
                                                                     header.getContext(),
-                                                                )
-                                                            )}
-                                                            {columnSchema &&
-                                                                columnSchema.is_filterable &&
-                                                                isFilterableType(
-                                                                    columnSchema.type,
-                                                                ) && (
-                                                                    <ColumnFilter
-                                                                        column={
-                                                                            columnSchema
-                                                                        }
-                                                                        filteredElsewhere={filteredElsewhere.has(
-                                                                            header
-                                                                                .column
-                                                                                .id,
-                                                                        )}
-                                                                        value={
-                                                                            header.column.getFilterValue() as
-                                                                                | ColumnFilterSet
-                                                                                | undefined
-                                                                        }
-                                                                        onChange={(
-                                                                            value,
-                                                                        ) =>
-                                                                            setFilterSets(
-                                                                                (
-                                                                                    sets,
-                                                                                ) =>
-                                                                                    withColumnFilter(
-                                                                                        sets,
-                                                                                        header
-                                                                                            .column
-                                                                                            .id,
-                                                                                        value,
-                                                                                        searchSetIndex(
-                                                                                            sets,
-                                                                                            searchFields,
-                                                                                        ),
-                                                                                    ),
-                                                                            )
-                                                                        }
-                                                                    />
                                                                 )}
-                                                        </div>
-                                                    </TableHead>
-                                                );
-                                            })}
-                                        </TableRow>
-                                    ))}
-                                </TableHeader>
+                                                                {sorted ===
+                                                                'asc' ? (
+                                                                    <ArrowUp className="size-3.5" />
+                                                                ) : sorted ===
+                                                                  'desc' ? (
+                                                                    <ArrowDown className="size-3.5" />
+                                                                ) : (
+                                                                    <ArrowUpDown className="size-3.5 opacity-50" />
+                                                                )}
+                                                            </button>
+                                                        ) : (
+                                                            flexRender(
+                                                                header.column
+                                                                    .columnDef
+                                                                    .header,
+                                                                header.getContext(),
+                                                            )
+                                                        )}
+                                                        {columnSchema &&
+                                                            columnSchema.is_filterable &&
+                                                            isFilterableType(
+                                                                columnSchema.type,
+                                                            ) && (
+                                                                <ColumnFilter
+                                                                    column={
+                                                                        columnSchema
+                                                                    }
+                                                                    filteredElsewhere={filteredElsewhere.has(
+                                                                        header
+                                                                            .column
+                                                                            .id,
+                                                                    )}
+                                                                    value={
+                                                                        header.column.getFilterValue() as
+                                                                            | ColumnFilterSet
+                                                                            | undefined
+                                                                    }
+                                                                    onChange={(
+                                                                        value,
+                                                                    ) =>
+                                                                        setFilterSets(
+                                                                            (
+                                                                                sets,
+                                                                            ) =>
+                                                                                withColumnFilter(
+                                                                                    sets,
+                                                                                    header
+                                                                                        .column
+                                                                                        .id,
+                                                                                    value,
+                                                                                    searchSetIndex(
+                                                                                        sets,
+                                                                                        searchFields,
+                                                                                    ),
+                                                                                ),
+                                                                        )
+                                                                    }
+                                                                />
+                                                            )}
+                                                    </div>
+                                                </TableHead>
+                                            );
+                                        })}
+                                    </TableRow>
+                                ))}
+                            </TableHeader>
+                            <RowMenuContext.Provider value={rowMenu}>
                                 <GridTableBody
                                     table={table}
                                     status={bodyStatus}
                                     onRetry={() => void refetch()}
                                     onRowClick={onRowClick}
                                 />
-                            </Table>
-                        </div>
+                            </RowMenuContext.Provider>
+                        </Table>
                     </div>
-
-                    <GridPager
-                        meta={viewsLoading ? null : meta}
-                        onPageChange={tableState.setPage}
-                        pageSize={isEmbedded ? undefined : perPage}
-                        onPageSizeChange={
-                            isEmbedded ? undefined : tableState.setPerPage
-                        }
-                        className={isEmbedded ? 'border-t px-6' : undefined}
-                    />
                 </div>
-                {!isEmbedded && (
-                    <Sheet open={advancedOpen} onOpenChange={setAdvancedOpen}>
-                        <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
-                            <SheetHeader className="border-b">
-                                <SheetTitle>Advanced filter and sort</SheetTitle>
-                                <SheetDescription>
-                                    Filter sets are combined with AND. Each set
-                                    matches all or any of its conditions.
-                                </SheetDescription>
-                            </SheetHeader>
-                            {advancedOpen && (
-                                <FilterSortBuilder
-                                    columns={activeSchema.columns}
-                                    floatingFilters={activeSchema.floating_filters}
-                                    value={{
-                                        filterSets,
-                                        sorts: tableState.viewState.sorts,
-                                    }}
-                                    onApply={applyAdvanced}
-                                    onCancel={() => setAdvancedOpen(false)}
-                                />
-                            )}
-                        </SheetContent>
-                    </Sheet>
-                )}
-            </RowMenuContext.Provider>
+
+                <GridPager
+                    meta={viewsLoading ? null : meta}
+                    onPageChange={tableState.setPage}
+                    pageSize={isEmbedded ? undefined : perPage}
+                    onPageSizeChange={
+                        isEmbedded ? undefined : tableState.setPerPage
+                    }
+                    className={isEmbedded ? 'border-t px-6' : undefined}
+                />
+            </div>
+            {!isEmbedded && (
+                <Sheet open={advancedOpen} onOpenChange={setAdvancedOpen}>
+                    <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-xl">
+                        <SheetHeader className="border-b">
+                            <SheetTitle>Advanced filter and sort</SheetTitle>
+                            <SheetDescription>
+                                Filter sets are combined with AND. Each set
+                                matches all or any of its conditions.
+                            </SheetDescription>
+                        </SheetHeader>
+                        {advancedOpen && (
+                            <FilterSortBuilder
+                                columns={activeSchema.columns}
+                                floatingFilters={activeSchema.floating_filters}
+                                value={{
+                                    filterSets,
+                                    sorts: tableState.viewState.sorts,
+                                }}
+                                onApply={applyAdvanced}
+                                onCancel={() => setAdvancedOpen(false)}
+                            />
+                        )}
+                    </SheetContent>
+                </Sheet>
+            )}
         </GridSelectionProvider>
     );
 }
