@@ -33,7 +33,7 @@ window.matchMedia ??= (query: string) =>
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 
-// jsdom lays nothing out, and has no Range rects. CodeMirror (the markdown editor) measures its text with them after
-// each update, and a missing method there throws outside the test. An empty list and an empty rect stand in.
+// jsdom lays nothing out, and has no Range rects. CodeMirror (the markdown editor) measures its text with a range's
+// client rects after each update, and the missing method throws outside the test, so an empty list stands in.
+// getBoundingClientRect stays missing: the code view reads its absence as jsdom, and measures nothing.
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
-Range.prototype.getBoundingClientRect ??= () => new DOMRect();
