@@ -1,14 +1,26 @@
 import { act, renderHook } from '@testing-library/react';
+import { useMemo } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOFF_LIGHT_MS } from './handoffs';
 import {
     countRelay,
     groupHandoffItems,
+    indexRelay,
     placeHandoffs,
+    RELAY_LIT,
     relayHandoffKey,
     useRelayArrivals,
+    useRelayRun,
 } from './relay';
 import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay } from './types';
+
+/** The relay's arrivals as a view draws them: read once, its run worked out, the keys lit as a list. */
+function useArrivals(data: RunRelay): string[] {
+    const index = useMemo(() => indexRelay(data), [data]);
+    const run = useRelayRun(index);
+
+    return [...useRelayArrivals(index, run).lit];
+}
 
 const step = (id: string, extra: Partial<RunPart> = {}): RunPart => ({ id, name: id, status: 'done', ...extra });
 
@@ -20,7 +32,8 @@ const relay = (handoffs: RunHandoff[], extra: Partial<RunRelay> = {}): RunRelay 
 });
 
 /** Each gap's handoffs by text, from the gap before the first step to the one after the last. */
-const gaps = (data: RunRelay) => placeHandoffs(data).map((gap) => gap.map((handoff) => handoff.text));
+const gaps = (data: RunRelay) => placeHandoffs(data).gaps.map((gap) => gap.map((handoff) => handoff.text));
+const unknown = (data: RunRelay) => placeHandoffs(data).unknown.map((handoff) => handoff.text);
 
 describe('placeHandoffs', () => {
     it('puts a handoff between the step that gave it and the next one', () => {
@@ -75,12 +88,73 @@ describe('placeHandoffs', () => {
         expect(gaps(relay([{ from: 'check', to: 'plan', text: 'a' }]))).toEqual([[], [], [], ['a'], []]);
     });
 
-    it('puts a handoff naming no step at the end', () => {
-        expect(gaps(relay([{ text: 'a' }]))).toEqual([[], [], [], [], ['a']]);
+    /* One column at the end holds every handoff whose steps the relay does not list. */
+    it('puts a handoff naming no step of the relay in the unknown step’s column', () => {
+        expect(gaps(relay([{ text: 'a' }, { from: 'elsewhere', to: 'nowhere', text: 'b' }]))).toEqual([[], [], [], [], []]);
+        expect(unknown(relay([{ text: 'a' }, { from: 'elsewhere', to: 'nowhere', text: 'b' }]))).toEqual(['a', 'b']);
     });
 
-    it('has one gap, after no step, for a relay with no steps', () => {
-        expect(gaps({ steps: [], handoffs: [{ text: 'a' }] })).toEqual([['a']]);
+    it('has one gap, after no step, for a relay with no steps, and its handoffs in the unknown column', () => {
+        expect(gaps({ steps: [], handoffs: [{ text: 'a' }] })).toEqual([[]]);
+        expect(unknown({ steps: [], handoffs: [{ text: 'a' }] })).toEqual(['a']);
+    });
+});
+
+/*
+ | A relay's JSON is a host's. The relay reads it once: what is not an
+ | object is left out, a list that is not an array is none, and each id
+ | keeps its first step or handoff, as #26's index keeps its first node.
+ */
+describe('indexRelay', () => {
+    it('leaves out entries that are not objects, and reads a list that is not an array as none', () => {
+        const index = indexRelay({
+            id: 'r',
+            steps: [null, 'a', 7, [], step('a'), { name: 'No id', status: 'done' }, step('b')],
+            handoffs: [
+                null,
+                'x',
+                { from: 'a', to: 'b', items: [null, 'abc', { label: 'x.md', kind: 'file' }, []] },
+                { from: 'a', to: 'b', items: 'abc' },
+                { from: 'a', to: 'b', items: { label: 'one' } },
+            ],
+        } as unknown as RunRelay);
+
+        expect(index.steps.map(({ id }) => id)).toEqual(['a', 'b']);
+        expect(index.handoffs.map(({ items }) => items)).toEqual([1, 0, 0]);
+        expect(index.counts).toEqual({ steps: 2, handoffs: 3, items: 1, lost: 0 });
+        expect(indexRelay({ steps: null, handoffs: undefined } as unknown as RunRelay).empty).toBe(true);
+    });
+
+    it('keeps the first step and the first handoff of each id, and names those left out', () => {
+        const index = indexRelay({
+            steps: [step('edit', { name: 'Edit' }), step('verify'), step('edit', { name: 'Edit again' })],
+            handoffs: [
+                { id: 'h1', from: 'edit', to: 'verify', text: 'first' },
+                { id: 'h1', from: 'verify', to: 'edit', text: 'again' },
+                { id: 7, from: 'edit', to: 'verify' },
+            ],
+        } as unknown as RunRelay);
+
+        expect(index.steps.map(({ step: one }) => one.name)).toEqual(['Edit', 'verify']);
+        expect(index.handoffs.map(({ key }) => key)).toEqual(['id:h1', 'id:7']);
+        expect(index.duplicates).toEqual({ steps: ['edit'], handoffs: ['h1'] });
+    });
+
+    /* A key is built from ids and moments, never from the host's objects: a cycle or a symbol cannot break it. */
+    it('builds keys from ids and moments only, so cyclic or odd values in a handoff never throw', () => {
+        const cycle: Record<string, unknown> = {};
+
+        cycle.self = cycle;
+
+        expect(() =>
+            indexRelay({
+                steps: [step('a'), step('b')],
+                handoffs: [
+                    { from: cycle, to: 'b', text: cycle, at: cycle },
+                    { from: 'a', to: Symbol('b'), items: [{ label: Symbol('x') }] },
+                ] as unknown as RunHandoff[],
+            }),
+        ).not.toThrow();
     });
 });
 
@@ -90,15 +164,29 @@ describe('relayHandoffKey', () => {
         expect(relayHandoffKey({ id: 'h1' })).not.toBe(relayHandoffKey({ id: 'h2' }));
     });
 
-    /* A fan-out hands the same words to each branch at once: who took it tells them apart. */
-    it('tells them apart by giver, taker, moment and text without one', () => {
+    /* A fan-out hands work to each branch at once: who took it tells them apart. */
+    it('tells them apart by giver, taker, moment and occurrence without one, never by text', () => {
         const base = { from: 'plan', to: 'build', at: '2026-12-22T14:00:00Z', text: 'Go' };
 
         expect(relayHandoffKey(base)).toBe(relayHandoffKey({ ...base, at: Date.parse('2026-12-22T14:00:00Z') }));
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, to: 'check' }));
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, from: 'check' }));
-        expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, text: 'Stop' }));
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, at: '2026-12-22T14:00:01Z' }));
+        expect(relayHandoffKey(base)).not.toBe(relayHandoffKey(base, 1));
+        // A giver that writes its handoff as it goes sends a longer text each time: the same handoff.
+        expect(relayHandoffKey(base)).toBe(relayHandoffKey({ ...base, text: 'Go on, and on' }));
+    });
+
+    it('counts two handoffs alike in giver, taker and moment apart by their order', () => {
+        const index = indexRelay(relay([
+            { from: 'plan', to: 'build', text: 'one' },
+            { from: 'plan', to: 'build', text: 'two' },
+        ]));
+
+        expect(index.handoffs.map(({ key }) => key)).toEqual([
+            relayHandoffKey({ from: 'plan', to: 'build' }, 0),
+            relayHandoffKey({ from: 'plan', to: 'build' }, 1),
+        ]);
     });
 
     /* A JSON API may send a null id: that is no id. */
@@ -179,7 +267,7 @@ describe('useRelayArrivals', () => {
     const next = { from: 'build', to: 'check', text: 'Built', at: '2026-12-22T14:05:00Z' };
 
     it('lights none of the handoffs a relay holds when first drawn', () => {
-        const { result } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given]) },
         });
 
@@ -187,7 +275,7 @@ describe('useRelayArrivals', () => {
     });
 
     it('lights a handoff that arrives, for a while', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given]) },
         });
 
@@ -201,7 +289,7 @@ describe('useRelayArrivals', () => {
     });
 
     it('does not light the same handoff again in fresh data', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given]) },
         });
 
@@ -212,7 +300,7 @@ describe('useRelayArrivals', () => {
 
     /* Another run is drawn afresh: its handoffs are history, and the light of the run before goes out. */
     it('lights nothing when the relay is another run, by its id', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given], { id: 'run-1' }) },
         });
 
@@ -224,7 +312,7 @@ describe('useRelayArrivals', () => {
     });
 
     it('takes a null id for none, telling runs apart by their steps', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given], { id: null }) },
         });
 
@@ -238,7 +326,7 @@ describe('useRelayArrivals', () => {
     });
 
     it('takes a relay with no id and no step in common for another run', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([given]) },
         });
 
@@ -251,7 +339,7 @@ describe('useRelayArrivals', () => {
 
     /* An app may draw an empty relay while it loads: the run that replaces it is history too. */
     it('takes the first steps after an empty relay for the run itself, not news', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: { steps: [], handoffs: [] } as RunRelay },
         });
 
@@ -261,7 +349,7 @@ describe('useRelayArrivals', () => {
     });
 
     it('lets a later arrival take the light from an earlier one', () => {
-        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([]) },
         });
 
@@ -278,8 +366,65 @@ describe('useRelayArrivals', () => {
         expect(result.current).toEqual([]);
     });
 
+    /* A relay drawn empty while it loads, with its run's id from the route: the data that fills it is history. */
+    it('lights nothing when the first data that holds anything comes after an empty relay of the same id', () => {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
+            initialProps: { data: { id: 'run-81', steps: [], handoffs: [] } as RunRelay },
+        });
+
+        rerender({ data: relay([given, next], { id: 'run-81' }) });
+        expect(result.current).toEqual([]);
+
+        rerender({ data: relay([given, next, { from: 'check', to: 'ship', text: 'Checked' }], { id: 'run-81' }) });
+        expect(result.current).toEqual([relayHandoffKey({ from: 'check', to: 'ship' })]);
+    });
+
+    it('takes an empty relay between two of one run as no change', () => {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
+            initialProps: { data: relay([given]) },
+        });
+
+        rerender({ data: { steps: [], handoffs: [] } });
+        rerender({ data: relay([given, next]) });
+
+        expect(result.current).toEqual([relayHandoffKey(next)]);
+    });
+
+    it('does not light a handoff again when only its text grows', () => {
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
+            initialProps: { data: relay([given]) },
+        });
+
+        rerender({ data: relay([given, next]) });
+        act(() => vi.advanceTimersByTime(HANDOFF_LIGHT_MS));
+
+        for (let word = 1; word <= 20; word += 1) {
+            rerender({ data: relay([given, { ...next, text: `Built ${'more '.repeat(word)}` }]) });
+            expect(result.current).toEqual([]);
+        }
+    });
+
+    it(`lights at most ${RELAY_LIT} of the handoffs that arrive together, the most recent`, () => {
+        const many = (ids: string) =>
+            Array.from({ length: 300 }, (_, i): RunHandoff => ({
+                id: `${ids}-${i}`,
+                from: 'plan',
+                to: 'build',
+                at: Date.UTC(2026, 11, 22, 14, 0, 300 - i),
+            }));
+        const { result, rerender } = renderHook(({ data }) => useArrivals(data), {
+            initialProps: { data: relay(many('a'), { id: 'r' }) },
+        });
+
+        rerender({ data: relay(many('b'), { id: 'r' }) });
+
+        expect(result.current).toHaveLength(RELAY_LIT);
+        // The handoffs are listed newest first: the hundred most recent are the first hundred.
+        expect(result.current).toEqual(Array.from({ length: RELAY_LIT }, (_, i) => `id:b-${i}`));
+    });
+
     it('clears its timer when the view goes', () => {
-        const { rerender, unmount } = renderHook(({ data }) => useRelayArrivals(data), {
+        const { rerender, unmount } = renderHook(({ data }) => useArrivals(data), {
             initialProps: { data: relay([]) },
         });
 
