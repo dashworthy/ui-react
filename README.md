@@ -209,17 +209,26 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 />;
 ```
 
-- `onConfirm(reason)` returns a Promise. While it is pending, the dialog says it is working, both
-  buttons are disabled, and it can be neither sent again nor closed. When the promise settles, the
-  dialog closes and focus goes back to what opened it. When it rejects, the dialog stays open with
-  the reason as typed and shows the rejection's message (an `Error`'s message or a string; anything
-  else reads "That didn't work. Try again.").
-- `error` shows the host's message beside the reason, such as Inertia's `errors.reason`.
-- `minLength` (at least 1) and `maxLength` count the trimmed reason; `maxLength` also shows a
-  counter.
-- It keeps its own open state from a `trigger` or `defaultOpen`, or takes `open` and
-  `onOpenChange`. Controlled with no trigger, it gives focus back to the element that had it as the
-  dialog opened; `onCloseAutoFocus` lets the host move focus elsewhere instead.
+- `onConfirm(reason)` returns a Promise. While it is pending, the dialog says it is working, its
+  buttons and its close button are disabled, and it can be neither sent again nor closed. When the
+  promise resolves, the dialog closes and focus goes back to what opened it; a second press as it
+  fades out sends nothing. When the promise rejects, the dialog stays open with the reason as
+  typed and shows the rejection's message (an `Error`'s message or a string; anything else reads
+  "That didn't work. Try again.").
+- `error` is the host's message about the reason, such as Inertia's `errors.reason`, shown beside
+  it in place of the dialog's own message about a refusal. A message already set when the dialog
+  opens, or when the reason is sent, belongs to an earlier attempt: it shows only once it changes,
+  or once that send is refused.
+- Each opening starts afresh. If a controlled dialog is closed while its confirm is pending, the
+  next opening is not pending, and the old promise's result changes nothing.
+- `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
+  as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
+- The reason grows with its text to 16rem, then scrolls, so a long paste keeps the title and the
+  buttons on screen.
+- It keeps its own open state from a `trigger` element or `defaultOpen`, or takes `open` and
+  `onOpenChange`. With no trigger element (`false` and `null` included), it gives focus back to
+  the element that had it as the dialog opened; `onCloseAutoFocus` lets the host move focus
+  elsewhere instead.
 - `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words.
 
 ## Version history
@@ -227,7 +236,8 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 `VersionHistory` (from `@dashworthy/ui-react/versions`) lists the saved versions of something
 kept in numbered versions, such as a worker, a prompt or a flow, newest first. Each version shows
 its number, who saved it, when (how long ago, and the date and time in the adapter's `timezone`),
-why, and, when given, how many runs used it.
+why, and, when given, how many runs used it. It needs a `UiAdapterProvider` above it, for that
+timezone.
 
 ```tsx
 import { VersionHistory } from '@dashworthy/ui-react/versions';
@@ -245,7 +255,8 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
 ```
 
 - `savedAt` and a move's `at` take an ISO 8601 string (with no offset it is UTC, as Laravel stores
-  it), epoch milliseconds or a `Date`. A time it cannot read is left out.
+  it), epoch milliseconds (not seconds) or a `Date`. A time it cannot read, or one a `Date` cannot
+  hold, is left out.
 - Leave `published` out for something with no published pointer (a worker or a prompt): no version
   is marked, and there is no publish or roll back. With it, the published version is marked
   Published and the versions newer than it Draft; with `null`, every version is a draft.
@@ -253,14 +264,19 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   on a version older than the published one; the published version offers neither. Both open a
   `ReasonDialog`; a rejected promise's message shows in it. After a publish or roll back, focus
   goes to the version's row.
-- Compare: tick two versions and choose Compare; `onCompare` gets the older one first.
+- Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
+  version that leaves `versions` is no longer ticked.
 - There is no delete: a version a run used is kept.
-- `pointerLog` adds a Publishing history of each publish and roll back, newest first.
-- `hasMore` and `onLoadMore` add Load more versions; while its promise is pending the list is busy,
-  and focus then goes to the first version loaded.
+- `pointerLog` adds a Publishing history of each publish and roll back, newest first, to the
+  millisecond. Moves at the same moment show the one given later first, so send them oldest first.
+- `hasMore` and `onLoadMore` add Load more versions. While its promise is pending the list is busy.
+  Resolve it once the older versions are in `versions`: focus then goes to the first of them. A
+  rejection's message shows by the button, which stays to try again.
 - `heading` and `headingLevel` set the list's heading (`Versions`, level 2); the publishing
-  history's heading is one level below. Relative times are read again each minute; `now` fixes the
-  time they count from.
+  history's heading is one level below.
+- Relative times count whole units: "1 day ago" is 24 hours, not the day before. They are read once
+  the list has mounted and again each minute, so a server render and its hydration agree; until
+  then only the date and time show. `now` fixes the time they count from.
 
 ## Headless hooks
 
