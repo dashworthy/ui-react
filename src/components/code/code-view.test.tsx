@@ -26,6 +26,56 @@ function stubClipboard(writeText: (text: string) => Promise<void>) {
     return navigator.clipboard.writeText as ReturnType<typeof vi.fn>;
 }
 
+/**
+ * Lays the view out as a browser would, which jsdom does not: the scroll region is 200 pixels
+ * high at the top, and line N's row is 20 pixels high at N × 20. Answers a function that undoes it.
+ */
+function layOut(): () => void {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const line = this.getAttribute('data-line');
+
+        return { top: line ? Number(line) * 20 : 0, height: line ? 20 : 200, bottom: 0, left: 0, right: 0, width: 0, x: 0, y: 0 } as DOMRect;
+    });
+
+    return () => {
+        height.mockRestore();
+        box.mockRestore();
+    };
+}
+
+/** A ResizeObserver the test drives: `resize` tells every watching observer that something changed size. */
+function watchResizes() {
+    const original = globalThis.ResizeObserver;
+    const watching = new Set<() => void>();
+
+    globalThis.ResizeObserver = class {
+        private readonly run: () => void;
+
+        constructor(callback: ResizeObserverCallback) {
+            this.run = () => callback([], this as unknown as ResizeObserver);
+        }
+
+        observe() {
+            watching.add(this.run);
+        }
+
+        unobserve() {}
+
+        disconnect() {
+            watching.delete(this.run);
+        }
+    } as unknown as typeof ResizeObserver;
+
+    return {
+        resize: () => act(() => [...watching].forEach((run) => run())),
+        watching: () => watching.size,
+        restore: () => {
+            globalThis.ResizeObserver = original;
+        },
+    };
+}
+
 afterEach(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
 });
@@ -188,6 +238,7 @@ describe('CodeView', () => {
     });
 
     it('scrolls its own region to a line, not the page, marks it as the current one, and scrolls again when the line changes', () => {
+        const undo = layOut();
         const page = vi.spyOn(Element.prototype, 'scrollIntoView');
         const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
         const { rerender } = render(<CodeView code={FLOW} label="flow" scrollToLine={3} />);
@@ -197,6 +248,8 @@ describe('CodeView', () => {
         expect(current()).toHaveAttribute('data-line', '3');
         expect(scrollTop).toHaveBeenCalledTimes(1);
         expect(scrollTop.mock.contexts[0]).toBe(region);
+        // Line 3's row, 60 pixels down, centred in 200: 60 − (200 − 20) / 2.
+        expect(scrollTop.mock.calls[0][0]).toBe(-30);
 
         rerender(<CodeView code={FLOW} label="flow" scrollToLine={1} />);
 
@@ -205,9 +258,11 @@ describe('CodeView', () => {
         expect(page).not.toHaveBeenCalled();
         page.mockRestore();
         scrollTop.mockRestore();
+        undo();
     });
 
     it('does not scroll again when only the code changes, but scrolls once the line it was given appears', () => {
+        const undo = layOut();
         const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
         const { rerender } = render(<CodeView code="" label="flow" scrollToLine={3} />);
 
@@ -219,6 +274,51 @@ describe('CodeView', () => {
         rerender(<CodeView code={`${FLOW}extra: 1\n`} label="flow" scrollToLine={3} />);
         expect(scrollTop).toHaveBeenCalledTimes(1);
         scrollTop.mockRestore();
+        undo();
+    });
+
+    it('waits to scroll a view that has no size yet, such as a hidden one, then scrolls once when it gets one', () => {
+        const resizes = watchResizes();
+        const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
+        let undo: (() => void) | undefined;
+
+        try {
+            render(<CodeView code={FLOW} label="flow" scrollToLine={3} />);
+
+            expect(scrollTop).not.toHaveBeenCalled();
+            expect(resizes.watching()).toBe(1);
+
+            resizes.resize();
+
+            expect(scrollTop).not.toHaveBeenCalled();
+
+            undo = layOut();
+            resizes.resize();
+
+            expect(scrollTop).toHaveBeenCalledTimes(1);
+            expect(scrollTop.mock.calls[0][0]).toBe(-30);
+            expect(resizes.watching()).toBe(0);
+        } finally {
+            undo?.();
+            scrollTop.mockRestore();
+            resizes.restore();
+        }
+    });
+
+    it('stops waiting for a size when it goes', () => {
+        const resizes = watchResizes();
+
+        try {
+            const { unmount } = render(<CodeView code={FLOW} label="flow" scrollToLine={3} />);
+
+            expect(resizes.watching()).toBe(1);
+
+            unmount();
+
+            expect(resizes.watching()).toBe(0);
+        } finally {
+            resizes.restore();
+        }
     });
 
     it('ignores a line to scroll to that is not in the code', () => {

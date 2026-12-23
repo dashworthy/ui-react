@@ -167,7 +167,8 @@ export function CodeView({
     }, [markers, lines.length]);
 
     // Scrolls the code's own region (never the page) to centre the line: once when scrollToLine
-    // changes, or when its line first appears, and not again each time the code changes.
+    // changes, or when its line first appears, and not again each time the code changes. A view
+    // that has no size yet (hidden, or not laid out) waits until it gets one, then scrolls once.
     useEffect(() => {
         if (scrollToLine === undefined) {
             scrolledTo.current = undefined;
@@ -176,15 +177,38 @@ export function CodeView({
         }
 
         const row = rowsByLine.current.get(scrollToLine);
+        const box = region.current;
 
-        if (scrolledTo.current === scrollToLine || !row || !region.current) {
+        if (scrolledTo.current === scrollToLine || !row || !box) {
             return;
         }
 
-        const rowBox = row.getBoundingClientRect();
-        const regionBox = region.current.getBoundingClientRect();
-        region.current.scrollTop += rowBox.top - regionBox.top - (region.current.clientHeight - rowBox.height) / 2;
-        scrolledTo.current = scrollToLine;
+        const scroll = () => {
+            const rowBox = row.getBoundingClientRect();
+
+            if (box.clientHeight === 0 || rowBox.height === 0) {
+                return false;
+            }
+
+            box.scrollTop += rowBox.top - box.getBoundingClientRect().top - (box.clientHeight - rowBox.height) / 2;
+            scrolledTo.current = scrollToLine;
+
+            return true;
+        };
+
+        if (scroll()) {
+            return;
+        }
+
+        const observer = new ResizeObserver(() => {
+            if (scroll()) {
+                observer.disconnect();
+            }
+        });
+        observer.observe(box);
+        observer.observe(row);
+
+        return () => observer.disconnect();
     }, [scrollToLine, lines]);
 
     // Where the clipboard refuses the code, the real code is given selected in a read-only box, as
