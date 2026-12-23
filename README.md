@@ -441,9 +441,11 @@ Why a fresh clone, with no `npm ci` in it:
   `git archive` run, and `core.sshCommand` and credential helpers, which `git fetch` runs. The
   script turns off only fsmonitor and hooks, so a clone you work in, where a tool could have
   written to `.git/config`, is not one to release from.
-- Run it from the root of that clone. Started from any other folder, git would read the
-  repository there, its config and its tree, so the script refuses. It runs `git` and `docker`
-  in the clone's root.
+- Run it from the root of that clone, made with `git clone`, so that its `.git` is a folder of
+  its own. Started from any other folder, git would read the repository there, its config and its
+  tree, so the script refuses. It also refuses a linked worktree, whose `.git` is a file that
+  points at another clone's config, and a copy with no `.git`, inside another repository. It runs
+  `git` and `docker` in the clone's root, and git never looks for a repository above it.
 
 Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
 set it for the one command:
