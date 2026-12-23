@@ -11,6 +11,7 @@ import {
     onDocsBackgrounds,
     TERMINAL_BACKGROUND,
 } from '../../lib/docs/css-checks';
+import { FOCUS } from '../../lib/docs/tokens';
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import { ShellCliProvider } from './shell-code';
 import type { ShellCli } from './shell-code';
@@ -51,7 +52,7 @@ function row(symptom: string): HTMLDetailsElement {
 
 /** A row's terminal: the mistake, a dashed rule, then the right way. */
 function terminalOf(symptom: string): HTMLElement {
-    return (row(symptom).querySelector('.border-dashed') as HTMLElement).parentElement as HTMLElement;
+    return (row(symptom).querySelector('[class*="border-top-style:dashed"]') as HTMLElement).parentElement as HTMLElement;
 }
 
 /** The text a screen reader reads in an element: all but what is aria-hidden or display: none. */
@@ -96,6 +97,45 @@ describe('TroubleshootCards', () => {
 
         expect(ring).toEqual({ style: 'solid', width: '2px', colour: 'var(--color-docs-accent)' });
         expect(below(3, onDocsBackgrounds('focus ring', colourOf(summary.className, 'outline')))).toEqual([]);
+    });
+
+    it("draws its focus as the docs' controls do, from no Tailwind variable, so it shows in a shadow root", async () => {
+        render(<TroubleshootCards source={entries} />);
+
+        const summary = row('The run has ended').querySelector('summary') as HTMLElement;
+        const rules = await compileDocsCss(summary.className.split(/\s+/));
+
+        // Only Tailwind's @property rules set these, and a shadow root does not register them.
+        expect(rules.filter((rule) => /var\(\s*--tw-(?:outline-style|ring-[\w-]+)\s*\)/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
+        expect(summary).toHaveClass(...FOCUS.ring.split(' '));
+    });
+
+    it('draws each border with a style and width of its own, so it shows in a shadow root', async () => {
+        const readsTailwindBorderStyle = async (root: Element) => {
+            const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
+            const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+
+            return rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector);
+        };
+        const { container, unmount } = render(<TroubleshootCards source={entries} />);
+
+        expect(await readsTailwindBorderStyle(container)).toEqual([]);
+        unmount();
+
+        const plain = render(<TroubleshootCards source="symptom: only a symptom" />);
+
+        expect(plain.container.querySelector('pre')).not.toBeNull();
+        expect(await readsTailwindBorderStyle(plain.container)).toEqual([]);
+    });
+
+    it("lines an output line up in a cell of the terminal's fixed width", () => {
+        render(<TroubleshootCards source={entries} />);
+
+        const lead = screen.getByText('r-0003').parentElement?.querySelector('[aria-hidden="true"]') as HTMLElement;
+
+        // The ⎿ may come from a fallback font wider than the code font, so the cell, not the text, sets the width.
+        expect(lead.textContent).toBe('  ⎿  ');
+        expect(lead).toHaveClass('w-[5ch]', 'flex-none');
     });
 
     it('opens and closes a row, which its summary says to screen readers itself', () => {
@@ -201,14 +241,14 @@ describe('TroubleshootCards', () => {
                 ...onDocsBackgrounds('fix', text(details.querySelector('p') as HTMLElement)),
                 onTerminal('terminal text', text(terminal)),
                 onTerminal('comment', text(screen.getByText('# start again'))),
-                onTerminal('output', text(screen.getByText('r-0003'))),
+                onTerminal('output', text(screen.getByText('r-0003').parentElement as HTMLElement)),
                 onTerminal('error', text(screen.getByText(/✕ loom: run r-0002 has ended/))),
             ]),
         ).toEqual([]);
         expect(
             below(3, [
                 ...onDocsBackgrounds('open sign', text(details.querySelector('summary > span:last-child') as HTMLElement)),
-                onTerminal('dashed rule', colourOf((details.querySelector('.border-dashed') as HTMLElement).className, 'border')),
+                onTerminal('dashed rule', colourOf((details.querySelector('[class*="border-top-style:dashed"]') as HTMLElement).className, 'border')),
             ]),
         ).toEqual([]);
     });
@@ -266,7 +306,7 @@ describe('TroubleshootCards', () => {
         expect(screen.getByText(/✓ r-0001 · Fix the login redirect/)).toHaveClass('text-[#86efac]');
         // #4 raised the terminal's comment colour to 4.5:1.
         expect(screen.getByText('# start again')).toHaveClass('italic', 'text-[#7c8aa0]');
-        expect(screen.getByText('r-0003')).toHaveTextContent('⎿ r-0003');
+        expect(screen.getByText('r-0003').parentElement).toHaveTextContent('⎿ r-0003');
     });
 
     it("draws a fix's code quiet without a CLI", () => {

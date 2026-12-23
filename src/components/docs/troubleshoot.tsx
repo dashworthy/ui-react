@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useState } from 'react';
 
+import { FOCUS } from '../../lib/docs/tokens';
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import type { TroubleshootEntry } from '../../lib/docs/troubleshoot-spec';
 import { cn } from '../../lib/utils';
 import { ShellCommandLine, ShellInline, useShellCli } from './shell-code';
 import type { ShellCli } from './shell-code';
-import { TERMINAL_TOKEN_CLASSES, TerminalPrefix } from './terminal';
+import { OUTPUT_LEAD, TERMINAL_TOKEN_CLASSES, TerminalPrefix } from './terminal';
 
 /*
  * Troubleshooting cards, drawn from a text spec (see parseTroubleshoot):
@@ -125,10 +126,13 @@ function TroubleLine({ line, cli }: { line: string; cli: ShellCli | null }) {
         );
     }
 
+    // The lead-in sits in a cell of fixed width, as the terminal's output does: its ⎿ may come from a wider fallback font.
     return (
-        <span className={cn('block pl-[5ch] indent-[-5ch] whitespace-pre-wrap', TERMINAL_TOKEN_CLASSES.output)}>
-            <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.lead}>{'  ⎿ '}</TerminalPrefix>
-            {line}
+        <span className={cn('flex', TERMINAL_TOKEN_CLASSES.output)}>
+            <TerminalPrefix className={cn('w-[5ch] flex-none', TERMINAL_TOKEN_CLASSES.lead)}>
+                {OUTPUT_LEAD}
+            </TerminalPrefix>
+            <span className="min-w-0 whitespace-pre-wrap">{line}</span>
         </span>
     );
 }
@@ -166,10 +170,15 @@ function TroubleEntry({
             id={id}
             open={isOpen}
             onToggle={(event) => setIsOpen(event.currentTarget.open)}
-            className="group scroll-mt-24 border-b border-docs-line"
+            className="group scroll-mt-24 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line"
         >
-            {/* One solid ring when focused from the keyboard: outline-none would turn the ring's style off. */}
-            <summary className="flex cursor-pointer list-none items-start gap-3 px-1 py-4 focus-visible:rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-solid focus-visible:outline-docs-accent [&::-webkit-details-marker]:hidden">
+            {/* The docs' focus: a solid accent outline and a white ring, drawn in a shadow root too. */}
+            <summary
+                className={cn(
+                    'flex cursor-pointer list-none items-start gap-3 px-1 py-4 focus-visible:rounded-[2px] [&::-webkit-details-marker]:hidden',
+                    FOCUS.ring,
+                )}
+            >
                 <span
                     aria-hidden="true"
                     className="mt-[7px] size-2 flex-none rounded-full bg-[#e11d48]"
@@ -193,7 +202,7 @@ function TroubleEntry({
                 <p className="mb-2.5 text-[14.5px] leading-[1.6] text-docs-ink">
                     <Prose text={entry.fix} cli={cli} />
                 </p>
-                <div className="overflow-hidden rounded-[6px] border border-docs-ink/15">
+                <div className="overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-ink/15">
                     <div className="bg-docs-terminal px-4 py-3 font-mono text-[12.5px] leading-[1.8] [overflow-wrap:anywhere] text-slate-200">
                         <span className="sr-only">{'Wrong: '}</span>
                         {entry.wrong.map((line, n) => (
@@ -201,7 +210,7 @@ function TroubleEntry({
                         ))}
                         <div
                             aria-hidden="true"
-                            className="mt-2.5 mb-2 border-t border-dashed border-slate-500"
+                            className="mt-2.5 mb-2 [border-top-style:dashed] [border-top-width:1px] border-slate-500"
                         />
                         <span className="sr-only">{'Right: '}</span>
                         {entry.right.map((line, n) => (
@@ -254,7 +263,7 @@ export function TroubleshootCards({
     const ids = rowIds(parsed);
 
     return (
-        <div className="not-prose my-6 max-w-[760px] border-t border-docs-line">
+        <div className="not-prose my-6 max-w-[760px] [border-top-style:solid] [border-top-width:1px] border-docs-line">
             {parsed.map((entry, i) => (
                 <TroubleEntry
                     key={i}
@@ -271,7 +280,7 @@ export function TroubleshootCards({
 /** A spec that does not parse, shown as it is in a plain code block. */
 function TroubleshootSource({ source }: { source: string }) {
     return (
-        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border-solid [border-width:1px] border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
             <code>{source}</code>
         </pre>
     );
