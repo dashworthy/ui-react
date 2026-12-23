@@ -5,8 +5,10 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { iconsBelow, outlinesBelow, textBelow } from '../../lib/docs/colour-check';
 import { resetStored } from '../../lib/docs/stored';
+import { FOCUS } from '../../lib/docs/tokens';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { DocsRouterProvider } from './docs-router';
 import type { DocsLinkProps } from './docs-router';
 import { DocsSidebar, sidebarKey } from './docs-sidebar';
@@ -348,7 +350,7 @@ describe('DocsSidebar', () => {
         expect(host.querySelector('nav')).toHaveClass('not-prose');
     });
 
-    it('keeps text at 4.5:1, icons at 3:1 and one solid accent focus outline, on the page, the surface and white', () => {
+    it('keeps text at 4.5:1, and icons and marks at 3:1, on the page, the surface and white', () => {
         const navigation = nav(groups, 'Gates');
 
         navigation[2]!.items[1]!.new = true;
@@ -356,19 +358,46 @@ describe('DocsSidebar', () => {
         act(() => heading('Run work').click());
 
         const sidebar = host.querySelector('nav')!;
+        const svgColour = (svg: Element) => docsColor(svg.getAttribute('class')!, 'text');
+        const triggers = [...sidebar.querySelectorAll<HTMLElement>('h2 > button')];
+        const links = [...sidebar.querySelectorAll<HTMLElement>('a')];
+        const current = links.find((link) => link.getAttribute('aria-current') === 'page')!;
+        const badge = [...sidebar.querySelectorAll<HTMLElement>('li > span')].find((span) => span.textContent === 'New')!;
 
-        expect([...textBelow(sidebar), ...iconsBelow(sidebar), ...outlinesBelow(sidebar)]).toEqual([]);
+        expect(triggers.some((trigger) => trigger.dataset.state === 'open')).toBe(true);
+        expect(
+            below(4.5, [
+                ...triggers.map((trigger): ContrastPair => [
+                    `group "${trigger.textContent}"`,
+                    trigger.dataset.state === 'open' ? docsColor(trigger.className, 'data-[state=open]:text') : docsColor(trigger.className, 'text'),
+                ]),
+                ...[...sidebar.querySelectorAll<HTMLElement>('h2 > span')].map((count): ContrastPair => [`count ${count.textContent}`, docsColor(count.className, 'text')]),
+                ...links.map((link): ContrastPair => [`link "${link.textContent}"`, docsColor(link.className, 'text')]),
+                ['new badge', docsColor(badge.className, 'text')],
+            ]),
+        ).toEqual([]);
+        expect(
+            below(3, [
+                ...[...sidebar.querySelectorAll('svg')].map((svg): ContrastPair => [`icon ${[...svg.classList].find((name) => name.startsWith('lucide-'))}`, svgColour(svg)]),
+                ['current page edge', docsColor(current.className, 'border')],
+                ['new marker', docsColor(badge.querySelector('span')!.className, 'bg')],
+            ]),
+        ).toEqual([]);
     });
 
-    it("draws each control's focus inside its edge, as a sidebar that scrolls clips what is outside it", () => {
+    it("draws the docs focus, FOCUS.ring, inside each control's edge, as a sidebar that scrolls clips what is outside it", () => {
         render('Gates');
 
-        const controls = host.querySelectorAll('nav a, nav button');
+        const sidebar = host.querySelector('nav')!;
+        const controls = sidebar.querySelectorAll('a, button');
+        const inset = FOCUS.ring.replace('focus-visible:outline-offset-2', 'focus-visible:-outline-offset-2').split(' ');
 
         expect(controls.length).toBeGreaterThan(0);
+        // FOCUS.ring's every check but its offset, which is inside the edge here.
+        expect(focusRingFaults(sidebar).filter((fault) => !fault.endsWith(': no focus-visible:outline-offset-2'))).toEqual([]);
 
         for (const control of controls) {
-            expect(control, control.textContent!).toHaveClass('focus-visible:-outline-offset-2');
+            expect(inset.filter((token) => !control.classList.contains(token)), control.textContent!).toEqual([]);
             expect(control, control.textContent!).not.toHaveClass('focus-visible:outline-offset-2');
         }
     });
