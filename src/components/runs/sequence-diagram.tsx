@@ -40,6 +40,7 @@ import type { FramePiece as FramePieceData, FrameRow, SequenceColumn } from '../
 import { SettleLayoutContext, useSettledClick, useSettleLayout } from '../../lib/runs/settled-click';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
 import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
+import { isDevelopment } from '../../lib/runs/warnings';
 import { toMs } from '../../lib/runs/time';
 import type {
     RunAnswer,
@@ -55,7 +56,7 @@ import type {
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
-import { NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
+import { AnswerButtons, NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
 
 export type SequenceDiagramProps = {
     /** The participants, a column each, and the messages between them, a row each. */
@@ -208,15 +209,6 @@ const ROW_OUTLINE = `${FOCUS_OUTLINE} focus-visible:-outline-offset-4`;
 
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
-
-/** True outside a production build, as the run tree reads it: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
-function isDevelopment(): boolean {
-    try {
-        return process.env.NODE_ENV !== 'production';
-    } catch {
-        return true;
-    }
-}
 
 /** A percentage written as briefly as it reads: `25%`, `16.6667%`. */
 const percent = (value: number) => `${Number(value.toFixed(4))}%`;
@@ -396,6 +388,8 @@ type SequenceActions = {
     run: string;
     /** The answer sent to a message that still waits on the host, or null. */
     sentAnswer: (message: SequenceMessage) => RunAnswer | null;
+    /** Whether a retry sent to a message still waits on the host, so its Retry, drawn again, says so. */
+    retrying: (message: SequenceMessage) => boolean;
     /** How many `steerError`s have come: Retry's `failures`. */
     failures: number;
     /** Sends an answer, or a steer, unless one sent to the message still waits. */
@@ -408,7 +402,14 @@ type SequenceActions = {
 
 const SequenceActionsContext = createContext<SequenceActions | null>(null);
 
-/** A latch's target for what is sent to a message: its id, what was sent, and its turn (see `useTurns`). JSON of text and numbers only. */
+/**
+ * A latch's target for what is sent to a message: its id, what was sent,
+ * and `turn`, as the run tree's targets are: for a retry, how often the
+ * message has moved on (see `useTurns`); for Stop, the press, as no Stop is
+ * held here (#26's Stop holds itself for `STOP_HOLD_MS`); for an answer, 0,
+ * as a message takes one answer until the host says it was not taken.
+ * JSON of text and numbers only.
+ */
 function targetOf(message: SequenceMessage, sent: string, turn: number): string {
     return JSON.stringify([String(message.id), sent, turn]);
 }
@@ -418,14 +419,26 @@ function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: string; 
     return latch.failure === null ? null : { id: (JSON.parse(latch.failure.target) as [string])[0], text: latch.failure.text };
 }
 
-type Turns = { scope: unknown; of: ReadonlyMap<string, { status: unknown; turn: number }> };
+/** Which steering button a status shows: Stop while live, Retry once failed or stopped, none otherwise (as #26's run tree reads it). */
+function steerGroup(status: unknown): 'stop' | 'retry' | null {
+    if (isLive(status as RunStatus)) {
+        return 'stop';
+    }
+
+    return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
+}
+
+type Turn = { group: 'stop' | 'retry' | null; turn: number };
+
+type Turns = { scope: unknown; of: ReadonlyMap<string, Turn> };
 
 /**
- * How many times each message something was sent to has moved on (its
- * status changed) since, by id, as the run tree counts a node's turns: a
- * message that comes back where it was (failed, retried, failed again)
- * takes a press again. Only messages sent to are followed, and another run
- * starts with none.
+ * How many times each message a retry went to has moved on since, by id,
+ * as the run tree counts a node's turns: a message that goes from Retry to
+ * Stop and back (failed, retried, failed again) takes a press again, while
+ * one that flips between running and waiting, or failed and stopped, has
+ * not moved on. Only messages sent to are followed, and another run starts
+ * with none.
  */
 function useTurns(
     statuses: ReadonlyMap<string, unknown>,
@@ -438,14 +451,14 @@ function useTurns(
         turns = { scope, of: new Map() };
         setTurns(turns);
     } else {
-        let of: Map<string, { status: unknown; turn: number }> | null = null;
+        let of: Map<string, Turn> | null = null;
 
         for (const [id, was] of turns.of) {
-            const status = statuses.get(id);
+            const group = steerGroup(statuses.get(id));
 
-            if (status !== was.status) {
+            if (!Object.is(group, was.group)) {
                 of ??= new Map(turns.of);
-                of.set(id, { status, turn: was.turn + 1 });
+                of.set(id, { group, turn: was.turn + 1 });
             }
         }
 
@@ -470,7 +483,7 @@ function useTurns(
             return was.turn;
         }
 
-        const next = { ...latest.current, of: new Map(latest.current.of).set(id, { status: message.status ?? 'done', turn: 0 }) };
+        const next = { ...latest.current, of: new Map(latest.current.of).set(id, { group: steerGroup(message.status ?? 'done'), turn: 0 }) };
 
         latest.current = next;
         setTurns(next);
@@ -483,53 +496,22 @@ function useTurns(
     return { turnOf, note };
 }
 
-const ANSWER_WORDS: Record<RunAnswer, { text: string; sending: string }> = {
-    approve: { text: 'Approve', sending: 'Approving' },
-    reject: { text: 'Reject', sending: 'Rejecting' },
-};
-
-/** The outline a focused button in a row takes, as the run tree's Stop and Retry do: 3:1 or more in both themes. */
-const BUTTON_OUTLINE = 'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
-
 /**
- * A message's Approve and Reject. A pointer's click counts only once they
- * have stood half a second where they are (see `useSettledClick`), a key
- * press at once. While an answer sent waits, both say so and take no
- * press. Focus goes back to the row when they go while focused.
+ * A message's Approve and Reject: #26's answer buttons (`AnswerButtons`),
+ * named by the message, guarded by `useSettledClick` measured from what
+ * holds them. While an answer sent waits, both say so and take no press.
+ * Focus goes back to the row when they go while focused.
  */
-function AnswerButtons({ message, label, place, handBack }: { message: SequenceMessage; label: string; place: string; handBack: () => void }) {
+function RowAnswers({ message, label, place, handBack }: { message: SequenceMessage; label: string; place: string; handBack: () => void }) {
     const actions = useContext(SequenceActionsContext)!;
     const box = useRef<HTMLDivElement>(null);
     const settled = useSettledClick(place, box);
-    const sent = actions.sentAnswer(message);
 
     useHandBackFocus([box], handBack);
 
     return (
         <div ref={box} className="flex gap-1">
-            {(['approve', 'reject'] as const).map((given) => {
-                const words = ANSWER_WORDS[given];
-                const sending = sent === given;
-
-                return (
-                    <Button
-                        key={given}
-                        size="sm"
-                        variant={given === 'approve' ? 'default' : 'outline'}
-                        aria-label={sending ? `${words.sending}: ${label}…` : `${words.text}: ${label}`}
-                        aria-disabled={sent !== null || undefined}
-                        className={cn('h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60', BUTTON_OUTLINE)}
-                        onPointerDown={settled.onPointerDown}
-                        onClick={(event) => {
-                            if (sent === null && settled.counts(event)) {
-                                actions.answer(message, given);
-                            }
-                        }}
-                    >
-                        {sending ? `${words.sending}…` : words.text}
-                    </Button>
-                );
-            })}
+            <AnswerButtons sending={actions.sentAnswer(message)} settled={settled} onAnswer={(given) => actions.answer(message, given)} name={label} size="sm" />
         </div>
     );
 }
@@ -570,11 +552,18 @@ const RowButtons = memo(function RowButtons({
 
     return (
         <div data-part="actions" className={cn('flex max-w-full shrink-0 flex-wrap gap-1', className)}>
-            {answers && status === 'needs-person' ? <AnswerButtons message={message} label={label} place={place} handBack={give} /> : null}
+            {answers && status === 'needs-person' ? <RowAnswers message={message} label={label} place={place} handBack={give} /> : null}
             {steers ? (
                 /* The run tree's steering sits under a card's text; here it sits in the row's line. */
                 <div className="contents [&>[data-part=steer]]:mt-0">
-                    <SteerButtons node={node} onSteer={steer} handBackFocus={give} place={place} failures={actions.failures} />
+                    <SteerButtons
+                        node={node}
+                        onSteer={steer}
+                        handBackFocus={give}
+                        place={place}
+                        failures={actions.failures}
+                        retrying={actions.retrying(message)}
+                    />
                 </div>
             ) : null}
         </div>
@@ -1015,8 +1004,11 @@ export function SequenceDiagram({
      | buttons, so a button drawn again still waits on what it sent, until the
      | host passes a new error, the message moves on, or another run comes.
      */
-    const answers = useActionLatch<RunAnswer>(answerError, id);
-    const steers = useActionLatch<RunSteer['type']>(steerError, id);
+    /* A host's message is text, as the run tree reads it: anything else, such as an `Error`, is no message. */
+    const answerSaid = dataText(answerError) || null;
+    const steerSaid = dataText(steerError) || null;
+    const answers = useActionLatch<RunAnswer>(answerSaid, id);
+    const steers = useActionLatch<RunSteer['type']>(steerSaid, id);
     const statuses = useMemo(() => new Map(ordered.map((row) => [String(row.id), row.status ?? 'done'])), [ordered]);
     const { turnOf, note } = useTurns(statuses, id);
     const latest = useRef({ onAnswer, onSteer });
@@ -1025,24 +1017,29 @@ export function SequenceDiagram({
         latest.current = { onAnswer, onSteer };
     });
 
+    /* Each Stop is a target of its own, as no Stop is held: the latch only says which message a message on it is for. */
+    const stops = useRef(0);
     const sendAnswer = answers.send;
     const sendSteer = steers.send;
     const answer = useCallback(
         (message: SequenceMessage, given: RunAnswer) => {
-            sendAnswer(targetOf(message, 'answer', note(message)), given, () => latest.current.onAnswer?.(message, given));
+            sendAnswer(targetOf(message, 'answer', 0), given, () => latest.current.onAnswer?.(message, given));
         },
-        [sendAnswer, note],
+        [sendAnswer],
     );
     const steer = useCallback(
         (message: SequenceMessage, given: RunSteer) => {
-            sendSteer(targetOf(message, given.type, note(message)), given.type, () => latest.current.onSteer?.(message, given));
+            const turn = given.type === 'stop' ? (stops.current += 1) : note(message);
+
+            sendSteer(targetOf(message, given.type, turn), given.type, () => latest.current.onSteer?.(message, given));
         },
         [sendSteer, note],
     );
     const actions = useMemo<SequenceActions>(
         () => ({
             run: id ?? '',
-            sentAnswer: (message) => answers.pending(targetOf(message, 'answer', turnOf(String(message.id)))),
+            sentAnswer: (message) => answers.pending(targetOf(message, 'answer', 0)),
+            retrying: (message) => steers.pending(targetOf(message, 'retry', turnOf(String(message.id)))) !== null,
             failures: steers.count,
             answer,
             steer,
@@ -1054,8 +1051,8 @@ export function SequenceDiagram({
     /* A message on nothing sent in this run, or on a message not drawn, has no row to stand beside: it stands over the diagram. */
     const unplaced = (text: string | null | undefined, placed: { id: string } | null) =>
         text && (placed === null || !shown.has(placed.id)) ? text : null;
-    const answerUnplaced = unplaced(answerError, actions.answerError);
-    const steerUnplaced = unplaced(steerError, actions.steerError);
+    const answerUnplaced = unplaced(answerSaid, actions.answerError);
+    const steerUnplaced = unplaced(steerSaid, actions.steerError);
 
     /*
      | The guards of the buttons that answer or steer measure from the

@@ -64,7 +64,7 @@ describe('SequenceDiagram select buttons', () => {
         expect(screen.getByRole('button', { name: /^Edit to Verify, call: ask\./ })).toHaveAttribute('data-part', 'select');
         expect(selector('run')).toHaveAttribute('aria-current', 'true');
         expect(selector('ask')).not.toHaveAttribute('aria-current');
-        expect(screen.getByRole('button', { name: 'Approve: ask' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Approve ask' })).toBeInTheDocument();
     });
 
     it('is one tab stop, moved through with the arrow keys, Home and End', async () => {
@@ -159,8 +159,8 @@ describe('SequenceDiagram focus after an answer or a steer', () => {
     const cases: { press: string; from: RunStatus; to: RunStatus }[] = [
         { press: 'Stop a', from: 'running', to: 'stopped' },
         { press: 'Retry a', from: 'failed', to: 'running' },
-        { press: 'Approve: a', from: 'needs-person', to: 'done' },
-        { press: 'Reject: a', from: 'needs-person', to: 'failed' },
+        { press: 'Approve a', from: 'needs-person', to: 'done' },
+        { press: 'Reject a', from: 'needs-person', to: 'failed' },
     ];
 
     it.each(cases.flatMap((one) => [{ ...one, selectable: true }, { ...one, selectable: false }]))(

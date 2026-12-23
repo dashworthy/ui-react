@@ -137,7 +137,7 @@ describe('SequenceDiagram titles that join data with its own words', () => {
             />,
         );
 
-        expect(screen.getByRole('button', { name: 'Approve: m' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Approve m' })).toBeInTheDocument();
         expect(row('m').querySelector('[data-part="select"]')!.getAttribute('aria-label')).not.toMatch(/[⁨⁩]/);
     });
 });

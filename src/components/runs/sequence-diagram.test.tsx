@@ -810,12 +810,12 @@ describe('SequenceDiagram answers and steering', () => {
 
         const { rerender } = render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} />);
 
-        await user.click(screen.getByRole('button', { name: 'Approve: Approve the plan?' }));
+        await user.click(screen.getByRole('button', { name: 'Approve Approve the plan?' }));
         expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'approve');
 
         /* A gate takes one answer until the host says it was not taken. */
         rerender(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} answerError="Try again" />);
-        await user.click(screen.getByRole('button', { name: 'Reject: Approve the plan?' }));
+        await user.click(screen.getByRole('button', { name: 'Reject Approve the plan?' }));
         expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'reject');
 
         expect(within(row('publish-wait')).queryByRole('button')).toBeNull();

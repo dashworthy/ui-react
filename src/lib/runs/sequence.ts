@@ -3,6 +3,7 @@ import { isLive, statusLabel } from './status';
 import { cutText, dataText, nodeName, plainText } from './text';
 import { toMs } from './time';
 import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from './types';
+import { nameIds } from './warnings';
 
 /** The most columns the diagram draws: past it, the rest fold into one "N more" column. */
 export const MAX_COLUMNS = 24;
@@ -156,32 +157,14 @@ export function uniqueMessages(messages: readonly SequenceMessage[]): SequenceMe
     return firstMessages(messages).messages;
 }
 
-/** How many of the ids given twice the development warning names. */
-const DUPLICATES_NAMED = 20;
-
-/** The controls and the bidirectional characters, which the warning writes as escapes. */
-const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
-
-/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`, as the run tree's warning does. */
-function quotedId(id: string): string {
-    const escaped = id
-        .replace(/["\\]/g, '\\$&')
-        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
-
-    return `"${escaped}"`;
-}
-
 /**
  * The development warning for ids given more than once (see
- * `firstMessages`), by the run tree's rules: it names the first 20, its
- * controls written as escapes, and counts the rest. Call it only outside
- * production.
+ * `firstMessages`), by the run views' shared rules (`nameIds`): it names the
+ * first 20, its controls written as escapes, and counts the rest. Call it
+ * only outside production (`isDevelopment`).
  */
 export function duplicateWarning(ids: readonly string[]): string {
-    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
-    const more = ids.length - named.length;
-
-    return `SequenceDiagram: ${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one message. Each id keeps its first message; the later ones are left out.`;
+    return `SequenceDiagram: ${nameIds(ids)} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one message. Each id keeps its first message; the later ones are left out.`;
 }
 
 /**

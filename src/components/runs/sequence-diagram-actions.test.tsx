@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
+import { STOP_HOLD_MS } from './run-tree-reason';
 import type { RunAnswer, RunSequence, RunStatus, RunSteer, SequenceMessage, SequenceParticipant } from '../../lib/runs/types';
 import { SequenceDiagram } from './sequence-diagram';
 import type { SequenceDiagramProps } from './sequence-diagram';
@@ -83,10 +84,10 @@ describe('SequenceDiagram answers and steers, once', () => {
         const user = userEvent.setup();
         const { answers } = draw({ sequence: sequence(message('a', 'needs-person')) });
 
-        await user.dblClick(screen.getByRole('button', { name: 'Approve: a' }));
+        await user.dblClick(screen.getByRole('button', { name: 'Approve a' }));
 
-        const approving = within(row('a')).getByRole('button', { name: 'Approving: a…' });
-        const reject = within(row('a')).getByRole('button', { name: 'Reject: a' });
+        const approving = within(row('a')).getByRole('button', { name: 'Approving a…' });
+        const reject = within(row('a')).getByRole('button', { name: 'Reject a' });
 
         expect(approving).toHaveAttribute('aria-disabled', 'true');
         expect(approving).toHaveTextContent('Approving…');
@@ -118,14 +119,14 @@ describe('SequenceDiagram’s buttons take a pointer’s click once they have st
         const { answers, steers } = draw({ sequence: sequence(message('a', 'running'), message('b', 'needs-person', { at: at(11) })) });
 
         await user.click(screen.getByRole('button', { name: 'Stop a' }));
-        await user.click(screen.getByRole('button', { name: 'Approve: b' }));
+        await user.click(screen.getByRole('button', { name: 'Approve b' }));
 
         expect(steers).toEqual([]);
         expect(answers).toEqual([]);
 
         ms += SETTLE_MS;
         await user.click(screen.getByRole('button', { name: 'Stop a' }));
-        await user.click(screen.getByRole('button', { name: 'Approve: b' }));
+        await user.click(screen.getByRole('button', { name: 'Approve b' }));
 
         expect(steers).toEqual(['stop']);
         expect(answers).toEqual(['approve']);
@@ -160,7 +161,7 @@ describe('SequenceDiagram’s buttons take a pointer’s click once they have st
 
         act(() => screen.getByRole('button', { name: 'Stop a' }).focus());
         await user.keyboard('{Enter}');
-        act(() => screen.getByRole('button', { name: 'Approve: b' }).focus());
+        act(() => screen.getByRole('button', { name: 'Approve b' }).focus());
         await user.keyboard('{Enter}');
 
         expect(steers).toEqual(['stop']);
@@ -174,7 +175,7 @@ describe('SequenceDiagram and the host’s message on what it sent', () => {
         const data = sequence(message('a', 'needs-person'), message('b', 'done', { at: at(11) }));
         const { answers, redraw } = draw({ sequence: data });
 
-        await user.click(screen.getByRole('button', { name: 'Approve: a' }));
+        await user.click(screen.getByRole('button', { name: 'Approve a' }));
         redraw({ sequence: data, answerError: 'The gate has closed' });
 
         const alert = within(row('a')).getByRole('alert');
@@ -182,9 +183,9 @@ describe('SequenceDiagram and the host’s message on what it sent', () => {
         expect(alert).toHaveTextContent('The answer was not taken');
         expect(alert).toHaveTextContent('The gate has closed');
         expect(within(row('b')).queryByRole('alert')).toBeNull();
-        expect(screen.getByRole('button', { name: 'Approve: a' })).not.toHaveAttribute('aria-disabled');
+        expect(screen.getByRole('button', { name: 'Approve a' })).not.toHaveAttribute('aria-disabled');
 
-        await user.click(screen.getByRole('button', { name: 'Reject: a' }));
+        await user.click(screen.getByRole('button', { name: 'Reject a' }));
 
         expect(answers).toEqual(['approve', 'reject']);
     });
@@ -234,10 +235,74 @@ describe('SequenceDiagram and the host’s message on what it sent', () => {
         const data = sequence(message('a', 'needs-person'));
         const { answers, redraw } = draw({ sequence: data, id: 'run-1' });
 
-        await user.click(screen.getByRole('button', { name: 'Approve: a' }));
+        await user.click(screen.getByRole('button', { name: 'Approve a' }));
         redraw({ sequence: data, id: 'run-2' });
-        await user.click(screen.getByRole('button', { name: 'Approve: a' }));
+        await user.click(screen.getByRole('button', { name: 'Approve a' }));
 
         expect(answers).toEqual(['approve', 'approve']);
+    });
+});
+
+/*
+ | #26's exported buttons and rules, in place of the diagram's own copies:
+ | its Approve and Reject (named "Approve a", "Approving a…"), its Stop,
+ | which says "Stopping…" for STOP_HOLD_MS and then takes a press again,
+ | its Retry, which says "Retrying…" whenever the diagram still holds the
+ | retry sent, and a host's message read as text, as the run tree reads it.
+ */
+describe('SequenceDiagram with #26’s buttons and rules', () => {
+    it('names Approve and Reject as #26’s answer buttons name them', async () => {
+        const user = userEvent.setup();
+
+        draw({ sequence: sequence(message('a', 'needs-person')) });
+
+        await user.click(screen.getByRole('button', { name: 'Approve a' }));
+
+        expect(screen.getByRole('button', { name: 'Approving a…' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('button', { name: 'Reject a' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('takes a Stop again once STOP_HOLD_MS has passed, whatever the host said', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+
+        try {
+            const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+            const { steers } = draw({ sequence: sequence(message('a', 'running')) });
+
+            await user.click(screen.getByRole('button', { name: 'Stop a' }));
+            act(() => vi.advanceTimersByTime(STOP_HOLD_MS));
+            await user.click(screen.getByRole('button', { name: 'Stop a' }));
+
+            expect(steers).toEqual(['stop', 'stop']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    /*
+     | A failed message that the host marks stopped while its retry waits has
+     | not moved on, as the run tree counts a move (from Stop to Retry and
+     | back): its Retry is drawn anew for the new status, and still waits.
+     */
+    it('says "Retrying…" on a Retry drawn again while the retry it sent waits', async () => {
+        const user = userEvent.setup();
+        const { steers, redraw } = draw({ sequence: sequence(message('a', 'failed')) });
+
+        await user.click(screen.getByRole('button', { name: 'Retry a' }));
+        redraw({ sequence: sequence(message('a', 'stopped')) });
+
+        const retrying = screen.getByRole('button', { name: 'Retrying a…' });
+
+        expect(retrying).toHaveAttribute('aria-disabled', 'true');
+
+        await user.click(retrying);
+
+        expect(steers).toEqual(['retry']);
+    });
+
+    it('reads the host’s message as text: an object is no message', () => {
+        draw({ sequence: sequence(message('a', 'needs-person')), answerError: new Error('Gone') as unknown as string });
+
+        expect(screen.queryByRole('alert')).toBeNull();
     });
 });
