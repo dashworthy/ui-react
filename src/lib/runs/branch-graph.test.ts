@@ -251,6 +251,39 @@ describe('layoutBranches', () => {
         expect(layout.laneCount).toBe(10_001);
     });
 
+    const wide = (count: number): RunNode =>
+        fork('run', 'running', 0, undefined, ...Array.from({ length: count }, (_, i) => node(`b${i}`, 'running', 0)));
+
+    it('lays out 80,000 branches running at once in under a second', () => {
+        layoutBranches(wide(1_000));
+
+        const run = wide(80_000);
+        const started = performance.now();
+        const layout = layoutBranches(run);
+        const took = performance.now() - started;
+
+        expect(layout.laneCount).toBe(80_001);
+        expect(took).toBeLessThan(1_000);
+    }, 120_000);
+
+    it('takes no more than about twice as long for twice the branches running at once', () => {
+        const time = (count: number) => {
+            const run = wide(count);
+
+            layoutBranches(run);
+
+            const started = performance.now();
+
+            layoutBranches(run);
+
+            return performance.now() - started;
+        };
+        const [small, large] = [time(40_000), time(80_000)];
+
+        // n log n gives about 2.1 times; the lane scan gives about 4.
+        expect(large / small).toBeLessThan(3);
+    }, 120_000);
+
     it('measures the run’s time without now: its first start, its last end, and the last start of what is live', () => {
         const layout = layoutBranches(
             fork('run', 'running', 0, undefined, node('a', 'done', 5, 40), node('b', 'running', 30), node('c', 'not-started', 50)),

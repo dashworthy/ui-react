@@ -501,6 +501,95 @@ describe('BranchGraph announcements', () => {
         expect(said).not.toContain('f3:');
         expect(said.endsWith('And 2 more.')).toBe(true);
     });
+
+    /* A run with two forks: verify joined back, checks still out. */
+    const two = (checks: RunStatus) =>
+        group(
+            'run',
+            'running',
+            0,
+            undefined,
+            fork('verify', 'done', 0, 30, node('v1', 'done', 0, 30), node('v2', 'failed', 0, 20)),
+            fork('checks', checks, 40, checks === 'running' ? undefined : 60, node('c1', checks, 40, checks === 'running' ? undefined : 60)),
+        );
+
+    it('says nothing again of a fork already back when the host passes the run with no children for a moment (a reload)', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<BranchGraph run={two('running')} now={T0} />);
+
+        // The reload: the same run, its own start kept, its children not loaded yet.
+        rerender(<BranchGraph run={{ ...two('running'), children: [] }} now={T0} />);
+        rerender(<BranchGraph run={two('running')} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent).toBe('');
+    });
+
+    it('tells of a run that ended while the host reloaded it with nothing started', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<BranchGraph run={two('running')} now={T0} />);
+
+        // The reload: the run's node with no times yet, then the data with the run ended.
+        rerender(<BranchGraph run={{ id: 'run', name: 'run', status: 'running' }} now={T0} />);
+        rerender(<BranchGraph run={{ ...two('done'), status: 'done', end: at(60) }} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent).toContain('run ended: Done.');
+    });
+
+    it('says nothing of the same data passed again as new objects', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<BranchGraph run={two('running')} now={T0} />);
+
+        rerender(<BranchGraph run={two('running')} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent).toBe('');
+    });
+
+    it('tells the same words again when a second visit of a parallel stage comes back as the first did', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const visit = (id: string, status: RunStatus, start: number, extra: Partial<RunNode> = {}) => ({
+            ...fork(id, status, start, status === 'running' ? undefined : start + 10, node(`${id}-a`, status, start, status === 'running' ? undefined : start + 10)),
+            name: 'Verify',
+            ...extra,
+        });
+        const run = (...forks: RunNode[]) => group('run', 'running', 0, undefined, ...forks);
+        const { rerender } = render(<BranchGraph run={run(visit('verify-1', 'running', 0))} now={T0} />);
+
+        rerender(<BranchGraph run={run(visit('verify-1', 'done', 0))} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent).toBe('Verify: 1 branch back, 1 done.');
+
+        const changes: MutationRecord[] = [];
+        const observer = new MutationObserver((records) => changes.push(...records));
+
+        observer.observe(announcer(), { childList: true, characterData: true, subtree: true });
+        rerender(<BranchGraph run={run(visit('verify-1', 'done', 0), visit('verify-2', 'running', 20, { visit: 2 }))} now={T0} />);
+        rerender(<BranchGraph run={run(visit('verify-1', 'done', 0), visit('verify-2', 'done', 20, { visit: 2 }))} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+        // Records not yet delivered (a microtask away) are taken here, before disconnect drops them.
+        changes.push(...observer.takeRecords());
+        observer.disconnect();
+
+        // The second visit came back: a screen reader hears of it only if the region changes.
+        expect(changes.length).toBeGreaterThan(0);
+    });
 });
 
 describe('BranchGraph data', () => {
@@ -566,4 +655,48 @@ describe('BranchGraph budget', () => {
         expect(document.activeElement?.getAttribute('data-item-id')).not.toBeNull();
         expect(document.querySelector('[data-slot="branch-graph-announcer"]')).toHaveTextContent('503 earlier items shown.');
     }, 60_000);
+
+    /*
+     | A fan-out of 2,100 items, 100 of them started (five running), and
+     | 2,000 still queued. The run is live. A queued item has no time, so it
+     | is listed, not drawn, but `ranked` puts it first, and the 2,000-item
+     | budget is spent on items that cannot be drawn.
+     */
+    const queued = () =>
+        group(
+            'run',
+            'running',
+            0,
+            undefined,
+            node('split', 'done', 0, 10),
+            fork(
+                'fan',
+                'running',
+                10,
+                undefined,
+                ...Array.from({ length: 2_100 }, (_, i) =>
+                    i < 95 ? node(`item-${i}`, 'done', 10 + i, 20 + i) : i < 100 ? node(`item-${i}`, 'running', 110 + i) : node(`item-${i}`, 'not-started'),
+                ),
+            ),
+        );
+
+    it('draws the started items of a live fan-out whose queued items alone fill the budget, and does not say nothing has started', () => {
+        render(<BranchGraph run={queued()} now={T0 + 300 * SECOND} timeZone="UTC" />);
+
+        expect(screen.queryByText('Nothing has started yet.')).toBeNull();
+        // 103 items have a time (the run, split, the fork and 100 items): all fit in a budget of 2,000.
+        expect(document.querySelectorAll('[data-drawn="true"]').length).toBe(103);
+    }, 120_000);
+
+    it('draws every started item while the started items alone fit the budget', () => {
+        const run = queued();
+        const fan = run.children![1];
+        const trimmed = { ...run, children: [run.children![0], { ...fan, children: fan.children!.slice(0, 2_000) }] };
+
+        render(<BranchGraph run={trimmed} now={T0 + 300 * SECOND} timeZone="UTC" />);
+
+        // 2,003 items: 1,900 queued and 103 with a time. Only 100 of the 103 are drawn today, and the run's own lane is not.
+        expect(document.querySelectorAll('[data-drawn="true"]').length).toBe(103);
+        expect(document.querySelector('[data-item-id="run"]')?.getAttribute('data-drawn')).toBe('true');
+    }, 120_000);
 });
