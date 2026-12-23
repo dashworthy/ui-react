@@ -33,7 +33,7 @@ export const Large: Story = {
     args: { className: 'size-16' },
     render: (args) => (
         <Avatar {...args}>
-            <AvatarFallback>JD</AvatarFallback>
+            <AvatarFallback>SU</AvatarFallback>
         </Avatar>
     ),
 };
