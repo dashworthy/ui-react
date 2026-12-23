@@ -526,3 +526,36 @@ describe('foldUnchanged', () => {
         expect(new Set(folds.map((fold) => fold.id)).size).toBe(folds.length);
     });
 });
+
+describe('the step limit as an option', () => {
+    const old = textOf(50, (index) => `line ${index}`);
+    const now = textOf(50, (index) => (index % 2 === 0 ? `line ${index} edited` : `line ${index}`));
+
+    it('reads a limit that is not a finite number at or above zero as the default', () => {
+        const exact = diffLines(old, now);
+        const oldLines = old.split('\n');
+        const newLines = now.split('\n');
+        const pair = ['run: npm test', 'run: npm lint'] as const;
+
+        expect(exact.lines.filter((line) => line.kind === 'equal')).toHaveLength(25);
+
+        for (const maxSteps of [Number.NaN, -1, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+            const diff = diffLines(old, now, { maxSteps });
+
+            expect(diff.lines.map(show), String(maxSteps)).toEqual(exact.lines.map(show));
+            expect(diff.approximate, String(maxSteps)).toBe(false);
+            expect(diffSequence(oldLines, newLines, { maxSteps }), String(maxSteps)).toEqual(diffSequence(oldLines, newLines));
+            expect(markChangedWords(exact.lines, { maxSteps }), String(maxSteps)).toEqual(markChangedWords(exact.lines));
+            expect(diffWords(...pair, { maxSteps }), String(maxSteps)).toEqual(diffWords(...pair));
+        }
+    });
+
+    it('says a diff is approximate when its budget runs out with the texts still differing, and only then', () => {
+        expect(diffLines(old, now, { maxSteps: 0 }).approximate).toBe(true);
+        expect(diffLines(old, old, { maxSteps: 0 }).approximate).toBe(false);
+        expect(diffLines(old, `${old}extra\n`, { maxSteps: 0 }).approximate).toBe(false);
+        expect(diffLines('', old, { maxSteps: 0 }).approximate).toBe(false);
+        expect(markChangedWords(diffLines('run: npm test\n', 'run: npm lint\n').lines, { maxSteps: 0 }).approximate).toBe(true);
+        expect(markChangedWords(diffLines('a\n', 'a\n').lines, { maxSteps: 0 }).approximate).toBe(false);
+    });
+});

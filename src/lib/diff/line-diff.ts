@@ -15,6 +15,9 @@ const MAX_DIFF_STEPS = 5_000_000;
 /** The steps a search may still take, shared by every part of one diff. `spent` says it ran out. */
 type Budget = { left: number; spent: boolean };
 
+/** A step limit as given, or `fallback` when it is not a finite number at or above zero (NaN, negative or infinite). */
+const stepsOr = (given: number | undefined, fallback: number) => (given !== undefined && Number.isFinite(given) && given >= 0 ? given : fallback);
+
 /**
  * Finds a shortest edit script from `a` to `b` with Myers' O(ND) algorithm, in linear space
  * (bisecting on the middle snake). Within each change, every removal comes before its additions.
@@ -22,7 +25,7 @@ type Budget = { left: number; spent: boolean };
  * shown as removed, then added: still a correct edit script, but not always a shortest one.
  */
 export function diffSequence<T>(a: readonly T[], b: readonly T[], options: { maxSteps?: number } = {}): SequenceEdit[] {
-    return searchEdits(a, b, { left: options.maxSteps ?? MAX_DIFF_STEPS, spent: false });
+    return searchEdits(a, b, { left: stepsOr(options.maxSteps, MAX_DIFF_STEPS), spent: false });
 }
 
 /** Both sides as numbers, equal where their elements are equal, counting up from 0. */
@@ -125,7 +128,8 @@ function diffRange(a: Int32Array, b: Int32Array, aLo: number, aHi: number, bLo: 
     } else {
         const split = budget.left > 0 ? bisect(a, b, aLo, aHi, bLo, bHi, budget) : null;
 
-        if (budget.left <= 0) {
+        // The range still differs here, so a budget that let no search through has run out.
+        if (!(budget.left > 0)) {
             budget.spent = true;
         }
 
@@ -400,7 +404,8 @@ function linesOf(text: string): Side {
  * says how each side ends its lines). A last line that gains or loses its final newline reads as
  * changed, and the side without one is marked `noNewline`.
  *
- * Myers' search finds the fewest changes within `maxSteps` (default 5 million, about 50 ms). Past
+ * Myers' search finds the fewest changes within `maxSteps` (default 5 million, about 50 ms; a limit
+ * that is not a finite number at or above zero means the default, here and in the other diffs). Past
  * them, the diff anchors on the lines found exactly once on each side, as patience diff does, and
  * searches between them with as many steps again. It keeps whichever result keeps more lines, and
  * says it is `approximate`.
@@ -423,7 +428,7 @@ export function diffLines(oldText: string, newText: string, options: { maxSteps?
     };
     const keys = (side: Side) =>
         side.lines.map((line, index) => (side.noNewline && index === side.lines.length - 1 ? -1 - idOf(line) : idOf(line)));
-    const maxSteps = options.maxSteps ?? MAX_DIFF_STEPS;
+    const maxSteps = stepsOr(options.maxSteps, MAX_DIFF_STEPS);
     const oldKeys = keys(old);
     const newKeys = keys(now);
     const budget: Budget = { left: maxSteps, spent: false };
@@ -549,7 +554,7 @@ function sharedAtMost(oldWords: string[], newWords: string[]): number {
  * word diff would cost more than `maxSteps` (default `MAX_WORD_DIFF_STEPS`).
  */
 export function diffWords(oldLine: string, newLine: string, options: { maxSteps?: number } = {}): { old: WordSegment[]; new: WordSegment[] } | null {
-    const words = wordsWithin(oldLine, newLine, { left: options.maxSteps ?? MAX_WORD_DIFF_STEPS, spent: false });
+    const words = wordsWithin(oldLine, newLine, { left: stepsOr(options.maxSteps, MAX_WORD_DIFF_STEPS), spent: false });
 
     return typeof words === 'string' ? null : words;
 }
@@ -619,7 +624,7 @@ function wordsWithin(oldLine: string, newLine: string, budget: Budget): { old: W
  */
 export function markChangedWords(lines: DiffLine[], options: { maxSteps?: number } = {}): { marks: Map<DiffLine, WordSegment[]>; approximate: boolean } {
     const marks = new Map<DiffLine, WordSegment[]>();
-    let left = options.maxSteps ?? MAX_WORD_MARK_STEPS;
+    let left = stepsOr(options.maxSteps, MAX_WORD_MARK_STEPS);
     let approximate = false;
 
     for (const row of pairChanges(lines)) {
