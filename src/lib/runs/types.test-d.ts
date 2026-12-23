@@ -1,5 +1,19 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { RunHandoff, RunMoment, RunNode, RunPart, RunStatus, RunSteer, TimeSlice, TimeSliceKind } from './types';
+import type {
+    RunActor,
+    RunAnswer,
+    RunGate,
+    RunHandoff,
+    RunMoment,
+    RunNode,
+    RunPart,
+    RunStatus,
+    RunSteer,
+    RunTimelineStep,
+    SequenceParticipantKind,
+    TimeSlice,
+    TimeSliceKind,
+} from './types';
 
 describe('run types', () => {
     it('names the seven statuses every view shares', () => {
@@ -37,5 +51,28 @@ describe('run types', () => {
 
     it('steers with a stop, a retry or a message', () => {
         expectTypeOf<RunSteer['type']>().toEqualTypeOf<'stop' | 'retry' | 'message'>();
+    });
+
+    /*
+     | One tree serves the run tree and the run timeline: a node is a step as
+     | it is, and a step, with who ran it, its gate and its earlier attempts,
+     | is still a node.
+     */
+    it('takes a run tree’s node as a timeline step, and a step as a node', () => {
+        expectTypeOf<RunNode>().toExtend<RunTimelineStep>();
+        expectTypeOf<RunTimelineStep>().toExtend<RunNode>();
+        expectTypeOf<NonNullable<RunTimelineStep['children']>[number]>().toEqualTypeOf<RunTimelineStep>();
+        expectTypeOf<NonNullable<RunTimelineStep['earlierAttempts']>[number]>().toEqualTypeOf<RunTimelineStep>();
+    });
+
+    it('says who ran a step in the kinds a sequence’s participants take', () => {
+        expectTypeOf<RunActor['kind']>().toEqualTypeOf<SequenceParticipantKind | null | undefined>();
+        expectTypeOf({ name: 'editor' }).toExtend<RunActor>();
+    });
+
+    it('answers a gate with the answer a person gives a part', () => {
+        expectTypeOf<RunGate['answer']>().toEqualTypeOf<RunAnswer | null | undefined>();
+        expectTypeOf<RunGate['at']>().toEqualTypeOf<RunMoment | null | undefined>();
+        expectTypeOf({}).toExtend<RunGate>();
     });
 });
