@@ -56,8 +56,8 @@ export type RunCrewProps = {
      * details only when this is given. A gate takes one answer: after a
      * press its buttons say what is being sent, and take no other until the
      * app passes a new `answerError`, or the gate moves on (its status
-     * changes, or it comes to another visit or attempt), or another run
-     * comes.
+     * changes, it asks another question, or it comes to another visit or
+     * attempt), or another run comes.
      */
     onAnswer?: (node: RunNode, answer: RunAnswer) => void;
     /**
@@ -678,6 +678,9 @@ const freshView = (runId: unknown): View => ({ runId, limit: CARD_BUDGET, ownSel
 
 const subscribeToNothing = () => () => undefined;
 
+/** What an answer's turn follows (see `useTurns`): the question a member asks, while it asks one. */
+const askGroup = (node: RunNode): string | null => (node.status === 'needs-person' ? JSON.stringify(['asks', dataText(node.reason)]) : null);
+
 /** The host's message on a latch, by the id of the member it is taken to be for, and what was sent there. */
 function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: unknown; text: string; sent: CrewSent } | null {
     if (latch.failure === null) {
@@ -828,6 +831,8 @@ export function RunCrew({
     const answers = useActionLatch<RunAnswer>(answerSaid, runId);
     const steers = useActionLatch<CrewSent>(steerSaid, runId);
     const { turnOf, note } = useTurns(index, runId);
+    /* An answer's turns: a gate answered that runs and asks again, or asks another question, takes an answer again. */
+    const { turnOf: askTurnOf, note: noteAsk } = useTurns(index, runId, askGroup);
     /* Each Stop and each message is a target of its own, as neither is held: the latch only says which member a message is for. */
     const presses = useRef(0);
     /* The text of each message sent, by its target, to put back in the field when the host did not take it. */
@@ -840,12 +845,12 @@ export function RunCrew({
 
     const answer = useCallback(
         (node: RunNode, given: RunAnswer) => {
-            if (answers.send(crewTarget(node, 'answer', 0), given, () => latest.current.onAnswer?.(node, given))) {
+            if (answers.send(crewTarget(node, 'answer', noteAsk(node)), given, () => latest.current.onAnswer?.(node, given))) {
                 setView((current) => ({ ...current, detailsId: null }));
                 say(`${SENT[given]} sent to ${plainText(nodeName(node))}.`);
             }
         },
-        [answers, say],
+        [answers, noteAsk, say],
     );
     const steer = useCallback(
         (node: RunNode, given: RunSteer) => {
@@ -1047,7 +1052,7 @@ export function RunCrew({
                                 handBack={handBack}
                                 onAnswer={onAnswer ? answer : undefined}
                                 onSteer={onSteer ? steer : undefined}
-                                sentAnswer={answers.pending(crewTarget(details.node, 'answer', 0))}
+                                sentAnswer={answers.pending(crewTarget(details.node, 'answer', askTurnOf(details.node)))}
                                 retrying={steers.pending(crewTarget(details.node, 'retry', turnOf(details.node))) !== null}
                                 failures={steers.count}
                                 place={runId}

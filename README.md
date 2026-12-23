@@ -1478,7 +1478,7 @@ narrow panel of a wide page lays out the same way.
 | `run` | The crew: the lead, with the members it leads as its `children`, and theirs under them. |
 | `onSelect` | Called with a member when its card is opened, by a click, Enter or Space. Without it, cards are not selectable; they still open their details. |
 | `selectedId` | The selected member's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
-| `onAnswer` | Shows Approve and Reject in the details of a member that needs a person. A gate takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `onAnswer` | Shows Approve and Reject in the details of a member that needs a person. A gate takes one answer until the host moves it on, it asks another question, or the host says it was not taken (see [Buttons](#buttons)). |
 | `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails. It is for the gate answered last, and lets that gate take an answer again. |
 | `onSteer` | Shows Stop in a live member's details, Retry in a failed or stopped one's, and Message in any member's, called with `{ type: 'stop' }`, `{ type: 'retry' }` or `{ type: 'message', text }`. |
 | `steerError` | The host's message on why the last Stop, Retry or message was not taken. It is for the member steered last, lets its Retry take a press again, and puts a message back in the field. |
@@ -1508,7 +1508,8 @@ narrow panel of a wide page lays out the same way.
   was sent ("Message sent to Compare."). The buttons, Send among them, take the run views' guards
   (see [Buttons](#buttons)). A Stop and a message are not held, so each press sends; Retry and an
   answer are held until the host says they were not taken, the member moves on, or another run
-  comes. The host's message shows under the card it was for (over the crew when that card is not
+  comes. A member answered that runs and asks again, or asks another question, takes an answer
+  again. The host's message shows under the card it was for (over the crew when that card is not
   drawn, or nothing was sent in this run), and in its details; a message not taken goes back in the
   field, to send again.
 - **Handoffs.** When a member is given a new handoff, the lines from its giver to it light up for a

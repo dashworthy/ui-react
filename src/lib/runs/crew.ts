@@ -137,10 +137,10 @@ export type CrewSent = 'answer' | 'stop' | 'retry' | 'message';
  * A latch's target (see `useActionLatch`) for what is sent to a member:
  * its id as it is (so 5 and "5" stay apart), what is sent, its attempt and
  * visit, and `turn`: for Retry, how often the member has moved on since it
- * was first retried (see the run tree's `useTurns`); for Stop and a
- * message, the press, as neither is held; for an answer, 0, as a gate
- * takes another only on another visit or attempt. JSON of ids, words and
- * numbers only, never of the host's objects.
+ * was first retried, and for an answer, how often it has moved on from the
+ * question answered (see the run tree's `useTurns`); for Stop and a
+ * message, the press, as neither is held. JSON of ids, words and numbers
+ * only, never of the host's objects.
  */
 export function crewTarget(node: RunNode, sent: CrewSent, turn: number): string {
     const ordinal = (value: unknown) => (finite(value) ? value : 1);

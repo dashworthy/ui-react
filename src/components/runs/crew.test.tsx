@@ -852,3 +852,57 @@ describe('RunCrew Retry across an empty reload', () => {
         expect(onSteer).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('RunCrew answers to a member that asks again', () => {
+    /* review #38 M1 */
+    it('takes an answer again once the member has run and asks again, on the same visit and attempt', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Approve' }));
+        // The host takes the answer: Review runs, then asks a person again, on the same visit and attempt.
+        rerender(<RunCrew run={withMember(run, 'review', { status: 'running', reason: undefined })} now={T0} onAnswer={onAnswer} />);
+        rerender(<RunCrew run={withMember(run, 'review', { reason: 'Publish the brief now?' })} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+
+        const approve = within(dialog()).getByRole('button', { name: /^Approv/ });
+
+        expect(approve).not.toHaveAttribute('aria-disabled');
+        await user.click(approve);
+        expect(onAnswer).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes an answer to a new question that comes with no status between', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Approve' }));
+        rerender(<RunCrew run={withMember(run, 'review', { reason: 'Publish the brief now?' })} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: /^Approv/ }));
+        expect(onAnswer).toHaveBeenCalledTimes(2);
+    });
+
+    it('still holds the answer while the same question waits, the host passing the same data again', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Approve' }));
+        rerender(<RunCrew run={withMember(run, 'review', {})} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: /^Reject/ }));
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+});
