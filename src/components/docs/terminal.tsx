@@ -119,7 +119,8 @@ export function TerminalWindow({
             role="group"
             aria-label={label}
             className={cn(
-                'not-prose overflow-hidden bg-docs-terminal shadow-[inset_0_1px_0_rgba(255,255,255,.06)]',
+                // Its top edge's light is a box-shadow of its own: Tailwind's shadow-[…] reads --tw-* variables that a shadow root never sets.
+                'not-prose overflow-hidden bg-docs-terminal [box-shadow:inset_0_1px_0_rgba(255,255,255,.06)]',
                 // Printed in its own colours: a browser drops backgrounds to print, which would leave light text on white.
                 '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]',
                 RADII.terminal,

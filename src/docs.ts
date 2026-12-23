@@ -25,3 +25,5 @@ export {
 export type { LineKind, Token as TerminalToken, TokenColour } from './components/docs/terminal';
 export { useStored, writeStored } from './lib/docs/stored';
 export { specLines } from './lib/docs/spec-lines';
+export { Callout } from './components/docs/callout';
+export type { CalloutProps, CalloutVariant } from './components/docs/callout';
