@@ -8,7 +8,7 @@ import {
     relayHandoffKey,
     useRelayArrivals,
 } from './relay';
-import type { RunHandoff, RunPart, RunRelay } from './types';
+import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay } from './types';
 
 const step = (id: string, extra: Partial<RunPart> = {}): RunPart => ({ id, name: id, status: 'done', ...extra });
 
@@ -129,6 +129,21 @@ describe('groupHandoffItems', () => {
             ['decision', ['d']],
             ['note', ['n']],
             ['other', ['x']],
+        ]);
+    });
+
+    /* A newer server may send a kind this library does not know, or a host a key of a plain object: none is dropped. */
+    it('lists an item of a kind it does not know with the rest, in its order', () => {
+        const groups = groupHandoffItems([
+            { label: 'x', kind: 'image' as RunHandoffItemKind },
+            { label: 'f', kind: 'file' },
+            { label: 'p', kind: '__proto__' as RunHandoffItemKind },
+            { label: 'y' },
+        ]);
+
+        expect(groups.map((group) => [group.kind, group.items.map((item) => item.label)])).toEqual([
+            ['file', ['f']],
+            ['other', ['x', 'p', 'y']],
         ]);
     });
 

@@ -56,16 +56,21 @@ export type HandoffItemGroup = {
     items: readonly RunHandoffItem[];
 };
 
+/** The group an item is listed in: its kind, or `other` for none or one the library does not know (a newer server's). */
+function groupOf(item: RunHandoffItem): HandoffItemGroup['kind'] {
+    return HANDOFF_ITEM_KINDS.find((kind) => kind === item.kind) ?? 'other';
+}
+
 /**
  * A handoff's items by kind, in `HANDOFF_ITEM_KINDS`' order, then the items
- * that name no kind. Kinds it passed none of are left out; items keep their
- * order within a group.
+ * that name no kind, or one the library does not know. Kinds it passed none
+ * of are left out; items keep their order within a group.
  */
 export function groupHandoffItems(items: readonly RunHandoffItem[] | undefined): HandoffItemGroup[] {
     const kinds = [...HANDOFF_ITEM_KINDS, 'other'] as const;
 
     return kinds
-        .map((kind) => ({ kind, items: (items ?? []).filter((item) => (item.kind ?? 'other') === kind) }))
+        .map((kind) => ({ kind, items: (items ?? []).filter((item) => groupOf(item) === kind) }))
         .filter((group) => group.items.length > 0);
 }
 
