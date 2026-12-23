@@ -14,6 +14,7 @@ import {
     GridQuickFilterChips,
     GridRowMenu,
     GridSearchInput,
+    GridTableBody,
     ManagedDataGrid,
     quickFilterChoice,
     ROW_LABEL_MAX_LENGTH,
@@ -24,6 +25,7 @@ import {
     withSearchText,
 } from './grid';
 import { FilterOperator } from './headless';
+import { createElement } from 'react';
 
 // tsc (npm run typecheck) fails here if the grid entry stops exporting a part of its quick search, quick filter or row menu.
 export type GridQuickPublicTypes = [
@@ -68,3 +70,16 @@ export const quickProps = {
     rowActions: (row: Person) => [{ label: `Open ${row.column_Name}`, run: (picked: Person) => picked.column_Name.length, destructive: false }],
     rowLabel: (row: Person) => row.column_Name,
 } satisfies Pick<GridProps, 'search' | 'quickFilter' | 'rowActions' | 'rowLabel'>;
+
+// The empty slot is any node, the page's own words and add button, and GridTableBody takes the same; null or false draws "No results.".
+export const emptySlots = [
+    { empty: createElement('p', null, 'No workers yet') },
+    { empty: 'No workers yet' },
+    { empty: null },
+    { empty: false },
+    {},
+] satisfies Pick<GridProps, 'empty'>[];
+export const bodyEmpty = { empty: createElement('p', null, 'No workers yet') } satisfies Pick<
+    Parameters<typeof GridTableBody>[0],
+    'empty'
+>;
