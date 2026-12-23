@@ -1,7 +1,8 @@
 import { act, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { below, LIGHT, textPairs } from '../../lib/docs/colour-contrast';
+import { textPairs } from '../../lib/docs/text-colours';
+import { below, DOCS_BACKGROUNDS } from '../../test-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { Compare } from './compare';
 import * as stories from './compare.stories';
@@ -92,9 +93,10 @@ describe('Compare', () => {
                 (_, element) => element !== null && element.matches('p, figcaption') && title.test(element.textContent ?? ''),
             ),
         );
-        const pairs = captions.flatMap((caption) => textPairs(caption, LIGHT));
+        const pairs = captions.flatMap((caption) => textPairs(caption, DOCS_BACKGROUNDS));
 
-        expect(pairs).toHaveLength(6);
+        // One for each title, each on the page, the surface and white.
+        expect(pairs).toHaveLength(2);
         expect(below(4.5, pairs)).toEqual([]);
     });
 
