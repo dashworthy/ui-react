@@ -1,17 +1,51 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import type { TroubleshootEntry } from '../../lib/docs/troubleshoot-spec';
 import { cn } from '../../lib/utils';
 import { ShellCommandLine, ShellInline, useShellCli } from './shell-code';
 import type { ShellCli } from './shell-code';
-import { TERMINAL_TOKEN_CLASSES } from './terminal';
+import { TERMINAL_TOKEN_CLASSES, TerminalPrefix } from './terminal';
 
 /*
  * Troubleshooting cards, drawn from a text spec (see parseTroubleshoot):
  * one row for each symptom a reader may meet, each opening on its fix and a
- * terminal with the mistake, then the right way.
+ * terminal with the mistake, then the right way. A screen reader hears
+ * "Wrong:" before the mistake and "Right:" before the right way, which the
+ * eye tells apart by the dashed rule between them. Each row has an id from
+ * its symptom, so a link to `#trouble-<symptom>` opens it.
  */
+
+/** A row's id: `trouble-` and its symptom in lower case, with a dash for each run of other characters. */
+function rowId(symptom: string): string {
+    return `trouble-${symptom
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')}`;
+}
+
+/** Each row's id, with `-2`, `-3`… after one that an earlier row has, so no two rows share an id. */
+function rowIds(entries: readonly TroubleshootEntry[]): string[] {
+    const used = new Set<string>();
+    // The next suffix to try for each id, so many rows of one symptom take linear time.
+    const next = new Map<string, number>();
+
+    return entries.map((entry) => {
+        const base = rowId(entry.symptom);
+        let id = base;
+        let n = next.get(base) ?? 2;
+
+        while (used.has(id)) {
+            id = `${base}-${n}`;
+            n += 1;
+        }
+
+        next.set(base, n);
+        used.add(id);
+
+        return id;
+    });
+}
 
 /** Whether `code` is a command of `cli`: it starts with the tool's name, as a word. */
 function isCommand(code: string, cli: ShellCli | null): boolean {
@@ -24,23 +58,29 @@ function isCommand(code: string, cli: ShellCli | null): boolean {
 
 /** Text with `code` spans: a command of the CLI coloured, any other code quiet. */
 function Prose({ text, cli }: { text: string; cli: ShellCli | null }) {
+    // Split at each backtick: the odd parts are code, but for a last one
+    // whose backtick has no partner, and an empty pair, which show as text.
+    const parts = text.split('`');
+
     return (
         <>
-            {text.split(/(`[^`]+`)/).map((part, i) => {
-                if (!part.startsWith('`')) {
+            {parts.map((part, i) => {
+                if (i % 2 === 0) {
                     return <Fragment key={i}>{part}</Fragment>;
                 }
 
-                const inner = part.slice(1, -1);
+                if (part === '' || i === parts.length - 1) {
+                    return <Fragment key={i}>{i === parts.length - 1 ? `\`${part}` : '``'}</Fragment>;
+                }
 
-                return isCommand(inner, cli) ? (
-                    <ShellInline key={i} code={inner} cli={cli} />
+                return isCommand(part, cli) ? (
+                    <ShellInline key={i} code={part} cli={cli} />
                 ) : (
                     <code
                         key={i}
                         className="rounded-[2px] bg-[#f1f2f4] px-[2px] py-[1px] font-mono text-[0.9em] text-docs-ink"
                     >
-                        {inner}
+                        {part}
                     </code>
                 );
             })}
@@ -86,8 +126,8 @@ function TroubleLine({ line, cli }: { line: string; cli: ShellCli | null }) {
     }
 
     return (
-        <span className="block pl-[5ch] indent-[-5ch] whitespace-pre-wrap text-[#cbd5e1]">
-            <span className={TERMINAL_TOKEN_CLASSES.lead}>{'  ⎿ '}</span>
+        <span className={cn('block pl-[5ch] indent-[-5ch] whitespace-pre-wrap', TERMINAL_TOKEN_CLASSES.output)}>
+            <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.lead}>{'  ⎿ '}</TerminalPrefix>
             {line}
         </span>
     );
@@ -96,32 +136,46 @@ function TroubleLine({ line, cli }: { line: string; cli: ShellCli | null }) {
 /** One troubleshoot entry: a row that opens on the fix and a terminal with the mistake, then the right way. */
 function TroubleEntry({
     entry,
+    id,
     first,
     cli,
 }: {
     entry: TroubleshootEntry;
+    id: string;
     first: boolean;
     cli: ShellCli | null;
 }) {
     const [isOpen, setIsOpen] = useState(first);
 
+    // A link to the row opens it: when the page loads on its hash, and when the hash moves to it.
+    useEffect(() => {
+        const openIfLinked = () => {
+            if (window.location.hash.slice(1) === id) {
+                setIsOpen(true);
+            }
+        };
+
+        openIfLinked();
+        window.addEventListener('hashchange', openIfLinked);
+
+        return () => window.removeEventListener('hashchange', openIfLinked);
+    }, [id]);
+
     return (
         <details
+            id={id}
             open={isOpen}
             onToggle={(event) => setIsOpen(event.currentTarget.open)}
-            className="group border-b border-[#e6e8eb]"
+            className="group scroll-mt-24 border-b border-docs-line"
         >
-            <summary
-                aria-expanded={isOpen}
-                title={entry.message}
-                className="flex cursor-pointer list-none items-start gap-3 px-1 py-4 outline-none focus-visible:rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-docs-accent [&::-webkit-details-marker]:hidden"
-            >
+            {/* One solid ring when focused from the keyboard: outline-none would turn the ring's style off. */}
+            <summary className="flex cursor-pointer list-none items-start gap-3 px-1 py-4 focus-visible:rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-solid focus-visible:outline-docs-accent [&::-webkit-details-marker]:hidden">
                 <span
                     aria-hidden="true"
                     className="mt-[7px] size-2 flex-none rounded-full bg-[#e11d48]"
                 />
                 <span className="flex-1">
-                    <span className="block text-[16px] font-medium text-[#0f1115]">
+                    <span className="block text-[16px] font-medium text-docs-ink">
                         {entry.symptom}
                     </span>
                     {/* The exact message, for search and screen readers. */}
@@ -129,25 +183,27 @@ function TroubleEntry({
                 </span>
                 <span
                     aria-hidden="true"
-                    className="font-mono text-[13px] text-[#9ca3af]"
+                    className="font-mono text-[13px] text-slate-500"
                 >
                     <span className="group-open:hidden">+</span>
                     <span className="hidden group-open:inline">−</span>
                 </span>
             </summary>
             <div className="mb-[18px] ml-5">
-                <p className="mb-2.5 text-[14.5px] leading-[1.6] text-[#0f1115]">
+                <p className="mb-2.5 text-[14.5px] leading-[1.6] text-docs-ink">
                     <Prose text={entry.fix} cli={cli} />
                 </p>
-                <div className="overflow-hidden rounded-[6px] border border-[#1e293b]">
-                    <div className="bg-[#0b1324] px-4 py-3 font-mono text-[12.5px] leading-[1.8] [overflow-wrap:anywhere] text-slate-200">
+                <div className="overflow-hidden rounded-[6px] border border-docs-ink/15">
+                    <div className="bg-docs-terminal px-4 py-3 font-mono text-[12.5px] leading-[1.8] [overflow-wrap:anywhere] text-slate-200">
+                        <span className="sr-only">{'Wrong: '}</span>
                         {entry.wrong.map((line, n) => (
                             <TroubleLine key={`t${n}`} line={line} cli={cli} />
                         ))}
                         <div
                             aria-hidden="true"
-                            className="mt-2.5 mb-2 border-t border-dashed border-[#22304a]"
+                            className="mt-2.5 mb-2 border-t border-dashed border-slate-500"
                         />
+                        <span className="sr-only">{'Right: '}</span>
                         {entry.right.map((line, n) => (
                             <TroubleLine key={`r${n}`} line={line} cli={cli} />
                         ))}
@@ -195,12 +251,15 @@ export function TroubleshootCards({
         return <TroubleshootSource source={source ?? ''} />;
     }
 
+    const ids = rowIds(parsed);
+
     return (
-        <div className="not-prose my-6 max-w-[760px] border-t border-[#e6e8eb]">
+        <div className="not-prose my-6 max-w-[760px] border-t border-docs-line">
             {parsed.map((entry, i) => (
                 <TroubleEntry
                     key={i}
                     entry={entry}
+                    id={ids[i]}
                     first={i === 0}
                     cli={tool}
                 />

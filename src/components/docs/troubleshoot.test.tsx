@@ -1,6 +1,16 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+    below,
+    colourOf,
+    compileDocsCss,
+    focusOutline,
+    onDocsBackgrounds,
+    TERMINAL_BACKGROUND,
+} from '../../lib/docs/css-checks';
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import { ShellCliProvider } from './shell-code';
 import type { ShellCli } from './shell-code';
@@ -39,7 +49,28 @@ function row(symptom: string): HTMLDetailsElement {
     return screen.getByText(symptom).closest('details') as HTMLDetailsElement;
 }
 
+/** A row's terminal: the mistake, a dashed rule, then the right way. */
+function terminalOf(symptom: string): HTMLElement {
+    return (row(symptom).querySelector('.border-dashed') as HTMLElement).parentElement as HTMLElement;
+}
+
+/** The text a screen reader reads in an element: all but what is aria-hidden or display: none. */
+function heardText(element: Element): string {
+    if (element.getAttribute('aria-hidden') === 'true' || element.classList.contains('hidden')) {
+        return '';
+    }
+
+    return [...element.childNodes]
+        .map((node) => (node instanceof Element ? heardText(node) : (node.textContent ?? '')))
+        .join('');
+}
+
 describe('TroubleshootCards', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        window.history.replaceState(null, '', '/');
+    });
+
     it('draws a row for each symptom, the first open', () => {
         render(<TroubleshootCards source={entries} />);
 
@@ -47,33 +78,78 @@ describe('TroubleshootCards', () => {
         expect(row('The run has ended')).not.toHaveAttribute('open');
     });
 
-    it('gives each row its exact message, as its title and for screen readers', () => {
+    it('gives each row its exact message for search and screen readers, once', () => {
         render(<TroubleshootCards source={entries} />);
 
         const summary = row('The run has ended').querySelector('summary') as HTMLElement;
 
-        expect(summary).toHaveAttribute('title', 'run <run> has ended: <outcome>');
         expect(within(summary).getByText('run <run> has ended: <outcome>')).toHaveClass('sr-only');
-        expect(summary).toHaveClass('focus-visible:outline-2', 'focus-visible:outline-docs-accent');
+        // A title would read the message a second time.
+        expect(summary).not.toHaveAttribute('title');
     });
 
-    it('opens and closes a row, and says whether it is open', () => {
+    it('rings a focused row with one solid outline, at 3:1 on the light backgrounds', async () => {
+        render(<TroubleshootCards source={entries} />);
+
+        const summary = row('The run has ended').querySelector('summary') as HTMLElement;
+        const ring = focusOutline(summary, await compileDocsCss(summary.className.split(/\s+/)));
+
+        expect(ring).toEqual({ style: 'solid', width: '2px', colour: 'var(--color-docs-accent)' });
+        expect(below(3, onDocsBackgrounds('focus ring', colourOf(summary.className, 'outline')))).toEqual([]);
+    });
+
+    it('opens and closes a row, which its summary says to screen readers itself', () => {
         render(<TroubleshootCards source={entries} />);
 
         const details = row('The run has ended');
         const summary = details.querySelector('summary') as HTMLElement;
 
-        expect(summary).toHaveAttribute('aria-expanded', 'false');
+        // A summary is a button whose details say whether it is open: aria-expanded would repeat it.
+        expect(summary).not.toHaveAttribute('aria-expanded');
 
         details.open = true;
         fireEvent(details, new Event('toggle'));
 
-        expect(summary).toHaveAttribute('aria-expanded', 'true');
+        expect(details).toHaveAttribute('open');
 
         details.open = false;
         fireEvent(details, new Event('toggle'));
 
-        expect(summary).toHaveAttribute('aria-expanded', 'false');
+        expect(details).not.toHaveAttribute('open');
+    });
+
+    it('gives each row an id from its symptom, and opens the row a link names', () => {
+        window.history.replaceState(null, '', '/#trouble-the-run-has-ended');
+
+        render(<TroubleshootCards source={`${entries}\n\n${entries.split('\n\n')[1]}`} />);
+
+        const rows = document.querySelectorAll('details');
+
+        expect([...rows].map((details) => details.id)).toEqual([
+            'trouble-loom-cannot-find-the-run',
+            'trouble-the-run-has-ended',
+            'trouble-the-run-has-ended-2',
+        ]);
+        expect(rows[1]).toHaveAttribute('open');
+        expect(rows[2]).not.toHaveAttribute('open');
+
+        act(() => {
+            window.history.replaceState(null, '', '/#trouble-the-run-has-ended-2');
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+        });
+
+        expect(rows[2]).toHaveAttribute('open');
+    });
+
+    it('gives no two rows the same id, when a symptom ends as the suffix of another row does', () => {
+        const ended = entries.split('\n\n')[1];
+        const endedTwo = ended.replace('symptom: The run has ended', 'symptom: The run has ended 2');
+
+        render(<TroubleshootCards source={[ended, ended, endedTwo, endedTwo].join('\n\n')} />);
+
+        const ids = [...document.querySelectorAll('details')].map((details) => details.id);
+
+        expect(new Set(ids).size).toBe(4);
     });
 
     it('shows the fix, then the mistake and the right way in one terminal', () => {
@@ -83,16 +159,104 @@ describe('TroubleshootCards', () => {
 
         expect(details.querySelector('p')).toHaveTextContent("Check the run id with loom status. Run Loom from the project's root.");
 
-        // The mistake, a dashed rule, then the right way.
-        const terminal = (details.querySelector('.border-dashed') as HTMLElement).parentElement as HTMLElement;
-
-        expect([...terminal.children].map((line) => line.textContent?.trim())).toEqual([
+        // The mistake, a dashed rule, then the right way, each named for screen readers.
+        expect([...terminalOf('Loom cannot find the run').children].map((line) => line.textContent?.trim())).toEqual([
+            'Wrong:',
             '$ loom next r-0009',
             '✕ loom: there is no run r-0009 in this project',
             '',
+            'Right:',
             '$ loom status',
             '✓ r-0001 · Fix the login redirect · loom/flows/default.yaml · waiting at build for 0s',
         ]);
+    });
+
+    it('tells a screen reader which lines are the mistake and which the right way, without the lead-in', () => {
+        render(<TroubleshootCards source={entries} />);
+
+        const heard = (symptom: string) => heardText(terminalOf(symptom)).replace(/\s+/g, ' ').trim();
+
+        // The lines are blocks, which a screen reader reads apart; their text runs on here.
+        expect(heard('Loom cannot find the run')).toMatch(/^Wrong: .*loom next r-0009.*there is no run r-0009.*Right: .*loom status.*waiting at build/);
+        expect(heard('The run has ended')).toMatch(/Right: # start again.*loom start.*r-0003$/);
+        expect(heard('The run has ended')).not.toContain('⎿');
+    });
+
+    it('draws its text at 4.5:1 and its marks at 3:1 on what they sit on', () => {
+        render(<TroubleshootCards source={entries} />);
+
+        const details = row('The run has ended');
+        const terminal = terminalOf('The run has ended');
+        const onTerminal = (name: string, colour: string): [string, string, string, string] => [
+            name,
+            colour,
+            'docs-terminal',
+            TERMINAL_BACKGROUND,
+        ];
+        const text = (element: Element) => colourOf(element.getAttribute('class') ?? '', 'text');
+
+        expect(
+            below(4.5, [
+                ...onDocsBackgrounds('symptom', text(screen.getByText('The run has ended'))),
+                ...onDocsBackgrounds('fix', text(details.querySelector('p') as HTMLElement)),
+                onTerminal('terminal text', text(terminal)),
+                onTerminal('comment', text(screen.getByText('# start again'))),
+                onTerminal('output', text(screen.getByText('r-0003'))),
+                onTerminal('error', text(screen.getByText(/✕ loom: run r-0002 has ended/))),
+            ]),
+        ).toEqual([]);
+        expect(
+            below(3, [
+                ...onDocsBackgrounds('open sign', text(details.querySelector('summary > span:last-child') as HTMLElement)),
+                onTerminal('dashed rule', colourOf((details.querySelector('.border-dashed') as HTMLElement).className, 'border')),
+            ]),
+        ).toEqual([]);
+    });
+
+    it("draws in the docs tokens, so a site's own --docs-* colours restyle it", () => {
+        const { container } = render(<TroubleshootCards source={entries} />);
+
+        const details = row('Loom cannot find the run');
+
+        expect(container.firstElementChild).toHaveClass('border-docs-line');
+        expect(details).toHaveClass('border-docs-line');
+        expect(screen.getByText('Loom cannot find the run')).toHaveClass('text-docs-ink');
+        expect(details.querySelector('p')).toHaveClass('text-docs-ink');
+        expect(terminalOf('Loom cannot find the run')).toHaveClass('bg-docs-terminal');
+        expect(container.innerHTML).not.toMatch(/#(?:e6e8eb|0f1115|0b1324|1e293b|22304a|9ca3af)/i);
+    });
+
+    it('shows a backtick with no partner in a fix as it is, and eats no character', () => {
+        render(<TroubleshootCards source={entries.replace('fix: Start a new run in `.loom/runs`.', 'fix: `loom start a new run')} />);
+
+        expect(row('The run has ended').querySelector('p')).toHaveTextContent('`loom start a new run');
+    });
+
+    it('draws the same rows on the server and in the page', async () => {
+        const html = renderToString(<TroubleshootCards source={entries} />);
+        const container = document.createElement('div');
+        const errors: unknown[] = [];
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        expect(html).toContain('Loom cannot find the run');
+
+        container.innerHTML = html;
+        document.body.append(container);
+
+        const root = await act(async () =>
+            hydrateRoot(container, <TroubleshootCards source={entries} />, {
+                onRecoverableError: (error) => errors.push(error),
+            }),
+        );
+
+        try {
+            expect(errors).toEqual([]);
+            expect(consoleError).not.toHaveBeenCalled();
+            expect(container.querySelector('details')).toHaveAttribute('open');
+        } finally {
+            act(() => root.unmount());
+            container.remove();
+        }
     });
 
     it('colours an error, a success, a comment and output', () => {
