@@ -129,8 +129,8 @@ export const ShellTabs: Story = {
             lang: 'text',
             code: [
                 `$ ${command}`,
-                'lint       pass  31s    https://github.com/acme/app/actions/runs/1/job/1',
-                'test (24)  pass  1m52s  https://github.com/acme/app/actions/runs/1/job/2',
+                'lint       pass  31s    https://github.example/acme/app/actions/runs/1/job/1',
+                'test (24)  pass  1m52s  https://github.example/acme/app/actions/runs/1/job/2',
                 'r-0001 ended: done',
             ].join('\n'),
         })),
