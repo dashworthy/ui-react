@@ -805,7 +805,7 @@ types in every entry, so data built for one view can be passed to another.
 | `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
 | `activity` | `string?` | One line on what it is doing, or its latest event. |
 | `reason` | `string?` | Why it failed or stopped, what it waits on, or what it asks a person. A card with one opens it in a dialog. |
-| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. Give each handoff an `id` or its `at`. |
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
@@ -841,17 +841,37 @@ view, from `src/lib/runs`:
 
 - **A wait before a pointer's click.** A button can appear, or move, under a pointer aimed at
   something else: the second click of a double click lands on the Stop that a Retry just made, or
-  on the Approve of a dialog that the first click opened, and a card that unfolds beside a Stop
-  pushes it along. So a pointer's click counts only once the button has stood half a second
-  where it is, and the second click of a double click on Stop or Retry never counts. A key
-  press, or a screen reader's, counts at once.
+  on the Approve of a dialog that the first click opened; a card that unfolds beside a Stop
+  pushes it along, and so does the host's page growing above the tree; and a dialog that closes
+  leaves whatever stood under it under the pointer. So a pointer's click counts only once the
+  button has stood half a second where it is, measured on the screen, and after a dialog in the
+  view closes; the second click of a double click on Stop or Retry never counts. A scroll does
+  not count as a move. The view measures its buttons only while the pointer is over it, and
+  takes where each stands afresh as the pointer comes in. A key press, or a screen reader's,
+  counts at once, but a repeated key does not press the dialog's buttons, and the dialog opens
+  with focus on what it says, so a held or doubled Enter on a gate's status answers nothing.
 - **One press until the host answers.** After a press, a gate takes no other answer, and Approve
-  and Reject say "Approving…" or "Rejecting…"; Retry says "Retrying…", and a second Stop sends
-  nothing. The view holds what was sent, not the buttons, so a button drawn again still waits.
-  It takes a press again once the app passes a new `answerError` or `steerError` (the host's
-  message on why it was not taken), once the card moves on (its status changes, or it comes to
-  another visit or attempt), or once another run comes. The message shows in an alert on the
-  card it was for, or over the view when nothing was sent in this run.
+  and Reject say "Approving…" or "Rejecting…"; Retry says "Retrying…". The view holds what was
+  sent, not the buttons, so a button drawn again still waits. A gate takes an answer again once
+  the host says it was not taken, or it comes to another visit or attempt, or another run comes;
+  Retry, once the host says it was not taken, or the card moves on (from failed or stopped to
+  live and back), or another run comes. Stop is held only for a moment: it says "Stopping…" for
+  3 s, then takes a press again, as a second Stop does no harm and a Stop that cannot be sent
+  does.
+- **The host's message.** `answerError` and `steerError` say why a send was not taken. Pass null
+  as you send, and the message when the send fails, so the same message again counts:
+
+  ```tsx
+  onSteer={(node, steer) => {
+    setSteerError(null);
+    send(node, steer).catch((error) => setSteerError(error.message));
+  }}
+  ```
+
+  One message is taken to be for the last send: with several sends waiting, it shows on the
+  last of them, and frees that one alone. It shows in an alert on that card, or over the view
+  when the card is not drawn or nothing was sent in this run, cut to 280 characters. A value
+  that is not text, such as an `Error`, is no message.
 
 ### Run tree
 
@@ -873,9 +893,9 @@ scrolls sideways in its own box.
 | `onSelect` | Called with a node when its card is clicked, or on Enter or Space. Without it, cards are not selectable. |
 | `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. A gate takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
-| `answerError` | The host's message on why the last answer was not taken. Set, or changed, after a press, it lets that gate take an answer again. |
-| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. Each takes one press until the host moves the card on or says it was not taken. |
-| `steerError` | The host's message on why the last Stop or Retry was not taken. Set, or changed, after a press, it lets Stop and Retry take a press again. |
+| `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails. It is for the gate answered last, and lets that gate take an answer again. |
+| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. Retry takes one press until the host moves the card on or says it was not taken; Stop says "Stopping…" for 3 s after a press. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken: null as you send, the message when it fails. It is for the card steered last, and lets its Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultFolded` | Ids of the nodes whose branches start folded. |
 | `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A tooltip dates its start and end when they fall on different days there. |
@@ -930,8 +950,11 @@ scrolls sideways in its own box.
   and Up move through the cards shown, Right unfolds a branch or goes into it (on a card 64 levels
   down, it opens the branch from there), Left folds it or goes to the parent, Home and End go to
   the first and last card, and Enter or Space selects. The focused card, and a focused fold,
-  status, Stop or Retry button, has an outline of its own, apart from the selected card's ring.
-  Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
+  status, Stop or Retry button, has an outline of its own; the selected card has a primary
+  outline on its edge, which the focus outline takes the place of while it has focus. Every
+  border and outline has a style of its own, and a dialog opens inside the tree's shadow root
+  when it is in one, so the tree draws in a shadow root too. A reason dialog opens with focus on
+  what it says. Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
 
 ### Mapping your runs
@@ -949,10 +972,10 @@ const run: RunNode = {
   status: 'needs-person',
   start: '2026-12-22T14:00:00Z',
   children: [
-    // A stage visit, with the handoff the stage before it gave.
+    // A stage visit, with the handoff the stage before it gave, and when.
     { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'done', visit: 1,
       start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:02:10Z',
-      handoff: { from: 'draft/1', text: 'A first draft, ready to edit' } },
+      handoff: { from: 'draft/1', at: '2026-12-22T14:00:00Z', text: 'A first draft, ready to edit' } },
     // A parallel stage: its branches are its children, run at the same time.
     { id: 'verify/1', name: 'Verify', caption: 'parallel', status: 'failed', parallel: true,
       start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z',
@@ -970,7 +993,8 @@ const run: RunNode = {
 ```
 
 A dependency wait on another run is `waiting`, a branch cancelled because another failed is
-`stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
+`stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Give each
+handoff an `id` or its `at`: the tree tells handoffs apart by those, never by their text. Leave out
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id. A run with
 another root id is another run: it starts with its own `defaultFolded`, nothing selected, and the
