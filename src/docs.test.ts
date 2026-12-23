@@ -51,6 +51,16 @@ describe('the docs entry', () => {
                 'useOpenGroups',
                 'DocsSearch',
                 'VersionSelect',
+                // Shell blocks.
+                'ShellCliProvider',
+                'ShellCode',
+                'ShellCommandLine',
+                'ShellInline',
+                'chunks',
+                'commandTokens',
+                'isShell',
+                'shellCopyText',
+                'useShellCli',
             ].sort(),
         );
     });

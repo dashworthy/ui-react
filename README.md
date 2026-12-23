@@ -865,6 +865,28 @@ In a shadow root, the list opens inside that root, where the docs CSS is, and wo
 the document: focus starts on the version being read, ↑ and ↓ move one version at a time, and the
 rest of the root is hidden from assistive technology while it is open.
 
+### Shell blocks
+
+`ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
+run ids and comments. To colour your CLI's subcommands too, name it once with `ShellCliProvider`
+(or pass `cli` to one block):
+
+```tsx
+const loom: ShellCli = {
+  name: 'loom',
+  subcommands: ['start', 'next', 'advance', 'status'],
+  groups: { gate: ['approve', 'reject'] },   // `loom gate approve`
+  pairFlags: ['--record'],                    // `--record result=pass`
+};
+
+<ShellCliProvider cli={loom}>{page}</ShellCliProvider>
+```
+
+In a console block, a line that starts with `$ ` is a command and the lines after it are its
+output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&&`, and over a
+heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
+prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
+
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy

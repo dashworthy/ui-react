@@ -21,6 +21,7 @@ import type {
     OpenGroups,
     PageFooterProps,
     ProgressBarProps,
+    ShellCli,
     StepHeadingProps,
     StepProps,
     StepsProps,
@@ -71,4 +72,5 @@ export type DocsPublicTypes = [
     DocsSearchPage,
     DocsVersion,
     VersionSelectProps,
+    ShellCli,
 ];
