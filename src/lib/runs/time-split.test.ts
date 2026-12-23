@@ -62,7 +62,7 @@ describe('apportion', () => {
         expect(apportion([2, 3, 5, 7], 100)).toEqual([12, 18, 29, 41]);
     });
 
-    it('always sums to the whole', () => {
+    it('sums to the whole at each whole when the parts too small for a unit hold under half a unit together', () => {
         const weights = [3_456, 12, 98_765, 4_321, 1, 77_777, 5];
 
         for (const whole of [1, 7, 60, 100, 1_000]) {
