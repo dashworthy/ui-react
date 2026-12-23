@@ -856,6 +856,16 @@ the host's `--docs-*` colours are, and works as it does in the document: focus s
 box, Tab stays in the dialog, the results scroll, and the rest of the root is hidden from assistive
 technology while it is open.
 
+### Version select
+
+`VersionSelect` shows "Version 0.x" for the version being read, on the server too, and lists
+`versions`, each with the URL of the same page in that version, or `null` when it has none. A
+version with no URL is listed but cannot be picked. Picking one goes there through the router's
+`navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
+In a shadow root, the list opens inside that root, where the docs CSS is, and works as it does in
+the document: focus starts on the version being read, ↑ and ↓ move one version at a time, and the
+rest of the root is hidden from assistive technology while it is open.
+
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy
