@@ -59,6 +59,9 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
     const [list, setList] = useState<HTMLDivElement | null>(null);
     // Radix keeps the list's node set after it closes, so the open state says when the list is there.
     const [open, setOpen] = useState(false);
+    // Whether the list has handed its focus on since it opened: once, for Radix's fallback on opening, and not each
+    // time Radix gives the list focus, as it does when the mouse moves onto a version with no page.
+    const handed = useRef(false);
 
     useHideOthers(container, open ? list : null);
 
@@ -75,7 +78,8 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
     };
     // When Radix cannot see focus land on the version being read, it gives the list itself focus: this hands it on.
     const toPicked = (event: FocusEvent<HTMLDivElement>) => {
-        if (container && event.target === event.currentTarget) {
+        if (container && event.target === event.currentTarget && !handed.current) {
+            handed.current = true;
             event.currentTarget.querySelector<HTMLElement>('[role="option"][data-state="checked"]')?.focus();
         }
     };
@@ -83,7 +87,10 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
     return (
         <SelectPrimitive.Root
             open={open}
-            onOpenChange={setOpen}
+            onOpenChange={(next) => {
+                handed.current = false;
+                setOpen(next);
+            }}
             value={version}
             onValueChange={(id) => {
                 const target = versions.find((v) => v.id === id);

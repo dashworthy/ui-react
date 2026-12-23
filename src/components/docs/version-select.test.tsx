@@ -325,6 +325,7 @@ describe.each(['light', 'shadow'] as const)('the list from the keyboard, in the 
         const tree = (
             <DocsRouterProvider navigate={navigate}>
                 <VersionSelect version="0.x" versions={four} />
+                <p aria-live="polite">Page loaded</p>
                 <main>
                     <a href="/docs/0.x/runs">A link on the page</a>
                 </main>
@@ -393,6 +394,45 @@ describe.each(['light', 'shadow'] as const)('the list from the keyboard, in the 
         await press('ArrowDown');
         await press('ArrowDown');
         expect(root.activeElement).toBe(option('0.9'));
+    });
+
+    it('goes to the first version with Home and the last with End', async () => {
+        const { root, option, press } = await opened();
+
+        await press('Home');
+        expect(root.activeElement).toBe(option('2.x'));
+
+        await press('End');
+        expect(root.activeElement).toBe(option('0.9'));
+    });
+
+    it('leaves no version highlighted when the mouse moves onto a version with no page', async () => {
+        const { list, option } = await opened();
+
+        fireEvent.pointerMove(option('0.1'), { pointerType: 'mouse' });
+        await settle(20);
+
+        expect(list.querySelector('[data-highlighted]')).toBeNull();
+    });
+
+    it('focuses the version being read again when the list opens a second time', async () => {
+        const { root, trigger, press } = await opened();
+
+        await press('Escape');
+        await waitFor(() => expect(root.activeElement).toBe(trigger));
+        fireEvent.keyDown(trigger, { key: 'Enter' });
+        await settle();
+
+        const list = (root as ParentNode).querySelector<HTMLElement>('[role="listbox"]')!;
+
+        expect(root.activeElement).toBe(within(list).getByRole('option', { name: /^Version 0\.x/ }));
+    });
+
+    it('keeps a live region beside it exposed while the list is open, as Radix does, so what it announces is heard', async () => {
+        const { scope } = await opened();
+
+        expect(hiddenFromAssistiveTech(within(scope).getByText('Page loaded'))).toBe(false);
+        expect(hiddenFromAssistiveTech(within(scope).getByRole('main', { hidden: true }))).toBe(true);
     });
 
     it('hides the rest of the page from assistive technology while the list is open, and not once it closes', async () => {
