@@ -815,7 +815,7 @@ It takes a `RunSequence`: `participants` and `messages`.
 
 | `SequenceMessage` | |
 | --- | --- |
-| `id`, `label` | Ids are meant to be unique; of two messages with one id (a number and its string being one), the first is drawn. |
+| `id`, `label` | Ids are meant to be unique; of two messages with one id (a number and its string being one), the first is drawn, and a development build warns of the ids given twice, as the run tree does. A message with no label says none. |
 | `from`, `to` | Participants' ids; the same id twice for a message a participant sends itself, drawn as a loop. |
 | `kind` | `call` (the default) or `reply`. |
 | `replyTo` | The call a reply answers: a screen reader hears how long after its call it came. |
@@ -829,8 +829,11 @@ It takes a `RunSequence`: `participants` and `messages`.
 | `sequence` | The `RunSequence`. |
 | `onSelect` | Called with a message when its row is clicked, or on Enter or Space on its select button. Without it, rows are not selectable. |
 | `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
-| `onAnswer` | Shows Approve and Reject on a message waiting on a person. |
-| `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one. |
+| `id` | The run's id. Another id is another run: the buttons wait half a second again, and nothing sent is still waited on. |
+| `onAnswer` | Shows Approve and Reject on a message waiting on a person. A message takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken, shown on that message, or over the diagram when it is not drawn. Set, or changed, after a press, it lets that message take an answer again. |
+| `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one, the run tree's own. Each takes one press until the host moves the message on or says it was not taken. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken, shown as `answerError` is. Set, or changed, after a press, it lets Stop and Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
 | `label` | The diagram's accessible name; `Sequence` by default. |
@@ -852,7 +855,16 @@ It takes a `RunSequence`: `participants` and `messages`.
 - **Text from the data.** Participants' names, captions and descriptions, messages' labels and
   details and frames' labels are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a
   right-to-left override in one does not reorder the words after it, and the bidirectional controls
-  are left out of tooltips, labels and what a screen reader hears.
+  and marks are left out of tooltips, labels and what a screen reader hears. A tooltip that joins
+  the host's text with the diagram's own words sets each part of the host's apart (U+2068 …
+  U+2069), as the run tree's do; accessible names do not. Text that is not a string is drawn as the
+  run tree draws it: a number as text, anything else as none, and a participant with no name by its
+  id.
+- **Buttons.** Stop, Retry, Approve and Reject are guarded as the run tree's are (see
+  [Buttons](#buttons)): a pointer's click counts only once a button has stood half a second where it
+  is (since it appeared, its row moved, or the diagram's layout moved it), a key press at once, and
+  a message takes one answer and one steer until the host says it was not taken, the message moves
+  on, or another run comes.
 - **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
   message shows no length, and without `timeZone` the times of day are written in UTC, until the
   page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's zone.
