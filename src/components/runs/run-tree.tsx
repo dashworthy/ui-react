@@ -13,20 +13,24 @@ import {
     useSyncExternalStore,
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatCost as formatDollars, formatTokens, resolveTimeZone } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
-import { statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
+import { isEnded, isLive, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
 import { Isolated } from '../../lib/runs/isolated';
 import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { FOLD_DEPTH, indexRun } from '../../lib/runs/tree';
 import type { RunIndex, RunIndexEntry } from '../../lib/runs/tree';
 import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../lib/runs/types';
+import { SettleLayoutContext, useSettleLayout } from '../../lib/runs/settled-click';
 import { useNow } from '../../lib/runs/use-now';
+import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { cn } from '../../lib/utils';
 import { Badge, badgeVariants } from '../badge';
 import { cardDescriptionIds, isMuted, RunTreeCard, RunTreeNowContext } from './run-tree-card';
-import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import { BUTTON_FOCUS, NotTaken, opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 import type { ItemCleanup } from './use-tree-items';
 
@@ -56,14 +60,43 @@ export type RunTreeProps = {
     now?: RunMoment | null;
     /**
      * Answers a card that needs a person. Approve and Reject show in its
-     * dialog only when this is given.
+     * dialog only when this is given. A gate takes one answer: after a
+     * press its buttons say what is being sent, and take no other until the
+     * app passes a new `answerError`, or the gate moves on (its status
+     * changes, or it comes to another visit or attempt), or another run
+     * comes.
      */
     onAnswer?: (node: RunNode, answer: RunAnswer) => void;
     /**
+     * Why the last answer sent was not taken: the host's message. Pass null
+     * as you send an answer, and the message when the send fails, so the
+     * same message again counts. It is taken to be for the gate answered
+     * last when it comes: it shows in an alert on that card (over the tree
+     * when the card is not drawn, or nothing was sent in this run), cut to
+     * 280 characters, and lets that gate alone take an answer again. A value
+     * that is not text, such as an `Error`, is no message.
+     */
+    answerError?: string | null;
+    /**
      * Steers a card: Stop on a live card, Retry on a failed or stopped one.
-     * The buttons show only when this is given.
+     * The buttons show only when this is given. After a press, Stop says
+     * "Stopping…" for 3 s, then takes a press again. Retry says
+     * "Retrying…" and sends nothing more until the app passes a new
+     * `steerError` for it, or the card moves on (from failed or stopped to
+     * live and back, or to another visit or attempt), or another run comes.
      */
     onSteer?: (node: RunNode, steer: RunSteer) => void;
+    /**
+     * Why the last Stop or Retry was not taken: the host's message. Pass
+     * null as you send, and the message when the send fails:
+     * `onSteer={(node, steer) => { setSteerError(null); send(node, steer).catch((error) => setSteerError(error.message)); }}`.
+     * It is taken to be for the card steered last when it comes: it shows in
+     * an alert on that card (over the tree when the card is not drawn, or
+     * nothing was sent in this run), cut to 280 characters, and lets that
+     * card's Retry alone take a press again. A value that is not text is no
+     * message.
+     */
+    steerError?: string | null;
     /** The ids of the nodes whose branches start folded. */
     defaultFolded?: readonly string[];
     /**
@@ -329,8 +362,181 @@ function useTree(): TreeContext {
     return useContext(RunTreeContext)!;
 }
 
-/** A line between cards: full-strength muted-foreground, 3:1 or more against the page in both themes. */
-const LINE = 'border-muted-foreground';
+/**
+ * What the buttons that answer or steer read of what was sent and what the
+ * host said, apart from `TreeContext`, so a press or an error draws again
+ * only the cards' buttons and alerts, not every card.
+ */
+type TreeActions = {
+    /** Where a guard stands: the run's id, so another run's buttons wait half a second again (see `useSettledClick`). */
+    place: string;
+    /** The answer sent to a node's gate that still waits on the host, or null. */
+    sentAnswer: (node: RunNode) => RunAnswer | null;
+    /** Whether a retry sent to a node still waits on the host. */
+    retrying: (node: RunNode) => boolean;
+    /** How many `steerError`s have come: Retry's `failures`. */
+    failures: number;
+    /** The host's message, by the id of the node answered last when it came; null for none. */
+    answerError: { id: unknown; text: string } | null;
+    /** The host's message, by the id of the node steered last when it came; null for none. */
+    steerError: { id: unknown; text: string } | null;
+};
+
+const RunTreeActionsContext = createContext<TreeActions | null>(null);
+
+/**
+ * A latch's target for what is sent to a node (`'answer'`, `'stop'` or
+ * `'retry'`): the node's id as it is (so 5 and "5" stay apart), its
+ * attempt and visit, and `turn`: for Retry, how often the card has moved
+ * on (see `useTurns`); for Stop, the press, as no Stop is held; for an
+ * answer, 0, as a gate takes another only on another visit or attempt. It
+ * is JSON of ids, words and numbers only, never of the host's objects.
+ */
+function targetOf(node: RunNode, sent: string, turn: number): string {
+    const ordinal = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 1);
+
+    return JSON.stringify([node.id, sent, ordinal(node.attempt), ordinal(node.visit), turn]);
+}
+
+/** The id of the node a target is for (see `targetOf`), as the node has it. */
+function targetId(target: string): unknown {
+    return (JSON.parse(target) as [unknown])[0];
+}
+
+/** Which steering button a status shows: Stop while live, Retry once failed or stopped, none otherwise. */
+function steerGroup(status: unknown): 'stop' | 'retry' | null {
+    if (isLive(status as RunStatus)) {
+        return 'stop';
+    }
+
+    return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
+}
+
+type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
+
+type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
+
+/**
+ * How many times each node a retry went to has moved on since, for the
+ * latch's targets: a card that goes from Retry to Stop and back (failed,
+ * retried, failed again) with no new attempt or visit takes a press again,
+ * while one that flips between running and waiting, or failed and
+ * stopped, has not moved on. Keyed by the id as it is. Only nodes sent to
+ * are followed, so each draw looks at a handful, and another run starts
+ * with none.
+ */
+function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
+    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
+    let turns = stored;
+
+    if (turns.runId !== runId) {
+        turns = { runId, of: new Map() };
+        setTurns(turns);
+    } else {
+        let of: Map<string, Turn> | null = null;
+
+        for (const [key, was] of turns.of) {
+            const group = steerGroup(index.nodes.get(was.id as string)?.node.status);
+
+            if (!Object.is(group, was.group)) {
+                of ??= new Map(turns.of);
+                of.set(key, { ...was, group, turn: was.turn + 1 });
+            }
+        }
+
+        if (of !== null) {
+            turns = { runId, of };
+            setTurns(turns);
+        }
+    }
+
+    /* What a press reads: the latest turns, as a second press may come before the next draw. */
+    const latest = useRef(turns);
+
+    useLayoutEffect(() => {
+        latest.current = turns;
+    });
+
+    const note = useCallback((node: RunNode) => {
+        const key = JSON.stringify([node.id]);
+        const was = latest.current.of.get(key);
+
+        if (was !== undefined) {
+            return was.turn;
+        }
+
+        const next = {
+            ...latest.current,
+            of: new Map(latest.current.of).set(key, { id: node.id, group: steerGroup(node.status), turn: 0 }),
+        };
+
+        latest.current = next;
+        setTurns(next);
+
+        return 0;
+    }, []);
+    const of = turns.of;
+    const turnOf = useCallback((node: RunNode) => of.get(JSON.stringify([node.id]))?.turn ?? 0, [of]);
+
+    return { turnOf, note };
+}
+
+/** The host's message on a latch, by the id of the node it is taken to be for. */
+function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: unknown; text: string } | null {
+    return latch.failure === null ? null : { id: targetId(latch.failure.target), text: latch.failure.text };
+}
+
+/**
+ * A card's status as the button that opens its reason (see `ReasonStatus`),
+ * with what the tree holds of an answer or a retry sent to it.
+ */
+function TreeReasonStatus({ node, handBackFocus, tabIndex }: { node: RunNode; handBackFocus: () => void; tabIndex: number }) {
+    const tree = useTree();
+    const actions = useContext(RunTreeActionsContext)!;
+
+    return (
+        <ReasonStatus
+            node={node}
+            onAnswer={tree.onAnswer}
+            onSteer={tree.onSteer}
+            handBackFocus={handBackFocus}
+            tabIndex={tabIndex}
+            place={actions.place}
+            sentAnswer={actions.sentAnswer(node)}
+            retrying={actions.retrying(node)}
+        />
+    );
+}
+
+/**
+ * A card's Stop or Retry (see `SteerButtons`), drawn anew for another run,
+ * and the host's message on what was last sent to it, when there is one.
+ */
+function TreeSteering({ node, handBackFocus, tabIndex }: { node: RunNode; handBackFocus: () => void; tabIndex: number }) {
+    const tree = useTree();
+    const actions = useContext(RunTreeActionsContext)!;
+    const { answerError, steerError } = actions;
+
+    return (
+        <>
+            <SteerButtons
+                key={tree.runId}
+                node={node}
+                onSteer={tree.onSteer}
+                handBackFocus={handBackFocus}
+                tabIndex={tabIndex}
+                place={actions.place}
+                failures={actions.failures}
+                retrying={actions.retrying(node)}
+            />
+            {answerError !== null && Object.is(answerError.id, node.id) ? <NotTaken title="The answer was not taken" text={answerError.text} /> : null}
+            {steerError !== null && Object.is(steerError.id, node.id) ? <NotTaken title="The step was not steered" text={steerError.text} /> : null}
+        </>
+    );
+}
+
+/** A line between cards: full-strength muted-foreground, 3:1 or more against the page in both themes, solid unless muted, in a shadow root too. */
+const LINE = 'border-solid border-muted-foreground';
 
 /**
  * A lit connector: solid, in the info colour lines take, pulsing where
@@ -340,13 +546,13 @@ const LINE = 'border-muted-foreground';
 const LIT_LINE = 'border-solid border-info-line motion-safe:animate-lit-pulse';
 
 /**
- * The focused card's outline, outside it: 3:1 or more in both themes, and
- * apart from the selection's ring, so a selected card with focus shows both.
- * It is offset 4px, past the ring's 2px, so a gap of the page lies between
- * them; the tree's padding leaves it room.
+ * The focused card's outline, outside it: 3:1 or more in both themes, solid
+ * (so it draws in a shadow root too), and offset 4px from the card's edge,
+ * where a selected card's own outline is; while a selected card has focus,
+ * this takes its place. The tree's padding leaves it room.
  */
 const FOCUS_OUTLINE =
-    '[&:focus-visible>[data-slot=run-tree-card]]:outline-2 [&:focus-visible>[data-slot=run-tree-card]]:outline-offset-4 [&:focus-visible>[data-slot=run-tree-card]]:outline-foreground';
+    '[&:focus-visible>[data-slot=run-tree-card]]:outline-2 [&:focus-visible>[data-slot=run-tree-card]]:outline-solid [&:focus-visible>[data-slot=run-tree-card]]:outline-offset-4 [&:focus-visible>[data-slot=run-tree-card]]:outline-foreground';
 
 /**
  * The lines into a child: the bus on each side it has a sibling, and the
@@ -451,10 +657,6 @@ function LitBus({ span }: { span: BusSpan }) {
         />
     );
 }
-
-/** The focus outline of the tree's own buttons: 3:1 or more in both themes, in Tailwind 4 given a style again on focus. */
-const BUTTON_FOCUS =
-    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
 
 /**
  * Folds or unfolds a node's branch, on the card's bottom edge. It counts
@@ -593,32 +795,26 @@ const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: Br
                 timeZone={tree.timeZone}
                 onClick={onClick}
                 lit={(flags & LIT_CARD) !== 0}
-                className={cn(select && 'cursor-pointer', selected && 'ring-2 ring-primary')}
+                className={cn(select && 'cursor-pointer', selected && 'outline-solid [outline-width:2px] outline-primary')}
                 status={
                     opensReason(node, tree) ? (
                         /*
-                         | Keyed by status: the button belongs to the status it
-                         | shows, so one that moves on (an answer, a retry) takes
-                         | its button and dialog with it, and focus goes back to
-                         | the card, even when the card keeps its reason.
+                         | Keyed by run and status: the button belongs to the
+                         | status it shows, so one that moves on (an answer, a
+                         | retry) takes its button and dialog with it, and focus
+                         | goes back to the card, even when the card keeps its
+                         | reason. Another run's is its own.
                          */
-                        <ReasonStatus
-                            key={node.status}
+                        <TreeReasonStatus
+                            key={JSON.stringify([tree.runId, dataText(node.status)])}
                             node={node}
-                            onAnswer={tree.onAnswer}
-                            onSteer={tree.onSteer}
                             handBackFocus={handBackFocus}
                             tabIndex={buttonTabIndex}
                         />
                     ) : undefined
                 }
             >
-                <SteerButtons
-                    node={node}
-                    onSteer={tree.onSteer}
-                    handBackFocus={handBackFocus}
-                    tabIndex={buttonTabIndex}
-                />
+                <TreeSteering node={node} handBackFocus={handBackFocus} tabIndex={buttonTabIndex} />
                 {children.length > 0 ? (
                     <FoldButton entry={entry} open={open} deep={deep} tabIndex={buttonTabIndex} />
                 ) : null}
@@ -742,7 +938,13 @@ function LevelsAbove({ index, top, openFrom }: { index: RunIndex; top: RunIndexE
                 {named.map((entry) => (
                     <li key={entry.node.id} className="flex min-w-0 items-center gap-1.5">
                         {between}
-                        <button type="button" className={cn(link, 'max-w-48 truncate')} onClick={() => openFrom(entry.node.id)}>
+                        <button
+                            type="button"
+                            className={cn(link, 'max-w-48 truncate')}
+                            aria-label={plainText(nodeName(entry.node))}
+                            title={plainText(nodeName(entry.node))}
+                            onClick={() => openFrom(entry.node.id)}
+                        >
                             <Isolated>{nodeName(entry.node)}</Isolated>
                         </button>
                     </li>
@@ -812,7 +1014,8 @@ const ANNOUNCED_LENGTH = 200;
 /**
  * What the live region says of handoffs just arrived: who handed what to
  * whom, for the first three, each cut to 200 characters, then how many more
- * arrived, so one update cannot flood a screen reader.
+ * arrived, so one update cannot flood a screen reader. It is worked out
+ * once for each set of arrivals, from the data they arrived in.
  */
 function announce(index: RunIndex, arrivals: readonly string[]): string {
     const said = arrivals.flatMap((id) => {
@@ -837,30 +1040,6 @@ function announce(index: RunIndex, arrivals: readonly string[]): string {
     const more = said.length - ANNOUNCED;
 
     return [...said.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
-}
-
-/** True outside a production build: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
-function isDevelopment(): boolean {
-    try {
-        return process.env.NODE_ENV !== 'production';
-    } catch {
-        return true;
-    }
-}
-
-/** How many of the ids given twice the development warning names. */
-const DUPLICATES_NAMED = 20;
-
-/** The controls and the bidirectional characters, which the warning writes as escapes. */
-const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
-
-/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
-function quotedId(id: unknown): string {
-    const escaped = String(id)
-        .replace(/["\\]/g, '\\$&')
-        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
-
-    return `"${escaped}"`;
 }
 
 const subscribeToNothing = () => () => undefined;
@@ -910,7 +1089,9 @@ export function RunTree({
     label,
     now: clock,
     onAnswer,
+    answerError,
     onSteer,
+    steerError,
     defaultFolded,
     timeZone,
     formatCost = formatDollars,
@@ -923,7 +1104,19 @@ export function RunTree({
     const zone = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     const arrivals = useHandoffArrivals(run);
     const lights = useMemo(() => lightHandoffs(index, arrivals), [index, arrivals]);
-    const announcement = useMemo(() => announce(index, arrivals), [index, arrivals]);
+    /*
+     | The live region says what arrived as it arrived. While it stays lit,
+     | an update that grows a handoff's text changes the card, not what is
+     | said, so a screen reader does not read the handoff out again.
+     */
+    const [spoken, setSpoken] = useState(() => ({ arrivals, text: announce(index, arrivals) }));
+    let announcement = spoken.text;
+
+    if (spoken.arrivals !== arrivals) {
+        announcement = announce(index, arrivals);
+        setSpoken({ arrivals, text: announcement });
+    }
+
     const warned = useRef('');
     const [stored, setView] = useState(() => freshView(run.id, defaultFolded));
     let view = stored;
@@ -952,11 +1145,8 @@ export function RunTree({
 
         warned.current = key;
 
-        const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
-        const more = ids.length - named.length;
-
         console.warn(
-            `RunTree: ${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one node. Each id keeps its first node, depth first; the later ones are left out, with what is under them.`,
+            `RunTree: ${nameIds(ids)} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one node. Each id keeps its first node, depth first; the later ones are left out, with what is under them.`,
         );
     }, [index]);
 
@@ -983,8 +1173,58 @@ export function RunTree({
         setView((current) => ({ ...current, ownSelectedId: node.id }));
         latest.current.onSelect?.(node);
     }, []);
-    const answer = useCallback((node: RunNode, given: RunAnswer) => latest.current.onAnswer?.(node, given), []);
-    const steer = useCallback((node: RunNode, given: RunSteer) => latest.current.onSteer?.(node, given), []);
+    /*
+     | What was sent, held here by target (see `targetOf`), not in the
+     | buttons, so a button drawn again (its card folded and opened, or the
+     | tree drawn from another card) still waits on what it sent, until the
+     | host passes a new error, the node moves on, or another run comes.
+     */
+    /* A host's message is text: anything else, such as an `Error`, is no message. */
+    const answerSaid = dataText(answerError) || null;
+    const steerSaid = dataText(steerError) || null;
+    const answers = useActionLatch<RunAnswer>(answerSaid, run.id);
+    const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id);
+    const { turnOf, note } = useTurns(index, run.id);
+    /* Each Stop is a target of its own, as no Stop is held: the latch only says which card a message is for. */
+    const stops = useRef(0);
+    const sendAnswer = answers.send;
+    const sendSteer = steers.send;
+    const answer = useCallback(
+        (node: RunNode, given: RunAnswer) => {
+            sendAnswer(targetOf(node, 'answer', 0), given, () => latest.current.onAnswer?.(node, given));
+        },
+        [sendAnswer],
+    );
+    const steer = useCallback(
+        (node: RunNode, given: RunSteer) => {
+            const turn = given.type === 'stop' ? (stops.current += 1) : note(node);
+
+            sendSteer(targetOf(node, given.type, turn), given.type, () => latest.current.onSteer?.(node, given));
+        },
+        [sendSteer, note],
+    );
+    const actions = useMemo<TreeActions>(
+        () => ({
+            place: run.id,
+            sentAnswer: (node) => answers.pending(targetOf(node, 'answer', 0)),
+            retrying: (node) => steers.pending(targetOf(node, 'retry', turnOf(node))) !== null,
+            failures: steers.count,
+            answerError: failureOf(answers),
+            steerError: failureOf(steers),
+        }),
+        [run.id, answers, steers, turnOf],
+    );
+
+    /*
+     | The guards of the buttons that answer or steer measure from the
+     | viewport, after each commit here while the pointer is over the tree,
+     | and take each place afresh on a scroll and as the pointer comes in
+     | (see `useSettleLayout`). So a card that unfolds beside a button, an
+     | alert over the tree, or the host's page growing above it makes it
+     | wait, and a scroll does not.
+     */
+    const frame = useRef<HTMLDivElement>(null);
+    const settle = useSettleLayout(frame);
     /*
      | Folding is decided here and in each card as they draw, from this
      | render's run: the card the tree is drawn from, the app's
@@ -1129,30 +1369,48 @@ export function RunTree({
         event.preventDefault();
     };
 
+    /* A message on nothing sent in this run, or on a card not drawn (folded, over the budget, gone, or above where the tree is drawn from), shows over the tree. */
+    const unplaced = (text: string | null, placed: { id: unknown } | null) =>
+        text && (placed === null || shownCard(index, isFolded, placed.id as string, top) !== placed.id) ? text : null;
+    const answerUnplaced = unplaced(answerSaid, actions.answerError);
+    const steerUnplaced = unplaced(steerSaid, actions.steerError);
+
     return (
         <RunTreeContext.Provider value={context}>
-            <RunTreeNowContext.Provider value={now}>
-                <div data-slot="run-tree" className={cn('flex min-w-0 flex-col gap-3', className)}>
-                    <Summary index={index} formatCost={formatCost} />
-                    {top !== run.id ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
-                    <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
-                        <ul
-                            role="tree"
-                            aria-label={plainText(label ?? nodeName(run))}
-                            onKeyDown={onKeyDown}
-                            className="flex w-max min-w-full justify-start p-2"
+            <RunTreeActionsContext.Provider value={actions}>
+                <SettleLayoutContext.Provider value={settle.layout}>
+                    <RunTreeNowContext.Provider value={now}>
+                        <div
+                            ref={frame}
+                            data-slot="run-tree"
+                            className={cn('flex min-w-0 flex-col gap-3', className)}
+                            onPointerEnter={settle.onPointerEnter}
+                            onPointerLeave={settle.onPointerLeave}
                         >
-                            <Branch id={top} level={1} position={1} siblings={1} />
-                        </ul>
-                        {rootEntry.children.length === 0 ? (
-                            <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p>
-                        ) : null}
-                    </div>
-                    <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">
-                        {announcement}
-                    </p>
-                </div>
-            </RunTreeNowContext.Provider>
+                            <Summary index={index} formatCost={formatCost} />
+                            {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
+                            {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
+                            {top !== run.id ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
+                            <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
+                                <ul
+                                    role="tree"
+                                    aria-label={plainText(label ?? nodeName(run))}
+                                    onKeyDown={onKeyDown}
+                                    className="flex w-max min-w-full justify-start p-2"
+                                >
+                                    <Branch id={top} level={1} position={1} siblings={1} />
+                                </ul>
+                                {rootEntry.children.length === 0 ? (
+                                    <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p>
+                                ) : null}
+                            </div>
+                            <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">
+                                {announcement}
+                            </p>
+                        </div>
+                    </RunTreeNowContext.Provider>
+                </SettleLayoutContext.Provider>
+            </RunTreeActionsContext.Provider>
         </RunTreeContext.Provider>
     );
 }

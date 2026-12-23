@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
+import { inShadow } from '../../test-shadow';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { FOLD_DEPTH, RunTree } from './run-tree';
 import * as stories from './run-tree.stories';
@@ -34,6 +36,17 @@ const childNames = (name: string) =>
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+/*
+ | A pointer's click on Stop or Retry counts only half a second after the
+ | button appeared. The guard's clock moves on a second each time it is
+ | read, so the clicks here count; a test of the guard sets it itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
 });
 
 describe('RunTree layout', () => {
@@ -636,7 +649,7 @@ describe('RunTree reasons, answers and steering', () => {
         expect(dialog).toHaveAccessibleDescription('Ship it?');
         expect(within(dialog).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
         expect(within(dialog).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
-        expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+        expect(within(dialog).getByText('Ship it?').closest('[data-slot="dialog-description"]')).toHaveFocus();
     });
 
     it('opens no dialog for a card with no reason and nothing to do', () => {
@@ -649,10 +662,10 @@ describe('RunTree reasons, answers and steering', () => {
 
     /*
      | A host that does not answer gates passes no onAnswer, and no Approve
-     | or Reject ever shows. An app that does gets them in the dialog, the first
-     | answer focused, and the dialog closes once answered.
+     | or Reject ever shows. An app that does gets them in the dialog, which
+     | opens on what is asked, not on an answer, and closes once answered.
      */
-    it('answers a card that needs a person through onAnswer, the first answer focused', async () => {
+    it('answers a card that needs a person through onAnswer, the dialog opening on what is asked', async () => {
         const user = userEvent.setup();
         const onAnswer = vi.fn();
 
@@ -662,7 +675,7 @@ describe('RunTree reasons, answers and steering', () => {
 
         const dialog = screen.getByRole('dialog', { name: 'gate: Needs you' });
 
-        expect(within(dialog).getByRole('button', { name: 'Approve' })).toHaveFocus();
+        expect(within(dialog).getByText('Ship it?').closest('[data-slot="dialog-description"]')).toHaveFocus();
 
         await user.click(within(dialog).getByRole('button', { name: 'Reject' }));
 
@@ -670,10 +683,12 @@ describe('RunTree reasons, answers and steering', () => {
         expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate' }), 'reject');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
+        /* The host has not moved the gate on: it takes no other answer, and says which it sent. */
         await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        expect(screen.getByRole('button', { name: 'Rejecting…' })).toHaveAttribute('aria-disabled', 'true');
         await user.click(screen.getByRole('button', { name: 'Approve' }));
 
-        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'gate' }), 'approve');
+        expect(onAnswer).toHaveBeenCalledOnce();
     });
 
     it('opens a card waiting on a person with no question when the app can answer it', async () => {
@@ -799,6 +814,56 @@ describe('RunTree focus after answering or steering', () => {
         expect(item('gate')).toHaveFocus();
     });
 
+    /*
+     | The second click of a double click on Retry lands on the Stop that
+     | took its place: a steer button that has just appeared takes no
+     | pointer's click for half a second.
+     */
+    it('does not stop what a double click on Retry just retried', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        ms += 1_000;
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        await user.click(card('gate').querySelector<HTMLElement>('[data-part="steer"] button')!);
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /*
+     | Firefox carries out a screen reader's press (NVDA or JAWS) as a click
+     | with detail 1 and no pointer events before it: a key press.
+     */
+    it('takes a screen reader’s press in Firefox on Retry, a click with no pointerdown', () => {
+        const onSteer = vi.fn();
+
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        fireEvent.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }), { detail: 1 });
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /* The security review's round-2 L5: a host that sends the retry to its server and passes the run on later. */
+    it('sends one retry for a double click while the host waits', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(
+            <RunTree
+                run={node('run', 'running', { start: at(0), children: [node('gate', 'failed', { start: at(0), end: at(5) })] })}
+                now={T0}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
     it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
         const user = userEvent.setup();
         const onSteer = vi.fn();
@@ -853,7 +918,7 @@ describe('RunTree selection', () => {
         expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
         expect(item('Collect')).toHaveFocus();
         expect(item('Draft')).toHaveAttribute('aria-selected', 'false');
-        expect(card('Collect')).toHaveClass('ring-2', 'ring-primary');
+        expect(card('Collect')).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
     });
 
     it('does not select a card when one of its buttons is pressed', async () => {
@@ -915,7 +980,7 @@ describe('RunTree selection', () => {
         render(<RunTree run={releaseRun(T0)} now={T0} selectedId="collect" />);
 
         expect(item('Collect')).toHaveAttribute('aria-selected', 'true');
-        expect(card('Collect')).toHaveClass('ring-2', 'ring-primary');
+        expect(card('Collect')).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
         expect(item('Draft')).toHaveAttribute('aria-selected', 'false');
 
         await user.click(within(card('Draft')).getByText('group'));
@@ -934,7 +999,7 @@ describe('RunTree selection', () => {
         await user.keyboard('{Enter}');
 
         expect(item('Collect')).not.toHaveAttribute('aria-selected');
-        expect(card('Collect')).not.toHaveClass('ring-primary');
+        expect(card('Collect')).not.toHaveClass('outline-primary');
     });
 });
 
@@ -1143,7 +1208,7 @@ describe('RunTree handoff lights', () => {
         rerender(<RunTree run={run({ ship: { from: 'plan', text: 'Ready' } })} now={T0} />);
 
         expect(lit(container).sort()).toEqual(['plan:drop', 'ship:drop', 'ship:run-tree-card']);
-        expect(card('ship')).toHaveClass('inset-ring-2', 'inset-ring-info-line');
+        expect(card('ship')).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
         expect(item('ship').querySelector(':scope > [data-part="drop"]')).toHaveClass('border-info-line', 'border-solid');
 
         const bus = item('run').querySelector(':scope > [data-part="branches"] > [data-part="bus-lit"]')!;
@@ -1334,18 +1399,18 @@ describe('RunTree on a run whose ids repeat', () => {
     });
 
     it('takes a handoff in a run whose parent id repeats', () => {
-        const run = (text: string) =>
+        const run = (given: number) =>
             node('r', 'running', {
                 children: [
                     node('p', 'running', {
-                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text } })],
+                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text: 'Ready', at: at(given) } })],
                     }),
                     node('p', 'done'),
                 ],
             });
-        const { rerender } = render(<RunTree run={run('First')} now={T0} />);
+        const { rerender } = render(<RunTree run={run(1)} now={T0} />);
 
-        rerender(<RunTree run={run('Second')} now={T0} />);
+        rerender(<RunTree run={run(2)} now={T0} />);
 
         expect(card('c2')).toHaveAttribute('data-lit', 'true');
         expect(screen.getAllByRole('treeitem', { name: /^p,/ })).toHaveLength(1);
@@ -1487,7 +1552,7 @@ describe('RunTree review fixes', () => {
         rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} selectedId="ship" />);
 
         expect(card('ship')).toHaveAttribute('data-lit', 'true');
-        expect(card('ship')).toHaveClass('ring-2', 'ring-primary');
+        expect(card('ship')).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
     });
 
     it('holds only tree items in each group, the lit bus included', () => {
@@ -2026,5 +2091,1232 @@ describe('RunTree review fixes, round 2', () => {
             'title',
             '\u2068\u05D1\u05E0\u05D9\u05D4\u2069: \u2068Ready\u2069',
         );
+    });
+});
+
+describe('RunTree handoffs as the data changes', () => {
+    const run = (id: string, handoffs: Partial<Record<string, RunNode['handoff']>> = {}) =>
+        node(id, 'running', {
+            children: [
+                node('plan', 'done', { handoff: handoffs.plan }),
+                node('build', 'running', {
+                    handoff: handoffs.build,
+                    children: [node('write', 'done', { handoff: handoffs.write }), node('check', 'running', { handoff: handoffs.check })],
+                }),
+                node('ship', 'not-started', { handoff: handoffs.ship }),
+            ],
+        });
+    const empty = (id: string) => node(id, 'running', { children: [] });
+    const litCards = (container: HTMLElement) =>
+        [...container.querySelectorAll('[data-slot="run-tree-card"][data-lit]')].map((element) =>
+            element.closest('[role="treeitem"]')!.getAttribute('data-node-id'),
+        );
+
+    /*
+     | A giver that writes its handoff as it goes sends a longer text in each
+     | update. It is one handoff: it lights and is read out once, when it
+     | first arrives, and its card shows the latest text. Half the updates
+     | come while it is still lit and half after its light has gone out.
+     */
+    it('lights and announces a handoff once while its text grows over 20 updates, and shows the latest text', () => {
+        vi.useFakeTimers();
+
+        const { container, rerender } = render(<RunTree run={run('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+        const seen: { lit: boolean; said: string }[] = [];
+        const look = () => seen.push({ lit: card('ship').hasAttribute('data-lit'), said: announcer.textContent ?? '' });
+        let text = 'Ready';
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+        look();
+
+        for (let update = 0; update < 20; update += 1) {
+            act(() => vi.advanceTimersByTime(update % 2 === 0 ? 300 : 3_000));
+            look();
+            text += ' and more';
+            rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+            look();
+        }
+
+        const lights = seen.filter(({ lit }, step) => lit && !seen[step - 1]?.lit).length;
+        const said = seen.filter(({ said: words }, step) => words !== '' && words !== seen[step - 1]?.said).map(({ said: words }) => words);
+
+        expect(lights).toBe(1);
+        expect(said).toEqual(['Handoff from plan to ship: Ready.']);
+        expect(card('ship').querySelector('[data-part="handoff"]')).toHaveTextContent(`plan: ${text}`);
+    });
+
+    /*
+     | A page often draws the run before its stages load: a root with no
+     | children. The data that fills it is the run's history, not news, and
+     | only a handoff after it lights.
+     */
+    it('lights and announces nothing for the data that fills a run drawn empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={empty('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' }, build: { from: 'plan', text: 'Go' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['build']);
+        expect(announcer).toHaveTextContent('Handoff from plan to build: Go.');
+    });
+
+    /*
+     | A page that switches to another run may draw it empty while it loads.
+     | The data that fills it is that run's history too.
+     */
+    it('lights and announces nothing for the data that fills a run switched to while empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={run('run', { ship: { from: 'plan' } })} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={empty('run-2')} now={T0} />);
+        rerender(<RunTree run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' }, plan: { from: 'build', text: 'Again' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['plan']);
+        expect(announcer).toHaveTextContent('Handoff from build to plan: Again.');
+    });
+});
+
+describe('RunTree buttons that answer or steer, held until the host moves on', () => {
+    const gateRun = (status: RunStatus, extra: Partial<RunNode> = {}, id = 'run') =>
+        node(id, 'running', {
+            start: at(0),
+            children: [
+                node('gate', status, {
+                    start: at(0),
+                    end: status === 'failed' || status === 'stopped' ? at(5) : undefined,
+                    reason: 'Ship it?',
+                    ...extra,
+                }),
+            ],
+        });
+    const status = (name: string) => within(card(name)).getByRole('button', { name: /: see (why|what is asked)$/ });
+    /** Sets the guard's clock to `ms` and keeps it there. */
+    const clockAt = (ms: number) => vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+    it('sends one stop for a double click on Stop while the host waits, and none for a later click', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<RunTree run={gateRun('running')} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />);
+
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(within(card('gate')).getByRole('button', { name: /^Stop/ }));
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('sends one approve for a double click on the dialog’s Approve, and none once it is opened again', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunTree run={gateRun('needs-person')} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />);
+
+        await user.click(status('gate'));
+        await user.dblClick(screen.getByRole('button', { name: 'Approve' }));
+        await user.click(status('gate'));
+
+        expect(screen.getByRole('button', { name: 'Approving…' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-disabled', 'true');
+
+        await user.click(screen.getByRole('button', { name: 'Approving…' }));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    /*
+     | The second click of a double click on a card's status lands where the
+     | dialog's first answer has just appeared: the answers take no pointer's
+     | click for half a second after the dialog opens.
+     */
+    it('takes a pointer’s click on Stop or on the dialog’s Approve only once it has stood half a second', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onSteer).not.toHaveBeenCalled();
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        ms += SETTLE_MS;
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        /* The dialog that closed stood over the card: its Stop waits half a second again. */
+        ms += SETTLE_MS;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('takes a key press on Stop or on the dialog’s Approve at once, however new the button', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+
+        clockAt(0);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        act(() => within(card('gate')).getByRole('button', { name: 'Stop gate' }).focus());
+        await user.keyboard('{Enter}');
+        act(() => status('gate').focus());
+        await user.keyboard('{Enter}');
+        await user.tab();
+        expect(screen.getByRole('button', { name: 'Approve' })).toHaveFocus();
+        await user.keyboard('{Enter}');
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    it('takes an answer again once the app passes a new answerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const shown = gateRun('needs-person');
+        const view = (answerError?: string) => (
+            <RunTree run={shown} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} answerError={answerError} />
+        );
+        const { rerender } = render(view());
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view('The server did not take the answer.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The answer was not taken');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the answer.');
+
+        await user.click(status('gate'));
+        expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-disabled');
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['approve']]);
+    });
+
+    it('takes Retry again once the app passes a new steerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunNode, steerError?: string) => (
+            <RunTree run={shown} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} steerError={steerError} />
+        );
+        const { rerender } = render(view(gateRun('failed')));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toHaveAttribute('aria-disabled', 'true');
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retrying gate…' }));
+
+        rerender(view(gateRun('failed'), 'The server did not take the retry.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The step was not steered');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry'], ['retry']]);
+    });
+
+    /*
+     | An error from before anything was sent in this run, or from another
+     | run, has no card to stand beside: it shows over the tree.
+     */
+    it('shows an error with nothing sent in this run in an alert over the tree', () => {
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={vi.fn()}
+                onSteer={vi.fn()}
+                answerError="The gate was answered elsewhere."
+                steerError="The server is away."
+            />,
+        );
+
+        const alerts = screen.getAllByRole('alert');
+
+        expect(alerts.map((alert) => alert.textContent)).toEqual([
+            'The answer was not takenThe gate was answered elsewhere.',
+            'The step was not steeredThe server is away.',
+        ]);
+        expect(alerts.every((alert) => alert.closest('[role="tree"]') === null)).toBe(true);
+    });
+
+    /*
+     | A host that retries without a new attempt number moves the card on
+     | and back: failed, running, failed again. Each time the card moves on,
+     | what was sent to it is done with.
+     */
+    it('takes Retry and Stop again once the card has moved on, even with no new attempt', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunStatus) => <RunTree run={gateRun(shown)} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />;
+        const { rerender } = render(view('running'));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('stopped'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['stop'], ['retry'], ['stop'], ['retry'], ['retry']]);
+    });
+
+    it('takes an answer again once the gate moves on to another visit or attempt', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const view = (extra: Partial<RunNode>) => (
+            <RunTree run={gateRun('needs-person', extra)} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />
+        );
+        const { rerender } = render(view({}));
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view({ visit: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+        rerender(view({ visit: 2, attempt: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['reject'], ['approve']]);
+    });
+
+    /*
+     | Another run is drawn afresh: nothing sent to the run before holds its
+     | buttons, and they wait half a second again for a pointer's click.
+     */
+    it('starts afresh on a switch to another run with the same ids', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+        const view = (id: string) => <RunTree run={gateRun('failed', {}, id)} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+        const { rerender } = render(view('run-1'));
+
+        ms += 1_000;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toBeInTheDocument();
+
+        rerender(view('run-2'));
+
+        expect(within(card('gate')).getByRole('button', { name: 'Retry gate' })).not.toHaveAttribute('aria-disabled');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([['gate', 'retry']]);
+
+        ms += SETTLE_MS;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([
+            ['gate', 'retry'],
+            ['gate', 'retry'],
+        ]);
+    });
+
+    /*
+     | A card that unfolds beside a Stop widens its branch and pushes the
+     | Stop along, under a pointer aimed at something else. jsdom lays
+     | nothing out, so where the Stop stands is given here: it moves 300px
+     | once the card beside it unfolds.
+     */
+    describe('a button that moves under the pointer', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('takes no pointer’s click on a Stop for half a second after a card unfolding beside it moves it', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+            let ms = 0;
+
+            vi.mocked(clickClock.now).mockImplementation(() => ms);
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+                const unfolded = document.querySelector('[data-node-id="left"]')?.getAttribute('aria-expanded') === 'true';
+                const x = this.getAttribute('aria-label') === 'Stop build' ? (unfolded ? 600 : 300) : 0;
+
+                return { x, y: 40, left: x, top: 40, right: x + 60, bottom: 68, width: 60, height: 28, toJSON: () => ({}) } as DOMRect;
+            });
+
+            render(
+                <RunTree
+                    run={node('run', 'running', {
+                        start: at(0),
+                        children: [
+                            node('left', 'done', { start: at(0), end: at(1), children: [node('a', 'done'), node('b', 'done')] }),
+                            node('build', 'running', { start: at(0) }),
+                        ],
+                    })}
+                    now={T0}
+                    defaultFolded={['left']}
+                    onSteer={(_node, steer) => onSteer(steer.type)}
+                />,
+            );
+
+            ms += 1_000;
+            await user.click(within(card('left')).getByRole('button', { name: /^Unfold left/ }));
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms += SETTLE_MS;
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer.mock.calls).toEqual([['stop']]);
+        });
+    });
+});
+
+describe('RunTree review fixes, round 3', () => {
+    const live = (id: string, extra: Partial<RunNode> = {}) => node(id, 'running', { start: at(0), ...extra });
+    const ended = (id: string, status: RunStatus, extra: Partial<RunNode> = {}) => node(id, status, { start: at(0), end: at(5), ...extra });
+    const status = (name: string) => within(card(name)).getByRole('button', { name: /: see (why|what is asked)$/ });
+    const button = (name: string, label: string | RegExp) => within(card(name)).getByRole('button', { name: label });
+    const notTaken = () =>
+        [...document.querySelectorAll('[data-part="not-taken"]')].map(
+            (alert) => alert.closest('[role="treeitem"]')?.getAttribute('data-node-id') ?? 'over the tree',
+        );
+    /*
+     | A pointer's press and click, with no pointer moving over or out
+     | before it: user-event sends those with no related target, which
+     | React takes as the pointer leaving the page and coming back.
+     */
+    const press = (element: HTMLElement) => {
+        fireEvent.pointerDown(element);
+        fireEvent.pointerUp(element);
+        fireEvent.click(element, { detail: 1 });
+    };
+    /** Where each element stands, as a test says: jsdom lays nothing out. */
+    const placed = (where: (element: HTMLElement) => { x: number; y: number } | null) =>
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const { x, y } = where(this) ?? { x: 0, y: 0 };
+
+            return { x, y, left: x, top: y, right: x + 60, bottom: y + 28, width: 60, height: 28, toJSON: () => ({}) } as DOMRect;
+        });
+    let ms = 0;
+
+    beforeEach(() => {
+        ms = 0;
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    describe('the guard', () => {
+        /* F1: the dialog's zoom moves its footer once it has mounted. */
+        /*
+         | F1 (PE1): the dialog's zoom moves its footer once it has mounted.
+         | The dialog opens and its button is pressed with no pointer moving
+         | over the tree, as in a browser, where the dialog is the tree's own
+         | descendant: only the check on animationend sees the move.
+         */
+        it.each([
+            ['Retry', ended('b', 'failed', { reason: 'Two tests failed.' }), 'retry'],
+            ['Approve', live('b', { status: 'needs-person', reason: 'Ship it?' }), 'approve'],
+        ] as const)('takes a pointer click on the dialog’s %s a second after it opens, once its open animation has moved the footer', (label, shown, sent) => {
+            const onSend = vi.fn();
+            let animating = true;
+
+            placed((element) =>
+                element.getAttribute('data-slot') === 'dialog-footer' ? (animating ? { x: 480, y: 462 } : { x: 469, y: 463 }) : null,
+            );
+            render(
+                <RunTree
+                    run={node('run', 'running', { start: at(0), children: [shown] })}
+                    now={T0}
+                    onAnswer={(_node, answer) => onSend(answer)}
+                    onSteer={(_node, steer) => onSend(steer.type)}
+                />,
+            );
+            ms += 1_000;
+            fireEvent.click(status('b'), { detail: 1 });
+
+            const dialog = screen.getByRole('dialog');
+
+            ms += 200;
+            animating = false;
+            fireEvent.animationEnd(dialog);
+            ms += 1_000;
+            press(within(dialog).getByRole('button', { name: label }));
+
+            expect(onSend.mock.calls).toEqual([[sent]]);
+        });
+
+        /* sec 3: a click aimed at the dialog lands on a Stop that stood under it. */
+        it('makes a Stop under a dialog wait half a second once the host’s data closes the dialog', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+            const run = (gate: RunStatus) => node('run', 'running', { start: at(0), children: [live('gate', { status: gate, reason: 'Ship it?' }), live('w')] });
+            const view = (gate: RunStatus) => (
+                <RunTree run={run(gate)} now={T0} onAnswer={vi.fn()} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view('needs-person'));
+
+            ms = 1_000;
+            await user.click(status('gate'));
+            ms = 2_000;
+            rerender(view('running'));
+            ms = 2_100;
+            await user.click(button('w', 'Stop w'));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms = 2_000 + SETTLE_MS;
+            await user.click(button('w', 'Stop w'));
+
+            expect(onSteer.mock.calls).toEqual([['w', 'stop']]);
+        });
+
+        /* sec 5: the page above the tree grows, and the run's own Stop slides under the pointer. */
+        it('makes a Stop wait when the whole tree moves on the page under the pointer', () => {
+            const onSteer = vi.fn();
+            let shift = 0;
+
+            placed((element) =>
+                element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 100 + shift } : null,
+            );
+            const view = () => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view());
+
+            /* A draw once all is mounted, so every guard has measured its button. */
+            rerender(view());
+            ms = 1_000;
+            fireEvent.pointerOver(card('a'));
+            shift = 160;
+            ms = 1_100;
+            press(button('a', 'Stop a'));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms = 1_100 + SETTLE_MS;
+            press(button('a', 'Stop a'));
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /* R4-2 (PB): a log panel that scrolls itself as it opens above the tree does not take the tree's move away. */
+        it('makes a Stop wait when the tree moves on the page, though a panel elsewhere scrolls before the press', () => {
+            const onSteer = vi.fn();
+            const log = document.body.appendChild(document.createElement('div'));
+            let shift = 0;
+
+            placed((element) =>
+                element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 100 + shift } : null,
+            );
+            const view = () => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view());
+
+            rerender(view());
+            ms = 1_000;
+            fireEvent.pointerOver(card('a'));
+            shift = 160;
+            fireEvent.scroll(log);
+            ms = 1_100;
+            press(button('a', 'Stop a'));
+
+            expect(onSteer).not.toHaveBeenCalled();
+            log.remove();
+        });
+
+        /* R4-3 (PC): the host's banner closes, and the tree slides under a mouse resting outside it. */
+        it('makes a Stop wait when the tree moves under a mouse that rests outside it', () => {
+            /* jsdom has no PointerEvent: this one carries a pointer's type and place, as a browser's does. */
+            vi.stubGlobal(
+                'PointerEvent',
+                class extends MouseEvent {
+                    pointerType: string;
+
+                    constructor(type: string, init: PointerEventInit = {}) {
+                        super(type, init);
+                        this.pointerType = init.pointerType ?? '';
+                    }
+                },
+            );
+
+            try {
+                const onSteer = vi.fn();
+                let shift = 0;
+
+                placed((element) =>
+                    element.getAttribute('aria-label') === 'Stop a' || element.dataset.slot === 'run-tree' ? { x: 0, y: 300 - shift } : null,
+                );
+                const view = () => (
+                    <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+                );
+                const { rerender } = render(view());
+
+                rerender(view());
+                ms = 1_000;
+                fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 30, clientY: 140 });
+                shift = 160;
+                ms = 1_100;
+                fireEvent.pointerOver(button('a', 'Stop a'), { pointerType: 'mouse', clientX: 30, clientY: 140 });
+                press(button('a', 'Stop a'));
+
+                expect(onSteer).not.toHaveBeenCalled();
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
+        /* R4-2: a scroll of the host's pane that holds the tree takes no move, in the page and out through a shadow host. */
+        it.each(['the page', 'a shadow root'])('takes a scroll of the pane that holds the tree as no move in %s', (where) => {
+            const onSteer = vi.fn();
+            const pane = document.body.appendChild(document.createElement('div'));
+            const root = where === 'the page' ? null : inShadow();
+            const mount = root?.mount ?? pane.appendChild(document.createElement('div'));
+            const scope: ParentNode = root?.shadow ?? document;
+            let down = 0;
+
+            if (root !== null) {
+                pane.append(root.host);
+            }
+
+            placed((element) => (element.getAttribute('aria-label') === 'Stop a' ? { x: 300, y: 400 - down } : null));
+            render(
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />,
+                { container: mount },
+            );
+            ms = 1_000;
+            fireEvent.pointerOver(scope.querySelector('[data-node-id="a"] > [data-slot="run-tree-card"]')!);
+            down = 200;
+            fireEvent.scroll(pane);
+            press(scope.querySelector<HTMLElement>('[aria-label="Stop a"]')!);
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+            pane.remove();
+        });
+
+        /* R4-4: a scroll along the tree takes no move, in the page and in a shadow root, where a scroll never reaches the window. */
+        it.each(['the page', 'a shadow root'])('takes a scroll along the tree as no move in %s, so a Stop the scroll brings under the pointer counts at once', (where) => {
+            const onSteer = vi.fn();
+            const root = where === 'the page' ? null : inShadow();
+            const scope: ParentNode = root?.shadow ?? document;
+            let along = 0;
+
+            placed((element) => (element.getAttribute('aria-label') === 'Stop a' ? { x: 300 - along, y: 100 } : null));
+            render(
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />,
+                root === null ? undefined : { container: root.mount },
+            );
+            ms = 1_000;
+            fireEvent.pointerOver(scope.querySelector('[data-node-id="a"] > [data-slot="run-tree-card"]')!);
+            along = 200;
+            fireEvent.scroll(scope.querySelector('[data-slot="run-tree-scroller"]')!);
+            press(scope.querySelector<HTMLElement>('[aria-label="Stop a"]')!);
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /*
+         | R4-1: in a shadow root, a release on the button reaches the window
+         | with its target the shadow host. The press must not be taken for
+         | one released elsewhere, or every guard lets every click through.
+         */
+        describe('in a shadow root', () => {
+            it('takes no pointer click on a Stop 100 ms after a Retry turned into it (PA1)', () => {
+                const onSteer = vi.fn();
+                const { shadow, mount } = inShadow();
+                const run = (shown: RunStatus) =>
+                    node('run', 'running', { start: at(0), children: [node('a', shown, { start: at(0), ...(shown === 'failed' ? { end: at(5) } : {}) })] });
+                const view = (shown: RunStatus) => <RunTree run={run(shown)} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+                const { rerender } = render(view('failed'), { container: mount });
+
+                ms = 1_000;
+                press(shadow.querySelector('[aria-label="Retry a"]')!);
+                rerender(view('running'));
+                ms = 1_100;
+                press(shadow.querySelector('[aria-label="Stop a"]')!);
+
+                expect(onSteer.mock.calls).toEqual([['a', 'retry']]);
+            });
+
+            it('takes no pointer click on the dialog’s Approve 100 ms after it opens (PA2)', () => {
+                const onAnswer = vi.fn();
+                const { shadow, mount } = inShadow();
+
+                render(
+                    <RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' })] })} now={T0} onAnswer={(gate, answer) => onAnswer(gate.id, answer)} />,
+                    { container: mount },
+                );
+                ms = 1_000;
+                fireEvent.click(shadow.querySelector('[data-node-id="gate"] [data-part="reason"]')!, { detail: 1 });
+                ms = 1_100;
+                press(within(shadow.querySelector<HTMLElement>('[role="dialog"]')!).getByRole('button', { name: 'Approve' }));
+
+                expect(onAnswer).not.toHaveBeenCalled();
+            });
+
+            it('makes a Stop under a dialog wait half a second once the host’s data closes the dialog (PA3)', () => {
+                const onSteer = vi.fn();
+                const { shadow, mount } = inShadow();
+                const run = (gate: RunStatus) => node('run', 'running', { start: at(0), children: [live('gate', { status: gate, reason: 'Ship it?' }), live('w')] });
+                const view = (gate: RunStatus) => (
+                    <RunTree run={run(gate)} now={T0} onAnswer={vi.fn()} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+                );
+                const { rerender } = render(view('needs-person'), { container: mount });
+
+                ms = 1_000;
+                fireEvent.click(shadow.querySelector('[data-node-id="gate"] [data-part="reason"]')!, { detail: 1 });
+                ms = 2_000;
+                rerender(view('running'));
+                ms = 2_100;
+                press(shadow.querySelector('[aria-label="Stop w"]')!);
+
+                expect(onSteer).not.toHaveBeenCalled();
+            });
+        });
+
+        /* sec 12: a draw moves nothing under a pointer that is not over the tree. */
+        it('measures nothing on a draw while the pointer is away from the tree, and takes each place afresh as it comes in', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+            let moved = false;
+            const view = (activity: string) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a', { activity })] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+
+            placed((element) => (element.getAttribute('aria-label') === 'Stop a' ? { x: moved ? 600 : 300, y: 100 } : null));
+
+            const { rerender } = render(view('One'));
+
+            ms = 1_000;
+            moved = true;
+            rerender(view('Two'));
+            ms = 1_100;
+            await user.click(button('a', 'Stop a'));
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /*
+         | sec 11: a sibling card that unfolds moves the Stop, and only the
+         | tree's commit sees it, as the Stop's own card does not draw again.
+         | The wait runs from that commit, not from the first press after it.
+         */
+        it('makes a Stop wait from the draw that moved it while the pointer is over the tree, not from the next press', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+
+            placed((element) => {
+                const unfolded = document.querySelector('[data-node-id="left"]')?.getAttribute('aria-expanded') === 'true';
+
+                return element.getAttribute('aria-label') === 'Stop build' ? { x: unfolded ? 600 : 300, y: 40 } : null;
+            });
+            render(
+                <RunTree
+                    run={node('run', 'running', {
+                        start: at(0),
+                        children: [ended('left', 'done', { children: [node('a', 'done'), node('b', 'done')] }), live('build')],
+                    })}
+                    now={T0}
+                    defaultFolded={['left']}
+                    onSteer={(_node, steer) => onSteer(steer.type)}
+                />,
+            );
+            ms = 1_000;
+            await user.click(button('left', /^Unfold left/));
+            ms = 1_100;
+            await user.click(button('build', 'Stop build'));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms = 1_550;
+            await user.click(button('build', 'Stop build'));
+
+            expect(onSteer.mock.calls).toEqual([['stop']]);
+        });
+
+        /* sec 11: the second click of a double click never counts on Stop or Retry. */
+        it('takes no click with a detail of 2 on a Stop that has stood a second', () => {
+            const onSteer = vi.fn();
+
+            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />);
+            ms = 1_000;
+            fireEvent.click(button('a', 'Stop a'), { detail: 2 });
+
+            expect(onSteer).not.toHaveBeenCalled();
+        });
+
+        /* sec 4: a held or doubled Enter on a gate's status does not answer it before it is read. */
+        it('answers nothing for a held Enter on a gate’s status, as the dialog opens on what is asked', async () => {
+            const user = userEvent.setup();
+            const onAnswer = vi.fn();
+
+            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' })] })} now={T0} onAnswer={(steered, answer) => onAnswer(steered.id, answer)} />);
+            act(() => status('gate').focus());
+            await user.keyboard('{Enter>3}');
+
+            expect(onAnswer).not.toHaveBeenCalled();
+            expect(within(screen.getByRole('dialog')).getByText('Ship it?').closest('[data-slot="dialog-description"]')).toHaveFocus();
+        });
+
+        it('ignores a click from a repeated Enter on the dialog’s Approve', () => {
+            const onAnswer = vi.fn();
+
+            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' })] })} now={T0} onAnswer={(steered, answer) => onAnswer(steered.id, answer)} />);
+            fireEvent.click(status('gate'), { detail: 0 });
+
+            const approve = screen.getByRole('button', { name: 'Approve' });
+
+            fireEvent.keyDown(approve, { key: 'Enter', repeat: true });
+            fireEvent.click(approve, { detail: 0 });
+
+            expect(onAnswer).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(approve, { key: 'Enter' });
+            fireEvent.click(approve, { detail: 0 });
+
+            expect(onAnswer.mock.calls).toEqual([['gate', 'approve']]);
+        });
+
+        it('ignores a click from a repeated Enter on the dialog’s Retry, but not a click after a held Tab', () => {
+            const onSteer = vi.fn();
+
+            render(<RunTree run={node('run', 'failed', { start: at(0), end: at(30), children: [ended('b', 'failed', { reason: 'Two tests failed.' })] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />);
+            fireEvent.click(status('b'), { detail: 0 });
+
+            const retry = within(screen.getByRole('dialog')).getByRole('button', { name: 'Retry' });
+
+            fireEvent.keyDown(retry, { key: 'Enter', repeat: true });
+            fireEvent.click(retry, { detail: 0 });
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(retry, { key: 'Tab', repeat: true });
+            ms = 5_000;
+            press(retry);
+
+            expect(onSteer.mock.calls).toEqual([['b', 'retry']]);
+        });
+    });
+
+    describe('Stop, held for a moment', () => {
+        /* sec 1: a Stop that the host never answers must not stay dead. */
+        it('says Stopping… for 3 s after a press, then takes another, with no steerError', () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+            const onSteer = vi.fn();
+            const view = (now: number) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={now} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view(T0));
+
+            ms = 1_000;
+            fireEvent.click(button('a', 'Stop a'), { detail: 0 });
+
+            expect(button('a', 'Stopping a…')).toHaveAttribute('aria-disabled', 'true');
+
+            fireEvent.click(button('a', 'Stopping a…'), { detail: 0 });
+            act(() => vi.advanceTimersByTime(3_000));
+
+            expect(button('a', 'Stop a')).not.toHaveAttribute('aria-disabled');
+
+            rerender(view(T0 + 10_000));
+            ms = 11_000;
+            fireEvent.click(button('a', 'Stop a'), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([
+                ['a', 'stop'],
+                ['a', 'stop'],
+            ]);
+        });
+
+        it('sends Stop again while a host keeps the same steerError (P11)', () => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+            const onSteer = vi.fn();
+            const view = (steerError: string | null) => (
+                <RunTree
+                    run={node('run', 'running', { start: at(0), children: [live('a')] })}
+                    now={T0}
+                    onSteer={(steered, steer) => onSteer(steered.id, steer.type)}
+                    steerError={steerError}
+                />
+            );
+            const { rerender } = render(view(null));
+
+            fireEvent.click(button('a', 'Stop a'), { detail: 0 });
+            rerender(view('Network error'));
+            act(() => vi.advanceTimersByTime(3_000));
+            fireEvent.click(button('a', 'Stop a'), { detail: 0 });
+
+            for (let press = 0; press < 5; press += 1) {
+                act(() => vi.advanceTimersByTime(3_000));
+                fireEvent.click(button('a', /^Stop/), { detail: 0 });
+            }
+
+            /* The first two, and at least one of the next five. */
+            expect(onSteer.mock.calls.length).toBeGreaterThanOrEqual(3);
+        });
+
+        /* code N3: a live card that flips between running and waiting has not moved on from Stop. */
+        it('takes one Stop while the card flips between running and waiting', () => {
+            const onSteer = vi.fn();
+            const view = (shown: RunStatus) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('a', { status: shown })] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view('running'));
+
+            fireEvent.click(button('a', 'Stop a'), { detail: 0 });
+            rerender(view('waiting'));
+            fireEvent.click(button('a', /^Stop/), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+        });
+
+        /* code N3 (PF): a card that goes from failed to stopped has not moved on from Retry. */
+        it('takes one Retry while the card goes from failed to stopped', () => {
+            const onSteer = vi.fn();
+            const view = (shown: RunStatus) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [ended('a', shown)] })} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />
+            );
+            const { rerender } = render(view('failed'));
+
+            fireEvent.click(button('a', 'Retry a'), { detail: 0 });
+            rerender(view('stopped'));
+            fireEvent.click(button('a', /^Retr/), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([['a', 'retry']]);
+        });
+    });
+
+    describe('a message from the host', () => {
+        const twoGates = () =>
+            node('run', 'running', {
+                start: at(0),
+                parallel: true,
+                children: [live('A', { status: 'needs-person', reason: 'Ship A?' }), live('B', { status: 'needs-person', reason: 'Ship B?' })],
+            });
+
+        /*
+         | sec 2 (P2): one message frees the gate sent to last when it came,
+         | and shows there. The other gate still waits on its answer.
+         */
+        it('frees only the gate sent to last when a message comes, and keeps the other held (P2)', async () => {
+            const user = userEvent.setup();
+            const onAnswer = vi.fn();
+            const view = (answerError: string | null) => (
+                <RunTree run={twoGates()} now={T0} onAnswer={(gate, answer) => onAnswer(gate.id, answer)} answerError={answerError} />
+            );
+            const { rerender } = render(view(null));
+            /* Opens a gate's dialog and answers it once its answers have stood a second. */
+            const answer = async (gate: string, given: string) => {
+                await user.click(status(gate));
+                ms += 1_000;
+                await user.click(screen.getByRole('button', { name: given }));
+            };
+
+            ms = 10_000;
+            await answer('B', 'Approve');
+            ms = 20_000;
+            await answer('A', 'Approve');
+            rerender(view('Answered elsewhere.'));
+
+            expect(notTaken()).toEqual(['A']);
+
+            ms = 30_000;
+            await user.click(status('B'));
+            ms += 1_000;
+
+            expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-disabled', 'true');
+
+            await user.click(screen.getByRole('button', { name: 'Reject' }));
+
+            expect(onAnswer.mock.calls).toEqual([
+                ['B', 'approve'],
+                ['A', 'approve'],
+            ]);
+        });
+
+        it('keeps a retry that still waits held when another card’s retry fails (P2b)', () => {
+            const onSteer = vi.fn();
+            const run = node('run', 'failed', { start: at(0), end: at(30), parallel: true, children: [ended('X', 'failed'), ended('Y', 'failed')] });
+            const view = (steerError: string | null) => (
+                <RunTree run={run} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} steerError={steerError} />
+            );
+            const { rerender } = render(view(null));
+
+            fireEvent.click(button('X', 'Retry X'), { detail: 0 });
+            fireEvent.click(button('Y', 'Retry Y'), { detail: 0 });
+            rerender(view('No runner for Y.'));
+
+            expect(button('X', 'Retrying X…')).toHaveAttribute('aria-disabled', 'true');
+            expect(notTaken()).toEqual(['Y']);
+
+            fireEvent.click(button('X', 'Retrying X…'), { detail: 0 });
+            fireEvent.click(button('Y', 'Retry Y'), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([
+                ['X', 'retry'],
+                ['Y', 'retry'],
+                ['Y', 'retry'],
+            ]);
+        });
+
+        /* code F3 (J12) */
+        it('keeps the host message on the card it was for when another card is pressed', () => {
+            const run = node('run', 'failed', { start: at(0), end: at(30), children: [ended('a', 'failed'), ended('b', 'failed')] });
+            const draw = (steerError: string | null) => <RunTree run={run} now={T0} onSteer={vi.fn()} steerError={steerError} />;
+            const { rerender } = render(draw(null));
+
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+            rerender(draw('No runner for b.'));
+            fireEvent.click(button('a', 'Retry a'), { detail: 0 });
+
+            expect(notTaken()).toEqual(['b']);
+        });
+
+        /* code F4: the host passes null as it sends, and its message when the send fails. */
+        it('frees Retry for the same message again, once the host cleared it as it sent', () => {
+            const onSteer = vi.fn();
+            const run = node('run', 'failed', { start: at(0), end: at(30), children: [ended('b', 'failed')] });
+            const draw = (steerError: string | null) => <RunTree run={run} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} steerError={steerError} />;
+            const { rerender } = render(draw(null));
+
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+            rerender(draw('Busy'));
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+            rerender(draw(null));
+            rerender(draw('Busy'));
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([
+                ['b', 'retry'],
+                ['b', 'retry'],
+                ['b', 'retry'],
+            ]);
+        });
+
+        /* sec 6 */
+        it.each([
+            ['an Error', new Error('x')],
+            ['an object', { message: 'x' }],
+            ['a cyclic object', (() => { const cyclic: Record<string, unknown> = {}; cyclic.self = cyclic; return cyclic; })()],
+        ])('draws for %s as answerError or steerError, before a press and after one', (_kind, value) => {
+            const run = node('run', 'running', { start: at(0), children: [live('gate', { status: 'needs-person', reason: 'Ship it?' }), ended('b', 'failed')] });
+            const draw = (error: unknown) => (
+                <RunTree run={run} now={T0} onAnswer={vi.fn()} onSteer={vi.fn()} answerError={error as string} steerError={error as string} />
+            );
+            const { rerender } = render(draw(null));
+
+            expect(() => rerender(draw(value))).not.toThrow();
+
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+
+            expect(() => rerender(draw(null))).not.toThrow();
+            expect(() => rerender(draw(value))).not.toThrow();
+        });
+
+        /* sec 7 */
+        it('cuts the host’s message in its alert to 280 characters', () => {
+            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={vi.fn()} steerError={'x'.repeat(100_000)} />);
+
+            const message = document.querySelector('[data-part="not-taken"] [data-part="message"]')!;
+
+            expect(message.textContent!.length).toBeLessThanOrEqual(281);
+        });
+
+        /* code F2 */
+        it('shows the host error for a card whose branch was folded after the press', async () => {
+            const user = userEvent.setup();
+            const run = node('run', 'failed', { start: at(0), end: at(30), children: [ended('grp', 'failed', { children: [ended('b', 'failed')] })] });
+            const { rerender } = render(<RunTree run={run} now={T0} onSteer={vi.fn()} />);
+
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+            await user.click(button('grp', /^Fold grp/));
+            rerender(<RunTree run={run} now={T0} onSteer={vi.fn()} steerError="The runner is offline." />);
+
+            expect(notTaken()).toEqual(['over the tree']);
+        });
+
+        /* code N1 / sec 13 */
+        it('draws the alert’s border with a style of its own, as a shadow root needs', () => {
+            render(<RunTree run={node('run', 'running', { start: at(0), children: [live('a')] })} now={T0} onSteer={vi.fn()} steerError="The server is away." />);
+
+            expect(document.querySelector('[data-part="not-taken"]')).toHaveClass('border-solid');
+        });
+    });
+
+    describe('the latch’s targets', () => {
+        /* code N2 (J8) */
+        it('says Retrying… on a Retry drawn again while its retry waits', async () => {
+            const user = userEvent.setup();
+            const run = node('run', 'failed', { start: at(0), end: at(30), children: [ended('grp', 'failed', { children: [ended('b', 'failed')] })] });
+
+            render(<RunTree run={run} now={T0} onSteer={vi.fn()} />);
+            fireEvent.click(button('b', 'Retry b'), { detail: 0 });
+            await user.click(button('grp', /^Fold grp/));
+            await user.click(button('grp', /^Unfold grp/));
+
+            expect(within(card('b')).getByRole('button', { name: /^Retr/ })).toHaveAttribute('aria-label', 'Retrying b…');
+            expect(within(card('b')).getByRole('button', { name: /^Retr/ })).toHaveAttribute('aria-disabled', 'true');
+        });
+
+        /* sec 9 (PG): data out of order brings a done gate back to needs-person on the same visit and attempt. */
+        it('takes no second answer for a gate that a late poll brings back after it was done (PG)', () => {
+            const onAnswer = vi.fn();
+            const view = (shown: RunStatus) => (
+                <RunTree run={node('run', 'running', { start: at(0), children: [live('gate', { status: shown, reason: 'Ship it?' })] })} now={T0} onAnswer={(gate, answer) => onAnswer(gate.id, answer)} />
+            );
+            const { rerender } = render(view('needs-person'));
+
+            fireEvent.click(status('gate'), { detail: 0 });
+            fireEvent.click(screen.getByRole('button', { name: 'Approve' }), { detail: 0 });
+            rerender(view('done'));
+            rerender(view('needs-person'));
+            fireEvent.click(status('gate'), { detail: 0 });
+            fireEvent.click(screen.getByRole('button', { name: 'Reject' }), { detail: 0 });
+
+            expect(onAnswer.mock.calls).toEqual([['gate', 'approve']]);
+        });
+
+        /* code F5 */
+        it('does not crash when a node pressed then has a status of NaN', () => {
+            const run = (shown: unknown) => node('run', 'running', { start: at(0), children: [live('a', { status: shown as RunStatus })] });
+            const { rerender } = render(<RunTree run={run('failed')} now={T0} onSteer={vi.fn()} />);
+
+            fireEvent.click(button('a', 'Retry a'), { detail: 0 });
+
+            expect(() => rerender(<RunTree run={run(Number.NaN)} now={T0} onSteer={vi.fn()} />)).not.toThrow();
+        });
+
+        /* sec 8 */
+        it('keeps a node with id 5 apart from one with id "5"', () => {
+            const onSteer = vi.fn();
+            const five = (id: unknown, name: string) => ({ ...ended('x', 'failed'), id: id as string, name });
+
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            render(
+                <RunTree
+                    run={node('run', 'failed', { start: at(0), end: at(30), children: [five(5, 'number'), five('5', 'text')] })}
+                    now={T0}
+                    onSteer={(steered, steer) => onSteer(steered.name, steer.type)}
+                />,
+            );
+            fireEvent.click(screen.getByRole('button', { name: 'Retry number' }), { detail: 0 });
+            fireEvent.click(screen.getByRole('button', { name: 'Retry text' }), { detail: 0 });
+
+            expect(onSteer.mock.calls).toEqual([
+                ['number', 'retry'],
+                ['text', 'retry'],
+            ]);
+        });
+    });
+
+    /* sec 14 */
+    it('names the links to the levels above by their names with the bidirectional controls left out', async () => {
+        const user = userEvent.setup();
+        let chain = node('n70', 'running', { start: at(0) });
+
+        for (let level = 69; level >= 0; level -= 1) {
+            chain = node(`n${level}`, 'running', { start: at(0), name: `n${level}\u202Eevil`, children: [chain] });
+        }
+
+        render(<RunTree run={chain} now={T0} />);
+        await user.click(screen.getByRole('button', { name: /^Open from n64/ }));
+
+        const levels = screen.getByRole('navigation', { name: /^Levels above/ });
+        const names = within(levels)
+            .getAllByRole('button')
+            .map((link) => link.getAttribute('aria-label') ?? link.textContent);
+
+        expect(names.slice(1)).toEqual(['n61evil', 'n62evil', 'n63evil']);
+        expect(within(levels).getAllByRole('button')[1]).toHaveAttribute('title', 'n61evil');
+    });
+
+    /* D24: the tree drawn in a shadow root, which holds the CSS while the page holds none. */
+    it('gives every border and outline a style of its own, and opens its dialog inside a shadow root', async () => {
+        const user = userEvent.setup();
+        const { shadow, mount } = inShadow();
+        const run = node('run', 'running', {
+            start: at(0),
+            children: [live('a', { status: 'needs-person', reason: 'Ship it?' }), live('b')],
+        });
+
+        render(<RunTree run={run} now={T0} selectedId="b" onAnswer={vi.fn()} onSteer={vi.fn()} />, { container: mount });
+
+        const cardIn = (id: string) => shadow.querySelector(`[data-node-id="${id}"] > [data-slot="run-tree-card"]`)!;
+
+        expect(cardIn('a')).toHaveClass('border-solid');
+        expect(cardIn('b')).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
+        expect([...shadow.querySelectorAll('[data-part="drop"], [data-part="stub"], [data-part="bus-left"], [data-part="bus-right"]')].every((line) => line.classList.contains('border-solid'))).toBe(true);
+        expect(shadow.querySelector('[data-part="steer"] button')).toHaveClass('border-solid');
+        expect(shadow.querySelector('[data-node-id="a"]')).toHaveClass('[&:focus-visible>[data-slot=run-tree-card]]:outline-solid');
+
+        await user.click(shadow.querySelector<HTMLElement>('[data-node-id="a"] [data-part="reason"]')!);
+
+        expect(shadow.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(document.body.querySelector(':scope > [role="dialog"], :scope > div > [role="dialog"]')).toBeNull();
+        /* The outline button's border, Reject's, has a style of its own. */
+        expect(within(shadow.querySelector<HTMLElement>('[role="dialog"]')!).getByRole('button', { name: 'Reject' })).toHaveClass('border-solid');
+    });
+
+    /* A lit card's ring is a box-shadow of its own: inset-ring-* reads variables a shadow root never sets. */
+    it('draws a lit card’s ring in a shadow root', () => {
+        const { shadow, mount } = inShadow();
+        const run = (handoff?: RunNode['handoff']) => node('run', 'running', { start: at(0), children: [live('plan'), live('ship', { handoff })] });
+        const { rerender } = render(<RunTree run={run()} now={T0} />, { container: mount });
+
+        rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} />);
+
+        const lit = shadow.querySelector('[data-node-id="ship"] > [data-slot="run-tree-card"]')!;
+
+        expect(lit).toHaveAttribute('data-lit');
+        expect(lit).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
+        expect([...lit.classList].filter((name) => name.startsWith('inset-ring'))).toEqual([]);
     });
 });

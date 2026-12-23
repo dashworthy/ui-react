@@ -89,6 +89,19 @@ function utilityColour(classes: Iterable<string>, utility: string): { token: str
     return found;
 }
 
+/** The colour of a lit card's ring: an inset box-shadow of its own, as `[box-shadow:inset_0_0_0_2px_var(--color-info-line)]`. */
+function litRingColour(classes: Iterable<string>): { token: string; opacity: number } | null {
+    for (const name of classes) {
+        const match = /^\[box-shadow:inset_0_0_0_\d+px_var\(--color-([a-z-]+)\)\]$/.exec(name);
+
+        if (match && MODES.light.has(match[1])) {
+            return { token: match[1], opacity: 1 };
+        }
+    }
+
+    return null;
+}
+
 const ratio = (mode: Mode, found: { token: string; opacity: number }) =>
     contrast(colour(mode, found.token, found.opacity), colour(mode, 'background'));
 
@@ -152,7 +165,7 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
             })),
             {
                 what: 'lit card',
-                found: utilityColour(litCard.classList, 'inset-ring') ?? utilityColour(litCard.classList, 'ring'),
+                found: litRingColour(litCard.classList),
             },
         ];
         const low = measured
@@ -235,42 +248,43 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
     });
 
     /*
-     | Focus and selection are each their own mark: a focused card takes an
-     | outline of 3:1 or more, outside it, and a selected one keeps its ring,
-     | so a selected card with focus shows both.
+     | Focus and selection are each a solid outline, as a shadow root draws
+     | no ring: a focused card takes one of 3:1 or more, 4px out, and a
+     | selected one a primary one of 3:1 or more on its edge. While a
+     | selected card has focus, the focus outline takes the selection's
+     | place, and aria-selected still says it is selected.
      */
-    it('marks the focused card with an outline of 3:1 or more, apart from the selection ring', () => {
+    it('marks the focused card with an outline of 3:1 or more, and the selected card with a solid outline of its own', () => {
         render(<RunTree run={releaseRun(T0)} now={T0} selectedId="draft" />);
 
         const treeitem = screen.getByRole('treeitem', { name: /^Draft,/ });
+        const card = treeitem.querySelector(':scope > [data-slot="run-tree-card"]')!;
         const focusClasses = [...treeitem.classList].filter((name) => name.includes(':focus-visible'));
         const outline = utilityColour(
             focusClasses.map((name) => name.slice(name.lastIndexOf(':') + 1)),
             'outline',
         );
+        const selection = utilityColour(card.classList, 'outline');
 
         expect(outline).not.toBeNull();
         expect(ratio(mode, outline!)).toBeGreaterThanOrEqual(3);
         expect(focusClasses.some((name) => /:outline-(?:2|offset-2)$/.test(name))).toBe(true);
+        expect(focusClasses.some((name) => /:outline-solid$/.test(name))).toBe(true);
         expect(focusClasses.filter((name) => /:ring-/.test(name))).toEqual([]);
-        expect(treeitem.querySelector(':scope > [data-slot="run-tree-card"]')).toHaveClass('ring-2', 'ring-primary');
+        expect(card).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
+        expect(selection).not.toBeNull();
+        expect(ratio(mode, selection!)).toBeGreaterThanOrEqual(3);
     });
 
-    /*
-     | The selection's ring is drawn just outside the card. An outline
-     | offset no further than the ring is wide runs into it, and the two read
-     | as one thick line; one offset further leaves a gap of the page
-     | between them.
-     */
-    it('leaves a gap between the focus outline and the selection ring', () => {
+    /* The selection's outline is on the card's edge; the focus outline is drawn 4px out from it, so the two do not read as one line. */
+    it('draws the focus outline apart from the edge the selection outline is on', () => {
         render(<RunTree run={releaseRun(T0)} now={T0} selectedId="draft" />);
 
         const treeitem = screen.getByRole('treeitem', { name: /^Draft,/ });
         const card = treeitem.querySelector(':scope > [data-slot="run-tree-card"]')!;
-        const ring = Math.max(0, ...[...card.classList].map((name) => Number(/^ring-(\d+)$/.exec(name)?.[1] ?? 0)));
         const offset = Math.max(0, ...[...treeitem.classList].map((name) => Number(/:outline-offset-(\d+)$/.exec(name)?.[1] ?? 0)));
 
-        expect(ring).toBe(2);
-        expect(offset).toBeGreaterThan(ring);
+        expect([...card.classList].filter((name) => name.startsWith('outline-offset'))).toEqual([]);
+        expect(offset).toBeGreaterThan(2);
     });
 });

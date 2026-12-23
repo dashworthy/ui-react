@@ -1,8 +1,8 @@
 # @dashworthy/ui-react
 
 Shared React components for dashworthy apps: the UI primitives, the managed data grid, the
-dashboard widgets, the run views, the Tailwind theme they are styled with, and the headless hooks
-that build filter and sort payloads for the visualizations API.
+dashboard widgets, a code viewer and a diff view, the run views, the Tailwind theme they are styled
+with, and the headless hooks that build filter and sort payloads for the visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
@@ -11,10 +11,14 @@ that build filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
-| `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
+| `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems, problems into line markers, and hidden characters into marks |
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
+| `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
+| `@dashworthy/ui-react/diff` | `DiffView`, two versions of a text, unified or side by side; the line and word diff |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
+| `@dashworthy/ui-react/time-split` | `TimeSplit`, where a run's time went, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
 
 ## Install
@@ -513,13 +517,13 @@ operator reference.
 
 ## Docs
 
-`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
-as JSX and uses these components for the parts that are more than text. So far it holds what they
-share: links that go through the site's router, the figure frame and the terminal window, and the
-article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
-later slices. Each component has stories under **Docs** in Storybook. The hooks that animate the
-docs' figures and terminals as they scroll into view serve the docs' own components, which draw
-what they give back, so the entry does not export them.
+`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages as
+JSX and uses these components for the parts that are more than text: code blocks, field tables,
+diagrams, folder trees, lanes, terminal figures of an agent session, the sidebar, search and the "On
+this page" list. They share links that go through the site's router, the figure frame, the terminal
+window and the article styles in `docs.css`. Each component has stories under **Docs** in Storybook.
+The hooks that animate the docs' figures and terminals as they scroll into view serve the docs' own
+components, which draw what they give back, so the entry does not export them.
 
 ### Article styles
 
@@ -635,13 +639,561 @@ A reader's choices, such as a code block's tab or a tutorial's finished steps, a
 in this tab and in others. On the server and before hydration a choice reads `null`, so a
 prerendered page first shows the defaults.
 
+## Problems
+
+`ProblemsList` (from `@dashworthy/ui-react/problems`) shows why something cannot be saved: each
+problem with its severity in words, grouped by the element it is about, under a heading that counts
+them: `2 errors`, `1 warning` (warnings alone do not stop a save), or `3 problems: 2 errors, 1
+warning`.
+
+```tsx
+import { ProblemsList, problemsFromErrors } from '@dashworthy/ui-react/problems';
+
+const problems = problemsFromErrors(form.errors, (path) => locate(flow, path));
+
+<ProblemsList problems={problems} onSelect={(target) => select(target.id)} wholeLabel="Whole flow" />;
+```
+
+A `Problem` is `{ severity, message }`, with what else you have:
+
+| Field | Type | |
+| --- | --- | --- |
+| `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. The list shows and counts any other level, or none, as an Error, which stops a save. |
+| `message` | `string` | |
+| `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `kind` and `id` are listed together, so a node and an edge can share an id. Leave it out for a problem about the whole. |
+| `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
+| `line` | `number?` | Its line in the document's text, from 1. |
+| `path` | `string?` | The error bag's path it came from. |
+| `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place, and by the id only when it is text or a number. `problemsFromErrors` gives `["<path>",<n>]`. |
+
+- **From an error bag.** `problemsFromErrors(errors, resolve)` takes a bag of dotted paths to
+  messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and gives a
+  problem per message, in the bag's order. A bag may be an object or an array. Your `resolve(path)` answers
+  `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
+  that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
+  otherwise. The walk's rules:
+  - A named error bag is walked into dotted paths: `{ createFlow: { name: '…' } }` gives
+    `createFlow.name`. So is an object in an array, with its index as a segment:
+    `{ stages: [{ name: '…' }] }` gives `stages.0.name`. Each message in an array is a problem at
+    the array's own path.
+  - A bag that is an array gives its messages about the whole, at the path `''`, which is not
+    resolved: `['The flow could not be saved.']`. Objects in it are walked as above, so a GraphQL
+    error list, `[{ message: '…' }]`, gives `0.message`.
+  - Only messages that are text, and not empty, are kept.
+  - The bag is walked 32 levels deep. The messages deeper than that are counted in one problem
+    about the whole: `3 more errors are nested too deep to show.` An array of messages at the 32nd
+    level is kept, as its messages are at its own path.
+  - A bag that gives no problem, but is or holds a value that is not a message (a number, `true` or
+    `false`, an empty string, a date, or a bag that is a string), gives one problem about the whole:
+    `The server refused this, with errors that cannot be shown.` So a refused save never says No
+    problems. A bag that is or holds only `null`, `undefined` and empty objects or arrays gives none.
+  - An object met a second time, in a cycle or shared under two keys, is walked once, under its
+    first path. JSON never shares an object, so only a bag built in code meets this.
+- **Order.** Groups follow the order each element first appears in `problems`, and problems keep
+  their order within a group, so sort them as you want them shown. Problems about the whole form
+  one group, named by `wholeLabel` (`General` by default).
+- **Data from JSON.** An entry of `problems` that is not an object, such as `null`, a hole, a
+  number or a string, is left out of the count and the rows. A kind, label, field or message that
+  is not text is not drawn.
+- **Selecting.** With `onSelect(target, problem)`, a problem about an element is a button that you
+  answer by selecting the node or edge or focusing the field. It is named, with `aria-labelledby`,
+  from the text drawn for it: its severity, the element's name above it, its field and message, and
+  its line (`Error Route review → ship: To: No stage is named ship.`). So the element's name is
+  drawn once for its group, not once in each button. Without `onSelect`, problems are text. A
+  problem about the whole is always text.
+- **Text.** Each kind, label, field and message is drawn isolated (`dir="auto"`), so a
+  right-to-left name cannot reorder the text beside it. Every character that draws as nothing in
+  them (each default-ignorable code point, such as a zero-width space, an invisible operator or a
+  variation selector, and each bidi control) shows as a mark, such as `⟨U+202E⟩`, so a name cannot
+  turn a message round or pass for another. So does each control character (C0, DEL and C1, NEL
+  included) other than tab, line feed and carriage return, which draws as a gap a screen reader
+  does not read. Spaces other than U+0020, such as a narrow no-break space, are left alone. A joiner
+  that shapes the text is left alone, unmarked:
+  - a ZWJ or ZWNJ between two letters of one joining script (Arabic, Syriac, N'Ko, Mongolian,
+    Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala,
+    Myanmar or Khmer), as in the Persian `می‌خواهم` or the Sinhala `ශ්‍රී`, but never one next to
+    Latin, Greek, Cyrillic, a digit or punctuation;
+  - a ZWJ between two emoji, as in 👩‍💻;
+  - a VS15 or VS16 right after an emoji, and a VS16 in a keycap;
+  - a Malayalam ZWJ after a virama on a Malayalam letter at the end of a word, and a ZWNJ after an
+    Arabic letter with a haraka, before another letter of the Arabic script.
+
+  A budget keeps each piece short, and its cost bounded, whatever it holds. Only the first 10,000
+  code units of a piece are read; a longer piece is cut there with `…`, and a count that stops
+  there is a lower bound, `⟨U+200B ×10,000+⟩`. A run of one character is one mark with a count,
+  `⟨U+200B ×9,000⟩`. At most 20 marks are drawn in a piece; where the next would be, one mark
+  counts the rest that is read, `⟨5 more hidden⟩`. Each piece is cut to 500 characters, ending in
+  `…`, never inside a mark or a character. `markHiddenCharacters(text)` does all this, for your
+  own text.
+- **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
+  problem with a line, its field before its message, for a text view's markers. A line counts
+  only when it is a whole number from 1, here and in the list. Each message is marked and cut as
+  the list's text is. A field or message that is a number is written as its digits, and any other
+  value that is not text counts as none; a problem with neither gives no marker.
+- **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
+  and `onOpenChange` to hold it yourself), and the count stays in view.
+- **Long lists.** The list draws the first 500 problems, counted across the groups, and a
+  `Show 500 more` button under them draws 500 more at each press. The heading still counts every
+  problem, and a note beside the button says how many are drawn: `500 of 10000 shown`. Focus stays
+  on the button, and the live region says the new note, `1000 of 10000 shown`, as the button's
+  name does not change. When the button goes, focus goes to the first new problem.
+- **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
+  shows: only the screen-reader live region is drawn, in a box that takes no space and drops your
+  `className`.
+- **Announcing.** A polite live region reads the count out each time it changes, and never again
+  for a draw that leaves it the same. Nothing is read on the first render or at hydration, so a
+  page that loads with problems is not talked over while the page itself is read. So keep the list
+  mounted, with `empty="hidden"` if you show it only after a failed save: the change from none to
+  the save's problems is then announced, and so is going back to none.
+
+| Prop | |
+| --- | --- |
+| `problems` | The problems, in the order to show them. |
+| `onSelect` | Called with a problem's target and the problem on click, Enter or Space. |
+| `empty` | `message` (default) or `hidden`. |
+| `collapsible`, `defaultOpen`, `open`, `onOpenChange` | Folding, as above. |
+| `headingLevel` | 2 (default) to 6, to fit your page's outline. |
+| `wholeLabel` | The name of the group about the whole. |
+| `className` | Classes for the list's outer box, such as its margin. Dropped while `empty="hidden"` shows nothing. |
+
+### Field tables
+
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
+### Command filters
+
+`CommandFilter` lists every command of a CLI, with a text filter and a toggle for each group. A
+row whose `href` is a hash, such as `#loom-next`, links to a section of the same page, and any
+other `href` goes through the host's router. Those in-page links work inside a shadow root too,
+where a browser finds no fragment: the row scrolls to its section in the same root, and puts the
+hash in the address.
+
+### Glossary terms
+
+Put `TermCards` around the article, with the glossary and the address of its page. In the
+article, `<Term name="gate">gates</Term>` is a bold link to the glossary, underlined with dots, and
+hovering or focusing it opens the word's card. The card sits right after its term in the page, so
+Tab goes on from the term into the card's links. A word the glossary does not have is bold only.
+
+```tsx
+<TermCards terms={glossary} glossary="/docs/getting-started#words-youll-see">
+  <article className="prose docs-prose">{page}</article>
+</TermCards>
+```
+
+### Tutorials
+
+A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
+heads each step with `StepHeading`, which has a "Mark as done" button named for its step, such as
+"Mark as done, step 2". A site that shares its origin with another site's docs passes its own name
+too, as `progressKey(version, page, 'loom')`, so the two keep their progress apart.
+
+Read the steps done with `useProgress(key)` for the "On this page" rail and its `ProgressBar`.
+Count only the page's own steps: what is kept can still hold the id of a step since renamed.
+
+```tsx
+const [done] = useProgress(key);
+
+<ProgressBar done={steps.filter((step) => done.includes(step.id)).length} total={steps.length} />
+```
+
+In an article, `TutorialIntro` keeps its labels out of the article styles and resets its list,
+while what you give it keeps them, so its links and code look like the rest of the page.
+`ProgressBar` and `PageFooter` are `not-prose`.
+
+### On this page
+
+`OnThisPage` lists a page's headings from `toc` and marks the one in view: the last heading
+scrolled up past the top, or the last heading once the page is scrolled to its end. It follows the
+page's scroll, or the scroll of the element that holds the headings, and measures at most once a
+frame. On a tutorial, pass `done` from `useProgress(key)`: each step shows its number, or a check
+once done, under a `ProgressBar`.
+
+### Sidebar
+
+`DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
+of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
+Every group starts open. A group the reader closes stays closed for the version, kept under
+`sidebarKey(version)`, except the current page's group, which opens on each new page. Every copy
+of the sidebar on a page, such as a desktop one and a mobile one, follows the reader's choices. A
+site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
+two keep their choices apart.
+
+### Search
+
+`DocsSearch` searches a version's page titles, groups and headings. Pass `pages`, each with its
+`title`, `group`, `url` and `headings` (each a `title` and a `url` with its hash). The button opens
+it, and so do ⌘K and Ctrl+K. The button shows the reader's own keys, and before hydration it shows
+⌘K. A result matches when every word typed is in its title, and titles that start with the query
+come first.
+
+```tsx
+<DocsSearch pages={searchPages} version="0.x" />
+```
+
+A page can hold several copies, such as one in the header and one in a mobile menu. One ⌘K opens
+one copy's dialog: the copy whose button is on screen, as a copy hidden with `display: none` has
+none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
+result goes there through the router's `navigate`, which follows only web pages, so a result
+whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
+other docs components. In a shadow root, the dialog opens inside that root, where the docs CSS and
+the host's `--docs-*` colours are, and works as it does in the document: focus starts in the search
+box, Tab stays in the dialog, the results scroll, and the rest of the root is hidden from assistive
+technology while it is open.
+
+### Version select
+
+`VersionSelect` shows "Version 0.x" for the version being read, on the server too, and lists
+`versions`, each with the URL of the same page in that version, or `null` when it has none. A
+version with no URL is listed but cannot be picked. Picking one goes there through the router's
+`navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
+In a shadow root, the list opens inside that root, where the docs CSS is, and works as it does in
+the document: focus starts on the version being read, ↑ and ↓ move one version at a time, and the
+rest of the root is hidden from assistive technology while it is open.
+
+### Shell blocks
+
+`ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
+run ids and comments. To colour your CLI's subcommands too, name it once with `ShellCliProvider`
+(or pass `cli` to one block):
+
+```tsx
+const loom: ShellCli = {
+  name: 'loom',
+  subcommands: ['start', 'next', 'advance', 'status'],
+  groups: { gate: ['approve', 'reject'] },   // `loom gate approve`
+  pairFlags: ['--record'],                    // `--record result=pass`
+};
+
+<ShellCliProvider cli={loom}>{page}</ShellCliProvider>
+```
+
+In a console block, a line that starts with `$ ` is a command and the lines after it are its
+output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&&`, and over a
+heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
+prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
+
+### Code blocks
+
+`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal (see
+Shell blocks) and never reaches Shiki. Any other is coloured by Shiki's core and its JavaScript
+regex engine, which load in the browser the first time a block needs them, with one grammar per
+language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP and Python. Other languages show
+plain. (`HighlightedCode` on its own colours a shell language, or `shellscript`, with Shiki's shell
+grammar.) A grammar or Shiki itself that fails to load is tried again by the next block.
+
+A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and shows on every block with that
+tab; a tab picked on one block shows there until a choice is kept after it, so a tab without a label
+can be picked too. Every tab's panel stays mounted, so a console tab types once per page load. Copy
+says Copy failed where the browser gives no clipboard, as on plain http.
+
+Each control draws the docs focus, `FOCUS.ring`: a 2px white ring inside a 2px solid `docs-accent`
+outline. On the terminal, where the accent is under 3:1, the white ring carries it. A tab's panel
+draws a 2px sky-400 outline inside its edge, as the block clips what is outside it. Tab moves onto
+the shown tab, and the arrow keys, Home and End move between tabs, in a shadow root too.
+
+### Compare
+
+`Compare` shows the wrong way and the right way side by side, or stacked on a phone. Each side
+takes `lang` and `code`, a `title`, which may be React content, and a `file` to show over the code:
+
+```tsx
+<Compare
+  wrong={{ title: 'Without --handoff', lang: 'text', code: wrongRun }}
+  right={{ title: 'With --handoff', file: 'notes/run.txt', lang: 'text', code: rightRun }}
+/>
+```
+
+Each side is a figure named by its title, after the word Wrong or Right, so a screen reader hears
+which side is which. A side without a title shows the word.
+
+### Command cards
+
+`CommandCard` reads its `usage` as `--help` writes it and offers a builder for it; the reader's
+mode is kept under `docs-command-mode`. The builder checks `<url>` and `<n>` values. Add checks for
+your own placeholders with `valueChecks`, such as `{ run: { test: /^r-\d+$/, want: 'a run id' } }`.
+
+A usage of several lines, one for each form of the command, builds from the line that fits what
+the reader gave: with `loom status <run> [--json]` and `loom status --all [--json]`, ticking `--all`
+turns `<run>` off, and typing a run turns `--all` off. A field that is off stays in the tab order
+and says why. The builder puts a value in single quotes unless it is a plain word, so a shell
+expands nothing in it, `!` included, and says when an argument's value starts with `-`, which the
+command would read as an option.
+
+### Diagrams
+
+A diagram takes its spec as text in `source`, in the small language that its parser reads, such
+as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, under it the
+line that fits no statement or what the flow lacks, such as a parallel stage with no branches. A
+host that reads or builds a spec itself passes it as `spec`, which is checked the same way, and
+can call `readFlow` (or `flowProblem` for a spec it built) in a test to check each diagram on its
+pages.
+
+The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
+lead to it, and a route back to a stage above is a dashed loop at the right. A route's label goes
+on its line, or beside a loop's, with 6px clear of stages, group borders, arrowheads and other
+labels. In a narrow figure, as on a phone, the drawing moves left to make that room, or a loop's
+label goes over its arrow, on two lines if it must; a drawing wider than the figure scrolls. A
+flow that would play for longer than 10 seconds plays faster. Screen readers read the flow as text:
+each stage with its kind, and each route with its label.
+
+```tsx
+<FlowDiagram
+  source={`caption: fig. 1 — the life of a run
+start -> build [loom start]
+build -> review [loom advance]
+review -> build [loom advance, loop]
+review -> end [the run ends]`}
+/>
+```
+
+A `TerminalFigure`'s spec starts each window with a `window: <title>` line, and marks each line
+with its kind, such as `$ ` for a command. Any other line is output. To print output that starts
+like a mark or a spec line, such as `$ 5`, `# a heading` or `caption: none`, start it with `\`,
+which is left out.
+
+## Code
+
+`CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy
+button. Give it a `language` to colour the code; without one, it is plain text. The code and diff
+views are not built to work inside a shadow root, as with the main entry's components.
+
+```tsx
+import { CodeView } from '@dashworthy/ui-react/code';
+
+<CodeView
+  code={yaml}
+  label="review-and-ship.yaml, v7"
+  language="yaml"
+  wrapToggle
+  highlightLines={[21, 22, 23]}
+  scrollToLine={35}
+  markers={[{ line: 35, severity: 'warning', message: 'The gate has no timeout.' }]}
+  className="h-96"
+/>;
+```
+
+- `label` names the code. It is shown in the header and is the code's accessible name.
+- `scrollToLine` scrolls the view's own region (never the page) to a line and marks it as the
+  current line, as a `#L35` link would. It scrolls when `scrollToLine` changes, or when its line
+  first appears, and not again when only the code changes. The view never reads the URL: the host
+  passes the line. It needs a bounded height to scroll in (see `className` below). A view that has
+  no size yet, such as one in a hidden tab, scrolls once it gets one.
+- A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A line
+  that is not a whole number counts as the whole number below it (2.7 is line 2). A marker outside
+  the code, before line 1 or past the last line, is shown after the last line, on its own, with the
+  line it points to, such as "Line 40 (past the end)". A line's messages show errors first, then
+  warnings, then notes, each in the order given. At most 100 show under one line, then one row
+  counts the rest and names their severities, such as "3 more messages on line 4: 1 error, 2
+  notes", so a note can never push an error out of view.
+- `copyable` (default `true`) shows Copy, which copies the real code. The button shows "Copied" or
+  "Couldn't copy", and a screen reader hears which. When the clipboard API refuses the code, Copy
+  tries the browser's copy command, from an off-screen box that holds the real code. That box sits
+  inside the view, so inside any dialog's focus trap, where it can take focus. The copy counts only
+  when the box's own copy listener ran and put the code on the clipboard; a copy event that went
+  elsewhere would copy the page's selection, or nothing. When the copy does not count, a read-only
+  box below the warning holds the raw code, selected, to copy by hand. It says that it holds any
+  hidden characters as they are. It shows each line break as a new line (a textarea shows CR and
+  CRLF as LF), but copying from it gives the real code, line breaks included. Escape in the box
+  closes the box and gives focus back to Copy; inside a dialog, the dialog stays open.
+- Selecting the code by hand copies what the view draws, not the real code: the line numbers,
+  markers and messages are left out, and so are the hidden characters the markers stand for (and
+  the whitespace a ⟨300 columns of whitespace⟩ marker counts). Past the view's budget of markers
+  (see [Hidden characters](#hidden-characters)), what stands for hidden characters is plain text,
+  and a selection copies it as drawn. Line breaks come out as LF. To copy the real code, use Copy.
+- The view draws 5,000 lines: the first 5,000, or with a `scrollToLine` past them, the 5,000-line
+  page that holds that line (lines 15,001 to 20,000 for line 20,000). When the code has more, a note
+  above it says which lines are drawn, and how many messages are on lines not drawn yet. A "Show
+  5,000 more lines" button after them draws more and moves focus to the first new line, and a "Show
+  5,000 earlier lines" button before them draws the page before and moves focus to its last line.
+- A line drawn wider than the view (without wrapping) ends in a small cue that stays at the
+  region's right edge while the line runs on past it, so text pushed out of view by narrow
+  characters, such as a dot every 39 spaces, is still signalled. Its title and screen-reader text
+  say "Line 2 continues past the right edge (377 columns)". The view counts a line's columns when
+  every character in it is ASCII, Latin, Greek, Cyrillic or a combining mark. A line with any other
+  character, which can draw wider (such as U+FDFD or a CJK ideograph), it reads as the browser drew
+  it, each time its rows change. It measures its own width before the first paint and on each
+  resize, with one ResizeObserver, and a resize draws again only the rows whose cue comes or goes.
+- `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
+- The view fills the height its `className` gives it, and scrolls inside.
+
+The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, an
+explicit key after `?`, on its line or the lines after it, too, strings, numbers, booleans, null, comments, anchors, aliases, tags,
+block scalars and punctuation). It colours; it never parses or checks the YAML, so invalid YAML
+still shows, coloured as well as it can be. It reads any text in time linear in its length, and joining a line's tokens gives the line
+back.
+
+### Hidden characters
+
+Both views draw each character that is invisible or that controls the text as a small labelled
+marker, such as ⟨U+202E⟩, instead of the character itself, and so a run of whitespace wide enough
+to push the rest of a line out of view. That is every Unicode default-ignorable
+code point (zero-width characters, bidirectional controls such as U+202E, which shows the text after
+it backwards, variation selectors and tag characters), every control character (such as NUL), the
+line and paragraph separators, and the interlinear annotation characters. So is every space other
+than the plain space (U+0020), such as the no-break space (U+00A0) or the ideographic space
+(U+3000), and the Braille pattern blank (U+2800): each looks like a space, but YAML and a shell do
+not read it as one, so a `#` after it does not start a comment. Tab, LF and CRLF are not marked.
+Such a character can make a changed line read as something else. A warning above the view says the
+text has them, and Copy still copies the real text.
+
+The views build on the same rule as `markHiddenCharacters` (see [Problems](#problems)), in
+`src/lib/hidden-characters.ts`: what it marks, they mark, with its rules for joiners and selectors.
+They add what suits code and not prose, which that rule leaves alone: spaces other than U+0020, the
+line and paragraph separators, the interlinear annotation characters, the Braille pattern blank, a
+lone CR, wide runs of whitespace, and joiners in YAML keys, anchors and aliases.
+
+- Each marker names its character in a title and to screen readers. A character with no name is
+  named by its code point.
+- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line draws at most 20
+  runs, then one marker that counts the rest, such as ⟨+5 more⟩. A run of tag characters, a run of
+  whitespace and a lone CR get their own past a line's 20 too, up to 200 runs in all on a line, a
+  label or a message. Past those 200, one marker spells every tag character left on the line, such
+  as ⟨tags (4,800, in 4,800 runs) “…”⟩, and the ⟨+N more⟩ marker counts the rest of its hidden
+  characters and whitespace, which are left out, so the text after them stays in view. A run of
+  whitespace left out is drawn as one space, so the words around it stay apart, and a line
+  separator left out (U+2028, U+2029 or NEL, which some YAML parsers read as a line break) is drawn
+  as a line break.
+- The page can't stall, because past a budget everything is plain text. A view (a `CodeView`, or
+  one `DiffView`) draws at most 2,000 markers (chips, buttons and popovers) in its lines. All the
+  messages a `CodeView` draws share another 2,000, in the order it draws them, and each message
+  draws at most 20 of those. A label draws at most 20. Only the markers drawn count: folded lines
+  and lines not drawn yet take none, and a diff takes an unchanged line's markers once in one column
+  and twice side by side. Past its budget, each run is drawn as plain, inert text in the same place:
+  - a run of tag characters as ⟨tags: …⟩ with all the ASCII it spells;
+  - any other run as its marker reads, such as ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨+5 more⟩ or ⟨300 columns of
+    whitespace⟩.
+
+  These are text nodes, with no button and no popover, so a payload past the budget can still be
+  read, two different payloads draw differently, and the page stays small. As a line, a label or a
+  message draws at most 200 runs, it holds at most about 200 of these, so a browser lays out even a
+  megabyte line quickly (text like ⟨…⟩ comes from a fallback font, and a long line of it is slow to
+  lay out; the ASCII a tag run spells is one text in one font, however long). The warning says how
+  many runs are drawn as text, with one as a sample. Plain text such as ⟨U+200B⟩ looks like the same
+  characters typed into the text; the warning says the view has drawn some.
+- A view draws at most 5,000 lines (a diff, 5,000 rows after folding), then a "Show 5,000 more
+  lines" button. A note above says how many are not drawn yet: in a diff, how many changed lines
+  they hold, so a change is never left out without a word.
+- A run of tag characters, while the budget lasts, is one marker that shows how many there are and
+  the first 60 characters they spell, such as ⟨tags (114) “…”⟩. It is a button: it opens a popover
+  with the whole text, drawn only while it is open. Its screen-reader name holds the first 200
+  characters, then how many more. It has no title, so a screen reader reads that text once.
+- A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
+- A run of spaces and tabs whose drawn width reaches 40 columns, with text after it on its line, is
+  drawn as one marker, such as ⟨300 columns of whitespace⟩, so the text after it stays in view, in
+  `CodeView` and in both diff layouts. A tab counts to the view's next tab stop (every 4 columns), so
+  tabs, spaces and both mixed count together. A combining mark on a space or tab, such as U+0301,
+  draws on it and takes no column, so it is part of the run: 39 spaces and a mark, eight times, are
+  one run of 312 columns. A hidden mark, such as a variation selector, is marked on its own. Indentation counts too: YAML folds a more-indented line
+  into the plain scalar above it, and a shell ignores the indent. A normal indent, up to 38 columns,
+  and whitespace at the end of a line, which nothing follows, are drawn as they are. A line with such
+  a marker sets off the warning.
+- A variation selector inside an emoji, and a zero width joiner between two emoji (as in a family
+  emoji), is left as it is and does not set off the warning: there it has a visible job. So is a
+  zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
+  with them: Arabic, Syriac, N'Ko, Mongolian, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
+  Tamil, Telugu, Kannada, Malayalam, Sinhala, Myanmar or Khmer. So are two more: a zero width joiner
+  after a virama on a Malayalam letter, at the end of a word (the old encoding of a chillu), and a
+  zero width non-joiner after an Arabic letter and its harakat, before another Arabic letter. Anywhere else,
+  such as inside a Latin, Greek or Cyrillic word or next to a digit or punctuation, it is marked, so
+  a key with a non-joiner inside it does not look like `requires_approval`.
+- Inside a YAML key (with `language="yaml"`), every zero width joiner and non-joiner is marked,
+  whatever its script: a key is an identifier, and a joiner in it makes another key that draws the
+  same. So is a joiner in an explicit key (after `?`: on its line, or on the lines after it up to its `:`,
+  a block-scalar key too), an anchor (`&name`) or an alias (`*name`),
+  as an alias with a joiner points at another anchor than the one it draws like.
+- The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too, at
+  most 20 in each (a message's from the messages' pool), then plain text.
+
+## Diff
+
+`DiffView` (from `@dashworthy/ui-react/diff`) compares two versions of a text, such as two
+versions of a flow before you publish one.
+
+```tsx
+import { DiffView } from '@dashworthy/ui-react/diff';
+
+<DiffView oldText={v6} newText={v7} oldLabel="v6" newLabel="v7" label="review-and-ship.yaml" language="yaml" />;
+```
+
+- It shows the change one column (`unified`, the default) or `split` side by side, with a toggle.
+  Set the first layout with `defaultMode`, or hold it yourself with `mode` and `onModeChange`.
+  Narrower than `SPLIT_MIN_WIDTH` (720 pixels), the view shows one column. Side by side, each side
+  takes half the width, and a long line wraps inside its own side.
+- Added and removed lines show a + or −, and the changed words in a changed line are marked. A
+  screen reader hears "added" or "removed" for each changed line.
+- Unchanged runs fold to a "Show N unchanged lines" button, with `context` lines (default 3)
+  kept next to each change.
+- It draws the first 5,000 rows after folding. When there are more, a note above says how many are
+  drawn and how many changed lines are not drawn yet, and a "Show 5,000 more lines" button after
+  them (side by side, "Show 5,000 more rows", as a row there can hold two lines) draws more and
+  moves focus to the first new row.
+- In one column, a line wider than the view ends in the same right-edge cue as in `CodeView`. Side
+  by side, a long line wraps inside its own side, so it never runs past the edge.
+- The header counts the lines added and removed (+N −M). Identical texts show "No changes".
+- CRLF, LF and a lone CR (as YAML reads it) compare as the same line break. When the endings
+  differ, the view says so, and when both sides mix their endings, it says how many lines end
+  differently. A last line without a newline is a changed line, with a "No newline at end of file"
+  note. A lone CR is marked where it ends a line: side by side, only on the side whose line it
+  ends; in one column, once.
+- `language="yaml"` colours both sides, with the same tokenizer as `CodeView`. A removed line is
+  coloured as the old version reads it; an unchanged or added line as the new version reads it.
+- Opening a fold moves focus to the first line it shows, once: a later change of layout, width or
+  `context` leaves focus where it is.
+
+`diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
+algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
+`markChangedWords(lines)` marks the words of every changed pair in a diff, as the view does.
+
+Each has a limit on its cost, so a huge rewrite can't stall the page, and says when it reached it:
+
+- A line diff searches for the fewest changes for at most 5 million steps, about 50 ms on an idle
+  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit; one that is not a whole
+  number at or above zero, such as `NaN`, `Infinity` or `2.5`, means the default). Past that, it anchors on
+  the lines found exactly once on each side, as patience diff does, searches between them with as
+  many steps again, and keeps whichever result keeps more lines. The result is still a correct diff,
+  but it may show unchanged lines as removed and added: `diffLines` answers `approximate: true`
+  whenever the limit runs out with the texts still differing, and the view shows a note.
+- A pair of lines gets word marks only if each line has at most 10,000 characters and 2,000 words,
+  the two could share 30% of their text, and their word diff takes at most 20,000 steps. One diff
+  spends at most 1 million steps on word marks; after that, the remaining changed lines are marked
+  whole. `markChangedWords(lines)` answers `{ marks, approximate }`: `approximate` is true when a
+  pair is marked whole for its cost, not for sharing too little, and the view shows a note.
+
+Both views use the theme's `code-*` colours for syntax and line numbers, and `diff-added`,
+`diff-removed`, `diff-added-word` and `diff-removed-word` for changes. Each text colour has a
+contrast of 4.5:1 or more on each background, in light and dark.
+
+Colour is never the only cue. Changed words are underlined, a highlighted line has a bar in its
+gutter (the current line a wider one), and a message has a bar in its severity's colour:
+`code-marker-error`, `code-marker-warning` or `code-marker-info`, which also borders a
+hidden-character marker. Those bars and the focus rings and outlines (in `foreground`) have a
+contrast of 3:1 or more on every code and diff background, in light and dark.
+
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. Two views are built: `./run-tree` and the `./timeline` Gantt. The planned views, each
-its own entry taking the same shapes, are `./lanes`, `./handoff`, `./sequence`, `./time-split`,
-`./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
-shows answer and steering buttons only when the app passes their callbacks.
+one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
+diagram and the `./timeline` Gantt are built so far. The planned views, each its own entry taking
+the same shapes, are `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its
+data holds, and shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
 
@@ -660,7 +1212,7 @@ types in every entry, so data built for one view can be passed to another.
 | `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
 | `activity` | `string?` | One line on what it is doing, or its latest event. |
 | `reason` | `string?` | Why it failed or stopped, what it waits on, or what it asks a person. A card with one opens it in a dialog. |
-| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from`, `at` and `text`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for `./handoff`. Give each handoff an `id` or its `at`. |
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
@@ -689,6 +1241,47 @@ and its own name, cut at 40 characters, and ranks below every status in the tabl
 `onSteer(node, steer)` steers one, with `{ type: 'stop' }`, `{ type: 'retry' }` or
 `{ type: 'message', text }`.
 
+### Buttons
+
+The buttons that answer or steer (Approve, Reject, Stop and Retry) share two guards in every run
+view, from `src/lib/runs`:
+
+- **A wait before a pointer's click.** A button can appear, or move, under a pointer aimed at
+  something else: the second click of a double click lands on the Stop that a Retry just made, or
+  on the Approve of a dialog that the first click opened; a card that unfolds beside a Stop
+  pushes it along, and so does the host's page growing above the tree; and a dialog that closes
+  leaves whatever stood under it under the pointer. So a pointer's click counts only once the
+  button has stood half a second where it is, measured on the screen, and after a dialog in the
+  view closes; the second click of a double click on Stop or Retry never counts. A scroll that
+  can move the tree (of the page, of what holds the tree, or along it, in a shadow root too)
+  does not count as a move. The view measures its buttons only while the pointer is over it, and
+  takes where each stands afresh as the pointer comes in, unless the tree came under a mouse
+  that had not moved. In a shadow root the guard works as in the page. A key press, or a screen reader's,
+  counts at once, but a repeated key does not press the dialog's buttons, and the dialog opens
+  with focus on what it says, so a held or doubled Enter on a gate's status answers nothing.
+- **One press until the host answers.** After a press, a gate takes no other answer, and Approve
+  and Reject say "Approving…" or "Rejecting…"; Retry says "Retrying…". The view holds what was
+  sent, not the buttons, so a button drawn again still waits. A gate takes an answer again once
+  the host says it was not taken, or it comes to another visit or attempt, or another run comes;
+  Retry, once the host says it was not taken, or the card moves on (from failed or stopped to
+  live and back), or another run comes. Stop is held only for a moment: it says "Stopping…" for
+  3 s, then takes a press again, as a second Stop does no harm and a Stop that cannot be sent
+  does.
+- **The host's message.** `answerError` and `steerError` say why a send was not taken. Pass null
+  as you send, and the message when the send fails, so the same message again counts:
+
+  ```tsx
+  onSteer={(node, steer) => {
+    setSteerError(null);
+    send(node, steer).catch((error) => setSteerError(error.message));
+  }}
+  ```
+
+  One message is taken to be for the last send: with several sends waiting, it shows on the
+  last of them, and frees that one alone. It shows in an alert on that card, or over the view
+  when the card is not drawn or nothing was sent in this run, cut to 280 characters. A value
+  that is not text, such as an `Error`, is no message.
+
 ### Run tree
 
 ```tsx
@@ -708,8 +1301,10 @@ scrolls sideways in its own box.
 | `run` | The root `RunNode`. |
 | `onSelect` | Called with a node when its card is clicked, or on Enter or Space. Without it, cards are not selectable. |
 | `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
-| `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. |
-| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
+| `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. A gate takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails. It is for the gate answered last, and lets that gate take an answer again. |
+| `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. Retry takes one press until the host moves the card on or says it was not taken; Stop says "Stopping…" for 3 s after a press. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken: null as you send, the message when it fails. It is for the card steered last, and lets its Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultFolded` | Ids of the nodes whose branches start folded. |
 | `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A tooltip dates its start and end when they fall on different days there. |
@@ -739,8 +1334,12 @@ scrolls sideways in its own box.
 - **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
   for a moment, and a screen reader hears who handed what to whom: the first three that arrive
   together, each cut to 200 characters, and how many more. Handoffs already there when the tree
-  first draws do not light. One update lights at most 100 handoffs, the most recent by `at`. A
-  handoff whose giver is more than 64 steps away along the tree lights only the two cards.
+  first draws do not light, nor do those in the data that fills a run drawn empty (a root with no
+  children, as while it loads), at first or after a switch to another run. A handoff with no `id`
+  is told apart by its giver, its receiver and `at`, never by its text, so a text that grows as
+  the giver writes it updates the card without lighting it or reading it out again. One update
+  lights at most 100 handoffs, the most recent by `at`. A handoff whose giver is more than 64
+  steps away along the tree lights only the two cards.
 - **Text from the data.** Names, captions, activities, handoffs, tools and reasons are each
   isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
   not reorder the words after it. The bidirectional controls and marks are left out of tooltips
@@ -760,9 +1359,181 @@ scrolls sideways in its own box.
   and Up move through the cards shown, Right unfolds a branch or goes into it (on a card 64 levels
   down, it opens the branch from there), Left folds it or goes to the parent, Home and End go to
   the first and last card, and Enter or Space selects. The focused card, and a focused fold,
-  status, Stop or Retry button, has an outline of its own, apart from the selected card's ring.
-  Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
+  status, Stop or Retry button, has an outline of its own; the selected card has a primary
+  outline on its edge, which the focus outline takes the place of while it has focus. Every
+  border and outline has a style of its own, and a dialog opens inside the tree's shadow root
+  when it is in one, so the tree draws in a shadow root too. A reason dialog opens with focus on
+  what it says. Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
+
+### Time split
+
+```tsx
+import { TimeSplit } from '@dashworthy/ui-react/time-split';
+
+<TimeSplit slices={slices} />;
+```
+
+Where a run's time went: its whole time, a strip of ticks in proportion with each part's ticks
+together, and a legend of each part's name, time and share. The shares and the ticks are split by
+largest remainder over the parts' true shares, so a larger part never shows less than a smaller
+one. There is no minimum: a part under 0.5% reads `<1%` and draws no tick, but keeps its row, and
+no larger part is shrunk to give it one. The whole per cents sum to 100%, unless the parts under
+0.5% hold half a per cent or more together. Pointing at a part's legend row, or at its ticks,
+lights its ticks and dims the rest.
+
+A slice is a share of the run's time, counted once however many branches overlapped in it:
+
+| Field | Type | |
+| --- | --- | --- |
+| `id` | `string` | Unique in the split. If an id repeats, the first slice with it is drawn and the later ones are left out. |
+| `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. A number is written out; a name with no text (missing, null, anything else, or only bidirectional marks) gives way to the id. |
+| `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. A negative or unreadable time counts as none, and one past 8.64e15 (as far as a `Date` reaches) as that. |
+| `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. A kind this library does not know is drawn as no kind. |
+| `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. A moment as the shared shape reads one: a date alone is no moment, and the part does not grow. |
+
+| `TimeSliceKind` | Spent on | Colour |
+| --- | --- | --- |
+| `needs-person` | A person's turn: a gate or an approval waiting | `warning-line`, the amber of `needs-person` for a mark on the page |
+| `waiting-on-run` | A wait on another run, or a dependency | `muted-foreground`, as `waiting` |
+| `commands` | Commands running | `chart-4` |
+| `working` | The rest of the work | `info-line`, the blue of `running` for a mark on the page |
+
+The table is the split's order, and the order of precedence an app counts by: where branches
+overlap, a moment in a person's turn counts as theirs, then as a wait, then as commands, then as
+work. Parts with no kind, or a kind this library does not know, follow in the order you give them,
+all in one neutral colour (`foreground`) that is no kind's: the legend's order and the pointer
+tell them apart. Every tick colour stands 3:1 or more against the page in both themes.
+
+| Prop | |
+| --- | --- |
+| `slices` | The parts, as above. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while a part grows. See server rendering below. |
+| `ticks` | How many ticks the strip has: 60 by default, and for a number below 1 or one it cannot read, and at most 100. |
+| `label` | The split's accessible name; `Where the time went` by default. |
+
+- **Live.** While a part grows, the split says `live`, and its times and shares move each
+  second. Nothing in it is a live region, so a screen reader is not told every tick.
+- **No time.** A split whose parts hold no time shows them at `0s`, with a dash for the share and
+  an empty strip; a split with no parts says `No time yet.`
+- **The strip.** Its ticks shrink to fit its box, down to 2 px with 1 px between them, so 100 ticks
+  fit in 299 px, a 320 px screen. Empty ticks, for no time or for the room the parts too short for
+  a tick hold together, are short marks in the muted colour, 3:1 or more against the page, so they
+  read as empty, not as a wait.
+- **Many parts.** The legend lists the 50 largest parts, in the split's order, and sums the rest
+  into one last row, `N more parts`, with its own time, share and ticks in the neutral colour. So a
+  run of very many parts draws at most 51 rows, each second it grows.
+- **Screen readers.** The strip is hidden from them, as the legend, a list named after the
+  split, says all it shows.
+- **Text from the data.** A part's name is isolated (`dir="auto"` with `unicode-bidi: isolate`),
+  so a right-to-left override in one does not reorder the words after it, and the bidirectional
+  controls are left out of its tooltip.
+- **Server rendering.** A server's clock is not the viewer's. Without `now`, a growing part shows
+  the time counted so far until the page has hydrated; then it grows on the viewer's clock. Pass
+  `now` to grow it on the server too.
+
+### Sequence
+
+```tsx
+import { SequenceDiagram } from '@dashworthy/ui-react/sequence';
+
+<SequenceDiagram sequence={sequence} label="Release notes for 4.2" />;
+```
+
+A sequence diagram: a column for each participant, with its lifeline, and a row for each message
+between them, in time order. A call is a solid arrow and a reply a dashed one; a failed message is
+crossed where it would have arrived, and one waiting on a person is amber. A frame boxes the
+messages sent in parallel (`par`), repeated (`loop`) or tried again (`retry`). Each row gives its
+time into the sequence, with the time of day on hover; a live message shows how long it has gone
+on, ticking each second, and its status, and any message shows its `detail`. A wide diagram
+scrolls sideways in its own box, each column at least 10rem.
+
+It takes a `RunSequence`: `participants` and `messages`.
+
+| `SequenceParticipant` | |
+| --- | --- |
+| `id`, `name` | |
+| `kind` | `person`, `worker` (a stage, an agent), `tool` (a command) or `external` (another run). Each has its own icon. A kind this library does not know is drawn with a neutral icon and its own name. |
+| `caption` | A word or two under the name. |
+| `description` | Given on hover and to a screen reader. |
+
+| `SequenceMessage` | |
+| --- | --- |
+| `id`, `label` | Ids are meant to be unique; of two messages with one id (a number and its string being one), the first is drawn, and a development build warns of the ids given twice, as the run tree does. A message with no label says none. |
+| `from`, `to` | Participants' ids; the same id twice for a message a participant sends itself, drawn as a loop. |
+| `kind` | `call` (the default) or `reply`. |
+| `replyTo` | The call a reply answers: a screen reader hears how long after its call it came. |
+| `at` | When it was sent. Rows are drawn in this order; one with no `at` stays after the message before it. |
+| `status` | `done` by default. `failed` is crossed, `needs-person` amber, and a live status ticks. |
+| `frames` | The frames round it, outermost first: `{ id, kind: 'parallel' \| 'loop' \| 'retry', label? }`. Adjacent messages that share a frame's `id` are boxed together. A message is drawn in its first 8, with a "+N frames" tag for the rest. |
+| `detail` | One line more: a command's output, a transition's reason. |
+
+| Prop | |
+| --- | --- |
+| `sequence` | The `RunSequence`. |
+| `onSelect` | Called with a message when its row is clicked, or on Enter or Space on its select button. Without it, rows are not selectable. |
+| `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
+| `id` | The run's id. Another id is another run: the buttons wait half a second again, and nothing sent is still waited on. |
+| `onAnswer` | Shows Approve and Reject on a message waiting on a person. A message takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken, shown on that message, or over the diagram when it is not drawn. Set, or changed, after a press, it lets that message take an answer again. |
+| `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one, the run tree's own. Each takes one press until the host moves the message on or says it was not taken. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken, shown as `answerError` is. Set, or changed, after a press, it lets Stop and Retry take a press again. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `label` | The diagram's accessible name; `Sequence` by default. |
+
+- **Participants left out.** A message that names an id no participant has still gets its two
+  ends, in one dashed Unknown column at the end that every such id shares; its words name each id.
+- **Size.** What the diagram draws grows with what it shows, not with what the host sends: the
+  lifelines are one layer behind the rows, the columns stop at 24 (the rest fold into one dashed
+  "N more" column), the rows at 2,000 with a "Show 2,000 more" button, and a message draws at most
+  8 frames. Frames that cross without nesting each take a depth of their own, the eighth at most.
+  A tick of the viewer's clock draws only the live rows again.
+- **Screen readers.** The rows are an ordered list of the messages in words, such as "Verify to
+  check-links, call: npm run links. 2:07:51 PM, 6m 38s in. Failed: exit code 1. In parallel: Verify
+  branches." The arrows, lifelines and frames are hidden from it. A legend under the diagram keys
+  the lines for a sighted reader.
+- **Statuses and kinds it does not know.** A message's status this library does not know is drawn
+  plainly, as the run tree draws one, with a muted line; a frame's kind it does not know is named
+  by its own name, cut at 40 characters.
+- **Text from the data.** Participants' names, captions and descriptions, messages' labels and
+  details and frames' labels are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a
+  right-to-left override in one does not reorder the words after it, and the bidirectional controls
+  and marks are left out of tooltips, labels and what a screen reader hears. A tooltip that joins
+  the host's text with the diagram's own words sets each part of the host's apart (U+2068 …
+  U+2069), as the run tree's do; accessible names do not. Text that is not a string is drawn as the
+  run tree draws it: a number as text, anything else as none, and a participant with no name by its
+  id. A participant, message or frame that is not an object with an id is left out, and a list that
+  is not an array is read as empty.
+- **Buttons.** Stop, Retry, Approve and Reject are guarded as the run tree's are (see
+  [Buttons](#buttons)): a pointer's click counts only once a button has stood half a second where it
+  is (since it appeared, its row moved, or the diagram's layout moved it), a key press at once, and
+  a message takes one answer and one steer until the host says it was not taken, the message moves
+  on, or another run comes.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
+  message shows no length, and without `timeZone` the times of day are written in UTC, until the
+  page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** Without `onSelect`, Tab reaches the diagram, and the arrow keys scroll it. With
+  `onSelect`, each row has a select button, named by the row's words and `aria-current` when
+  selected, beside the row's own buttons. The select buttons are one Tab stop: Down and Up move
+  through the rows, Home and End go to the first and last, Enter or Space selects, and Tab goes on
+  to the rows' buttons. When an answer or a steer moves a message on and its button goes, focus goes
+  back to the row. A focused row, or the diagram, has an outline of its own, inside the row, apart
+  from the selected row's solid outline of `--primary` outside it.
+- **Colour.** Every line, arrowhead, cross and frame stands 3:1 or more against the background, and
+  every text 4.5:1, in both themes. A running message's line is drawn in `--info-line`, and pulses
+  no fainter than 3:1; a failed one in `--destructive-foreground`; one waiting on a person in
+  `--warning-line`, the warning colour for a mark on the background (the time split's too); and one
+  stopped or not started with a thin muted line, not by fading it.
+- **Shadow roots.** Every border the diagram draws has a style of its own, and the selection, the
+  heads' shadow and the arrowheads set their own outline, box-shadow and translate, so it draws the
+  same in a shadow root, which sets none of Tailwind's `--tw-*` variables.
+
+To map a run: a transition is a call from one stage to the next, labelled with its route; a
+command run is a call to its command, answered by a reply with its result; a gate is a
+`needs-person` call to the person, answered once they answer; a wait on another run is a
+`waiting` call to that run; a parallel stage's messages share a `parallel` frame, and a loop back's
+visits a `loop` frame.
 
 ### Mapping your runs
 
@@ -779,10 +1550,10 @@ const run: RunNode = {
   status: 'needs-person',
   start: '2026-12-22T14:00:00Z',
   children: [
-    // A stage visit, with the handoff the stage before it gave.
+    // A stage visit, with the handoff the stage before it gave, and when.
     { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'done', visit: 1,
       start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:02:10Z',
-      handoff: { from: 'draft/1', text: 'A first draft, ready to edit' } },
+      handoff: { from: 'draft/1', at: '2026-12-22T14:00:00Z', text: 'A first draft, ready to edit' } },
     // A parallel stage: its branches are its children, run at the same time.
     { id: 'verify/1', name: 'Verify', caption: 'parallel', status: 'failed', parallel: true,
       start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z',
@@ -800,11 +1571,243 @@ const run: RunNode = {
 ```
 
 A dependency wait on another run is `waiting`, a branch cancelled because another failed is
-`stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
+`stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Give each
+handoff an `id` or its `at`: the tree tells handoffs apart by those, never by their text. Leave out
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id. A run with
 another root id is another run: it starts with its own `defaultFolded`, nothing selected, and the
 Tab stop on its root.
+
+For `./time-split`, walk the run from its start to its end, or to now, and count each moment
+once, in the first kind it falls in: a gate waiting, then a dependency wait, then a command
+running, then work. A part still growing, such as a gate waiting now, takes the time counted up
+to the moment it began growing as `ms`, and that moment as `growingSince`:
+
+```ts
+import type { TimeSlice } from '@dashworthy/ui-react/time-split';
+
+const slices: TimeSlice[] = [
+  // The sign-off gate has waited since 14:03:40; the split grows it into now.
+  { id: 'needs-person', name: 'Needs you', kind: 'needs-person', ms: 0,
+    growingSince: '2026-12-22T14:03:40Z' },
+  { id: 'commands', name: 'Running commands', kind: 'commands', ms: 84_000 },
+  { id: 'working', name: 'Working', kind: 'working', ms: 136_000 },
+];
+```
+
+### Lanes
+
+```tsx
+import { RunLanes } from '@dashworthy/ui-react/lanes';
+
+<RunLanes lanes={lanes} windowMs={30 * 60 * 1000} onSelect={(block) => openVisit(block.id)} />;
+```
+
+A live timeline of work, one lane per worker (or one per run). Each lane is a `RunLane`, with an
+`id`, a `name`, an optional `caption` and its `blocks`, each a `RunPart` placed by its `start` and
+`end`. A live block has no end yet, so it grows into now, and the window moves on with the clock
+while anything is live. A block's `handoff.from` names the block, in any lane, that handed it work;
+a line is drawn from that block, at the handoff's `at` within its time (or at its end, or the
+receiver's start if that is earlier, without one), to the start of this one, between lanes or
+along one. A giver still live, such as a lead that keeps running while it hands work on, hands it
+on at that moment, not at now.
+
+| Prop | |
+| --- | --- |
+| `lanes` | The `RunLane`s, top to bottom. Ids are meant to be unique: the first lane of an id, and the first block of an id across every lane, are drawn, and a later one is left out. An entry that is not an object with an id is left out, and `blocks` that is not a list is none. |
+| `id` | The run, or set of runs, the lanes show. Lanes with another `id` are drawn afresh: their handoffs are history, not news, and nothing stays selected. |
+| `windowMs` | How much time shows, ending at now while anything is live and at the last end otherwise, held to a second at least and 366 days at most. Without it, all of the lanes' time shows, 366 days of it at most. |
+| `onSelect` | Called with a block and its lane when it is clicked, or on Enter or Space. Without it, blocks are not selectable. |
+| `selectedId` | The selected block's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `onAnswer` | Shows Approve and Reject in a waiting block's decision, called with the block, the answer and its lane. A gate takes one answer: see Decisions below. |
+| `answerError` | Why the last answer sent was not taken: the host's message, shown under the decision it was for, or over the lanes when nothing was sent. A value set or changed after a press lets that gate take an answer again. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the axis and a block's start and end are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A block dates its start and end when they fall on different days there. |
+| `label` | The lanes' accessible name; `Lanes` by default. |
+
+- **The window.** It ends at now while anything is live, and a minute past now at most, as a
+  viewer's clock may lag the server's; a moment past what a `Date` holds is no moment. A block that
+  began before the window is drawn from its edge with a mark (‹), and says when it began; one
+  wholly outside it is not drawn, but stays in its lane's list for a screen reader, which hears
+  that it fell before the time shown. The axis takes a round step that fits the window, from a
+  second to a week, then calendar months and years, with a tick for each 64 px of its width and 24
+  at most; its hours fall on the hour, its days at midnight and its months on the first, in
+  `timeZone`. It labels the right edge Now while anything is live.
+- **Decisions.** A block that needs a person carries its decision under it: what it asks (its
+  `reason`), with the run views' Approve and Reject only when the app passes `onAnswer`. A pointer's
+  click counts only once the buttons have stood half a second where they are: after the decision
+  appears, moves up in its lane, or moves under the pointer. A key press counts at once, but not a
+  key held down past its repeat. Once one is
+  pressed, focus goes back to the block, and both say "Approving…" or "Rejecting…" and take no
+  other until the app passes a new `answerError`, the gate moves on (its status changes, or it comes
+  to another visit or attempt), or another run comes.
+- **Handoffs.** When a block is given a new handoff, its line lights up and the block shows an
+  inset ring for a moment, and a screen reader hears who handed what to whom: the first three that
+  arrive together, each cut to 200 characters, and how many more. Arrivals within a second are
+  told together. A handoff is told apart by its giver and moment, not its words, so one whose text
+  grows is not news again. Handoffs already there when the lanes first draw do not light, nor do
+  those of the first data after lanes drawn empty (while loading), nor those of lanes with another
+  `id`. Every block also says in words who handed it work, and from which lane.
+- **Summary.** A bar over the lanes counts them and the blocks running, needing a person and
+  failed; a screen reader hears a count change, but not a live block's time as it ticks.
+- **Many lanes and blocks.** At most 2,000 lanes and blocks are drawn together, the latest blocks
+  first, each with its lane, then the lanes with none drawn, as the run tree draws at most 2,000
+  cards. A "Show more" button draws the next 2,000 back in time, tells a screen reader how many it
+  added, and takes focus to the first block of them drawn. A tick draws again only what moves: the
+  lanes with a live block, and their live blocks. The rest are placed by time through CSS
+  variables, so only the window's change.
+- **Held still while aimed at.** While the pointer is over the lanes, or focus is in them, the live
+  window holds still where it was when the person came, so a block or a decision does not slide
+  under the pointer; live blocks still grow, cut at the window's edge, and their times still tick.
+  Once the pointer and focus have gone, the window slides on to now.
+- **Phones and narrow boxes.** The lanes scroll sideways in their own box, which opens at its
+  latest time (at now, while live). The lane names stay in view on the left as the lanes scroll,
+  in a narrower column in a box under 32rem. The grid sits behind blocks and buttons.
+- **Colour.** Handoff lines and their arrowheads, the now line, the grid, the lanes' edges, the
+  end of each block and a live block's growing edge are 3:1 or more against what they are drawn
+  on, in light and dark, and text is 4.5:1 or more. Every border has a style of its own, and the
+  selection, a block's shadow and its lit ring and the axis labels' shifts are written with values
+  of their own, so they draw in a shadow root as well.
+- **Text from the data.** Lane and block names, captions and what a block asks are each isolated
+  (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does not reorder
+  the words after it, and the bidirectional controls and marks are left out of tooltips, labels and
+  what a screen reader hears. A block's tooltip sets each part of the host's text apart between
+  U+2068 and U+2069. Text that is not a string is drawn as the run tree draws it: a number as
+  itself, anything else as none, and a block or lane with no name by its id.
+- **Repeated ids.** In development, the lanes warn once for each set of ids given twice, naming the
+  first 20 lane ids and block ids, their controls written as escapes.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
+  block is drawn as a mark at its start, with no running length and no now line, and without
+  `timeZone` the axis and the times are written in UTC, until the page has hydrated; then the
+  browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** The lanes are one Tab stop. On a block, Left and Right move along its lane, Home
+  and End go to its first and last block, Up and Down go to the block in the lane above or below
+  that shares the most time with it, and Enter or Space selects. Space never scrolls the page from
+  a block, selectable or not. Tab goes on to a decision's buttons. A focused block has an outline
+  of its own, apart from a selected block's ring.
+- **Motion.** Nothing pulses on a loop: a live block shows it is live by growing into now, a step
+  each second, by the now line and by its status. A running block's icon spins only where the
+  person has not asked for reduced motion.
+
+A host can show a project's runs in flight this way: a lane per run, its stage visits as blocks
+handing on along the lane, a gate waiting as `needs-person` with its question as the `reason`, the
+last half hour as the window, and no `onAnswer` when it does not answer gates.
+
+### Handoff relay
+
+```tsx
+import { HandoffRelay } from '@dashworthy/ui-react/handoff';
+
+<HandoffRelay relay={relay} onSelect={(selection) => openDetail(selection)} />;
+```
+
+A run as a relay: a column for each step, in order, and between two steps a card for each handoff
+the first gave, saying where it came from and went to, when, what it said and what it passed on.
+What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind,
+or of a kind this library does not know, last. A lost item, one that was meant to pass on and did
+not, is struck through and says why. In a box narrower than 42rem the steps stack, each above the
+handoffs it gave; in a wider one they sit side by side, and a relay wider than its box scrolls
+sideways in its own region, fading out at each side there is more on.
+
+A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a stage visit each,
+and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
+when it started and ended (with the date when that is not today), activity, and its cost and
+tokens when it has them. Each handoff names the step that gave it (`from`) and the step it went to
+(`to`) by id, with its `text`, `at` and `items`, each item `{ label, kind?, lost?, reason? }`, and
+its own `id`. A handoff with no id (none, or `null`) is told apart by `from`, `to`, `at` and its
+place among handoffs alike in those, never by its text, so a text that grows is the same handoff.
+Pass the run's `id`, so that a switch to another run is drawn afresh, with nothing lit and nothing
+selected, rather than as news; `null` is no id.
+
+The relay reads its data once. A step or handoff that is not an object is left out, a list that is
+not an array is empty, and each id keeps its first step or handoff, as the run tree keeps its first
+node: give each step and each handoff an id of its own.
+
+| Prop | |
+| --- | --- |
+| `relay` | The `RunRelay`. |
+| `onSelect` | Called with `{ type: 'step', step }` or `{ type: 'handoff', handoff }` when a card is clicked, or on Enter or Space on its title. Without it, cards are not selectable. |
+| `selectedId` | The id of the selected step or handoff, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. Keep step and handoff ids apart. |
+| `onAnswer` | Shows Approve and Reject in a needs-person step's dialog. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `answerError` | Why the host did not take the last answer: shown on the step it was for, or over the relay when nothing was sent in this run. A step takes one answer until the host moves it on, or sets or changes this. |
+| `steerError` | The same for the last Stop or Retry. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A step's time dates its start and end in its tooltip when they fall on different days there. |
+| `formatCost` | How a cost is written; US dollars by default. |
+| `label` | The relay's accessible name; `Handoffs` by default. |
+
+- **Where a handoff sits.** Right after the step that gave it, wherever it went, so the relay
+  reads from left to right; one from outside the relay sits right before the step it went to.
+  Those that name no step of the relay go in one "Unknown step" column at the end. Its card names
+  both ends it knows. "No steps yet" shows only when there are no steps and no handoffs.
+- **Items.** A card shows the first five items of each kind, and 200 more on each press of "Show
+  more", which stays while more remain, with focus on the first item each press shows. A bar over
+  the relay counts its steps, its handoffs, the items passed on and those lost.
+- **Shadow roots.** Every border and outline has a style of its own, and the shadows, the lit
+  ring and the fade are written out, so the relay draws in a shadow root that holds the CSS, as
+  the run tree does. A selected card has a 2 px outline in the primary colour; a card that "Show
+  more" moves focus to has its own outline, 4 px further out.
+- **Size.** The relay draws at most 2,000 cards (steps and handoffs, in reading order), then a
+  "Show more" button that draws 2,000 more, says what it added and moves focus to the first. A
+  tick draws only the live steps' times.
+- **Handoffs arriving.** When a handoff arrives, its card shows an inset ring and the arrow into
+  its gap lights up for a moment: at most 100 of those that arrive together, the most recent. A
+  screen reader hears who handed what to whom, once a second for what arrived in it: the first
+  three, each cut to 200 characters, and how many more. The first data that holds anything is
+  history and lights nothing, so a relay drawn empty while it loads does not light what fills it.
+  Nor do the handoffs of another run: one with another `id` or, without ids, one that shares no
+  step with the relay before.
+- **Answers and steering.** Stop, Retry, Approve and Reject are the run tree's. A pointer's click
+  counts only once the button has stood half a second where it is, in its run and at its place
+  among the cards, so a handoff that arrives before a step and moves its Stop makes it wait again;
+  the second click of a double click never counts, and a key press counts at once. A step takes
+  one answer and one Stop or Retry until the host moves it on or passes a new `answerError` or
+  `steerError`, which shows on the step it was for.
+- **Text from the data.** Step names, captions and activities, what a handoff said and its items
+  are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one
+  does not reorder the words after it, and the bidirectional controls are left out of tooltips,
+  labels and what a screen reader hears. A step with no name shows its id, and a value that is
+  not text (a null, an object) shows as nothing. A tooltip that joins names with the relay's own
+  words sets each name apart (U+2068 … U+2069). Ids given twice are named in a warning in
+  development.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live step
+  shows no time, and without `timeZone` the times are written in UTC, until the page has hydrated;
+  then the browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** Tab reaches the relay's region (to scroll it), each card's title when cards are
+  selectable, and their buttons. On a title, the arrow keys move to the next or previous card in
+  reading order, Home and End go to the first and last, and Enter or Space selects. A focused
+  title, button or region has an outline of its own, apart from a selected card's ring. When an
+  answer, Stop or Retry moves a step on, so the button pressed goes, focus goes back to the step's
+  title, or to the relay's region when cards are not selectable.
+
+Map a workflow's transitions onto it: a stage visit is a step, and a transition is a handoff from
+the visit it left to the visit it entered, its values as facts and the files it saved as files:
+
+```ts
+import type { RunRelay } from '@dashworthy/ui-react/handoff';
+
+const relay: RunRelay = {
+  id: 'run-81',
+  steps: [
+    { id: 'draft/1', name: 'Draft', caption: 'stage', status: 'done',
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:05:38Z' },
+    // Live: no end yet, so its time runs to now.
+    { id: 'edit/1', name: 'Edit', caption: 'stage', status: 'running', start: '2026-12-22T14:05:38Z' },
+  ],
+  handoffs: [
+    { id: 'transition-12', from: 'draft/1', to: 'edit/1', text: 'A first draft, ready to edit',
+      at: '2026-12-22T14:05:38Z',
+      items: [
+        { label: 'notes/release-4.2.md', kind: 'file' },
+        { label: 'sections: 6', kind: 'fact' },
+        { label: 'commit 1a2b3c4', kind: 'source' },
+      ] },
+  ],
+};
+```
+
+Leave `lost` out if your runs hand on everything they record: nothing is then struck through.
 
 ### Timeline
 
