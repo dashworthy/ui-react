@@ -28,6 +28,7 @@ export type ProblemsListProps = {
     headingLevel?: 2 | 3 | 4 | 5 | 6;
     /** The name of the group of problems about the whole rather than one element. `General` by default. */
     wholeLabel?: string;
+    /** Classes for the list's outer box, such as its margin. Dropped while `empty="hidden"` shows nothing, so it takes no space. */
     className?: string;
 };
 
@@ -72,8 +73,8 @@ const targetName = (target: ProblemTarget) => markHiddenCharacters([text(target.
 
 /**
  * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with
- * its bidi controls and zero-width characters shown as marks. A span, not `<bdi>`, which jsdom does
- * not draw inline, so accessible names there gained stray spaces.
+ * its bidi controls and zero-width characters shown as marks. A span with `dir="auto"` and
+ * `unicode-bidi: isolate` isolates as `<bdi>` does, as #26's components have it.
  */
 function Data({ children }: { children: string }) {
     return (
