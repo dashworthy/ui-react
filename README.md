@@ -1,8 +1,9 @@
 # @dashworthy/ui-react
 
 Shared React components for dashworthy apps: the UI primitives, the managed data grid, the
-dashboard widgets, a code viewer and a diff view, the run views, the Tailwind theme they are styled
-with, and the headless hooks that build filter and sort payloads for the visualizations API.
+dashboard widgets, a code viewer and a diff view, a markdown editor, the run views, the Tailwind
+theme they are styled with, and the headless hooks that build filter and sort payloads for the
+visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
@@ -1276,6 +1277,92 @@ gutter (the current line a wider one), and a message has a bar in its severity's
 `code-marker-error`, `code-marker-warning` or `code-marker-info`, which also borders a
 hidden-character marker. Those bars and the focus rings and outlines (in `foreground`) have a
 contrast of 3:1 or more on every code and diff background, in light and dark.
+
+## Markdown
+
+`MarkdownEditor` (from `@dashworthy/ui-react/markdown`) edits markdown that is sent on exactly as
+written, such as a coding agent's instructions or a prompt. It is a CodeMirror 6 source editor with
+markdown colours, a formatting toolbar, and Write and Preview tabs. `MarkdownPreview` draws saved
+markdown read-only, as the Preview tab does. The entry is its own, so an app that does not import it
+never loads CodeMirror, react-markdown or mermaid.
+
+```tsx
+import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
+
+<Label id="instructions-label">Worker instructions</Label>
+<MarkdownEditor
+  id="instructions"
+  name="instructions"
+  value={form.data.instructions}
+  onChange={(text) => form.setData('instructions', text)}
+  aria-labelledby="instructions-label"
+  aria-describedby={form.errors.instructions ? 'instructions-error' : undefined}
+  aria-invalid={Boolean(form.errors.instructions)}
+  placeholder="Tell the worker what to do"
+/>
+<InputError id="instructions-error" message={form.errors.instructions} />
+
+<MarkdownPreview markdown={version.instructions} aria-label="Instructions, version 4" />;
+```
+
+- **The text is never changed.** `onChange` gets the whole text exactly as typed, and the hidden
+  input that `name` adds holds it exactly: CRLF, a lone CR, tabs, trailing spaces and invisible
+  characters stay as they are. Lines split on LF alone, so a CR shows as a dot in the editor, as do
+  control characters and invisible ones (a zero-width space, a bidirectional mark). Enter writes a
+  bare line break (no list marker, no copied indent), a paste writes exactly what was copied (a
+  pasted address stays an address), and Tab moves the focus on, as in a textarea. Spell check
+  underlines words, but autocorrect and autocapitalize are off. A browser that posts a form itself
+  (urlencoded or multipart) writes every line break as CRLF, as the HTML standard says; send the
+  text as JSON, as Inertia's form helper does, to keep LF.
+- **Form props.** `value` and `onChange`, or `defaultValue` when the editor holds the text. A new
+  `value` replaces the text without calling `onChange`. `name` adds a hidden input. `id`,
+  `aria-labelledby`, `aria-label` and `aria-describedby` go on the text box (the element with role
+  `textbox`); name it with `aria-labelledby`, as a `<label for>` cannot name a content-editable box.
+  `aria-invalid` draws a red border, which stays red with a red ring when focused. `disabled`
+  stops editing and focus, and disables the hidden input, so a form does not post it, as with any
+  disabled field. `readOnly` stops editing, but the text can be focused, selected and copied, and a
+  form posts it. `placeholder` shows while the text is empty. Both tabs work in either state.
+- **Height.** The editor grows with its text from `minHeight` (default `8rem`) to `maxHeight`
+  (default `24rem`), then scrolls. Each takes a CSS length or a number of pixels. The Preview tab
+  takes the same heights.
+- **Toolbar.** Heading (`### `), Bold (`**`), Italic (`_`), Bulleted list (`- `), Numbered list
+  (`1. `), Inline code, Code block, Link and Diagram. Each runs on every selected range, as one undo
+  step, and gives the focus back to the text. A wrap goes round the selection without the spaces at
+  its edges, and comes off again when the selection is already wrapped. A line prefix goes on each
+  line that holds text, after its indent, and comes off when every line has it; a list button puts
+  its marker in place of the other list's. Inline code and a code block take a longer fence when
+  the text holds backticks. Link makes `[text](url)` with `url` selected, or `[](address)` from a
+  selected web address. Diagram inserts a small mermaid flowchart at the cursor, on lines of its
+  own. Cmd+B and Cmd+I on a Mac, and Ctrl+B and Ctrl+I elsewhere, run Bold and Italic. The toolbar
+  is an ARIA toolbar that controls the text box: one Tab stop, then the arrow keys, Home and End.
+  It shows in the Write tab only, and its buttons are disabled in a disabled or read-only editor.
+- **Preview.** GitHub-flavoured markdown (tables, task lists, strikethrough, autolinks), drawn
+  with react-markdown and remark-gfm. HTML in the markdown is shown as text and never run (no
+  rehype-raw). A link to anything but http(s), mailto, irc or xmpp loses its address, and every
+  link opens in a new tab with `rel="noopener noreferrer"`. Code blocks are coloured by the docs'
+  Shiki setup (`HighlightedCode`, the colours of the docs code blocks), which loads only when a
+  block is drawn. The Write tab stays mounted, so the text keeps its undo history and selection.
+- **Diagrams.** A ` ```mermaid ` block is drawn as a diagram, with the mermaid library, which is
+  imported the first time a block is drawn: an app whose text never holds one never loads it. It
+  is drawn with `securityLevel: 'strict'` (labels escaped, no click handlers, the SVG sanitised),
+  which a diagram's own init directive cannot change, and `startOnLoad: false`. A diagram that
+  cannot be drawn shows why, in its place, with its source, and the rest of the preview draws as
+  before; mermaid's own error diagram is never drawn. Diagrams are drawn in mermaid's `neutral`
+  theme, or its `dark` theme inside a `.dark` element or a shadow root whose host has the class, and
+  again when that changes. Only the preview draws them: the text is never changed.
+- **Shadow roots.** The editor and the preview work inside an open shadow root that holds the
+  theme and Tailwind's CSS. CodeMirror mounts its own styles in that root, the toolbar and the tabs
+  move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
+  `@property` rule sets. Mermaid looks its elements up by id in the document, so it lays a diagram
+  out in a hidden element at the end of the document's body, removed after, and the SVG, with the
+  style mermaid scopes to its id, is shown in the root.
+
+CodeMirror is used through its own packages (`@codemirror/view`, `state`, `commands`, `language`
+and `lang-markdown`), with no React wrapper: the editor needs its `root`, its read-only and
+editable settings and its text kept in step with the props, which a small effect does, and a
+wrapper would bring its own basic setup (line numbers, folding, search) that this editor leaves out.
+It takes lang-markdown's GitHub markdown for the colours only, not its `markdown()` setup, whose
+list keys, link paste and HTML completion would write what was not typed.
 
 ## Run views
 
