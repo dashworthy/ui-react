@@ -234,22 +234,75 @@ export function layoutBranches(root: RunNode): BranchLayout {
  * Gives each track its lane (see `layoutBranches`), in order, so a parent
  * has its lane before its branches look below it, and says how many lanes
  * there are. A lane is free for a branch once everything on it ended a
- * fiftieth of the run's time before the branch starts: the lanes keep only
- * when each is next free, so a fork of thousands of branches is laid out in
- * one quick pass down them for each branch.
+ * fiftieth of the run's time before the branch starts: a min tree over the
+ * lanes keeps when each is next free, so each branch finds its first free
+ * lane in log time and a fork of tens of thousands of branches is laid out
+ * in n log n.
  */
 function placeTracks(tracks: BranchTrack[], extent: LanesExtent): number {
-    /* When each lane is next free: the end of the last stretch taken on it, infinite while that is live. */
-    const freeAt: number[] = [];
     const end = Math.max(extent.lastEnded, extent.lastLive);
     const gap = extent.first === Number.POSITIVE_INFINITY ? 1 : Math.max(1, (end - extent.first) * LANE_GAP_SHARE);
+    /*
+     | When each lane is next free for a branch (the end of the last stretch on
+     | it and the gap; infinite while that is live), in a tree that keeps the
+     | least of each span of lanes, so the first free lane below a parent's is
+     | found in log time. A lane not used yet is free at once.
+     */
+    let size = 1;
+
+    while (size < tracks.length + 1) {
+        size *= 2;
+    }
+
+    const least = new Float64Array(2 * size).fill(Number.NEGATIVE_INFINITY);
+    const setLane = (lane: number, ready: number) => {
+        let i = lane + size;
+
+        least[i] = Math.max(least[i], ready);
+
+        for (i >>= 1; i >= 1; i >>= 1) {
+            least[i] = Math.min(least[2 * i], least[2 * i + 1]);
+        }
+    };
+    /* The first lane from `from` on that is free before `lo`. */
+    const firstFree = (from: number, lo: number): number => {
+        let i = from + size;
+
+        if (least[i] < lo) {
+            return from;
+        }
+
+        for (;;) {
+            while ((i & 1) === 1) {
+                i >>= 1;
+            }
+
+            if (i === 0) {
+                return size;
+            }
+
+            i += 1;
+
+            if (least[i] < lo) {
+                break;
+            }
+        }
+
+        while (i < size) {
+            i = least[2 * i] < lo ? 2 * i : 2 * i + 1;
+        }
+
+        return i - size;
+    };
+    let count = 0;
 
     for (const track of tracks) {
         const want = takenBy(track);
 
         if (track.parent === null) {
             track.lane = 0;
-            freeAt[0] = want?.hi ?? Number.NEGATIVE_INFINITY;
+            setLane(0, (want?.hi ?? Number.NEGATIVE_INFINITY) + gap);
+            count = Math.max(count, 1);
             continue;
         }
 
@@ -257,17 +310,14 @@ function placeTracks(tracks: BranchTrack[], extent: LanesExtent): number {
             continue;
         }
 
-        let lane = (tracks[track.parent].lane ?? 0) + 1;
+        const lane = firstFree((tracks[track.parent].lane ?? 0) + 1, want.lo);
 
-        while (lane < freeAt.length && !(want.lo > freeAt[lane] + gap)) {
-            lane += 1;
-        }
-
-        freeAt[lane] = Math.max(freeAt[lane] ?? Number.NEGATIVE_INFINITY, want.hi);
+        setLane(lane, want.hi + gap);
         track.lane = lane;
+        count = Math.max(count, lane + 1);
     }
 
-    return freeAt.length;
+    return count;
 }
 
 /**

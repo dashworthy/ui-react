@@ -634,9 +634,9 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
             byTrack[item.track].push(item);
         }
 
-        /* The latest first: an item not started yet, then by start, the latest first. */
+        /* The latest first, by start; an item not started yet, which is listed and not drawn, after them all. */
         const ranked = [...items].sort(
-            (a, b) => (base.get(b.key)?.start ?? Number.POSITIVE_INFINITY) - (base.get(a.key)?.start ?? Number.POSITIVE_INFINITY) || 0,
+            (a, b) => (base.get(b.key)?.start ?? Number.NEGATIVE_INFINITY) - (base.get(a.key)?.start ?? Number.NEGATIVE_INFINITY) || 0,
         );
 
         return { base, branches, byTrack, ranked };
@@ -709,7 +709,8 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
      | the first data after a run drawn with nothing started, as while it
      | loads, and another run's.
      */
-    const [told, setTold] = useState('');
+    const [told, setToldNow] = useState('');
+    const setTold = useCallback((text: string) => setToldNow((was) => (was === text ? `${text}\u00a0` : text)), []);
     const seen = useRef<Seen>({ runId: null, seeded: false, forks: new Map(), ended: false });
     const gathered = useRef<{ runId: string | null; news: string[]; timer?: ReturnType<typeof setTimeout> }>({ runId, news: [] });
 
@@ -718,8 +719,15 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
         const ended = root !== undefined && isEnded(root.node.status);
         const was = seen.current;
         const started = extent.first !== Number.POSITIVE_INFINITY;
+        const same = was.runId === runId;
 
-        seen.current = { runId, seeded: started, forks, ended };
+        /* A reload of the same run that holds less (no children, nothing started) forgets nothing: a fork not in it keeps what was known. */
+        seen.current = {
+            runId,
+            seeded: started || (same && was.seeded),
+            forks: same ? new Map([...was.forks, ...forks]) : forks,
+            ended: same && !started ? was.ended : ended,
+        };
 
         if (gathered.current.runId !== runId) {
             clearTimeout(gathered.current.timer);
