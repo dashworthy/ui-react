@@ -1,8 +1,33 @@
-export * from './components/docs/docs-router';
-export * from './components/docs/figure-frame';
-export * from './components/docs/terminal';
-export * from './lib/docs/stored';
-export * from './lib/docs/spec-lines';
-export * from './lib/docs/use-scroll-in';
-export * from './components/docs/callout';
-export * from './components/docs/steps';
+/*
+ * The ./docs entry. It names what it exports, so the docs' internals stay
+ * out: the figures' animation helpers (END, progress, rise), the terminal's
+ * drawing helpers (paint, typed, Caret) and the resetStored test helper.
+ * The docs components import those from their modules.
+ */
+export { DocsLink, DocsRouterProvider, useDocsRouter } from './components/docs/docs-router';
+export type { DocsLinkProps, DocsRouter } from './components/docs/docs-router';
+export { FigureFrame } from './components/docs/figure-frame';
+export {
+    choiceClass,
+    choiceText,
+    isAnimated,
+    jsonTokens,
+    lineStyle,
+    OUTPUT_LEAD,
+    OutputLine,
+    outputTokens,
+    stateOf,
+    TERMINAL_PALETTE,
+    TERMINAL_TOKEN_CLASSES,
+    TerminalPrefix,
+    TerminalWindow,
+    useReveal,
+} from './components/docs/terminal';
+export type { LineKind, Reveal, Token as TerminalToken, TokenColour } from './components/docs/terminal';
+export { useStored, writeStored } from './lib/docs/stored';
+export { specLines } from './lib/docs/spec-lines';
+export { useScrollIn } from './lib/docs/use-scroll-in';
+export { Callout } from './components/docs/callout';
+export type { CalloutProps, CalloutVariant } from './components/docs/callout';
+export { Step, Steps } from './components/docs/steps';
+export type { StepProps, StepsProps } from './components/docs/steps';
