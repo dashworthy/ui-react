@@ -36,6 +36,13 @@ const SEVERITY: Record<ProblemSeverity, { word: string; Icon: typeof CircleX; va
     warning: { word: 'Warning', Icon: TriangleAlert, variant: 'warning' },
 };
 
+/*
+ | Focus is an outline of the foreground colour, well over 3:1 on the card in both themes, not the
+ | theme's faint ring. Tailwind 4's outline-none sets the style to none, hence outline-solid; and
+ | forced colours keep an outline where they drop a ring's shadow.
+ */
+const FOCUS = 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
 /** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
@@ -118,7 +125,7 @@ export function ProblemsList({
                     <Collapsible open={folds ? isOpen : true} onOpenChange={setOpen}>
                         <Heading id={headingId} className="text-sm font-semibold">
                             {folds ? (
-                                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                                <CollapsibleTrigger className={cn('flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent', FOCUS)}>
                                     {summary}
                                     <ChevronDown
                                         aria-hidden="true"
@@ -174,7 +181,7 @@ function ProblemGroupItem({
                             <button
                                 type="button"
                                 onClick={() => onSelect(target, problem)}
-                                className="w-full rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                className={cn('w-full rounded-md px-1.5 py-1 text-left hover:bg-accent', FOCUS)}
                             >
                                 <ProblemText problem={problem} where={targetName(target)} />
                             </button>
