@@ -5,6 +5,7 @@ import type { Problem, ProblemSeverity, ProblemTarget } from '../../lib/problems
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
+import { markHiddenCharacters } from './hidden-characters';
 
 export type ProblemsListProps = {
     /** In the order to show them; groups follow the order each element first appears in. */
@@ -50,8 +51,21 @@ const targetName = (target: ProblemTarget) => {
     const kind = text(target.kind);
     const label = text(target.label) ?? '';
 
-    return kind ? `${kind} ${label}` : label;
+    return markHiddenCharacters(kind ? `${kind} ${label}` : label);
 };
+
+/**
+ * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with
+ * its bidi controls and zero-width characters shown as marks. A span, not `<bdi>`, which jsdom does
+ * not draw inline, so accessible names there gained stray spaces.
+ */
+function Data({ children }: { children: string }) {
+    return (
+        <span dir="auto" className="[unicode-bidi:isolate]">
+            {markHiddenCharacters(children)}
+        </span>
+    );
+}
 
 /**
  * Announces `summary` once each time it changes after the first draw, and on the first draw only
@@ -125,7 +139,7 @@ export function ProblemsList({
                     <Collapsible open={folds ? isOpen : true} onOpenChange={setOpen}>
                         <Heading id={headingId} className="text-sm font-semibold">
                             {folds ? (
-                                <CollapsibleTrigger className={cn('flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left hover:bg-accent', FOCUS)}>
+                                <CollapsibleTrigger className={cn('flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-start hover:bg-accent', FOCUS)}>
                                     {summary}
                                     <ChevronDown
                                         aria-hidden="true"
@@ -165,8 +179,14 @@ function ProblemGroupItem({
             <p id={labelId} className="mb-1 text-xs font-medium text-muted-foreground">
                 {target ? (
                     <>
-                        {text(target.kind) && <span className="uppercase tracking-wide">{text(target.kind)} </span>}
-                        <span className="text-foreground">{text(target.label)}</span>
+                        {text(target.kind) && (
+                            <span className="uppercase tracking-wide">
+                                <Data>{text(target.kind)!}</Data>{' '}
+                            </span>
+                        )}
+                        <span className="text-foreground">
+                            <Data>{text(target.label) ?? ''}</Data>
+                        </span>
                     </>
                 ) : (
                     wholeLabel
@@ -181,7 +201,7 @@ function ProblemGroupItem({
                             <button
                                 type="button"
                                 onClick={() => onSelect(target, problem)}
-                                className={cn('w-full rounded-md px-1.5 py-1 text-left hover:bg-accent', FOCUS)}
+                                className={cn('w-full rounded-md px-1.5 py-1 text-start hover:bg-accent', FOCUS)}
                             >
                                 <ProblemText problem={problem} where={targetName(target)} />
                             </button>
@@ -201,6 +221,7 @@ function ProblemGroupItem({
 function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
     const { word, Icon, variant } = SEVERITY[severityOf(problem)];
     const field = text(problem.field);
+    const message = text(problem.message);
 
     return (
         // Two columns, so a long message wraps beside its badge rather than under it.
@@ -211,8 +232,13 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
             </Badge>
             {where && <span className="sr-only"> {where}: </span>}
             <span className="min-w-0 break-words">
-                {field && <span className="font-medium">{`${field}: `}</span>}
-                {text(problem.message)}
+                {field && (
+                    <span className="font-medium">
+                        <Data>{field}</Data>
+                        {': '}
+                    </span>
+                )}
+                {message !== undefined && <Data>{message}</Data>}
             </span>
             {problem.line !== undefined && <span className="col-start-2 text-xs text-muted-foreground">line {problem.line}</span>}
         </span>

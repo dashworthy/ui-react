@@ -272,6 +272,9 @@ A `Problem` is `{ severity, message }`, with what else you have:
   with the element (`Error Route review → ship: To: No stage is named ship.`), that you answer by
   selecting the node or edge or focusing the field. Without it, problems are text. A problem
   about the whole is always text.
+- **Text.** Each kind, label, field and message is drawn isolated (`dir="auto"`), so a
+  right-to-left name cannot reorder the text beside it. Bidi controls and zero-width characters in
+  them show as marks, such as `⟨U+202E⟩`, so a name cannot turn a message round or pass for another.
 - **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
   problem with a line, its field before its message, for a text view's markers.
 - **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`

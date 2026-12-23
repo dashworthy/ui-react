@@ -17,6 +17,13 @@ const problems: Problem[] = [
 
 const user = () => userEvent.setup({ delay: null });
 
+/*
+ | jsdom computes no `display` for a span, so dom-accessibility-api puts a space at the edge of each
+ | element in a name: between a field's isolated span and its colon, `To : …`. A browser draws spans
+ | inline and adds none, so a name is matched with that one space taken out.
+ */
+const named = (expected: string) => (name: string) => name.replace(/ :/g, ':') === expected;
+
 describe('ProblemsList', () => {
     it('is a region named by its heading, which counts the problems and their kinds', () => {
         render(<ProblemsList problems={problems} />);
@@ -66,7 +73,7 @@ describe('ProblemsList', () => {
         const onSelect = vi.fn();
         render(<ProblemsList problems={problems} onSelect={onSelect} />);
 
-        await user().click(screen.getByRole('button', { name: 'Error Route review → ship: To: No stage is named ship.' }));
+        await user().click(screen.getByRole('button', { name: named('Error Route review → ship: To: No stage is named ship.') }));
 
         expect(onSelect).toHaveBeenCalledOnce();
         expect(onSelect).toHaveBeenCalledWith(route, problems[0]);
@@ -239,6 +246,91 @@ describe('ProblemsList', () => {
                 expect(screen.queryByText('A')).not.toBeInTheDocument();
             } finally {
                 errors.mockRestore();
+            }
+        });
+    });
+
+    describe('text from the data', () => {
+        const hidden = /[‪-‮⁦-⁩‎‏؜​-‍⁠﻿]/;
+        const isolated = (element: HTMLElement) => {
+            expect(element.tagName).toBe('SPAN');
+            expect(element).toHaveAttribute('dir', 'auto');
+            expect(element).toHaveClass('[unicode-bidi:isolate]');
+        };
+
+        it('isolates the kind, the label, the field and the message each in its own span', () => {
+            render(<ProblemsList problems={[problems[0]]} onSelect={vi.fn()} />);
+
+            for (const piece of ['Route', 'review → ship', 'To', 'No stage is named ship.']) {
+                isolated(screen.getByText(piece));
+            }
+
+            expect(screen.getByRole('button', { name: named('Error Route review → ship: To: No stage is named ship.') })).toBeInTheDocument();
+        });
+
+        it('keeps a right-to-left field apart from the message after it', () => {
+            render(<ProblemsList problems={[{ severity: 'error', message: '3 stages have no route.', field: 'العنوان' }]} />);
+
+            const field = screen.getByText('العنوان');
+            const message = screen.getByText('3 stages have no route.');
+
+            isolated(field);
+            isolated(message);
+            expect(field.contains(message) || message.contains(field)).toBe(false);
+        });
+
+        it('shows a bidi control in a kind as a mark, so it cannot turn the label round', () => {
+            const { container } = render(
+                <ProblemsList problems={[{ severity: 'error', message: 'm', target: { id: 's', kind: 'Stage‮', label: 'review' } }]} onSelect={vi.fn()} />,
+            );
+
+            expect(screen.getByRole('list', { name: 'Stage⟨U+202E⟩ review' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Error Stage⟨U+202E⟩ review: m' })).toBeInTheDocument();
+            isolated(screen.getByText('review'));
+            expect(container.textContent).not.toMatch(hidden);
+        });
+
+        it('shows a bidi control in a field as a mark, so it cannot turn the message round', () => {
+            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named ship.', field: 'To‮' }]} />);
+
+            isolated(screen.getByText('To⟨U+202E⟩'));
+            isolated(screen.getByText('No stage is named ship.'));
+            expect(container.textContent).not.toMatch(hidden);
+        });
+
+        it('shows a bidi control inside a message as a mark, so a name cannot rewrite the rest of it', () => {
+            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named x‮.devas eb nac wolf ehT' }]} />);
+
+            expect(screen.getByText('No stage is named x⟨U+202E⟩.devas eb nac wolf ehT')).toBeInTheDocument();
+            expect(container.textContent).not.toMatch(hidden);
+        });
+
+        it('tells apart two labels that differ only by a zero-width character', () => {
+            render(
+                <ProblemsList
+                    problems={[
+                        { severity: 'error', message: 'A.', target: { id: 's1', kind: 'Stage', label: 'review' } },
+                        { severity: 'warning', message: 'B.', target: { id: 's2', kind: 'Stage', label: 're​view' } },
+                    ]}
+                />,
+            );
+
+            expect(screen.getByRole('list', { name: 'Stage review' })).toBeInTheDocument();
+            expect(screen.getByRole('list', { name: 'Stage re⟨U+200B⟩view' })).toBeInTheDocument();
+        });
+
+        it('shows a label of only zero-width characters as marks, not as nothing', () => {
+            render(<ProblemsList problems={[{ severity: 'error', message: 'A.', target: { id: 's', kind: 'Stage', label: '​‌' } }]} />);
+
+            expect(screen.getByRole('list', { name: 'Stage ⟨U+200B⟩⟨U+200C⟩' })).toBeInTheDocument();
+        });
+
+        it('aligns buttons to the start of the line, so they follow a right-to-left page', () => {
+            render(<ProblemsList problems={problems} onSelect={vi.fn()} />);
+
+            for (const button of screen.getAllByRole('button')) {
+                expect(button).toHaveClass('text-start');
+                expect(button.className).not.toMatch(/\btext-left\b/);
             }
         });
     });
