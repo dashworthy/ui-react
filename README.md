@@ -10,17 +10,50 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
-| `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
 
+The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
+so `npm publish` refuses it. Install it from this repository by branch (`#0.x`) or by tag, and in
+no other way:
+
 ```bash
-npm install @dashworthy/ui-react
+npm install github:dashworthy/ui-react#0.x
 ```
 
-React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
-headless entry imports only React.
+Commit your app's lock file. It pins the exact commit npm installed, so install from it with
+`npm ci` everywhere else, CI included.
+
+This repository uses SHA-256 object ids, and npm's git code expects 40-character SHA-1 ids. Do not
+install `#pull/<n>` (it fails with `fatal: mismatched algorithms: client sha1; server sha256`), a
+branch that is or will be deleted, or a commit hash (`#<64 hex characters>`, which npm only partly
+handles).
+
+`npm update` resolves `#0.x` again and moves your lock file to the branch's newest commit. `0.x`
+can change and is not a protected branch, and npm runs the package's `prepare` script on your
+machine when it installs it. So read ui-react's new commits on `0.x` before you update.
+
+The repository is private, so git on the installing machine needs read access to it (an SSH key or
+HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
+`dist/` through the package's `prepare` script, then records the commit in your lock file.
+
+- **CI.** Your app's CI needs a deploy key or a token that can read this repository. The
+  `GITHUB_TOKEN` of another repository cannot. Give it to git through git's own configuration
+  (an SSH agent, a credential helper or a `url.<base>.insteadOf` rule). Never put a token in the
+  dependency's URL: npm writes that URL into your lock file.
+- **Install scripts.** With `npm install --ignore-scripts` or `ignore-scripts=true` in `.npmrc`,
+  npm does not run `prepare`, so the package installs with no `dist/` and its entries do not
+  resolve.
+- **First install.** To build the package, npm also downloads its dev dependencies (TypeScript,
+  tsup, Storybook, Vitest and others), so the first install takes longer than a registry install.
+  They are not added to your app's dependencies.
+
+React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
+entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
+entry imports only React.
 
 ## Theme
 
@@ -55,8 +88,10 @@ const adapter: UiAdapter = {
 <UiAdapterProvider adapter={adapter}>{children}</UiAdapterProvider>;
 ```
 
-A `route` is `{ url, method }`, the shape Wayfinder route functions return. In this repository
-the Inertia implementation is `resources/js/lib/inertia-ui-adapter.tsx`.
+A `route` is `{ url, method }`, the shape Wayfinder route functions return. For an Inertia
+implementation, see
+[`resources/js/lib/inertia-ui-adapter.tsx`](https://github.com/dashworthy/skeleton/blob/master/resources/js/lib/inertia-ui-adapter.tsx)
+in dashworthy/skeleton.
 
 Primitives that use tooltips also need a `TooltipProvider` above them.
 
@@ -90,6 +125,29 @@ life, so a copy kept from an earlier render still reloads the page the grid show
   page.
 - A grid given only a `schemaUrl` has the handle from its first render. Before its schema
   arrives, and while a page grid waits for its saved views, `refetch()` settles without a request.
+
+`refetch()` keeps the selection, so a host that deletes selected rows drops them from it. It
+drops only the rows it removed, so when a delete fails partway, the rows already deleted are not
+left selected:
+
+```tsx
+const removed: GridRow[] = [];
+
+try {
+    for (const row of selected) {
+        await remove(row);
+        removed.push(row);
+    }
+} finally {
+    grid.current?.deselect(removed); // the rows not removed stay selected
+    await grid.current?.refetch();
+}
+```
+
+`deselect(rows)` drops the rows from the selection, matched by the schema's row key, including
+rows selected on another page, so they are no longer counted or acted on as selected. Rows that
+are not selected are ignored, and so are rows without the schema's row key. Before a `schemaUrl`
+grid's schema arrives, it does nothing.
 
 ### Cells
 
@@ -135,8 +193,12 @@ this list (such as `T`, `e`, `U`), is printed as written.
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the
 [`dashworthy/visualizations`](https://github.com/dashworthy/visualizations) data endpoints accept.
-It renders nothing and sends nothing: you own the UI and the request. The grid and widgets use
-the same hooks and operators.
+It renders nothing and sends nothing: you own the UI, and you send the body. The grid and widgets
+use the same hooks and operators; reach for the hooks only when they do not fit.
+
+To send the body, `useVisualizationData` posts it through the adapter. No headless entry has it:
+it is in the main entry, `@dashworthy/ui-react`, so importing it brings in the UI library and its
+dependencies, and it needs a `UiAdapterProvider` above it (it throws without one).
 
 - `useFilterSetBuilder`: build one filter set (filters and an `and`/`or` operator).
 - `useFilterSetManager`: hold a list of filter sets.
@@ -152,26 +214,58 @@ const filters = useFilterSetManager();
 const sorts = useSortManager();
 
 const setId = filters.addFilterSet();
-filters.addFilter(setId, { field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' });
-sorts.addSort({ field: 'column_users.created_at', operator: SortOperator.Desc });
+filters.addFilter(setId, { field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' });
+sorts.addSort({ field: 'column_Joined', operator: SortOperator.Desc });
 
 const body = { ...filters.toPayload(), ...sorts.toPayload() };
 ```
+
+A field is a prefix plus the alias a visualizable was declared with, never its query expression:
+`Text::make('users.name', 'Name')` is `column_Name`. Take fields from the schema; the server
+skips a field it does not know without an error, so `column_users.name` filters nothing.
 
 A filter set must hold at least one filter before you send it: the API rejects an empty
 `filters` array. Pass a fields interface as the hooks' type argument (each schema `field` mapped
 to its value type) to have `field` autocomplete and `value` checked per field.
 
-In the source repository, the `building-visualization-queries` skill
-(`packages/dashworthy/ui-react/skills/`, not part of the npm package) is the full guide, with the
+This repository's
+[`building-visualization-queries`](skills/building-visualization-queries/SKILL.md) skill (in
+`skills/`, not part of the installed package) is the full guide: field names for grids, charts,
+metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
 
 ## Docs
 
 `@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
-as JSX and uses these components for the parts that are more than text: code blocks, field
-tables, diagrams, the sidebar, search and the "On this page" list. Each component has stories
-under **Docs** in Storybook.
+as JSX and uses these components for the parts that are more than text. So far it holds what they
+share: links that go through the site's router, the figure frame and the terminal window, and the
+article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
+later slices. Each component has stories under **Docs** in Storybook.
+
+### Article styles
+
+Import `@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give each article
+`prose docs-prose`:
+
+```css
+@import 'tailwindcss';
+@import '@dashworthy/ui-react/theme.css';
+@import '@dashworthy/ui-react/docs.css';
+```
+
+```tsx
+<article className="prose docs-prose">{page}</article>
+```
+
+`docs.css` loads `@tailwindcss/typography` and tunes it to the docs colours below. Links are
+underlined. A class you give an element of the article, such as `mt-0` on a heading, wins over the
+article's style.
+
+The article styles skip any element marked `not-prose` and everything in it, and nothing turns
+them back on inside it. The docs components that draw themselves, such as the figure frame and the
+terminal window, are `not-prose`. A component of yours that holds article text keeps `not-prose`
+off its container, resets its own list and padding with utilities, and marks `not-prose` only the
+parts that must not get article styles.
 
 ### Colours
 
@@ -190,15 +284,20 @@ own stylesheet's `:root` to restyle every component, such as the accent for a si
 | `--docs-font-heading` | the theme's sans font | Headings drawn by the components |
 
 Each is a Tailwind colour too (`text-docs-ink`, `border-docs-line`, …) for a site's own pages.
-In dark mode the components keep these light colours.
+In dark mode the components keep these light colours, and so does the article text. A site with a
+`.dark` theme must paint `bg-docs-page` behind the article, or the dark page background leaves its
+text unreadable.
 
 ### Links
 
 The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
 component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
-and navigating loads the page.
+and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path or a
+hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes nowhere,
+and `navigate` ignores it.
 
 ```tsx
+import type { ReactNode } from 'react';
 import { DocsRouterProvider } from '@dashworthy/ui-react/docs';
 import type { DocsLinkProps } from '@dashworthy/ui-react/docs';
 import { Link, useNavigate } from 'react-router';
@@ -209,7 +308,7 @@ function Docs({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   return (
-    <DocsRouterProvider Link={RouterLink} navigate={(href) => navigate(href)}>
+    <DocsRouterProvider Link={RouterLink} navigate={navigate}>
       {children}
     </DocsRouterProvider>
   );
@@ -250,6 +349,7 @@ heads each step with `StepHeading`, which has a "Mark as done" button. Read the 
 
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
 ### Shell blocks
 
 `ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
@@ -267,6 +367,11 @@ const loom: ShellCli = {
 <ShellCliProvider cli={loom}>{page}</ShellCliProvider>
 ```
 
+In a console block, a line that starts with `$ ` is a command and the lines after it are its
+output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&&`, and over a
+heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
+prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
+
 ### Code blocks
 
 `CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal; any
@@ -278,10 +383,19 @@ shows on every block with that tab.
 ## Develop
 
 ```bash
-npm install
+git clone git@github.com:dashworthy/ui-react.git
+cd ui-react
+npm ci              # installs from the lock file, then builds dist/ (the prepare script)
 npm run storybook   # http://127.0.0.1:6006
 npm test            # typecheck, tests (every story renders), build, Storybook build
 ```
 
 Stories live next to their components (`*.stories.tsx`). Storybook supplies a fake adapter
 (`.storybook/fake-adapter.ts`); a story sets its server's answers under `parameters.adapter`.
+
+GitHub Actions runs `npm ci` and `npm test` on Node 22, on Ubuntu and Windows, for every pull
+request and every push to `0.x`.
+
+## License
+
+MIT. See [LICENSE.md](LICENSE.md).

@@ -7,6 +7,7 @@ import {
     paint,
     stateOf,
     TERMINAL_TOKEN_CLASSES,
+    TerminalPrefix,
     typed,
     useReveal,
 } from './terminal';
@@ -63,17 +64,19 @@ const SHELL_LANGS = new Set(['sh', 'bash', 'shell', 'console', 'zsh']);
 
 const PROMPT = /^\$ /;
 
+/** A block's lines, whatever ends them: `\r\n` and a lone `\r` as well as `\n`. */
+function splitLines(code: string): string[] {
+    return code.replace(/\r\n?/g, '\n').split('\n');
+}
+
 /** Whether a code block is shell: a shell language, or text with a `$ ` line. */
 export function isShell(lang: string, code: string): boolean {
-    return (
-        SHELL_LANGS.has(lang) ||
-        (lang === 'text' && code.split('\n').some((line) => PROMPT.test(line)))
-    );
+    return SHELL_LANGS.has(lang) || (lang === 'text' && isConsole(code));
 }
 
 /** Whether the block holds commands and their output, marked by `$ `. */
 function isConsole(code: string): boolean {
-    return code.split('\n').some((line) => PROMPT.test(line));
+    return splitLines(code).some((line) => PROMPT.test(line));
 }
 
 type Kind = 'command' | 'output';
@@ -83,23 +86,102 @@ interface Line {
     readonly text: string;
     /** Whether the line starts with the `$ ` prompt. */
     readonly prompted: boolean;
+    /** Whether the line is the body or end word of a heredoc: part of the command, drawn as written. */
+    readonly heredoc: boolean;
+}
+
+/**
+ * Whether a command line goes on to the next: it ends in a backslash, or in
+ * `|`, `||` or `&&`, outside a comment or a string.
+ */
+function goesOn(text: string, tokens: readonly Token[]): boolean {
+    const last = tokens.findLast((token) => token.colour !== null);
+
+    if (last === undefined || last.colour === 'comment' || last.colour === 'string') {
+        return false;
+    }
+
+    return text.endsWith('\\') || (last.colour === 'plain' && ['|', '||', '&&'].includes(last.text));
+}
+
+/** A word without the quotes round it: `'EOF'` is EOF. */
+function unquote(word: string): string {
+    const quote = word[0];
+
+    return word.length >= 2 && (quote === "'" || quote === '"') && word.endsWith(quote)
+        ? word.slice(1, -1)
+        : word;
+}
+
+/**
+ * The heredoc a command line opens, as `cat <<'EOF'` does: the word that
+ * ends it, and whether tabs may come before that word (`<<-`). `<<<` reads
+ * a string, not lines.
+ */
+function heredocOf(tokens: readonly Token[]): { end: string; tabs: boolean } | null {
+    for (const [n, token] of tokens.entries()) {
+        if (
+            token.colour === 'comment' ||
+            token.colour === 'string' ||
+            !token.text.startsWith('<<') ||
+            token.text.startsWith('<<<')
+        ) {
+            continue;
+        }
+
+        const tabs = token.text.startsWith('<<-');
+        let end = token.text.slice(tabs ? 3 : 2);
+
+        if (end === '') {
+            // `<<'EOF'` is `<<` then a string; `<< EOF` has a space between.
+            const next = tokens[n + 1]?.colour === null ? tokens[n + 2] : tokens[n + 1];
+            end = next?.text ?? '';
+        }
+
+        end = unquote(end);
+
+        if (/^[A-Za-z_][\w-]*$/.test(end)) {
+            return { end, tabs };
+        }
+    }
+
+    return null;
 }
 
 /**
  * The block's lines: in a console block, `$ ` lines and the lines that
- * continue them (after a trailing backslash) are commands, the rest output.
+ * continue them are commands, the rest output. A command continues after a
+ * trailing backslash, pipe, `||` or `&&`, and over a heredoc's lines to its
+ * end word.
  */
 function linesOf(code: string): Line[] {
-    const console = isConsole(code);
+    const hasPrompts = isConsole(code);
     let continues = false;
+    let heredoc: { end: string; tabs: boolean } | null = null;
 
-    return code.split('\n').map((text) => {
+    return splitLines(code).map((text) => {
+        if (heredoc !== null) {
+            if ((heredoc.tabs ? text.replace(/^\t+/, '') : text) === heredoc.end) {
+                heredoc = null;
+            }
+
+            return { kind: 'command', text, prompted: false, heredoc: true };
+        }
+
         const prompted = PROMPT.test(text);
         const kind: Kind =
-            !console || prompted || continues ? 'command' : 'output';
-        continues = kind === 'command' && text.endsWith('\\');
+            !hasPrompts || prompted || continues ? 'command' : 'output';
+        const command = prompted ? text.slice(2) : text;
 
-        return { kind, text: prompted ? text.slice(2) : text, prompted };
+        if (kind === 'command') {
+            const tokens = commandTokens(command);
+            continues = goesOn(command, tokens);
+            heredoc = heredocOf(tokens);
+        } else {
+            continues = false;
+        }
+
+        return { kind, text: command, prompted, heredoc: false };
     });
 }
 
@@ -128,17 +210,42 @@ const KEYWORDS = new Set([
     'in',
 ]);
 
-// Whitespace, a quoted string, a comment, an operator, or a word.
+// Whitespace, a quoted string, a comment, an operator, or a word. A comment
+// runs to the end of the line, whatever is in it: no `$` to fail and try
+// again from each `#` after it, which took time quadratic in the line.
 const PIECE =
-    /(\s+)|("(?:[^"\\]|\\.)*"?|'[^']*'?)|(#.*$)|(&&|\|\||[|;&()]|\$\()|([^\s"'|;&()]+(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'|;&()]+)*)/g;
+    /(\s+)|("(?:[^"\\]|\\.)*"?|'[^']*'?)|(#[\s\S]*)|(&&|\|\||[|;&()]|\$\()|([^\s"'|;&()]+(?:"(?:[^"\\]|\\.)*"?|'[^']*'?|[^\s"'|;&()]+)*)/g;
 
 // A usage line, as `--help` writes it: it has a `<value>` or an optional
 // `[-…`. In it, `|` is "or", not a pipe, and brackets wrap words.
 const USAGE = /<[a-z][^<>\s]*>|\[-/;
 
-// A word of a usage with its brackets and repeat mark apart, as in
-// `[--extra` or `<run>]...`.
-const BRACKETED = /^(\[*)(.*?)((?:\]|\.\.\.|…)*)$/s;
+/**
+ * A word of a usage with its brackets and repeat mark apart, as in
+ * `[--extra` or `<run>]...`: the opening brackets, the word, and the closing
+ * brackets and repeat marks. Found by index, in time linear in the word.
+ */
+function bracketsOf(piece: string): [open: string, core: string, close: string] {
+    let start = 0;
+
+    while (piece[start] === '[') {
+        start += 1;
+    }
+
+    let end = piece.length;
+
+    for (;;) {
+        if (end > start && (piece[end - 1] === ']' || piece[end - 1] === '…')) {
+            end -= 1;
+        } else if (end - 3 >= start && piece.startsWith('...', end - 3)) {
+            end -= 3;
+        } else {
+            break;
+        }
+    }
+
+    return [piece.slice(0, start), piece.slice(start, end), piece.slice(end)];
+}
 
 /**
  * A command line as coloured tokens. With `cli`, the word after its name is
@@ -183,7 +290,12 @@ export function commandTokens(
         }
 
         if (tool === 'sub' && !piece.startsWith('-')) {
-            const members = cli?.groups?.[piece];
+            // Own keys only: `constructor` is a word, not a group.
+            const groups = cli?.groups;
+            const members =
+                groups !== undefined && Object.hasOwn(groups, piece)
+                    ? groups[piece]
+                    : undefined;
 
             if (members) {
                 group = members;
@@ -247,7 +359,7 @@ export function commandTokens(
 
         if (
             comment !== undefined &&
-            (match.index === 0 || /\s$/.test(text.slice(0, match.index)))
+            (match.index === 0 || /\s/.test(text[match.index - 1] ?? ''))
         ) {
             tokens.push({ text: comment, colour: 'comment' });
             continue;
@@ -279,9 +391,7 @@ export function commandTokens(
         }
 
         const piece = word ?? all;
-        const [, open = '', core = piece, close = ''] = usage
-            ? (BRACKETED.exec(piece) ?? [])
-            : [];
+        const [open, core, close] = usage ? bracketsOf(piece) : ['', piece, ''];
 
         if (open !== '') {
             tokens.push({ text: open, colour: 'plain' });
@@ -360,7 +470,9 @@ export function chunks(tokens: Token[]): Token[][] {
 /**
  * A shell or console block, coloured and softly wrapped. With `animate`, a
  * console block of a few lines types its commands and shows its output line
- * by line when it comes into view (see useReveal).
+ * by line when it comes into view (see useReveal). The lines waiting to show
+ * are see-through, not hidden, so screen readers and find-in-page still
+ * have them.
  */
 export function ShellCode({
     code,
@@ -378,10 +490,10 @@ export function ShellCode({
     const provided = useShellCli();
     const tool = cli === undefined ? provided : cli;
     const lines = linesOf(code);
-    const console = isConsole(code);
+    const hasPrompts = isConsole(code);
     // A console block types its commands; any other block never animates.
     const steps = lines.map((line) =>
-        animate && console && line.kind === 'command'
+        animate && hasPrompts && line.kind === 'command' && !line.heredoc
             ? Math.max(1, line.text.length)
             : 0,
     );
@@ -399,13 +511,29 @@ export function ShellCode({
                 {lines.map((line, n, all) => {
                     const state = stateOf(reveal, n);
 
+                    if (line.heredoc) {
+                        // A heredoc's lines are what the command reads: drawn as written.
+                        return (
+                            <span
+                                key={n}
+                                className={cn(
+                                    'block min-h-[1lh] whitespace-pre-wrap',
+                                    COLOURS.plain,
+                                    state !== 'shown' && 'opacity-0',
+                                )}
+                            >
+                                {line.text}
+                            </span>
+                        );
+                    }
+
                     if (line.kind === 'output') {
                         return (
                             <span
                                 key={n}
                                 className={cn(
                                     'block',
-                                    state !== 'shown' && 'invisible',
+                                    state !== 'shown' && 'opacity-0',
                                 )}
                             >
                                 <OutputLine
@@ -426,11 +554,13 @@ export function ShellCode({
                             key={n}
                             className={cn(
                                 'block min-h-[1lh] pl-[4ch] indent-[-4ch] whitespace-pre-wrap',
-                                state === 'hidden' && 'invisible',
+                                state === 'hidden' && 'opacity-0',
                             )}
                         >
                             {line.prompted && (
-                                <span className={COLOURS.prompt}>$ </span>
+                                <TerminalPrefix className={COLOURS.prompt}>
+                                    {'$ '}
+                                </TerminalPrefix>
                             )}
                             {groups.map((group, g) => {
                                 const start = offset;
@@ -465,7 +595,7 @@ export function ShellCode({
 
 /**
  * One chunk of a line that types: its shown part, the caret where typing
- * has got to, and the rest invisible in its place.
+ * has got to, and the rest see-through in its place.
  */
 function typedGroup(
     group: Token[],
@@ -480,7 +610,7 @@ function typedGroup(
         return isFirst ? (
             typed(group, 0)
         ) : (
-            <span className="invisible">{paint(group)}</span>
+            <span className="opacity-0">{paint(group)}</span>
         );
     }
 
@@ -504,8 +634,8 @@ export function ShellInline({
     const provided = useShellCli();
 
     return (
-        // Important, so the article's quiet inline code style gives way.
-        <code className="rounded-[2px] !bg-docs-terminal !px-1.5 !py-0.5 font-mono !text-[0.85em] [overflow-wrap:anywhere] !text-slate-200">
+        // not-prose, so the article's quiet inline code style leaves it alone.
+        <code className="not-prose rounded-[2px] bg-docs-terminal px-1.5 py-0.5 font-mono text-[0.85em] [overflow-wrap:anywhere] text-slate-200">
             {paint(commandTokens(code, cli === undefined ? provided : cli))}
         </code>
     );
@@ -524,7 +654,7 @@ export function ShellCommandLine({
 
     return (
         <span className="block pl-[2ch] indent-[-2ch] whitespace-pre-wrap">
-            <span className={COLOURS.prompt}>$ </span>
+            <TerminalPrefix className={COLOURS.prompt}>{'$ '}</TerminalPrefix>
             {chunks(
                 commandTokens(text, cli === undefined ? provided : cli),
             ).map((group, g) => (

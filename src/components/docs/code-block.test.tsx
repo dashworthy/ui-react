@@ -77,8 +77,8 @@ describe('CodeBlock', () => {
             </>,
         );
 
-        const [plain, titled] = screen.getAllByRole('region', { name: 'terminal' });
-        const figure = screen.getByRole('figure', { name: 'scripts/diff-size.sh' });
+        const [plain, titled] = screen.getAllByRole('group', { name: 'terminal' });
+        const figure = screen.getByRole('figure', { name: '[ scripts/diff-size.sh ]' });
 
         expect(plain).toHaveTextContent('loom init');
         expect(figure).toHaveTextContent('[ scripts/diff-size.sh ]');
