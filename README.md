@@ -836,7 +836,8 @@ two keep their choices apart.
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy
-button. Give it a `language` to colour the code; without one, it is plain text.
+button. Give it a `language` to colour the code; without one, it is plain text. The code and diff
+views are not built to work inside a shadow root, as with the main entry's components.
 
 ```tsx
 import { CodeView } from '@dashworthy/ui-react/code';
@@ -889,13 +890,16 @@ import { CodeView } from '@dashworthy/ui-react/code';
 - A line drawn wider than the view (without wrapping) ends in a small cue that stays at the
   region's right edge while the line runs on past it, so text pushed out of view by narrow
   characters, such as a dot every 39 spaces, is still signalled. Its title and screen-reader text
-  say "Line 2 continues past the right edge (377 columns)". The view measures its width once and on
-  each resize, with one ResizeObserver.
+  say "Line 2 continues past the right edge (377 columns)". The view counts a line's columns when
+  every character in it is ASCII, Latin, Greek, Cyrillic or a combining mark. A line with any other
+  character, which can draw wider (such as U+FDFD or a CJK ideograph), it reads as the browser drew
+  it, each time its rows change. It measures its own width before the first paint and on each
+  resize, with one ResizeObserver, and a resize draws again only the rows whose cue comes or goes.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 
 The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, an
-explicit key after `? ` too, strings, numbers, booleans, null, comments, anchors, aliases, tags,
+explicit key after `?`, on its line or the lines after it, too, strings, numbers, booleans, null, comments, anchors, aliases, tags,
 block scalars and punctuation). It colours; it never parses or checks the YAML, so invalid YAML
 still shows, coloured as well as it can be. It reads any text in time linear in its length, and joining a line's tokens gives the line
 back.
@@ -976,7 +980,8 @@ lone CR, wide runs of whitespace, and joiners in YAML keys, anchors and aliases.
   a key with a non-joiner inside it does not look like `requires_approval`.
 - Inside a YAML key (with `language="yaml"`), every zero width joiner and non-joiner is marked,
   whatever its script: a key is an identifier, and a joiner in it makes another key that draws the
-  same. So is a joiner in an explicit key (after `? `), an anchor (`&name`) or an alias (`*name`),
+  same. So is a joiner in an explicit key (after `?`: on its line, or on the lines after it up to its `:`,
+  a block-scalar key too), an anchor (`&name`) or an alias (`*name`),
   as an alias with a joiner points at another anchor than the one it draws like.
 - The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too, at
   most 20 in each (a message's from the messages' pool), then plain text.
