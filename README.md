@@ -55,6 +55,10 @@ React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer depende
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
 entry imports only React.
 
+`@tailwindcss/typography` 0.5.20 or later is an optional peer dependency: only `docs.css` needs it.
+If you import `docs.css`, install it in your app (`npm install -D @tailwindcss/typography`). npm
+does not install it for you, so an app that does not use the docs styles does not get it.
+
 ## Theme
 
 Import the theme after Tailwind in your app's stylesheet:
@@ -240,11 +244,14 @@ operator reference.
 as JSX and uses these components for the parts that are more than text. So far it holds what they
 share: links that go through the site's router, the figure frame and the terminal window, and the
 article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
-later slices. Each component has stories under **Docs** in Storybook.
+later slices. Each component has stories under **Docs** in Storybook. The hooks that animate the
+docs' figures and terminals as they scroll into view serve the docs' own components, which draw
+what they give back, so the entry does not export them.
 
 ### Article styles
 
-Import `@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give each article
+Install `@tailwindcss/typography` (see [Install](#install)). Import
+`@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give each article
 `prose docs-prose`:
 
 ```css
@@ -258,8 +265,20 @@ Import `@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give ea
 ```
 
 `docs.css` loads `@tailwindcss/typography` and tunes it to the docs colours below. Links are
-underlined. A class you give an element of the article, such as `mt-0` on a heading, wins over the
-article's style.
+underlined. A plain `<pre>` is drawn in the terminal's colours. Most classes you give an element of
+the article, such as `mt-0` on a heading, `p-0` or `text-sm`, win over the article's style. `m-*`,
+`mx-*` and `my-*` do not: Tailwind sorts them before the article's style, so the article's margins
+win over them. Set an element's margins with `mt-*` and `mb-*`.
+
+A wide table scrolls sideways in its own frame. Wrap it in a `div.table-wrap`, and make the frame
+reachable from the keyboard, so a reader without a mouse can scroll it: give it `tabIndex={0}`,
+`role="region"` and an `aria-label`. It is outlined while it has focus.
+
+```tsx
+<div className="table-wrap" tabIndex={0} role="region" aria-label="The stage fields">
+  <table>{rows}</table>
+</div>
+```
 
 The article styles skip any element marked `not-prose` and everything in it, and nothing turns
 them back on inside it. The docs components that draw themselves, such as the figure frame and the
@@ -293,8 +312,9 @@ text unreadable.
 The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
 component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
 and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path or a
-hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes nowhere,
-and `navigate` ignores it.
+hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes nowhere and
+never reaches your link component, and `navigate` ignores it. This holds for `DocsLink` and for the
+`Link` and `navigate` that `useDocsRouter()` gives back.
 
 ```tsx
 import type { ReactNode } from 'react';

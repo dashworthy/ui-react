@@ -1,8 +1,11 @@
 /*
  * The ./docs entry. It names what it exports, so the docs' internals stay
- * out: the figures' animation helpers (END, progress, rise), the terminal's
- * drawing helpers (paint, typed, Caret) and the resetStored test helper.
- * The docs components import those from their modules.
+ * out: the hooks and helpers that animate the figures and terminals
+ * (useScrollIn, END, progress, rise, useReveal, stateOf, isAnimated), which
+ * serve the docs' own components and need their drawing helpers (paint,
+ * typed, Caret); jsonTokens, which outputTokens uses for a JSON line; and
+ * the resetStored test helper. The docs components import those from their
+ * modules.
  */
 export { DocsLink, DocsRouterProvider, useDocsRouter } from './components/docs/docs-router';
 export type { DocsLinkProps, DocsRouter } from './components/docs/docs-router';
@@ -10,20 +13,15 @@ export { FigureFrame } from './components/docs/figure-frame';
 export {
     choiceClass,
     choiceText,
-    isAnimated,
-    jsonTokens,
     lineStyle,
     OUTPUT_LEAD,
     OutputLine,
     outputTokens,
-    stateOf,
     TERMINAL_PALETTE,
     TERMINAL_TOKEN_CLASSES,
     TerminalPrefix,
     TerminalWindow,
-    useReveal,
 } from './components/docs/terminal';
-export type { LineKind, Reveal, Token as TerminalToken, TokenColour } from './components/docs/terminal';
+export type { LineKind, Token as TerminalToken, TokenColour } from './components/docs/terminal';
 export { useStored, writeStored } from './lib/docs/stored';
 export { specLines } from './lib/docs/spec-lines';
-export { useScrollIn } from './lib/docs/use-scroll-in';

@@ -11,6 +11,7 @@ interface Manifest {
     exports: Record<string, unknown>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
+    peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     devDependencies?: Record<string, string>;
 }
 
@@ -49,6 +50,16 @@ describe('package manifest', () => {
             major > 19 || (major === 19 && minor >= 2),
             `${name} peer range "${range}" allows versions before 19.2.0`,
         ).toBe(true);
+    });
+
+    // Only docs.css loads it, and it brings postcss-selector-parser 6.0.10 and its two audit advisories.
+    it('leaves @tailwindcss/typography to the sites that import docs.css, as an optional peer', () => {
+        const name = '@tailwindcss/typography';
+
+        expect(Object.keys(manifest.dependencies ?? {})).not.toContain(name);
+        expect(manifest.peerDependencies?.[name]).toMatch(/^\^0\.5\.\d+$/);
+        expect(manifest.peerDependenciesMeta?.[name]).toEqual({ optional: true });
+        expect(manifest.devDependencies?.[name]).toBe(manifest.peerDependencies?.[name]);
     });
 
     it('builds every exported module from a tsup entry', () => {

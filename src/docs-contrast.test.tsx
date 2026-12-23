@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { compile } from '@tailwindcss/node';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -114,6 +115,26 @@ function textColour(classes: string): string {
     throw new Error(`No text colour in: ${classes}`);
 }
 
+/** A colour drawn at `alpha` over a background, as hex: what the eye sees of a translucent mark. */
+function over(colour: string, alpha: number, background: string): string {
+    const top = srgb(colour);
+    const bottom = srgb(background);
+
+    return `#${top
+        .map((channel, n) => Math.round((alpha * channel + (1 - alpha) * bottom[n]) * 255).toString(16).padStart(2, '0'))
+        .join('')}`;
+}
+
+/** The CSS that Tailwind, the theme and docs.css build for these classes. */
+async function build(candidates: string[]): Promise<string> {
+    const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n@import './docs.css';\n", {
+        base: __dirname,
+        onDependency: () => {},
+    });
+
+    return compiler.build(candidates);
+}
+
 /** Each pair below `minimum`, as `name on background: ratio`. */
 function below(minimum: number, pairs: [string, string, string, string][]): string[] {
     return pairs
@@ -136,6 +157,30 @@ describe('the docs article colours', () => {
         ];
 
         expect(below(4.5, text.flatMap(([name, colour]) => backgrounds.map(([on, background]) => [name, colour, on, background] as [string, string, string, string])))).toEqual([]);
+    });
+
+    it("draws a link's underline at 3:1 on the page, white and the surface", () => {
+        const link = /:where\(a\)[^{]*\{\s*@apply ([^;]+);/.exec(docsCss)?.[1] ?? '';
+        const decoration = /(?:^|\s)decoration-docs-accent(?:\/(\d+))?(?:\s|$)/.exec(link);
+
+        expect(decoration, link).not.toBeNull();
+
+        const alpha = decoration?.[1] === undefined ? 1 : Number(decoration[1]) / 100;
+        const underline = backgrounds.map(
+            ([on, background]) => ['underline', over('var(--docs-accent)', alpha, background), on, background] as [string, string, string, string],
+        );
+
+        expect(below(3, underline)).toEqual([]);
+    });
+
+    it('draws list bullets at 3:1 on the page, white and the surface', () => {
+        expect(below(3, backgrounds.map(([on, background]) => ['tw-prose-bullets', prose['tw-prose-bullets'], on, background] as [string, string, string, string]))).toEqual([]);
+    });
+
+    it("draws a writer's plain pre as a terminal draws code", () => {
+        expect(prose['tw-prose-pre-bg']).toBe('var(--docs-terminal)');
+        expect(prose['tw-prose-pre-code']).toBe(TERMINAL_PALETTE.plain);
+        expect(below(4.5, [['tw-prose-pre-code', prose['tw-prose-pre-code'], 'docs-terminal', 'var(--docs-terminal)']])).toEqual([]);
     });
 
     it('keeps captions and list counters at 4.5:1 on the page and white', () => {
@@ -200,6 +245,20 @@ describe('the terminal colours', () => {
             .map(([name, colour]) => [name, colour, 'background', TERMINAL_PALETTE.background] as [string, string, string, string]);
 
         expect(below(4.5, colours)).toEqual([]);
+    });
+
+    it('prints in its own colours, not light text on the white page', async () => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal">
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        const classes = screen.getByRole('group', { name: 'A terminal' }).className.split(/\s+/);
+        const css = await build(classes);
+
+        expect(css).toMatch(/(?:^|[\s;{])print-color-adjust:\s*exact/);
+        expect(css).toMatch(/-webkit-print-color-adjust:\s*exact/);
     });
 
     it('keeps the title at 4.5:1 on the bar', () => {

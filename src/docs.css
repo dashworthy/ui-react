@@ -1,6 +1,7 @@
 /*
  * The docs' article styles: Tailwind Typography, tuned to the docs tokens in
- * theme.css. Import it after the theme:
+ * theme.css. Install @tailwindcss/typography, an optional peer dependency
+ * that only this file needs, and import it after the theme:
  *
  *   @import 'tailwindcss';
  *   @import '@dashworthy/ui-react/theme.css';
@@ -18,10 +19,13 @@
  * docs-prose is a utility, in the utilities layer like .prose. Tailwind
  * sorts utilities by the first CSS property in which they differ, in its
  * property order, so docs-prose comes after .prose, which it overrides, and
- * before a writer's own classes, such as mt-0 on a heading, which win. That
- * holds while margin-top is the first property both set: write margins as
- * mt-* and mb-*, not my-*. docs-css.test.ts checks the order. No rule
- * reaches into a not-prose element.
+ * before a writer's mt-* and mb-* and the classes Tailwind sorts after them,
+ * such as p-0, text-sm or font-normal, which win. m-*, mx-* and my-*, which
+ * set margin, margin-inline or margin-block, sort before it and lose: to set
+ * the margins of an element of the article, write mt-* and mb-*. That order
+ * holds while margin-top is the first property docs-prose sets, so it writes
+ * its own margins as mt-* and mb-*, not my-*. docs-css.test.ts checks the
+ * order. No rule reaches into a not-prose element.
  */
 
 @plugin '@tailwindcss/typography';
@@ -33,12 +37,15 @@
     --tw-prose-links: var(--docs-accent);
     --tw-prose-bold: var(--docs-ink);
     --tw-prose-counters: #64748b;
-    --tw-prose-bullets: #c1c9d2;
+    --tw-prose-bullets: #64748b;
     --tw-prose-hr: var(--docs-line);
     --tw-prose-quotes: var(--docs-ink);
     --tw-prose-quote-borders: var(--docs-accent);
     --tw-prose-captions: #64748b;
     --tw-prose-code: var(--docs-ink);
+    /* A writer's plain <pre> is drawn as a terminal draws code: the terminal's background and plain text. */
+    --tw-prose-pre-bg: var(--docs-terminal);
+    --tw-prose-pre-code: #e2e8f0;
     --tw-prose-th-borders: var(--docs-line);
     --tw-prose-td-borders: #eef2f7;
 
@@ -50,9 +57,13 @@
         @apply mt-8 mb-3 scroll-mt-24 font-docs-heading text-lg font-medium tracking-[-0.015em];
     }
 
-    /* Underlined at all times: the accent alone is too close to the body text to mark a link. */
+    /*
+     * Underlined at all times: the accent alone is too close to the body text
+     * to mark a link. At 70% the underline keeps 3:1 on the page, white and
+     * the surface.
+     */
     & :where(a):not(:where(.not-prose, .not-prose *)) {
-        @apply font-medium underline decoration-docs-accent/40 underline-offset-2 hover:decoration-docs-accent;
+        @apply font-medium underline decoration-docs-accent/70 underline-offset-2 hover:decoration-docs-accent;
     }
 
     & :where(:not(pre) > code):not(:where(.not-prose, .not-prose *)) {
@@ -81,9 +92,17 @@
         content: none;
     }
 
-    /* A table scrolls sideways inside its own frame: wrap it in div.table-wrap. */
+    /*
+     * A table scrolls sideways inside its own frame: wrap it in div.table-wrap.
+     * Give the frame tabindex="0", role="region" and an aria-label, so a
+     * keyboard can reach it and scroll it; it is outlined while it has focus.
+     */
     & :where(.table-wrap):not(:where(.not-prose, .not-prose *)) {
         @apply mt-6 mb-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
+    }
+
+    & :where(.table-wrap):not(:where(.not-prose, .not-prose *)):focus-visible {
+        @apply outline-2 outline-offset-2 outline-docs-accent;
     }
 
     & :where(.table-wrap table):not(:where(.not-prose, .not-prose *)) {

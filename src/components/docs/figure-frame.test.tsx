@@ -56,4 +56,22 @@ describe('FigureFrame', () => {
             '[ fig. figures of a run ]',
         ]);
     });
+
+    it('takes a caption that starts with Figure as it is', () => {
+        render(
+            <>
+                <FigureFrame caption="Figure 2 — the run" label="A">
+                    <p>A</p>
+                </FigureFrame>
+                <FigureFrame caption="FIGURE 3: the gate" label="B">
+                    <p>B</p>
+                </FigureFrame>
+            </>,
+        );
+
+        expect(screen.getAllByRole('figure').map((figure) => figure.querySelector('figcaption')?.textContent)).toEqual([
+            '[ Figure 2 — the run ]',
+            '[ FIGURE 3: the gate ]',
+        ]);
+    });
 });

@@ -6,14 +6,16 @@ import { watchScrollIn, whenPrinting } from './scroll-in';
 
 /*
  * The scroll-in of the docs' figures: a flow, a folder tree or lanes plays
- * once, when 40% of it is in view (or as much as fits, for one taller than
- * 2.5 viewports), once per page load, and again on replay. It gives back the
- * time since the play began; a figure draws each part from that time.
- * Before any play, after it, on the server, for a reader who prefers reduced
- * motion, for a figure already in view when the page draws it and for a
- * page being printed, the time is END and the figure is drawn whole, as it
- * is without animation. Every part keeps its place from the start: only
- * opacity, transforms and strokes change, so nothing moves the page.
+ * once, when 40% of it is in view (or for one taller than the window, when
+ * it fills 40% of the window), once per page load, and again on replay. It
+ * gives back the time since the play began; a figure draws each part from
+ * that time. Before any play, after it, on the server, for a reader who
+ * prefers reduced motion, for a figure already in view when the page draws
+ * it, for a page being printed, when the duration changes and for a duration
+ * that is not a finite number above 0, the time is END and the figure is
+ * drawn whole, as it is without animation. Every part keeps its place from
+ * the start: only opacity, transforms and strokes change, so nothing moves
+ * the page.
  */
 
 /** The time at which every part is drawn: the figure as it is when still. */
@@ -39,9 +41,18 @@ export function useScrollIn(
     const [time, setTime] = useState(END);
     const [canPlay, setCanPlay] = useState(false);
     const frame = useRef<number | undefined>(undefined);
+    // NaN, Infinity, 0 or less would never end, or end before it begins.
+    const playable = Number.isFinite(duration) && duration > 0;
 
     const play = useCallback(() => {
         window.cancelAnimationFrame(frame.current ?? 0);
+
+        if (!playable) {
+            setTime(END);
+
+            return;
+        }
+
         const begun = performance.now();
         const tick = (now: number) => {
             const elapsed = now - begun;
@@ -58,12 +69,17 @@ export function useScrollIn(
 
         setTime(0);
         frame.current = window.requestAnimationFrame(tick);
-    }, [duration]);
+    }, [duration, playable]);
 
     useEffect(() => {
         const element = ref.current;
 
-        if (element === null || prefersStill()) {
+        // A new duration draws the figure whole, wherever the last play had got.
+        setTime(END);
+
+        if (element === null || !playable || prefersStill()) {
+            setCanPlay(false);
+
             return;
         }
 
@@ -86,7 +102,7 @@ export function useScrollIn(
             stopPrinting();
             window.cancelAnimationFrame(frame.current ?? 0);
         };
-    }, [ref, play]);
+    }, [ref, play, playable]);
 
     return { time, replay: play, canPlay };
 }

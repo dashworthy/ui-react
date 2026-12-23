@@ -16,7 +16,11 @@ export type DocsLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 };
 
 export type DocsRouter = {
-    /** Draws a link to another page of the site. */
+    /**
+     * Draws a link to another page of the site. The one useDocsRouter gives
+     * back draws as DocsLink does: an href that is not a web page draws an
+     * anchor with no href, and never reaches the host's link.
+     */
     Link: ComponentType<DocsLinkProps>;
     /** Goes to a page, such as the one a search result names. */
     navigate: (href: string) => void;
@@ -51,8 +55,19 @@ function Anchor(props: DocsLinkProps) {
     return <a {...props} />;
 }
 
+/** A link component that draws only web pages: any other href draws an anchor with no href, which goes nowhere. */
+function toWebPagesOnlyLink(Link: ComponentType<DocsLinkProps>): ComponentType<DocsLinkProps> {
+    return function WebPageLink({ href, ...props }: DocsLinkProps) {
+        if (!isWebPage(href)) {
+            return <a {...props} />;
+        }
+
+        return <Link href={href} {...props} />;
+    };
+}
+
 const defaultRouter: DocsRouter = {
-    Link: Anchor,
+    Link: toWebPagesOnlyLink(Anchor),
     navigate: toWebPagesOnly((href) => window.location.assign(href)),
 };
 
@@ -69,7 +84,7 @@ export function DocsRouterProvider({
 }: Partial<DocsRouter> & { children: ReactNode }) {
     const router = useMemo(
         () => ({
-            Link: Link ?? defaultRouter.Link,
+            Link: Link ? toWebPagesOnlyLink(Link) : defaultRouter.Link,
             navigate: navigate ? toWebPagesOnly(navigate) : defaultRouter.navigate,
         }),
         [Link, navigate],
@@ -78,7 +93,10 @@ export function DocsRouterProvider({
     return <DocsRouterContext.Provider value={router}>{children}</DocsRouterContext.Provider>;
 }
 
-/** The router the docs components use: the provider's, or plain links and page loads. */
+/**
+ * The router the docs components use: the provider's, or plain links and
+ * page loads. Its Link and navigate follow only web pages.
+ */
 export function useDocsRouter(): DocsRouter {
     return useContext(DocsRouterContext);
 }
@@ -88,12 +106,8 @@ export function useDocsRouter(): DocsRouter {
  * href that is not a web page, such as javascript: or data:, draws as an
  * anchor with no href, which goes nowhere.
  */
-export function DocsLink({ href, ...props }: DocsLinkProps) {
+export function DocsLink(props: DocsLinkProps) {
     const { Link } = useDocsRouter();
 
-    if (!isWebPage(href)) {
-        return <a {...props} />;
-    }
-
-    return <Link href={href} {...props} />;
+    return <Link {...props} />;
 }

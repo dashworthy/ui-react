@@ -86,9 +86,10 @@ export function TerminalPrefix({
 
 /**
  * The window: a dark box with three dots and a centred title, painted from
- * the --docs-terminal and --docs-terminal-bar tokens. A docs block puts its
- * tabs after the dots and its Copy button at the right. It is a named group,
- * not a landmark, and `not-prose`, so an article's styles leave it alone.
+ * the --docs-terminal and --docs-terminal-bar tokens, on screen and in print.
+ * A docs block puts its tabs after the dots and its Copy button at the right.
+ * It is a named group, not a landmark, and `not-prose`, so an article's
+ * styles leave it alone.
  */
 export function TerminalWindow({
     title,
@@ -112,6 +113,8 @@ export function TerminalWindow({
             aria-label={label}
             className={cn(
                 'not-prose overflow-hidden bg-docs-terminal shadow-[inset_0_1px_0_rgba(255,255,255,.06)]',
+                // Printed in its own colours: a browser drops backgrounds to print, which would leave light text on white.
+                '[print-color-adjust:exact] [-webkit-print-color-adjust:exact]',
                 RADII.terminal,
                 className,
             )}
@@ -207,12 +210,13 @@ export function paint(tokens: readonly Token[]): ReactNode[] {
  * and numbers. A stage name is known by the words before it, which would
  * take lookbehind to match here, and Safari before 16.4 cannot load a
  * pattern with lookbehind; so stageStarts finds stage names apart, and
- * outputTokens takes whichever part starts first.
+ * outputTokens takes whichever part starts first. A key is at most 64
+ * characters: an unbounded one is quadratic on a long dashed word with no =.
  */
 const OUTPUT_PART = new RegExp(
     [
         String.raw`(?<run>\br-\d{1,9}\b)`,
-        String.raw`(?<key>\b[A-Za-z][\w.-]*)=(?<value>\S+)`,
+        String.raw`(?<key>\b[A-Za-z][\w.-]{0,63})=(?<value>\S+)`,
         String.raw`(?<good>✓|\b(?:passed|approved|done|no problems)\b)`,
         String.raw`(?<wait>\b(?:waits|waiting|[Ss]topped)\b)`,
         String.raw`(?<bad>\b(?:failed|timeout|lost)\b)`,
@@ -223,11 +227,17 @@ const OUTPUT_PART = new RegExp(
 
 /** The words that name a stage after them, such as `waiting at plan`, ending where the name starts. */
 const BEFORE_STAGE = /\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) $/;
+/**
+ * How much of the line before a stage name BEFORE_STAGE reads: more than its
+ * longest words, `at the gate `, and the character before them, so it
+ * matches as on the whole line, but in a time that does not grow with it.
+ */
+const BEFORE_STAGE_READS = 16;
 const STAGE_NAME = /^[A-Za-z][\w-]*/;
 /** A stage in a list of them, after a `· `: `· review (agent)`. */
 const LISTED_STAGE = /^[A-Za-z][\w-]*(?= \((?:agent|command|group)\b)/;
 
-/** Where each stage name of a line starts, and the name. */
+/** Where each stage name of a line starts, and the name, in order. */
 function stageStarts(text: string): { start: number; name: string }[] {
     const stages: { start: number; name: string }[] = [];
 
@@ -236,7 +246,7 @@ function stageStarts(text: string): { start: number; name: string }[] {
             continue;
         }
 
-        const before = text.slice(0, start);
+        const before = text.slice(Math.max(0, start - BEFORE_STAGE_READS), start);
         const rest = text.slice(start);
         const name = BEFORE_STAGE.test(before)
             ? STAGE_NAME.exec(rest)?.[0]
@@ -256,8 +266,28 @@ function stageStarts(text: string): { start: number; name: string }[] {
 const JSON_PART =
     /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}[\],:])/g;
 
-/** JSON as tokens: keys pink, strings green, numbers and literals white, punctuation muted. */
+/**
+ * JSON as tokens: keys pink, strings green, numbers and literals white,
+ * punctuation muted. Text that is not JSON is one plain output token: its
+ * pattern is quadratic on an unclosed string full of escaped quotes.
+ */
 export function jsonTokens(text: string): Token[] {
+    return isJson(text) ? paintJson(text) : [{ text, colour: 'output' }];
+}
+
+/** Whether text parses as JSON. */
+function isJson(text: string): boolean {
+    try {
+        JSON.parse(text);
+
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Tokens of text that parses as JSON. */
+function paintJson(text: string): Token[] {
     const tokens: Token[] = [];
     let at = 0;
 
@@ -298,17 +328,7 @@ export function jsonTokens(text: string): Token[] {
 
 /** Whether a line is a JSON object or array. */
 function isJsonLine(text: string): boolean {
-    if (!/^\s*[[{]/.test(text)) {
-        return false;
-    }
-
-    try {
-        JSON.parse(text);
-
-        return true;
-    } catch {
-        return false;
-    }
+    return /^\s*[[{]/.test(text) && isJson(text);
 }
 
 /** An output line as tokens: error lines (`loom: …`, `error`, `FAIL`) rose; a JSON line as JSON; run ids, names, values and status words coloured. */
@@ -318,18 +338,32 @@ export function outputTokens(text: string): Token[] {
     }
 
     if (isJsonLine(text)) {
-        return jsonTokens(text);
+        return paintJson(text);
     }
 
     const tokens: Token[] = [];
     const stages = stageStarts(text);
+    let next = 0;
+    let match: RegExpExecArray | null = null;
+    let searched = false;
     let at = 0;
 
     for (;;) {
-        OUTPUT_PART.lastIndex = at;
-        const match = OUTPUT_PART.exec(text);
+        while (next < stages.length && stages[next].start < at) {
+            next += 1;
+        }
+
+        // A match that starts at or after `at` is the one a search from `at`
+        // would find, so the line is searched again only once `at` passes
+        // it: searching from every stage name is quadratic.
+        if (!searched || (match !== null && match.index < at)) {
+            OUTPUT_PART.lastIndex = at;
+            match = OUTPUT_PART.exec(text);
+            searched = true;
+        }
+
         const groups = match?.groups ?? {};
-        const stage = stages.find((found) => found.start >= at);
+        const stage = next < stages.length ? stages[next] : undefined;
         // A stage name takes precedence over all but a run id or key=value starting where it does.
         const stageFirst =
             stage !== undefined &&
@@ -403,7 +437,8 @@ export function OutputLine({ text, first }: { text: string; first: boolean }) {
 export type Reveal = { readonly step: number; readonly chars: number };
 
 const TYPE_MS = 30;
-const TYPE_CAP_MS = 1000;
+/** The most steps a command types in, 30ms apart: about a second, however long it is. */
+const TYPE_STEPS = 33;
 const LINE_MS = 120;
 const MAX_ANIMATED_LINES = 20;
 
@@ -414,32 +449,37 @@ export function isAnimated(steps: readonly number[]): boolean {
 
 /**
  * Reveals a terminal's steps once it scrolls into view, once per page load:
- * a typed step (its length in characters) types at about 30ms a character,
- * a command taking at most a second, and every other step (0) appears 120ms
- * after the one before. It plays once 40% of the terminal is in view, or as
- * much as fits for one taller than 2.5 viewports. The server, a reader who
- * prefers reduced motion, a terminal that does not animate, one already in
- * view when the page draws it and a page being printed all show every step
- * at once; the hidden steps keep their space, so nothing moves.
+ * a typed step (its length in characters) types a character every 30ms, or
+ * for one longer than 33 characters, in 33 even steps 30ms apart, so a
+ * command takes at most about a second; every other step (0) appears 120ms
+ * after the one before. It plays once 40% of the terminal is in view, or for
+ * one taller than the window, once it fills 40% of the window. The server, a
+ * reader who prefers reduced motion, a terminal that does not animate, one
+ * already in view when the page draws it and a page being printed all show
+ * every step at once, and so does the render on which the steps change; the
+ * hidden steps keep their space, so nothing moves.
  */
 export function useReveal(
     ref: RefObject<HTMLElement | null>,
     steps: readonly number[],
 ): Reveal {
-    const [reveal, setReveal] = useState<Reveal>({
+    const key = steps.join(',');
+    // The steps the reveal is of: steps that differ from them show whole
+    // from their first render, before the effect below catches up.
+    const [reveal, setReveal] = useState({
+        key,
         step: steps.length,
         chars: 0,
     });
-    const key = steps.join(',');
 
     useEffect(() => {
         const element = ref.current;
         const counts = key === '' ? [] : key.split(',').map(Number);
         const showAll = () =>
             setReveal((shown) =>
-                shown.step === counts.length && shown.chars === 0
+                shown.key === key && shown.step === counts.length && shown.chars === 0
                     ? shown
-                    : { step: counts.length, chars: 0 },
+                    : { key, step: counts.length, chars: 0 },
             );
 
         // Steps that change show whole, whatever the last ones had reached.
@@ -457,7 +497,7 @@ export function useReveal(
         let timer: number | undefined;
 
         const run = (step: number, chars: number) => {
-            setReveal({ step, chars });
+            setReveal({ key, step, chars });
 
             if (step >= counts.length) {
                 return;
@@ -466,15 +506,15 @@ export function useReveal(
             const length = counts[step];
 
             if (length > 0 && chars < length) {
-                const pace = Math.min(TYPE_MS, TYPE_CAP_MS / length);
-                timer = window.setTimeout(() => run(step, chars + 1), pace);
+                const each = Math.ceil(length / TYPE_STEPS);
+                timer = window.setTimeout(() => run(step, Math.min(length, chars + each)), TYPE_MS);
             } else {
                 timer = window.setTimeout(() => run(step + 1, 0), LINE_MS);
             }
         };
 
         const stopWatching = watchScrollIn(element, {
-            hide: () => setReveal({ step: 0, chars: 0 }),
+            hide: () => setReveal({ key, step: 0, chars: 0 }),
             play: () => run(0, 0),
         });
         const stopPrinting = whenPrinting(() => {
@@ -490,7 +530,9 @@ export function useReveal(
         };
     }, [ref, key]);
 
-    return reveal;
+    return reveal.key === key
+        ? { step: reveal.step, chars: reveal.chars }
+        : { step: steps.length, chars: 0 };
 }
 
 /** Whether step `n` shows: 'shown', 'typing' (partly typed) or 'hidden'. */

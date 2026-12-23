@@ -80,6 +80,19 @@ describe('docs.css', () => {
         }
     });
 
+    it("puts m-0, mx-auto and my-0 before it, where they lose, and p-0 after it, as its header says", async () => {
+        const all = rules(await build([...ARTICLE, 'm-0', 'mx-auto', 'my-0', 'p-0']));
+        const at = (selector: string) => all.findIndex((rule) => rule.selector === selector);
+        const first = all.findIndex((rule) => rule.selector.startsWith('.docs-prose'));
+
+        for (const before of ['.m-0', '.mx-auto', '.my-0']) {
+            expect(at(before), before).toBeGreaterThan(-1);
+            expect(at(before), before).toBeLessThan(first);
+        }
+
+        expect(at('.p-0')).toBeGreaterThan(first);
+    });
+
     it('underlines an article link at all times, not only on hover', async () => {
         const links = rules(await build(ARTICLE)).filter(
             (rule) => rule.selector === `.docs-prose :where(a)${NOT_PROSE}` || rule.selector === '.docs-prose :where(a)',
@@ -88,6 +101,16 @@ describe('docs.css', () => {
         expect(links.length).toBeGreaterThan(0);
         expect(links.some((rule) => /text-decoration-line:\s*underline/.test(rule.body))).toBe(true);
         expect(links.some((rule) => /text-decoration-line:\s*none/.test(rule.body))).toBe(false);
+    });
+
+    it('outlines a table frame that has the keyboard focus, as a frame given tabindex="0" can', async () => {
+        const focus = rules(await build(ARTICLE)).filter(
+            (rule) => rule.selector.startsWith('.docs-prose :where(.table-wrap)') && rule.selector.includes(':focus-visible'),
+        );
+
+        expect(focus.map((rule) => rule.selector)).toEqual([`.docs-prose :where(.table-wrap)${NOT_PROSE}:focus-visible`]);
+        expect(focus[0]?.body).toMatch(/outline-width:\s*2px/);
+        expect(focus[0]?.body).toMatch(/outline-color:\s*var\(--color-docs-accent\)/);
     });
 
     it('paints the terminal from the --docs-terminal tokens, so a site can set its own', async () => {

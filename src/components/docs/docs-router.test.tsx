@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DocsLink, DocsRouterProvider, useDocsRouter } from './docs-router';
@@ -129,6 +130,95 @@ describe('an href that is not a web page', () => {
             expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', href);
         },
     );
+});
+
+describe("the router's own Link", () => {
+    /** A link drawn with useDocsRouter().Link, not DocsLink. */
+    function RouterLink({ href }: { href: string }) {
+        const { Link } = useDocsRouter();
+
+        return (
+            <Link href={href} className="text-docs-accent">
+                Runs
+            </Link>
+        );
+    }
+
+    const unsafe = [
+        'javascript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'vbscript:msgbox(1)',
+        'blob:https://example.com/0b1e',
+        'file:///etc/passwd',
+        'ms-msdt:/id',
+    ];
+    const pages = ['/docs/runs', 'runs', '#gates', 'https://example.com/docs'];
+    const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
+
+    it.each(unsafe)('draws %j as inert text, without a provider', (href) => {
+        render(<RouterLink href={href} />);
+
+        expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.getByText('Runs')).not.toHaveAttribute('href');
+        expect(screen.getByText('Runs')).toHaveClass('text-docs-accent');
+    });
+
+    it.each(unsafe)("never hands %j to the host's link", (href) => {
+        const Link = hostLink();
+
+        render(
+            <DocsRouterProvider Link={Link}>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+        expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.getByText('Runs')).toHaveClass('text-docs-accent');
+    });
+
+    it.each(pages)("links to %j, through the host's link", (href) => {
+        render(
+            <DocsRouterProvider Link={hostLink()}>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('href', href);
+        expect(screen.getByRole('link', { name: 'Runs' })).toHaveAttribute('data-router', 'host');
+    });
+
+    it.each(unsafe)('draws %j with no href in a server render, with and without a provider', (href) => {
+        const Link = hostLink();
+
+        expect(renderToStaticMarkup(<RouterLink href={href} />)).toBe('<a class="text-docs-accent">Runs</a>');
+        expect(
+            renderToStaticMarkup(
+                <DocsRouterProvider Link={Link}>
+                    <RouterLink href={href} />
+                </DocsRouterProvider>,
+            ),
+        ).toBe('<a class="text-docs-accent">Runs</a>');
+        expect(Link).not.toHaveBeenCalled();
+    });
+
+    it.each(pages)('links to %j in a server render', (href) => {
+        expect(renderToStaticMarkup(<RouterLink href={href} />)).toBe(
+            `<a href="${href}" class="text-docs-accent">Runs</a>`,
+        );
+    });
+
+    it('draws the same as DocsLink for every href', () => {
+        for (const href of [...unsafe, ...pages]) {
+            expect(renderToStaticMarkup(<RouterLink href={href} />), href).toBe(
+                renderToStaticMarkup(
+                    <DocsLink href={href} className="text-docs-accent">
+                        Runs
+                    </DocsLink>,
+                ),
+            );
+        }
+    });
 });
 
 describe('navigate', () => {

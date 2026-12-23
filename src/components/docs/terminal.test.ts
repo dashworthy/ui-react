@@ -56,6 +56,36 @@ function lookbehindTokens(text: string): Token[] {
     return tokens;
 }
 
+/** How long `run` takes, in ms. */
+function timed(run: () => void): number {
+    const started = performance.now();
+    run();
+
+    return performance.now() - started;
+}
+
+/** Output lines made at random from the words that colour, the same lines on every run. */
+function randomLines(count: number): string[] {
+    const words = [
+        'gate', 'at', 'the', 'waits', 'waiting', 'to', 'reach', 'Stopped', 'stopped', '·', '(agent)', '(command)',
+        '(group)', '(later)', 'r-12', 'r-0001', 'r-12x', 'plan', 'build-it', 'ship.v2', 'state=waiting', 'a.b-c=1',
+        '=x', 'k=', 'passed', 'approved', 'done', 'no problems', 'failed', 'timeout', 'lost', '✓', '2.5s', '30ms',
+        '12', '7h', 'gateway', 'agate', 'plan,', 'plan;', '(agent),', '-', '.',
+    ];
+    let seed = 7;
+    const random = () => {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+
+        return seed / 2_147_483_648;
+    };
+
+    return Array.from({ length: count }, () =>
+        Array.from({ length: 1 + Math.floor(random() * 10) }, () => words[Math.floor(random() * words.length)]).join(
+            random() < 0.9 ? ' ' : '',
+        ),
+    );
+}
+
 describe('outputTokens', () => {
     it('colours a whole error line rose', () => {
         expect(outputTokens('loom: no flow named reveiw')).toEqual([
@@ -109,6 +139,23 @@ describe('outputTokens', () => {
         }
     });
 
+    it('colours 5,000 random lines as the lookbehind version did', () => {
+        const differ = randomLines(5000).filter((line) => JSON.stringify(outputTokens(line)) !== JSON.stringify(lookbehindTokens(line)));
+
+        expect(differ).toEqual([]);
+    });
+
+    it.each([
+        ['`gate a ` repeated, a stage name every 7 characters', 'gate a '.repeat(4000)],
+        ['a list of 1,700 stages', '· a (agent) '.repeat(1700)],
+        ['a dashed word of 20,000 characters with no =', 'a-'.repeat(10_000)],
+    ])('colours a line of %s in linear time', (_, line) => {
+        let tokens: Token[] = [];
+
+        expect(timed(() => (tokens = outputTokens(line)))).toBeLessThan(1000);
+        expect(tokens.map((token) => token.text).join('')).toBe(line);
+    });
+
     it('keeps every character, in order', () => {
         const line = 'Started r-12 · review (agent), 3 stages in 2.5s ✓';
 
@@ -117,6 +164,14 @@ describe('outputTokens', () => {
 });
 
 describe('jsonTokens', () => {
+    it('leaves text that is not JSON as plain output, in linear time', () => {
+        const text = `x"${'\\"'.repeat(10_000)}`;
+        let tokens: Token[] = [];
+
+        expect(timed(() => (tokens = jsonTokens(text)))).toBeLessThan(1000);
+        expect(tokens).toEqual([{ text, colour: 'output' }]);
+    });
+
     it('colours keys, strings, numbers, literals and punctuation', () => {
         expect(jsonTokens('{"a": "b", "n": 1, "ok": true}')).toEqual([
             { text: '{', colour: 'punct' },

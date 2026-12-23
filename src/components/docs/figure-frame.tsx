@@ -6,8 +6,10 @@ import { cn } from '../../lib/utils';
 
 /**
  * The frame of a docs figure, such as a diagram or a titled code block: a
- * light box with a bracketed caption, `[ fig. … ]`, over its content. The
- * caption names the figure; without one, `label` does.
+ * light box with a bracketed caption, `[ fig. … ]`, over its content. A
+ * caption that starts with `fig` or `figure`, in any case, has no second
+ * `fig.` put in front. The caption names the figure; without one, `label`
+ * does.
  */
 export function FigureFrame({
     caption,
@@ -43,7 +45,7 @@ export function FigureFrame({
         >
             {caption !== null && (
                 <figcaption id={captionId} className="mb-5 text-center font-mono text-[11px] text-slate-500">
-                    [ {plain || /^fig\b/i.test(caption) ? caption : `fig. ${caption}`} ]
+                    [ {plain || /^fig(?:ure)?\b/i.test(caption) ? caption : `fig. ${caption}`} ]
                 </figcaption>
             )}
             {onReplay && (
