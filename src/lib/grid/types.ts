@@ -63,6 +63,54 @@ export type ColumnFilterSet = {
     filters: ColumnFilterValue[];
 };
 
+/**
+ * A page grid's quick search: a box at the start of its toolbar. What is
+ * typed is searched for in each of `fields` (a row matches when any of them
+ * contains it, ignoring case as the server compares), as one OR filter set
+ * in the grid's filter list, so a saved view keeps it. `label` is the box's
+ * accessible name and `placeholder` its hint, which is `label` when left out.
+ */
+export type GridSearch = {
+    label: string;
+    placeholder?: string;
+    /** The fields searched, each a text column's field, such as `column_Name`. */
+    fields: string[];
+};
+
+/**
+ * One chip of a quick filter: its label, and the one filter it puts on the
+ * quick filter's field. `filter: null` is the chip that clears the field's
+ * filter, such as All.
+ */
+export type GridQuickFilterOption = {
+    label: string;
+    filter: ColumnFilterValue | null;
+};
+
+/**
+ * A page grid's quick filter: a row of chips on its toolbar, one pressed at
+ * a time, each setting `field`'s own filter (the set its column popover
+ * edits) to the chip's filter. `label` names the group for assistive
+ * technology.
+ */
+export type GridQuickFilter = {
+    label: string;
+    field: string;
+    options: GridQuickFilterOption[];
+};
+
+/**
+ * An item of a row's ⋯ menu: its label, an optional icon, and what it does
+ * with the row. A destructive item takes the destructive colour, and is set
+ * off by a separator from any item before it that is not.
+ */
+export type RowMenuItem<Row = GridRow> = {
+    label: string;
+    icon?: React.ReactNode;
+    destructive?: boolean;
+    run: (row: Row) => void;
+};
+
 /** A grid row: a flat map of aliased field -> value (e.g. column_name -> 'Ada'). */
 export type GridRow = Record<string, unknown>;
 
