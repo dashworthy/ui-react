@@ -72,9 +72,9 @@ const text = (value: unknown): string | undefined => (typeof value === 'string' 
 const rowKey = (index: number, id: unknown) => `${index}:${typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)) ? id : ''}`;
 
 /**
- * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with
- * its bidi controls and zero-width characters shown as marks. A span with `dir="auto"` and
- * `unicode-bidi: isolate` isolates as `<bdi>` does, as #26's components have it.
+ * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, with the
+ * characters that draw as nothing shown as marks, and cut to 500 characters (see markHiddenCharacters).
+ * A span with `dir="auto"` and `unicode-bidi: isolate` isolates as `<bdi>` does, as #26's components have it.
  */
 function Data({ children }: { children: string }) {
     return (
