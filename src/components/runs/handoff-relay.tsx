@@ -1,9 +1,13 @@
 import { ArrowRightIcon } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockRange, formatClockTime, formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
 import { idText, indexRelay, useRelayArrivals, useRelayRun } from '../../lib/runs/relay';
 import type { RelayHandoff, RelayIndex, RelayStep } from '../../lib/runs/relay';
+import { SettleLayoutContext } from '../../lib/runs/settled-click';
+import type { SettleLayout } from '../../lib/runs/settled-click';
 import { cutText, dataText, nodeName, plainText } from '../../lib/runs/text';
 import { isMomentMs, runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
@@ -18,6 +22,7 @@ import {
     RelayStepCard,
 } from './handoff-relay-cards';
 import { CARD_BUDGET } from './run-tree';
+import { NotTaken } from './run-tree-reason';
 
 /** What the person selected: a step, or a handoff between two. */
 export type HandoffRelaySelection = { type: 'step'; step: RunPart } | { type: 'handoff'; handoff: RunHandoff };
@@ -53,6 +58,15 @@ export type HandoffRelayProps = {
      * The buttons show only when this is given.
      */
     onSteer?: (step: RunPart, steer: RunSteer) => void;
+    /**
+     * Why the host did not take the last answer, as #26's run tree takes
+     * it: shown on the step it was for, or over the relay when nothing was
+     * sent in this run. A step takes one answer until the host moves it on,
+     * or sets or changes this.
+     */
+    answerError?: string | null;
+    /** Why the host did not take the last Stop or Retry, shown and taken as `answerError` is. */
+    steerError?: string | null;
     /**
      * The IANA zone the times of handoffs and steps are shown in; the
      * viewer's own by default, which is UTC on a server and until the page
@@ -339,6 +353,141 @@ function useAnnouncer(index: RelayIndex, run: number, fresh: readonly string[], 
     return heard;
 }
 
+/**
+ * What a press is sent to, for the latch: the step, what was sent, its
+ * attempt and visit, and how often it has moved on since (its turn), as
+ * #26's tree targets its nodes. Another attempt, another visit or a step
+ * that has moved on is another target, with nothing sent.
+ */
+function targetOf(step: RunPart, stepId: string, sent: string, turn: number): string {
+    const ordinal = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 1);
+
+    return JSON.stringify([stepId, sent, ordinal(step.attempt), ordinal(step.visit), turn]);
+}
+
+function targetId(target: string): string {
+    return (JSON.parse(target) as [string])[0];
+}
+
+/**
+ * How often each step sent to has moved on (its status changed), from the
+ * first press on it, for the latch's targets, afresh for another run: a
+ * gate that waits again after the host answered it is a new target. As
+ * #26's tree counts its own, which it keeps inside run-tree.tsx.
+ */
+function useTurns(index: RelayIndex, run: string): { turnOf: (id: string) => number; note: (step: RunPart, id: string) => number } {
+    type Turns = { run: string; of: ReadonlyMap<string, { status: unknown; turn: number }> };
+
+    const [stored, setTurns] = useState<Turns>(() => ({ run, of: new Map() }));
+    let turns = stored;
+
+    if (turns.run !== run) {
+        turns = { run, of: new Map() };
+        setTurns(turns);
+    } else {
+        let of: Map<string, { status: unknown; turn: number }> | null = null;
+
+        for (const [id, was] of turns.of) {
+            const position = index.positions.get(id);
+            const status = position === undefined ? undefined : index.steps[position].step.status;
+
+            if (status !== was.status) {
+                of ??= new Map(turns.of);
+                of.set(id, { status, turn: was.turn + 1 });
+            }
+        }
+
+        if (of !== null) {
+            turns = { run, of };
+            setTurns(turns);
+        }
+    }
+
+    const latest = useRef(turns);
+
+    useLayoutEffect(() => {
+        latest.current = turns;
+    });
+
+    const note = useCallback((step: RunPart, id: string) => {
+        const was = latest.current.of.get(id);
+
+        if (was !== undefined) {
+            return was.turn;
+        }
+
+        const next = { ...latest.current, of: new Map(latest.current.of).set(id, { status: step.status, turn: 0 }) };
+
+        latest.current = next;
+        setTurns(next);
+
+        return 0;
+    }, []);
+    const of = turns.of;
+    const turnOf = useCallback((id: string) => of.get(id)?.turn ?? 0, [of]);
+
+    return { turnOf, note };
+}
+
+function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: string; text: string } | null {
+    return latch.failure === null ? null : { id: targetId(latch.failure.target), text: latch.failure.text };
+}
+
+/**
+ * The layout the relay's guards measure their buttons from: its own box,
+ * checked after each commit, when it or its list changes size, and when
+ * it scrolls, so a card that grows beside a button, or an alert over the
+ * relay, makes it wait again. As #26's tree gives its guards one.
+ */
+function useSettleLayout(frame: { current: HTMLElement | null }, scroller: { current: HTMLElement | null }): SettleLayout {
+    const [layout] = useState(() => {
+        const checks = new Set<() => void>();
+        const value: SettleLayout = {
+            watch: (check) => {
+                checks.add(check);
+
+                return () => {
+                    checks.delete(check);
+                };
+            },
+            origin: () => frame.current,
+        };
+
+        return { value, run: () => checks.forEach((check) => check()) };
+    });
+
+    useLayoutEffect(() => layout.run());
+    useEffect(() => {
+        const along = scroller.current;
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
+        let pending = 0;
+        const onScroll = () => {
+            if (pending === 0) {
+                pending = requestAnimationFrame(() => {
+                    pending = 0;
+                    layout.run();
+                });
+            }
+        };
+
+        for (const part of [frame.current, along?.firstElementChild ?? null]) {
+            if (part !== null) {
+                observer?.observe(part);
+            }
+        }
+
+        along?.addEventListener('scroll', onScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            along?.removeEventListener('scroll', onScroll);
+            cancelAnimationFrame(pending);
+        };
+    }, [layout, frame, scroller]);
+
+    return layout.value;
+}
+
 /** A row of the relay, in reading order: a gap's handoffs, a step, or the handoffs that name no step. */
 type Row =
     | { kind: 'gap'; key: string; position: number; handoffs: readonly RelayHandoff[] }
@@ -394,6 +543,8 @@ export function HandoffRelay({
     now: clock,
     onAnswer,
     onSteer,
+    answerError,
+    steerError,
     timeZone,
     formatCost = formatDollars,
     className,
@@ -488,8 +639,41 @@ export function HandoffRelay({
             }
         }
     }, []);
-    const answer = useCallback((step: RunPart, given: RunAnswer) => latest.current.onAnswer?.(step, given), []);
-    const steer = useCallback((step: RunPart, given: RunSteer) => latest.current.onSteer?.(step, given), []);
+    /*
+     | A step takes one answer, and one Stop or Retry, until the host moves
+     | it on or says it was not taken (#26's latch), afresh in another run.
+     */
+    const runKey = index.id ?? `run:${run}`;
+    const answers = useActionLatch<RunAnswer>(answerError, runKey);
+    const steers = useActionLatch<RunSteer['type']>(steerError, runKey);
+    const { turnOf, note } = useTurns(index, runKey);
+    const sendAnswer = answers.send;
+    const sendSteer = steers.send;
+    const answer = useCallback(
+        (step: RunPart, given: RunAnswer) => {
+            const id = idText(step.id) ?? '';
+
+            sendAnswer(targetOf(step, id, 'answer', note(step, id)), given, () => latest.current.onAnswer?.(step, given));
+        },
+        [sendAnswer, note],
+    );
+    const steer = useCallback(
+        (step: RunPart, given: RunSteer) => {
+            const id = idText(step.id) ?? '';
+
+            sendSteer(targetOf(step, id, given.type, note(step, id)), given.type, () => latest.current.onSteer?.(step, given));
+        },
+        [sendSteer, note],
+    );
+    const answerFailure = failureOf(answers);
+    const steerFailure = failureOf(steers);
+    /** A message the host sent with no step in this run to show it on: shown over the relay. */
+    const unplaced = (text: string | null | undefined, placed: { id: string } | null) =>
+        text && (placed === null || !index.positions.has(placed.id)) ? text : null;
+    const answerUnplaced = unplaced(answerError, answerFailure);
+    const steerUnplaced = unplaced(steerError, steerFailure);
+    const frame = useRef<HTMLDivElement>(null);
+    const layout = useSettleLayout(frame, region);
 
     /**
      * Gives focus back to a step when an answer or a steer moves it on and
@@ -587,6 +771,7 @@ export function HandoffRelay({
             const key = row.key;
             const selected = isSelected(key, entry.id);
             const number = card;
+            const turn = turnOf(entry.id);
 
             card += 1;
             drawn.push(
@@ -611,6 +796,13 @@ export function HandoffRelay({
                         onAnswer={onAnswer ? answer : undefined}
                         onSteer={onSteer ? steer : undefined}
                         onHandBack={handBack}
+                        runKey={runKey}
+                        place={JSON.stringify([runKey, number])}
+                        sentAnswer={answers.pending(targetOf(entry.step, entry.id, 'answer', turn))}
+                        retrying={steers.pending(targetOf(entry.step, entry.id, 'retry', turn)) !== null}
+                        failures={steers.count}
+                        answerNotTaken={answerFailure?.id === entry.id ? answerFailure.text : null}
+                        steerNotTaken={steerFailure?.id === entry.id ? steerFailure.text : null}
                     />
                 </li>,
             );
@@ -672,48 +864,52 @@ export function HandoffRelay({
     };
 
     return (
-        <div data-slot="handoff-relay" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
-            {index.empty ? null : <Summary counts={index.counts} />}
-            <div className="relative min-w-0">
-                <div
-                    ref={regionRef}
-                    role="region"
-                    aria-label={label}
-                    tabIndex={0}
-                    className={cn('relative overflow-x-auto rounded-md pb-4', FOCUS_OUTLINE)}
-                >
-                    <RelayClock live={live} clock={clock} zone={zone}>
-                        <ol
-                            onKeyDown={onKeyDown}
-                            className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
-                        >
-                            {drawn}
-                        </ol>
-                    </RelayClock>
-                    {hidden > 0 ? (
-                        <button
-                            type="button"
-                            data-part="show-more"
-                            onClick={showMore}
-                            className={cn(
-                                'mt-2 ml-1 cursor-pointer rounded-sm text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
-                                FOCUS_OUTLINE,
-                            )}
-                        >
-                            Show {written(Math.min(budget, hidden))} more of {written(hidden)}
-                        </button>
-                    ) : null}
-                    {index.empty ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
+        <SettleLayoutContext.Provider value={layout}>
+            <div ref={frame} data-slot="handoff-relay" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
+                {index.empty ? null : <Summary counts={index.counts} />}
+                {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
+                {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
+                <div className="relative min-w-0">
+                    <div
+                        ref={regionRef}
+                        role="region"
+                        aria-label={label}
+                        tabIndex={0}
+                        className={cn('relative overflow-x-auto rounded-md pb-4', FOCUS_OUTLINE)}
+                    >
+                        <RelayClock live={live} clock={clock} zone={zone}>
+                            <ol
+                                onKeyDown={onKeyDown}
+                                className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
+                            >
+                                {drawn}
+                            </ol>
+                        </RelayClock>
+                        {hidden > 0 ? (
+                            <button
+                                type="button"
+                                data-part="show-more"
+                                onClick={showMore}
+                                className={cn(
+                                    'mt-2 ml-1 cursor-pointer rounded-sm text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
+                                    FOCUS_OUTLINE,
+                                )}
+                            >
+                                Show {written(Math.min(budget, hidden))} more of {written(hidden)}
+                            </button>
+                        ) : null}
+                        {index.empty ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
+                    </div>
+                    {scroller.edges.left ? <MoreFade side="left" /> : null}
+                    {scroller.edges.right ? <MoreFade side="right" /> : null}
                 </div>
-                {scroller.edges.left ? <MoreFade side="left" /> : null}
-                {scroller.edges.right ? <MoreFade side="right" /> : null}
+                <p data-slot="handoff-relay-announcer" aria-live="polite" className="sr-only">
+                    {heard}
+                </p>
+                <p data-slot="handoff-relay-shown" aria-live="polite" className="sr-only">
+                    {shown.run === run ? shown.said : ''}
+                </p>
             </div>
-            <p data-slot="handoff-relay-announcer" aria-live="polite" className="sr-only">
-                {heard}
-            </p>
-            <p data-slot="handoff-relay-shown" aria-live="polite" className="sr-only">
-                {shown.run === run ? shown.said : ''}
-            </p>
-        </div>
+        </SettleLayoutContext.Provider>
     );
 }

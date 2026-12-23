@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClockTime } from '../../lib/runs/format';
-import { clickClock } from '../../lib/runs/settled-click';
+import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay, RunStatus } from '../../lib/runs/types';
 import { HandoffRelay, TELL_MS } from './handoff-relay';
 
@@ -1226,5 +1227,147 @@ describe('HandoffRelay ids given twice', () => {
         render(<HandoffRelay relay={twice(['edit'])} now={NOW} />);
 
         expect(warn).not.toHaveBeenCalled();
+    });
+});
+
+/*
+ | Review round 1, after #26's click guard and latch (#30 sec L1). Stop,
+ | Retry, Approve and Reject are #26's buttons: a pointer's click counts
+ | only once a button has stood half a second where it is, the relay's run
+ | and a card's place in it being where it stands, and a step takes one
+ | answer and one steer until the host moves it on or says it was not
+ | taken.
+ */
+describe('HandoffRelay buttons that answer or steer', () => {
+    let ms = 0;
+    const settle = () => {
+        ms += SETTLE_MS;
+    };
+
+    beforeEach(() => {
+        ms = 0;
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+    });
+
+    const press = (button: HTMLElement, detail = 1) => {
+        fireEvent.pointerDown(button);
+        fireEvent.click(button, { detail });
+    };
+
+    it('sends one stop for a double click on Stop, the second click landing on the Retry it made', () => {
+        const onSteer = vi.fn();
+
+        function Host() {
+            const [status, setStatus] = useState<'running' | 'stopped'>('running');
+
+            return (
+                <HandoffRelay
+                    now={T0}
+                    onSteer={(one, steer) => {
+                        onSteer(one.id, steer.type);
+                        setStatus(steer.type === 'stop' ? 'stopped' : 'running');
+                    }}
+                    relay={{ id: 'r', steps: [{ id: 'a', name: 'Agent', status, start: T0 - 1_000, end: status === 'stopped' ? T0 : null }], handoffs: [] }}
+                />
+            );
+        }
+
+        render(<Host />);
+        settle();
+        press(screen.getByRole('button', { name: 'Stop Agent' }));
+        press(screen.getByRole('button', { name: 'Retry Agent' }), 2);
+
+        expect(onSteer.mock.calls).toEqual([['a', 'stop']]);
+    });
+
+    it('takes no pointer’s click on a Stop that a handoff arriving before it has just moved', () => {
+        const onSteer = vi.fn();
+        const steps = [
+            step('a', 'Alpha', 'done', { start: at(0), end: at(10) }),
+            step('b', 'Beta', 'done', { start: at(10), end: at(20) }),
+            step('c', 'Deploy', 'running', { start: at(20) }),
+        ];
+        const { rerender } = render(<HandoffRelay relay={{ id: 'r', steps, handoffs: [] }} now={NOW} onSteer={onSteer} />);
+
+        settle();
+        rerender(<HandoffRelay relay={{ id: 'r', steps, handoffs: [{ id: 'h', from: 'a', to: 'b' }] }} now={NOW} onSteer={onSteer} />);
+        press(screen.getByRole('button', { name: 'Stop Deploy' }));
+
+        expect(onSteer).not.toHaveBeenCalled();
+
+        settle();
+        press(screen.getByRole('button', { name: 'Stop Deploy' }));
+
+        expect(onSteer).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends one approve for a double click on the dialog’s Approve, and none once it is opened again', () => {
+        const onAnswer = vi.fn();
+        const gate = () => relay({ steps: [step('gate', 'Sign-off', 'needs-person', { reason: 'Ship it?' })], handoffs: [] });
+
+        render(<HandoffRelay relay={gate()} now={NOW} onAnswer={(_step, answer) => onAnswer(answer)} />);
+
+        settle();
+        press(screen.getByRole('button', { name: 'Needs you: see what is asked' }));
+        settle();
+        const approve = screen.getByRole('button', { name: 'Approve' });
+
+        press(approve);
+        press(approve, 2);
+
+        settle();
+        press(screen.getByRole('button', { name: 'Needs you: see what is asked' }));
+        settle();
+
+        expect(screen.getByRole('button', { name: 'Approving…' })).toHaveAttribute('aria-disabled', 'true');
+        press(screen.getByRole('button', { name: 'Approving…' }));
+        press(screen.getByRole('button', { name: 'Reject' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    it('shows the host’s steerError on the step it was for, and takes a retry there again', () => {
+        const onSteer = vi.fn();
+        const failed = relay({ steps: [step('a', 'Alpha', 'done'), step('b', 'Build', 'failed', { start: at(0), end: at(5) })], handoffs: [] });
+        const { rerender } = render(<HandoffRelay relay={failed} now={NOW} onSteer={onSteer} />);
+
+        settle();
+        press(screen.getByRole('button', { name: 'Retry Build' }));
+        expect(onSteer).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: 'Retrying Build…' })).toBeInTheDocument();
+
+        rerender(<HandoffRelay relay={failed} now={NOW} onSteer={onSteer} steerError="The runner is busy" />);
+
+        const alert = within(stepCard('Build')).getByRole('alert');
+
+        expect(alert).toHaveTextContent('The step was not steered');
+        expect(alert).toHaveTextContent('The runner is busy');
+        expect(within(stepCard('Alpha')).queryByRole('alert')).toBeNull();
+
+        settle();
+        press(screen.getByRole('button', { name: 'Retry Build' }));
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the host’s answerError on the gate it was for, and over the relay when nothing was sent', () => {
+        const onAnswer = vi.fn();
+        const gate = relay({ steps: [step('gate', 'Sign-off', 'needs-person', { reason: 'Ship it?' })], handoffs: [] });
+        const { rerender, unmount } = render(<HandoffRelay relay={gate} now={NOW} onAnswer={onAnswer} />);
+
+        settle();
+        press(screen.getByRole('button', { name: 'Needs you: see what is asked' }));
+        settle();
+        press(screen.getByRole('button', { name: 'Reject' }));
+        rerender(<HandoffRelay relay={gate} now={NOW} onAnswer={onAnswer} answerError="Gate closed" />);
+
+        expect(within(stepCard('Sign-off')).getByRole('alert')).toHaveTextContent('Gate closed');
+        unmount();
+
+        render(<HandoffRelay relay={gate} now={NOW} onAnswer={onAnswer} answerError="Gate closed" />);
+
+        const over = document.querySelector('[data-slot="handoff-relay"] > [data-part="not-taken"]');
+
+        expect(over).toHaveTextContent('The answer was not taken');
+        expect(within(stepCard('Sign-off')).queryByRole('alert')).toBeNull();
     });
 });

@@ -20,7 +20,7 @@ import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunPart, RunSteer } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
-import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import { NotTaken, opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 /** Items of one kind shown before a "Show more" button. */
 const ITEMS_SHOWN = 5;
@@ -205,6 +205,19 @@ export type RelayStepCardProps = {
     onSteer?: (step: RunPart, steer: RunSteer) => void;
     /** Gives focus back to the step when an answer or a steer moves it on. */
     onHandBack: (stepId: string) => void;
+    /** The run the relay draws: its buttons start afresh in another. */
+    runKey: string;
+    /** Where the step stands: the run and its place among the cards. A change makes a pointer's click wait again. */
+    place: string;
+    /** The answer sent to this step that still waits on the host, if any (#26's latch). */
+    sentAnswer: RunAnswer | null;
+    /** A Retry sent to this step still waits on the host. */
+    retrying: boolean;
+    /** How often the host has said a steer was not taken. */
+    failures: number;
+    /** Why the host did not take the answer, or the steer, sent to this step; null for none. */
+    answerNotTaken: string | null;
+    steerNotTaken: string | null;
 };
 
 /**
@@ -232,6 +245,13 @@ export const RelayStepCard = memo(function RelayStepCard({
     onAnswer,
     onSteer,
     onHandBack,
+    runKey,
+    place,
+    sentAnswer,
+    retrying,
+    failures,
+    answerNotTaken,
+    steerNotTaken,
 }: RelayStepCardProps) {
     const idBase = useId();
     const moment = useContext(RelayMomentContext);
@@ -304,11 +324,14 @@ export const RelayStepCard = memo(function RelayStepCard({
                      | to the step.
                      */
                     <ReasonStatus
-                        key={step.status}
+                        key={JSON.stringify([runKey, dataText(step.status)])}
                         node={step}
                         onAnswer={onAnswer}
                         onSteer={onSteer}
                         handBackFocus={handBackFocus}
+                        place={place}
+                        sentAnswer={sentAnswer}
+                        retrying={retrying}
                     />
                 ) : (
                     <RunStatusBadge status={step.status} />
@@ -338,7 +361,16 @@ export const RelayStepCard = memo(function RelayStepCard({
                 </p>
             ) : null}
 
-            <SteerButtons node={step} onSteer={onSteer} handBackFocus={handBackFocus} />
+            <SteerButtons
+                key={runKey}
+                node={step}
+                onSteer={onSteer}
+                handBackFocus={handBackFocus}
+                place={place}
+                failures={failures}
+            />
+            {answerNotTaken ? <NotTaken title="The answer was not taken" text={answerNotTaken} /> : null}
+            {steerNotTaken ? <NotTaken title="The step was not steered" text={steerNotTaken} /> : null}
         </div>
     );
 });
