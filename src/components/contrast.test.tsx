@@ -298,6 +298,14 @@ describe('Non-text contrast', () => {
         }
 
         expectBoundary('The date range trigger', trigger, []);
+
+        for (const mode of MODES) {
+            expect(first(trigger, ['focus-visible:'], 'border', mode), `the date range's focused border in ${mode}`).toBe(
+                stateNames(select, mode).focus,
+            );
+        }
+
+        expectBoundary('The date range trigger focused', trigger, ['focus-visible:']);
     });
 
     it("marks an InputOTP's active slot with a solid indicator of 3:1 that differs from the resting border", () => {
