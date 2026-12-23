@@ -5,7 +5,7 @@ import {
 } from '@tanstack/react-table';
 import type { ColumnDef, ColumnPinningState } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, SlidersHorizontal } from 'lucide-react';
-import { SortOperator } from '../../headless';
+import { FilterOperator, SortOperator } from '../../headless';
 import {
     useEffect,
     useEffectEvent,
@@ -36,6 +36,7 @@ import type {
     GridRequestFilterSet,
     GridRow,
     GridSchema,
+    GridSearch,
     GridToolbarItem,
 } from '../../lib/grid/types';
 import { useGridData } from '../../lib/grid/use-grid-data';
@@ -52,8 +53,11 @@ import {
     columnFilterIn,
     floatingValueIn,
     isFilteredElsewhere,
+    searchSetIndex,
+    searchTextIn,
     withColumnFilter,
     withFloatingValue,
+    withSearchText,
 } from '../../lib/grid/filter-set-ownership';
 import { Button } from '../button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../sheet';
@@ -65,6 +69,7 @@ import type { FloatingRangeValue } from './floating-filter-sidebar';
 import { GridColumnsMenu } from './grid-columns-menu';
 import { GridFiltersToggle } from './grid-filters-toggle';
 import { GridPager } from './grid-pager';
+import { GridSearchInput } from './grid-search';
 import { GridSelectionCount } from './grid-selection-count';
 import { CELL_INSET, GridTableBody, SELECT_COLUMN_ID } from './grid-table-body';
 import { GridViewPicker } from './grid-view-picker';
@@ -146,6 +151,13 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     baseFilterSets?: GridRequestFilterSet[];
     /** Receives the grid's handle, to reload its rows and deselect rows (see `ManagedDataGridHandle`). */
     ref?: Ref<ManagedDataGridHandle>;
+    /**
+     * A quick search box, first on a page grid's toolbar. What is typed is
+     * one OR set in the grid's filter list, `contains` the text on each of
+     * `fields`, so a saved view keeps it and applying the view shows it
+     * again. An embedded grid has no toolbar, and so no search.
+     */
+    search?: GridSearch;
 };
 
 const NO_BASE_FILTER_SETS: GridRequestFilterSet[] = [];
@@ -195,6 +207,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     selectable = false,
     views,
     ref,
+    search,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -217,10 +230,29 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [baseFilterKey],
     );
 
+    // The search's fields, each once, in the page's order; none without a search, or on an embedded grid.
+    const searchKey = JSON.stringify(
+        isEmbedded || !search ? [] : [...new Set(search.fields)],
+    );
+    const searchFields = useMemo<string[]>(
+        () => JSON.parse(searchKey),
+        [searchKey],
+    );
+
+    // The operators the page sends beyond a field's type, which a view applied keeps.
+    const addedOperators = useMemo(
+        () =>
+            new Map<string, FilterOperator[]>(
+                searchFields.map((field) => [field, [FilterOperator.Contains]]),
+            ),
+        [searchFields],
+    );
+
     const tableState = useGridTableState({
         schema: activeSchema,
         pageSize: pageSizeOfPage,
         baseFilterKey,
+        addedOperators,
     });
     const {
         sorting,
@@ -233,15 +265,22 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         page,
     } = tableState;
 
+    // The quick search's own set, which no column popover takes.
+    const searchIndex = searchSetIndex(filterSets, searchFields);
+
     // The column popovers and the floating sidebar each show the one set they own (see filter-set-ownership).
     const columnFilters = useMemo(
         () =>
             activeSchema.columns.flatMap((column) => {
-                const value = columnFilterIn(filterSets, column.field);
+                const value = columnFilterIn(
+                    filterSets,
+                    column.field,
+                    searchIndex,
+                );
 
                 return value ? [{ id: column.field, value }] : [];
             }),
-        [activeSchema, filterSets],
+        [activeSchema, filterSets, searchIndex],
     );
     const floatingValues = useMemo(
         () =>
@@ -406,9 +445,11 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                 [
                     ...activeSchema.columns.map((column) => column.field),
                     ...activeSchema.floating_filters.map((filter) => filter.field),
-                ].filter((field) => isFilteredElsewhere(filterSets, field)),
+                ].filter((field) =>
+                    isFilteredElsewhere(filterSets, field, searchIndex),
+                ),
             ),
-        [activeSchema, filterSets],
+        [activeSchema, filterSets, searchIndex],
     );
     const advancedCount = filterSets.length + sorting.length;
 
@@ -435,9 +476,24 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
             ),
         );
 
+    const searchBox =
+        search && searchFields.length > 0 ? (
+            <GridSearchInput
+                label={search.label}
+                placeholder={search.placeholder}
+                value={searchTextIn(filterSets, searchFields)}
+                onSearch={(text) =>
+                    setFilterSets((sets) =>
+                        withSearchText(sets, searchFields, text),
+                    )
+                }
+            />
+        ) : null;
+
     // Only a page has a toolbar row; an embedded grid builds none.
     const toolbar = isEmbedded ? null : (
         <Toolbar
+            lead={searchBox}
             startItems={[
                 ...(primaryAction && primaryAction.visible !== false
                     ? [
@@ -613,6 +669,10 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                                                                                         .column
                                                                                         .id,
                                                                                     value,
+                                                                                    searchSetIndex(
+                                                                                        sets,
+                                                                                        searchFields,
+                                                                                    ),
                                                                                 ),
                                                                         )
                                                                     }
