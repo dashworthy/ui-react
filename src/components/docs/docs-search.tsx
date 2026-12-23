@@ -1,16 +1,10 @@
-import { FileText, Hash, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { Command as CommandPrimitive } from 'cmdk';
+import { FileText, Hash, Search, X } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { FOCUS_OUTLINE } from '../../lib/docs/focus';
 import { cn } from '../../lib/utils';
-import {
-    Command,
-    CommandEmpty,
-    CommandGroup,
-    CommandInput,
-    CommandItem,
-    CommandList,
-} from '../command';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
 import { useDocsRouter } from './docs-router';
 
 /** A page the search finds, by its title and group, and its headings. */
@@ -27,19 +21,24 @@ export type DocsSearchProps = {
     pages: DocsSearchPage[];
     /** The docs version the pages are in, named in the search box. */
     version: string;
-    /** Whether this copy opens on ⌘K; only one copy on a page should. */
+    /** Whether this copy can open on ⌘K. However many copies can, one ⌘K opens one of them. */
     listen?: boolean;
     className?: string;
 };
 
+/** How much of a query the search reads: more than any title, and short enough that a pasted page cannot stall it. */
+const MAX_QUERY = 200;
+
 /**
  * Matches when every word typed is in the item's title (its keywords), so
  * results stay literal rather than fuzzy. Titles that start with the query
- * rank first.
+ * rank first. It reads the first 200 characters of a query, so each item
+ * costs time in proportion to its title alone.
  */
-function match(_value: string, search: string, keywords?: string[]): number {
+export function docsSearchFilter(_value: string, search: string, keywords?: string[]): number {
     const text = (keywords ?? []).join(' ').toLowerCase();
-    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    const query = search.slice(0, MAX_QUERY).toLowerCase();
+    const words = [...new Set(query.split(/\s+/).filter(Boolean))];
 
     if (words.length === 0) {
         return 1;
@@ -49,32 +48,97 @@ function match(_value: string, search: string, keywords?: string[]): number {
         return 0;
     }
 
-    return text.startsWith(search.toLowerCase().trim()) ? 1 : 0.5;
+    return text.startsWith(query.trim()) ? 1 : 0.5;
 }
+
+/** A copy of the search on the page, as the ⌘K listener sees it. */
+type Copy = {
+    button: () => HTMLElement | null;
+    isOpen: () => boolean;
+    setOpen: (open: boolean) => void;
+};
+
+/*
+ * The copies on the page that open on ⌘K, in the order they mounted. One
+ * listener serves them all, so one ⌘K opens one dialog, as when a header
+ * and a mobile menu each hold a copy and CSS hides one of them. An open
+ * copy closes. Otherwise the first copy whose button is on screen opens, or
+ * the first copy when none is: a button hidden by `display: none` has no box.
+ */
+const copies: Copy[] = [];
+
+function onScreen(element: HTMLElement | null): boolean {
+    return element !== null && element.getClientRects().length > 0;
+}
+
+function onKey(event: KeyboardEvent) {
+    // A keydown can come with no key, such as the one Chrome's autofill sends.
+    if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) {
+        return;
+    }
+
+    const open = copies.find((copy) => copy.isOpen());
+    const copy = open ?? copies.find((each) => onScreen(each.button())) ?? copies[0];
+
+    if (copy) {
+        event.preventDefault();
+        copy.setOpen(!open);
+    }
+}
+
+function listenFor(copy: Copy): () => void {
+    copies.push(copy);
+
+    if (copies.length === 1) {
+        window.addEventListener('keydown', onKey);
+    }
+
+    return () => {
+        copies.splice(copies.indexOf(copy), 1);
+
+        if (copies.length === 0) {
+            window.removeEventListener('keydown', onKey);
+        }
+    };
+}
+
+/** Whether the reader is on an Apple device, whose shortcut is ⌘K rather than Ctrl K. */
+function onApple(): boolean {
+    const browser = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const platform = (browser.userAgentData?.platform || browser.platform || '').toLowerCase();
+
+    return ['mac', 'iphone', 'ipad', 'ipod'].some((name) => platform.includes(name));
+}
+
+const unchanging = () => () => {};
+
+const ITEM =
+    'relative flex cursor-default items-center gap-2 rounded-[2px] px-2 py-2.5 text-sm text-docs-ink select-none data-[selected=true]:bg-docs-surface data-[selected=true]:outline-2 data-[selected=true]:-outline-offset-2 data-[selected=true]:outline-docs-accent [&_svg]:size-4 [&_svg]:shrink-0';
 
 /**
  * Search over the page titles and headings of the current docs version.
- * Opens with ⌘K or Ctrl+K. Going to a result goes through the host's router.
+ * Opens from its button, or with ⌘K or Ctrl+K; a page can hold several
+ * copies, and one ⌘K opens one. Going to a result goes through the host's
+ * router, which follows only web pages. Drawn light, in the docs colours.
  */
 export function DocsSearch({ pages, version, listen = true, className }: DocsSearchProps) {
     const [open, setOpen] = useState(false);
     const { navigate } = useDocsRouter();
+    const button = useRef<HTMLButtonElement>(null);
+    const opened = useRef(open);
+    // The server cannot know the reader's keys: it renders ⌘K, and the reader's own follow on hydration.
+    const apple = useSyncExternalStore(unchanging, onApple, () => true);
+
+    useEffect(() => {
+        opened.current = open;
+    }, [open]);
 
     useEffect(() => {
         if (!listen) {
             return;
         }
 
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                setOpen((value) => !value);
-            }
-        };
-
-        window.addEventListener('keydown', onKey);
-
-        return () => window.removeEventListener('keydown', onKey);
+        return listenFor({ button: () => button.current, isOpen: () => opened.current, setOpen });
     }, [listen]);
 
     const go = (url: string) => {
@@ -83,64 +147,90 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
     };
 
     return (
-        <>
-            <button
-                type="button"
-                onClick={() => setOpen(true)}
-                className={cn(
-                    'flex h-10 items-center gap-2.5 rounded-[2px] border border-docs-line bg-white px-3 text-sm text-docs-body transition-colors hover:border-docs-ink/40',
-                    className,
-                )}
-            >
-                <Search className="size-4" aria-hidden="true" />
-                <span className="flex-1 text-left">Search docs</span>
-                <kbd className="hidden rounded-[2px] border border-docs-line bg-docs-surface px-1.5 font-mono text-[11px] sm:inline">
-                    ⌘K
-                </kbd>
-            </button>
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="top-[15vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-xl">
-                    <DialogTitle className="sr-only">Search the docs</DialogTitle>
-                    <DialogDescription className="sr-only">
+        <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+            <DialogPrimitive.Trigger asChild>
+                <button
+                    ref={button}
+                    type="button"
+                    aria-keyshortcuts="Meta+K Control+K"
+                    className={cn(
+                        'not-prose flex h-10 items-center gap-2.5 rounded-[2px] border border-docs-line bg-white px-3 text-sm text-docs-body transition-colors hover:border-docs-ink/40 focus-visible:outline-offset-2',
+                        FOCUS_OUTLINE,
+                        className,
+                    )}
+                >
+                    <Search className="size-4" aria-hidden="true" />
+                    <span className="flex-1 text-left">Search docs</span>
+                    <kbd className="hidden rounded-[2px] border border-docs-line bg-docs-surface px-1.5 font-mono text-[11px] text-docs-body sm:inline">
+                        {apple ? '⌘K' : 'Ctrl K'}
+                    </kbd>
+                </button>
+            </DialogPrimitive.Trigger>
+            <DialogPrimitive.Portal>
+                <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border border-docs-line bg-white text-docs-ink shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
+                    <DialogPrimitive.Title className="sr-only">Search the docs</DialogPrimitive.Title>
+                    <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}
-                    </DialogDescription>
-                    <Command
-                        filter={match}
-                        className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]]:px-2 [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-2.5"
-                    >
-                        <CommandInput placeholder={`Search the ${version} docs…`} />
-                        <CommandList className="max-h-[min(420px,60vh)]">
-                            <CommandEmpty>No pages or headings match.</CommandEmpty>
+                    </DialogPrimitive.Description>
+                    <CommandPrimitive filter={docsSearchFilter} className="flex flex-col">
+                        <div className="flex items-center gap-2 border-b border-docs-line px-3">
+                            <Search className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                            <CommandPrimitive.Input
+                                placeholder={`Search the ${version} docs…`}
+                                className={cn(
+                                    'h-12 w-full min-w-0 bg-transparent text-sm text-docs-ink placeholder:text-slate-500 focus-visible:-outline-offset-2',
+                                    FOCUS_OUTLINE,
+                                )}
+                            />
+                            <DialogPrimitive.Close
+                                className={cn(
+                                    'flex size-7 flex-none items-center justify-center rounded-[2px] text-slate-500 hover:text-docs-ink focus-visible:outline-offset-0',
+                                    FOCUS_OUTLINE,
+                                )}
+                            >
+                                <X className="size-4" aria-hidden="true" />
+                                <span className="sr-only">Close</span>
+                            </DialogPrimitive.Close>
+                        </div>
+                        <CommandPrimitive.List className="max-h-[min(420px,60vh)] scroll-py-1 overflow-x-hidden overflow-y-auto">
+                            <CommandPrimitive.Empty className="py-6 text-center text-sm text-docs-body">
+                                No pages or headings match.
+                            </CommandPrimitive.Empty>
                             {pages.map((page) => (
-                                <CommandGroup key={page.url} heading={page.title}>
-                                    <CommandItem
+                                <CommandPrimitive.Group
+                                    key={page.url}
+                                    heading={<span className="text-slate-500">{page.title}</span>}
+                                    className="px-2 py-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium"
+                                >
+                                    <CommandPrimitive.Item
                                         value={page.url}
                                         keywords={[page.title, page.group]}
                                         onSelect={() => go(page.url)}
+                                        className={ITEM}
                                     >
-                                        <FileText aria-hidden="true" />
+                                        <FileText aria-hidden="true" className="text-slate-500" />
                                         <span>{page.title}</span>
-                                        <span className="ml-auto text-xs text-muted-foreground">
-                                            {page.group}
-                                        </span>
-                                    </CommandItem>
+                                        <span className="ml-auto text-xs text-slate-500">{page.group}</span>
+                                    </CommandPrimitive.Item>
                                     {page.headings.map((heading) => (
-                                        <CommandItem
+                                        <CommandPrimitive.Item
                                             key={heading.url}
                                             value={heading.url}
                                             keywords={[heading.title]}
                                             onSelect={() => go(heading.url)}
+                                            className={ITEM}
                                         >
-                                            <Hash aria-hidden="true" />
+                                            <Hash aria-hidden="true" className="text-slate-500" />
                                             <span>{heading.title}</span>
-                                        </CommandItem>
+                                        </CommandPrimitive.Item>
                                     ))}
-                                </CommandGroup>
+                                </CommandPrimitive.Group>
                             ))}
-                        </CommandList>
-                    </Command>
-                </DialogContent>
-            </Dialog>
-        </>
+                        </CommandPrimitive.List>
+                    </CommandPrimitive>
+                </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
     );
 }

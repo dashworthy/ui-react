@@ -380,6 +380,25 @@ of the sidebar on a page, such as a desktop one and a mobile one, follows the re
 site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
 two keep their choices apart.
 
+### Search
+
+`DocsSearch` searches a version's page titles, groups and headings. Pass `pages`, each with its
+`title`, `group`, `url` and `headings` (each a `title` and a `url` with its hash). The button opens
+it, and so do ⌘K and Ctrl+K. The button shows the reader's own keys, and before hydration it shows
+⌘K. A result matches when every word typed is in its title, and titles that start with the query
+come first.
+
+```tsx
+<DocsSearch pages={searchPages} version="0.x" />
+```
+
+A page can hold several copies, such as one in the header and one in a mobile menu. One ⌘K opens
+one copy's dialog: the copy whose button is on screen, as a copy hidden with `display: none` has
+none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
+result goes there through the router's `navigate`, which follows only web pages, so a result
+whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
+other docs components.
+
 ## Develop
 
 ```bash

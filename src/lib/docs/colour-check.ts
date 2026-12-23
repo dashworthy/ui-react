@@ -358,3 +358,45 @@ export function outlinesBelow(root: Element): string[] {
         ];
     });
 }
+
+/** The shadcn theme's colour names, which .dark turns dark. */
+const THEME_COLOUR =
+    /^(?:bg|text|border(?:-[xytrbl])?|ring|ring-offset|outline|fill|stroke|divide|caret|accent|decoration|shadow|from|via|to)-(?:background|foreground|card|popover|primary|secondary|muted|accent|destructive|border|input|ring|sidebar|chart|success|info|warning)(?:-[\w-]+)?(?:\/\d+)?$/;
+
+/** A border width utility, such as `border` or `border-b-2`, which takes the theme's --border unless a colour is set. */
+const BORDER_WIDTH = /^border(?:-[xytrbl])?(?:-\d+)?$/;
+
+/**
+ * Every class under `root`, and on it, that draws in the shadcn theme's
+ * colours rather than the docs': a theme colour such as `bg-popover`, a
+ * `dark:` class, or a border with no colour of its own, which takes the
+ * theme's --border. The docs components are drawn light, so each is a place
+ * where .dark would darken them.
+ */
+export function themeColourClasses(root: Element): string[] {
+    const found = new Set<string>();
+
+    for (const element of [root, ...root.querySelectorAll('*')]) {
+        const names = classOf(element).split(/\s+/).filter(Boolean);
+        const parts = names.map(split);
+
+        for (const [index, { variants, utility }] of parts.entries()) {
+            if (variants.includes('dark') || THEME_COLOUR.test(utility)) {
+                found.add(names[index]);
+            }
+        }
+
+        const width = parts.some(({ variants, utility }) => variants.length === 0 && BORDER_WIDTH.test(utility));
+        const colour = parts.some(
+            ({ utility }) =>
+                /^border(?:-[xytrbl])?-(?:transparent|current|inherit)$/.test(utility) ||
+                colourClasses(`${utility.replace(/^border-[xytrbl]-/, 'border-')}`, 'border').length > 0,
+        );
+
+        if (width && !colour) {
+            found.add(`${names.filter((name) => BORDER_WIDTH.test(split(name).utility)).join(' ')} (no border colour)`);
+        }
+    }
+
+    return [...found];
+}
