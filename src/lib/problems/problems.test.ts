@@ -278,6 +278,14 @@ describe('problemLineMarkers', () => {
         ]);
     });
 
+    it('gives markers only for whole lines from 1', () => {
+        const lines = [0, -1, NaN, 1.5, null, '__proto__', '3', Infinity, 2 ** 53, 2];
+
+        expect(problemLineMarkers(lines.map((line) => ({ severity: 'error', message: 'm', line }) as unknown as Problem))).toEqual([
+            { line: 2, severity: 'error', message: 'm' },
+        ]);
+    });
+
     it('marks a line whose problem has a level it does not know as an error', () => {
         expect(problemLineMarkers([{ severity: 'notice', message: 'm', line: 2 } as unknown as Problem])[0].severity).toBe('error');
     });

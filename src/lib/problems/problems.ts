@@ -149,20 +149,29 @@ export function problemsSummary({ total, errors, warnings }: ProblemCounts): str
     return `${plural(total, 'problem')}: ${plural(errors, 'error')}, ${plural(warnings, 'warning')}`;
 }
 
+/** A problem's line, when it is a whole number from 1; anything else from JSON or a cast is no line. */
+export function lineOf(problem: Pick<Problem, 'line'>): number | undefined {
+    const { line } = problem;
+
+    return Number.isSafeInteger(line) && line! >= 1 ? line : undefined;
+}
+
 /**
- * The line markers for the problems that have a line, in their order, each message led by its
+ * The line markers for the problems that have a line, a whole number from 1, in their order, each message led by its
  * field: the `{ line, severity, message }` a text view marks its lines with.
  */
 export function problemLineMarkers(problems: readonly Problem[]): ProblemLineMarker[] {
-    return problems.flatMap((problem) =>
-        problem.line === undefined
+    return problems.flatMap((problem) => {
+        const line = lineOf(problem);
+
+        return line === undefined
             ? []
             : [
                   {
-                      line: problem.line,
+                      line,
                       severity: severityOf(problem),
                       message: problem.field ? `${problem.field}: ${problem.message}` : problem.message,
                   },
-              ],
-    );
+              ];
+    });
 }

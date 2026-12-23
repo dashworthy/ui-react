@@ -279,7 +279,8 @@ A `Problem` is `{ severity, message }`, with what else you have:
   right-to-left name cannot reorder the text beside it. Bidi controls and zero-width characters in
   them show as marks, such as `⟨U+202E⟩`, so a name cannot turn a message round or pass for another.
 - **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
-  problem with a line, its field before its message, for a text view's markers.
+  problem with a line, its field before its message, for a text view's markers. A line counts
+  only when it is a whole number from 1, here and in the list.
 - **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
   and `onOpenChange` to hold it yourself), and the count stays in view.
 - **Long lists.** The list draws the first 500 problems, counted across the groups, and a

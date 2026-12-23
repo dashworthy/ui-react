@@ -231,6 +231,15 @@ describe('ProblemsList', () => {
         expect(document.body.textContent).not.toMatch(/undefined/);
     });
 
+    it('shows a line only when it is a whole number from 1', () => {
+        const lines = [0, -1, NaN, 1.5, null, '3', Infinity, 7];
+
+        render(<ProblemsList problems={lines.map((line, index) => ({ severity: 'error', message: `M${index}.`, line }) as unknown as Problem)} />);
+
+        expect(screen.getAllByText(/^line/)).toHaveLength(1);
+        expect(screen.getByText('line 7')).toBeInTheDocument();
+    });
+
     it('shows a target with no kind by its label alone', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
 

@@ -1,6 +1,6 @@
 import { ChevronDown, CircleX, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { countProblems, groupProblems, problemsSummary, severityOf } from '../../lib/problems/problems';
+import { countProblems, groupProblems, lineOf, problemsSummary, severityOf } from '../../lib/problems/problems';
 import type { Problem, ProblemGroup, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
@@ -290,6 +290,7 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
     const { word, Icon, variant } = SEVERITY[severityOf(problem)];
     const field = text(problem.field);
     const message = text(problem.message);
+    const line = lineOf(problem);
 
     return (
         // Two columns, so a long message wraps beside its badge rather than under it.
@@ -308,9 +309,9 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
                 )}
                 {message !== undefined && <Data>{message}</Data>}
             </span>
-            {problem.line !== undefined && (
+            {line !== undefined && (
                 // The muted colour is 4.34:1 on the hover's accent in light, so a hovered problem's line takes the accent's own foreground.
-                <span className="col-start-2 text-xs text-muted-foreground group-hover:text-accent-foreground">line {problem.line}</span>
+                <span className="col-start-2 text-xs text-muted-foreground group-hover:text-accent-foreground">line {line}</span>
             )}
         </span>
     );
