@@ -123,6 +123,22 @@ describe('ManagedDataGrid row menu', () => {
         expect(screen.getByRole('button', { name: 'Actions for 2' })).toBeInTheDocument();
     });
 
+    it.each([
+        ['null', null],
+        ['a number', 42],
+        ['an object', { name: 'x' }],
+        ['blank text', '  '],
+    ])("names the button by the row's key when rowLabel gives %s, and never throws", async (_label, given) => {
+        renderGrid({ rowLabel: () => given as unknown as string });
+        await screen.findByText(SAMPLE_PEOPLE[0]);
+
+        expect(screen.getAllByRole('button', { name: /^Actions for / }).map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Actions for 1',
+            'Actions for 2',
+            'Actions for 3',
+        ]);
+    });
+
     it('keeps the menu out of the Columns menu, and draws no button for a grid without rowActions', async () => {
         const { user } = renderGrid({ rowActions: undefined });
 

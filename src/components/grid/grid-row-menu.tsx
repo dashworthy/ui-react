@@ -21,8 +21,10 @@ const ITEM_STEPS: Partial<Record<string, FocusStep>> = {
 
 const ITEM = '[role="menuitem"]:not([data-disabled])';
 
-/** `text` cut to `max` characters with an ellipsis, never through a surrogate pair. */
-function boundedLabel(text: string, max: number = ROW_LABEL_MAX_LENGTH): string {
+/** `label` as text, cut to `max` characters with an ellipsis, never through a surrogate pair. A label that is not text never throws. */
+function boundedLabel(label: unknown, max: number = ROW_LABEL_MAX_LENGTH): string {
+    const text = typeof label === 'string' ? label : String(label ?? '');
+
     if (text.length <= max) {
         return text;
     }

@@ -187,7 +187,8 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     rowActions?: (row: Row) => RowMenuItem<Row>[];
     /**
      * What a row's ⋯ button is named for, "Actions for <label>", such as the
-     * person's name. Without it, the row's key.
+     * person's name. Without it, or when it gives no text or blank text, the
+     * row's key.
      */
     rowLabel?: (row: Row) => string;
 };
@@ -506,10 +507,14 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
             rowActions
                 ? {
                       items: rowActions as (row: GridRow) => RowMenuItem<GridRow>[],
-                      label: (row: GridRow) =>
-                          rowLabel
-                              ? rowLabel(row as Row)
-                              : String(row[keyField] ?? ''),
+                      // A label that is not text, or is blank, gives way to the row's key, so a host's bad value never throws.
+                      label: (row: GridRow) => {
+                          const given: unknown = rowLabel?.(row as Row);
+
+                          return typeof given === 'string' && given.trim() !== ''
+                              ? given
+                              : String(row[keyField] ?? '');
+                      },
                   }
                 : null,
         [rowActions, rowLabel, keyField],
