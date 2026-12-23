@@ -80,14 +80,25 @@ describe('CodeView', () => {
         expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.');
     });
 
-    it('says when the code could not be copied', async () => {
+    it('says when the code could not be copied, and gives the real code selected in a box to copy by hand', async () => {
+        const code = `${FLOW}run: npm test\u202e # x\n`;
         stubClipboard(() => Promise.reject(new Error('denied')));
-        render(<CodeView code={FLOW} label="flow" />);
+        render(<CodeView code={code} label="flow" highlightLines={[1]} />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-        expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy. Select the code and copy it instead.");
+        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' }) as HTMLTextAreaElement;
+
+        expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy. The code is selected in the box below: press Ctrl+C or ⌘C to copy it.");
         expect(screen.getByRole('button', { name: "Couldn't copy" })).toBeVisible();
+        expect(box).toHaveAttribute('readonly');
+        expect(box.value).toBe(code);
+        expect(box).toHaveFocus();
+        expect([box.selectionStart, box.selectionEnd]).toEqual([0, code.length]);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Close the box' }));
+
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     });
 
     it('says the code could not be copied where the browser has no clipboard', async () => {
@@ -96,6 +107,7 @@ describe('CodeView', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
         expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy.");
+        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
     });
 
     it('goes back to Copy a moment after copying', async () => {
@@ -115,6 +127,27 @@ describe('CodeView', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('keeps every annotation out of a selection of the code: the table header, "(highlighted)", markers and messages', () => {
+        const { container } = render(
+            <CodeView
+                code={'a: 1\u202e\rb: 2\n'}
+                label="flow"
+                highlightLines={[1]}
+                markers={[
+                    { line: 1, severity: 'error', message: 'bad' },
+                    { line: 9, severity: 'info', message: 'past the end' },
+                ]}
+            />,
+        );
+        const selectable = (node: Element) => !node.closest('.select-none');
+
+        expect(selectable(container.querySelector('thead')!)).toBe(false);
+        expect(selectable(screen.getByText('(highlighted)'))).toBe(false);
+        expect([...container.querySelectorAll('[data-hidden-character]')].filter(selectable)).toEqual([]);
+        expect([...container.querySelectorAll('tr[data-marker]')].filter(selectable)).toEqual([]);
+        expect(selectable(screen.getAllByRole('cell')[1])).toBe(true);
     });
 
     it('hides the copy button when asked', () => {

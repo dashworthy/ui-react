@@ -54,7 +54,7 @@ function MarkerNote({ marker, className }: { marker: CodeMarker; className?: str
     const { word, Icon, className: severityClass } = SEVERITY[marker.severity];
 
     return (
-        <div className={cn('flex items-start gap-1.5 rounded-sm border-l-2 px-2 py-1 font-sans text-foreground', severityClass, className)}>
+        <div className={cn('flex select-none items-start gap-1.5 rounded-sm border-l-2 px-2 py-1 font-sans text-foreground', severityClass, className)}>
             <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
             <span>
                 <span className="sr-only">{word}:</span> <Visible text={marker.message} />
@@ -66,7 +66,7 @@ function MarkerNote({ marker, className }: { marker: CodeMarker; className?: str
 /** A marker's message in a row of its own, under the line it is about. */
 function MarkerRow({ marker, wrap }: { marker: CodeMarker; wrap: boolean }) {
     return (
-        <tr data-marker={marker.severity}>
+        <tr data-marker={marker.severity} className="select-none">
             <td />
             <td className={cn('py-1 pr-4', wrap ? 'whitespace-normal' : 'whitespace-nowrap')}>
                 <MarkerNote marker={marker} />
@@ -78,7 +78,7 @@ function MarkerRow({ marker, wrap }: { marker: CodeMarker; wrap: boolean }) {
 /** The row that stands for the messages past MAX_MESSAGES_PER_LINE on one line, or after the code. */
 function MoreMessagesRow({ count, where }: { count: number; where: string }) {
     return (
-        <tr data-marker="more">
+        <tr data-marker="more" className="select-none">
             <td />
             <td className="py-1 pr-4 font-sans text-code-line-number">
                 {count.toLocaleString('en-US')} more messages {where}
@@ -119,6 +119,10 @@ export function CodeView({
     const lines = useMemo(() => codeLines(code, language), [code, language]);
     const [wrap, setWrap] = useState(defaultWrap);
     const { state, copy } = useCopy(code);
+    // Counts the failed copies the box below the header is open for, so each one selects the code again.
+    const [byHand, setByHand] = useState(0);
+    const byHandBox = useRef<HTMLTextAreaElement>(null);
+    const copyButton = useRef<HTMLButtonElement>(null);
     const rowsByLine = useRef(new Map<number, HTMLTableRowElement>());
     const region = useRef<HTMLDivElement>(null);
     const scrolledTo = useRef<number | undefined>(undefined);
@@ -169,7 +173,31 @@ export function CodeView({
         scrolledTo.current = scrollToLine;
     }, [scrollToLine, lines]);
 
-    const status = state === 'copied' ? 'Copied to the clipboard.' : state === 'failed' ? "Couldn't copy. Select the code and copy it instead." : '';
+    // Where the clipboard refuses the code, the real code is given selected in a read-only box, as
+    // a selection of the view itself could carry what the view adds to show hidden characters.
+    useEffect(() => {
+        if (byHand > 0) {
+            byHandBox.current?.focus();
+            byHandBox.current?.setSelectionRange(0, byHandBox.current.value.length);
+        }
+    }, [byHand]);
+
+    const copyCode = async () => {
+        if (!(await copy())) {
+            setByHand((count) => count + 1);
+        }
+    };
+    const closeByHand = () => {
+        setByHand(0);
+        copyButton.current?.focus();
+    };
+
+    const status =
+        state === 'copied'
+            ? 'Copied to the clipboard.'
+            : state === 'failed'
+              ? "Couldn't copy. The code is selected in the box below: press Ctrl+C or ⌘C to copy it."
+              : '';
 
     return (
         <div className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
@@ -185,7 +213,7 @@ export function CodeView({
                         </Toggle>
                     )}
                     {copyable && (
-                        <Button variant="ghost" size="sm" onClick={() => void copy()}>
+                        <Button ref={copyButton} variant="ghost" size="sm" onClick={() => void copyCode()}>
                             {state === 'copied' ? <Check aria-hidden /> : state === 'failed' ? <CircleX aria-hidden /> : <Copy aria-hidden />}
                             {state === 'copied' ? 'Copied' : state === 'failed' ? "Couldn't copy" : 'Copy'}
                         </Button>
@@ -195,6 +223,24 @@ export function CodeView({
                     {status}
                 </span>
             </div>
+            {byHand > 0 && (
+                <div className="flex flex-col gap-1 border-b px-3 py-2">
+                    <textarea
+                        ref={byHandBox}
+                        readOnly
+                        aria-label="The code, to copy by hand"
+                        value={code}
+                        rows={Math.min(8, Math.max(2, lines.length))}
+                        wrap="off"
+                        spellCheck={false}
+                        onKeyDown={(event) => event.key === 'Escape' && closeByHand()}
+                        className="w-full resize-y rounded-sm border bg-background px-2 py-1 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-foreground"
+                    />
+                    <Button variant="outline" size="sm" className="self-end" onClick={closeByHand}>
+                        Close the box
+                    </Button>
+                </div>
+            )}
             <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} />
             <div
                 ref={region}
@@ -215,7 +261,7 @@ export function CodeView({
                     </div>
                 ) : (
                     <table aria-labelledby={labelId} data-wrap={String(wrap)} className="w-full border-collapse font-mono text-xs leading-5 [tab-size:4]">
-                        <thead className="sr-only">
+                        <thead className="sr-only select-none">
                             <tr>
                                 <th scope="col">Line</th>
                                 <th scope="col">Code</th>
@@ -249,7 +295,7 @@ export function CodeView({
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
                                                 <CodeTokens tokens={tokens} />
                                                 {carriageReturns.has(number) && <CarriageReturnMarker />}
-                                                {isHighlighted && <span className="sr-only"> (highlighted)</span>}
+                                                {isHighlighted && <span className="sr-only select-none"> (highlighted)</span>}
                                             </td>
                                         </tr>
                                         {markerRows(lineMarkers, wrap, `on line ${number}`, 'line')}

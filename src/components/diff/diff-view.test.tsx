@@ -289,6 +289,18 @@ const tags = (text: string) => [...text].map((char) => String.fromCodePoint(0xe0
 const markersIn = (root: ParentNode) => [...root.querySelectorAll('[data-hidden-character]')];
 const WARNING = /hidden or bidirectional Unicode characters/;
 
+describe('DiffView and a selection of its text', () => {
+    it('keeps the table header, the change words and the newline note out of a selection', () => {
+        const { container } = render(<DiffView oldText={'a\nb'} newText={'a\nc\u202e'} oldLabel="v6" newLabel="v7" />);
+        const selectable = (node: Element) => !node.closest('.select-none');
+
+        expect(selectable(container.querySelector('thead')!)).toBe(false);
+        expect(screen.getAllByText(/^(added|removed)$/).filter(selectable)).toEqual([]);
+        expect(screen.getAllByText('No newline at end of file').filter(selectable)).toEqual([]);
+        expect([...container.querySelectorAll('[data-hidden-character]')].filter(selectable)).toEqual([]);
+    });
+});
+
 describe('DiffView and what a text can hide', () => {
     it('shows a key that a lone carriage return hides in a prompt as an added line, marks it, and warns', () => {
         const { container } = render(

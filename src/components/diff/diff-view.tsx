@@ -105,7 +105,7 @@ function LineCode({ line, sides }: { line: DiffLine; sides: Sides }) {
             {line.kind !== 'equal' && line.noNewline && (
                 <>
                     {' '}
-                    <span className="font-sans text-code-line-number italic">No newline at end of file</span>
+                    <span className="select-none font-sans text-code-line-number italic">No newline at end of file</span>
                 </>
             )}
         </>
@@ -115,7 +115,7 @@ function LineCode({ line, sides }: { line: DiffLine; sides: Sides }) {
 /** A row that stands for folded unchanged lines, with a button that shows them. */
 function FoldRow({ count, columns, onShow }: { count: number; columns: number; onShow: () => void }) {
     return (
-        <tr className="bg-muted/50">
+        <tr className="select-none bg-muted/50">
             <td colSpan={columns} className="px-2 py-0.5">
                 <button
                     type="button"
@@ -239,7 +239,7 @@ export function DiffView({
 
     return (
         <div ref={rootRef} className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
-            <span id={nameId} className="sr-only">
+            <span id={nameId} className="sr-only select-none">
                 Changes
                 {label && (
                     <>
@@ -297,7 +297,7 @@ export function DiffView({
                         className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
                     >
                         <table aria-labelledby={nameId} data-mode={shown} className="w-full border-collapse font-mono text-xs leading-5 [tab-size:4]">
-                            <thead className="sr-only">
+                            <thead className="sr-only select-none">
                                 {shown === 'unified' ? (
                                     <tr>
                                         <th scope="col">
