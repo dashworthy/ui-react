@@ -17,8 +17,8 @@ import {
     windowOf,
 } from '../../lib/runs/lanes';
 import type { LanesWindow, SpanPlace } from '../../lib/runs/lanes';
-import { statusAccentClass, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
-import { cutText, plainText } from '../../lib/runs/text';
+import { isKnownStatus, statusAccentClass, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
+import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
@@ -194,6 +194,22 @@ function sentence(text: string): string {
     return /[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 }
 
+/** How the host's text is set in a sentence: as it is for a screen reader, or isolated for a title (see `isolate`). */
+type Wrap = (text: string) => string;
+
+const asIs: Wrap = (text) => text;
+
+/**
+ * A sentence of the lanes' own `lead` words and the host's `data`, without
+ * bidirectional controls, set by `wrap`, and a full stop unless the data
+ * already ends a sentence.
+ */
+function said(lead: string, data: string, wrap: Wrap, after = ''): string {
+    const text = plainText(data).trim();
+
+    return `${lead}${wrap(text)}${after}${after === '' && /[.?!]$/.test(text) ? '' : '.'}`;
+}
+
 /**
  * A block's time, as a person reads it: its start and end, dated when they
  * fall on different days in `timeZone`, the end of a live block being now,
@@ -243,37 +259,81 @@ const ordinal = (value: unknown): number | null => (typeof value === 'number' &&
  * What a block says beyond its name, in sentences: its status, its time, how
  * it falls against the window, its visit and attempt, its activity, who
  * handed it work and from which lane, and what it asks or why it failed.
- * Without bidirectional controls, as it is a title and what a screen
- * reader hears.
+ * Without bidirectional controls, as a screen reader hears it (`spoken`),
+ * and with the host's text isolated, as its title shows it (`title`).
  */
-function describeBlock(entry: Entry, span: RunSpan | null, clip: Clip, timeZone: string | undefined, hasNow: boolean): string {
+function describeBlock(
+    entry: Entry,
+    span: RunSpan | null,
+    clip: Clip,
+    timeZone: string | undefined,
+    hasNow: boolean,
+): { spoken: string; title: string } {
     const { block, lane, giver } = entry;
     const [visitNumber, attemptNumber] = [ordinal(block.visit), ordinal(block.attempt)];
     const visit = [
         visitNumber !== null ? `visit ${visitNumber}` : null,
         attemptNumber !== null ? `attempt ${attemptNumber}` : null,
     ].filter((part): part is string => part !== null);
-    const handoffText = block.handoff?.text ? `: ${block.handoff.text}` : '';
-    const handoff = block.handoff
-        ? giver
-            ? `Handed work by ${giver.block.name}${giver.lane.id === lane.id ? '' : `, in ${giver.lane.name}`}${handoffText}`
-            : block.handoff.text
-              ? `Handed work${handoffText}`
-              : null
-        : null;
+    const time = span ? timeText(span, timeZone, hasNow) : null;
+    const handoffText = plainText(block.handoff?.text);
+    const [activity, reason] = [plainText(block.activity), plainText(block.reason)];
+    const say = (wrap: Wrap) => {
+        const status = isKnownStatus(block.status) ? statusLabel(block.status) : wrap(statusLabel(block.status));
+        const handoff = block.handoff
+            ? giver
+                ? `Handed work by ${wrap(plainText(nodeName(giver.block)))}${giver.lane.id === lane.id ? '' : `, in ${wrap(plainText(nodeName(giver.lane)))}`}`
+                : handoffText
+                  ? 'Handed work'
+                  : null
+            : null;
+        const sentences = [
+            `${status}.`,
+            time,
+            clip === null ? null : WINDOW_TEXT[clip],
+            visit.length > 0 ? sentence(visit.join(', ').replace(/^./, (first) => first.toUpperCase())) : null,
+            activity ? said('', activity, wrap) : null,
+            handoff === null ? null : handoffText ? said(`${handoff}: `, handoffText, wrap) : `${handoff}.`,
+            reason && block.status === 'needs-person' ? said('Asks: ', reason, wrap) : null,
+            reason && block.status === 'failed' ? said('Why: ', reason, wrap) : null,
+        ];
 
-    const sentences = [
-        `${statusLabel(block.status)}.`,
-        span ? timeText(span, timeZone, hasNow) : null,
-        clip === null ? null : WINDOW_TEXT[clip],
-        visit.length > 0 ? sentence(visit.join(', ').replace(/^./, (first) => first.toUpperCase())) : null,
-        block.activity ? sentence(block.activity) : null,
-        handoff ? sentence(handoff) : null,
-        block.reason && block.status === 'needs-person' ? sentence(`Asks: ${block.reason}`) : null,
-        block.reason && block.status === 'failed' ? sentence(`Why: ${block.reason}`) : null,
-    ];
+        return sentences.filter((part): part is string => part !== null).join(' ');
+    };
 
-    return plainText(sentences.filter((part): part is string => part !== null).join(' '));
+    return { spoken: say(asIs), title: say(isolate) };
+}
+
+/** True outside a production build: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
+function isDevelopment(): boolean {
+    try {
+        return process.env.NODE_ENV !== 'production';
+    } catch {
+        return true;
+    }
+}
+
+/** How many of the ids given twice the development warning names, as #26's tree names. */
+const DUPLICATES_NAMED = 20;
+
+/** The controls and the bidirectional characters, which the warning writes as escapes. */
+const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
+function quotedId(id: string): string {
+    const escaped = id
+        .replace(/["\\]/g, '\\$&')
+        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    return `"${escaped}"`;
+}
+
+/** The ids named, the first 20, and how many more. */
+function namedIds(ids: readonly string[]): string {
+    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
+    const more = ids.length - named.length;
+
+    return `${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''}`;
 }
 
 /** Each lane's track, by lane id: its top and height inside the lanes' body, for drawing handoffs. */
@@ -415,13 +475,14 @@ const Block = memo(function RunLanesBlock({
     const { block, key } = entry;
     const ref = useCallback((element: HTMLElement | null) => register(key, element), [register, key]);
     const description = describeBlock(entry, span, clip, timeZone, hasNow);
+    const name = nodeName(block);
     const Icon = statusIcon(block.status);
     const live = span?.live === true;
 
     if (from === null || to === null || clip === 'before' || clip === 'after') {
         return (
             <li data-block-id={key} data-status={block.status} data-outside="true" className="sr-only">
-                {plainText(block.name)}. {description}
+                {plainText(name)}. {description.spoken}
             </li>
         );
     }
@@ -455,7 +516,7 @@ const Block = memo(function RunLanesBlock({
                 lit && 'inset-ring-2 inset-ring-info-line',
             )}
         >
-            <div title={`${plainText(block.name)}. ${description}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
+            <div title={`${isolate(plainText(name))}. ${description.title}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
                 {clippedStart ? (
                     <ChevronLeftIcon aria-hidden="true" data-part="started-earlier" className="-ml-1 size-3.5 shrink-0" />
                 ) : null}
@@ -464,9 +525,9 @@ const Block = memo(function RunLanesBlock({
                     className={cn('size-3.5 shrink-0', block.status === 'running' && 'motion-safe:animate-spin')}
                 />
                 <span data-part="name" className="truncate text-xs font-medium">
-                    <Isolated>{block.name}</Isolated>
+                    <Isolated>{name}</Isolated>
                 </span>
-                <span className="sr-only">. {description}</span>
+                <span className="sr-only">. {description.spoken}</span>
             </div>
             {live ? (
                 <span aria-hidden="true" data-part="growing" className={cn('absolute inset-y-0 right-0 w-1', growingEdgeOf(block.status))} />
@@ -492,6 +553,8 @@ function Decision({
 }) {
     const { entry, place } = placed;
     const { block, lane } = entry;
+    const name = nodeName(block);
+    const reason = dataText(block.reason);
     const answer = (choice: RunAnswer) => {
         onAnswer!(block, choice, lane);
         onAnswered(entry.key);
@@ -506,20 +569,20 @@ function Decision({
         >
             <p aria-hidden="true" className="min-w-0 flex-1">
                 <span className="font-medium">
-                    <Isolated>{block.name}</Isolated>
+                    <Isolated>{name}</Isolated>
                 </span>{' '}
-                asks: {typeof block.reason === 'string' && block.reason ? <Isolated>{block.reason}</Isolated> : 'It does not say what it asks.'}
+                asks: {plainText(reason) ? <Isolated>{reason}</Isolated> : 'It does not say what it asks.'}
             </p>
             {onAnswer ? (
                 <span className="flex gap-1">
-                    <Button size="sm" className="h-7 px-2 text-xs" aria-label={`Approve ${plainText(block.name)}`} onClick={() => answer('approve')}>
+                    <Button size="sm" className="h-7 px-2 text-xs" aria-label={`Approve ${plainText(name)}`} onClick={() => answer('approve')}>
                         Approve
                     </Button>
                     <Button
                         size="sm"
                         variant="outline"
                         className="h-7 px-2 text-xs"
-                        aria-label={`Reject ${plainText(block.name)}`}
+                        aria-label={`Reject ${plainText(name)}`}
                         onClick={() => answer('reject')}
                     >
                         Reject
@@ -573,7 +636,7 @@ export function RunLanes({
     className,
 }: RunLanesProps) {
     const idBase = useId();
-    const { lanes } = useMemo(() => cleanLanes(given), [given]);
+    const { lanes, duplicates } = useMemo(() => cleanLanes(given), [given]);
     const extent = useMemo(() => lanesExtent(lanes), [lanes]);
     const now = useNow(extent.hasLive, clock);
     const hasNow = now !== null;
@@ -638,23 +701,53 @@ export function RunLanes({
      | The lanes' blocks as one tree, so the handoff light of ./run-tree
      | serves them as well. The tree keeps the first node of each id, so it
      | holds the blocks alone, under a root whose id no block has, and the
-     | run's own id. A handoff is told apart by its giver and moment, not its
-     | words, so one whose text grows is the same handoff. Lanes that hold
-     | no block are a run of their own, so the first data after them is
-     | history, not news.
+     | run's own id, so another run is drawn afresh. #26's light tells a
+     | handoff apart by its giver and moment, not its words, so one whose
+     | text grows is the same handoff, and takes the first data after lanes
+     | drawn empty for history, not news.
      */
     const hasBlocks = byId.size > 0;
     const root = useMemo<RunNode>(
         () => ({
-            id: `${LANES_ROOT_ID}${runId ?? ''}${hasBlocks ? '' : '\u0000empty'}`,
+            id: `${LANES_ROOT_ID}${runId ?? ''}`,
             name: label,
             status: 'done',
-            children: lanes.flatMap((lane) =>
-                lane.blocks.map((block) => ({ ...block, handoff: block.handoff ? { ...block.handoff, text: undefined } : block.handoff })),
-            ),
+            children: lanes.flatMap((lane) => lane.blocks),
         }),
-        [lanes, label, runId, hasBlocks],
+        [lanes, label, runId],
     );
+
+    /*
+     | A development warning, once for each set of ids given twice: it names
+     | the first 20 of each, its controls written as escapes, and counts the
+     | rest, as #26's tree does. A production build does none of this work.
+     */
+    const warned = useRef('');
+
+    useEffect(() => {
+        if ((duplicates.lanes.length === 0 && duplicates.blocks.length === 0) || !isDevelopment()) {
+            return;
+        }
+
+        const [laneIds, blockIds] = [[...new Set(duplicates.lanes)], [...new Set(duplicates.blocks)]];
+        const key = JSON.stringify([laneIds, blockIds]);
+
+        if (key === warned.current) {
+            return;
+        }
+
+        warned.current = key;
+        console.warn(
+            [
+                'RunLanes:',
+                laneIds.length > 0 ? `${namedIds(laneIds)} ${laneIds.length === 1 ? 'is the id' : 'are ids'} of more than one lane.` : null,
+                blockIds.length > 0 ? `${namedIds(blockIds)} ${blockIds.length === 1 ? 'is the id' : 'are ids'} of more than one block.` : null,
+                'Each id keeps its first lane or block, in order; the later ones are left out.',
+            ]
+                .filter(Boolean)
+                .join(' '),
+        );
+    }, [duplicates]);
     const arrivals = useHandoffArrivals(root, HANDOFF_LIGHT_MS);
     const lit = useMemo(() => new Set(arrivals), [arrivals]);
 
@@ -696,10 +789,10 @@ export function RunLanes({
                 .map((key) => current.get(key))
                 .filter((entry): entry is Entry => entry !== undefined)
                 .map(({ block, giver }) => {
-                    const text = block.handoff?.text ? `: ${block.handoff.text}` : '';
+                    const text = plainText(block.handoff?.text);
 
                     return cutText(
-                        plainText(`Handoff ${giver ? `from ${giver.block.name} ` : ''}to ${block.name}${text}.`),
+                        plainText(`Handoff ${giver ? `from ${nodeName(giver.block)} ` : ''}to ${nodeName(block)}${text ? `: ${text}` : ''}.`),
                         ANNOUNCED_LENGTH,
                     );
                 });
@@ -979,38 +1072,39 @@ export function RunLanes({
                         {lanes.length === 0 ? <p className="py-3 text-sm text-muted-foreground">No lanes yet.</p> : null}
                         {lanes.map((lane, laneIndex) => {
                             const nameId = `${idBase}-lane-${laneIndex}`;
+                            const caption = plainText(lane.caption) ? dataText(lane.caption) : '';
                             const decisions = placedLanes[laneIndex].filter(
                                 (placed) =>
                                     placed.entry.block.status === 'needs-person' &&
                                     placed.place !== null &&
-                                    (Boolean(placed.entry.block.reason) || onAnswer !== undefined),
+                                    (plainText(placed.entry.block.reason) !== '' || onAnswer !== undefined),
                             );
 
                             return (
                                 <div
                                     key={lane.id}
                                     role="group"
-                                    aria-label={plainText(lane.name)}
-                                    aria-describedby={lane.caption ? `${nameId}-caption` : undefined}
+                                    aria-label={plainText(nodeName(lane))}
+                                    aria-describedby={caption ? `${nameId}-caption` : undefined}
                                     data-lane-id={lane.id}
                                     className={cn(NAME_COLUMN, 'border-b', LINE)}
                                 >
                                     <div className="sticky left-0 z-[3] flex min-w-0 flex-col justify-center bg-background py-1.5 pr-3">
-                                        <span data-part="lane-name" title={plainText(lane.name)} className="truncate text-sm font-medium">
-                                            <Isolated>{lane.name}</Isolated>
+                                        <span data-part="lane-name" title={plainText(nodeName(lane))} className="truncate text-sm font-medium">
+                                            <Isolated>{nodeName(lane)}</Isolated>
                                         </span>
-                                        {lane.caption ? (
+                                        {caption ? (
                                             <>
                                                 <span
                                                     data-part="lane-caption"
-                                                    title={plainText(lane.caption)}
+                                                    title={plainText(caption)}
                                                     className="truncate text-xs text-muted-foreground"
                                                 >
-                                                    <Isolated>{lane.caption}</Isolated>
+                                                    <Isolated>{caption}</Isolated>
                                                 </span>
                                                 {/* The lane's description, without bidirectional controls. */}
                                                 <span id={`${nameId}-caption`} hidden>
-                                                    {plainText(lane.caption)}
+                                                    {plainText(caption)}
                                                 </span>
                                             </>
                                         ) : null}

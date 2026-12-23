@@ -536,7 +536,8 @@ describe('RunLanes text from the data', () => {
         const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
 
         expect(titles).toEqual(expect.arrayContaining(['Writer', 'sonnet']));
-        expect(titles.filter((title) => BIDI.test(title))).toEqual([]);
+        // A block's title sets the host's text apart with U+2068 and U+2069 (#26's isolates), and holds no other control.
+        expect(titles.filter((title) => BIDI.test(title.replace(/[\u2068\u2069]/g, '')))).toEqual([]);
         expect(blockOf('y').querySelector('.sr-only')!.textContent).toBe(
             '. Needs you. From 2:00:30 PM, still going, 30s. Handed work by Draft: notes. Asks: Publish?',
         );
@@ -1007,5 +1008,97 @@ describe('RunLanes keys, edges and phones', () => {
         expect(name).toHaveClass('sticky', 'left-0', 'bg-background');
         expect(document.querySelector('[data-part="grid"]')).toHaveClass('-z-10');
         expect(document.querySelector('[data-slot="run-lanes-body"]')).toHaveClass('isolate');
+    });
+});
+
+/*
+ | With #26's round-2 helpers (rr/pr30-pr31-decisions.md, [after #26]):
+ | its duplicate-id warning, its guard for data that is not text, and its
+ | isolates in joined titles.
+ */
+describe('RunLanes with #26’s rules for ids and text', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+    });
+
+    /* code L1, sec L1: a development warning, once for each set of ids given twice, as #26's tree warns. */
+    it('warns once in development of the ids given twice, naming 20 and counting the rest, with controls escaped', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const repeated = (count: number) => [
+            lane('a', ...Array.from({ length: count }, (_, index) => block(`b${index}`, 'done', index, index + 1))),
+            lane('b', ...Array.from({ length: count }, (_, index) => block(`b${index}`, 'done', index, index + 1))),
+        ];
+        const { rerender } = render(<RunLanes lanes={repeated(22)} now={T0} />);
+
+        rerender(<RunLanes lanes={repeated(22)} now={T0} />);
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain('"b0", "b1"');
+        expect(warn.mock.calls[0][0]).toContain('"b19", and 2 more,');
+
+        rerender(<RunLanes lanes={[lane('x', block('‮evil', 'done', 0, 1)), lane('x', block('y', 'done', 1, 2))]} now={T0} />);
+
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(warn.mock.calls[1][0]).toContain('"x"');
+
+        rerender(<RunLanes lanes={[lane('a', block('‮evil', 'done', 0, 1), block('‮evil', 'done', 1, 2))]} now={T0} />);
+
+        expect(warn.mock.calls[2][0]).toContain('"\\u{202E}evil"');
+    });
+
+    it('does no work toward the warning in a production build', () => {
+        vi.stubEnv('NODE_ENV', 'production');
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        render(<RunLanes lanes={[lane('a', block('x', 'done', 0, 1)), lane('a', block('y', 'done', 1, 2))]} now={T0} />);
+
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    /* sec L3: a host's JSON may send any value where text goes; the lanes draw what comes rather than throw. */
+    it('draws text that is not a string: a number as itself, anything else as none, a missing name as the id', () => {
+        const lanes = [
+            { id: 'w', name: null, caption: 7, blocks: [block('x', 'running', 0, undefined, { name: null as unknown as string, activity: 7 as unknown as string })] },
+            {
+                id: 'v',
+                name: 42,
+                blocks: [
+                    block('y', 'needs-person', 10, undefined, { name: 42 as unknown as string, reason: {} as unknown as string }),
+                    block('z', 'done', 0, 5, { name: undefined as unknown as string, handoff: { from: 'x', text: {} as unknown as string } }),
+                ],
+            },
+        ] as unknown as RunLane[];
+
+        expect(() => render(<RunLanes lanes={lanes} now={T0 + MINUTE} onAnswer={vi.fn()} />)).not.toThrow();
+        expect(screen.getByRole('group', { name: 'w' })).toHaveAccessibleDescription('7');
+        expect(screen.getByRole('group', { name: '42' })).toBeInTheDocument();
+        expect(blockOf('x')).toHaveTextContent(/^x\. Running\. .* 7\.$/);
+        expect(blockOf('y').querySelector('[data-part="name"]')).toHaveTextContent('42');
+        expect(blockOf('z').querySelector('[data-part="name"]')).toHaveTextContent('z');
+        expect(decisionOf('y')).toHaveTextContent('42 asks: It does not say what it asks.');
+        expect(blockOf('y')).not.toHaveTextContent('[object Object]');
+        expect(blockOf('z')).toHaveTextContent('Handed work by x, in w.');
+    });
+
+    /* sec N2: a title that joins the host's text with the lanes' own words sets each part of it apart, as #26's do. */
+    it('sets the host’s text apart in a block’s title, and not in what a screen reader hears', () => {
+        const RLM = '‏';
+        const lanes = [
+            lane('a', block('g', 'done', 0, 10, { name: `שער${RLM}`, activity: `act؜` })),
+            { id: 'b', name: 'Checks', blocks: [block('h', 'done', 10, 20, { name: 'Next', handoff: { from: 'g', text: 'notes' } })] },
+        ];
+
+        render(<RunLanes lanes={lanes} now={T0 + MINUTE} timeZone="UTC" />);
+
+        const title = (id: string) => blockOf(id).querySelector('[title]')!.getAttribute('title')!;
+
+        expect(title('g').startsWith('⁨שער⁩. ')).toBe(true);
+        expect(title('g')).toContain('⁨act⁩.');
+        expect(title('h')).toContain('Handed work by ⁨שער⁩, in ⁨a⁩: ⁨notes⁩.');
+        expect(title('g')).not.toMatch(/[‎‏؜]/);
+        expect(blockOf('g').querySelector('.sr-only')!.textContent).not.toMatch(/[⁦-⁩]/);
+        expect(screen.getByRole('group', { name: 'Checks' })).toBeInTheDocument();
     });
 });
