@@ -288,15 +288,60 @@ describe('the docs article colours', () => {
         expect(below(4.5, [['tw-prose-pre-code', prose['tw-prose-pre-code'], 'docs-terminal', 'var(--docs-terminal)']])).toEqual([]);
     });
 
-    it('keeps the docs green, which a docs component may draw text in, at 4.5:1 on the page, white and the surface', () => {
-        expect(below(4.5, backgrounds.map(([on, background]) => ['COLOURS.green', COLOURS.green, on, background] as [string, string, string, string]))).toEqual([]);
-    });
-
     it('keeps captions and list counters at 4.5:1 on the page and white', () => {
         const text = ['tw-prose-captions', 'tw-prose-counters'].map((name) => [name, prose[name]] as [string, string]);
 
         expect(text.filter(([, colour]) => colour === undefined)).toEqual([]);
         expect(below(4.5, text.flatMap(([name, colour]) => backgrounds.slice(0, 2).map(([on, background]) => [name, colour, on, background] as [string, string, string, string])))).toEqual([]);
+    });
+});
+
+/** A COLOURS token's role, from its doc comment: `Mark:`, `Decoration:` or `Wash:` at its start, or else text. */
+type ColourRole = { name: string; value: string; role: 'text' | 'mark' | 'decoration' | 'wash'; under: string | null };
+
+/** Each COLOURS token in lib/docs/tokens.ts, with the role its doc comment gives it. */
+function colourRoles(): ColourRole[] {
+    const tokens = read('lib/docs/tokens.ts');
+    const start = tokens.indexOf('export const COLOURS = {');
+    const block = tokens.slice(start, tokens.indexOf('} as const;', start));
+
+    return [...block.matchAll(/(?:\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*)?(\w+): '(#[0-9a-f]{6})',/gi)].map((match) => {
+        const comment = (match[1] ?? '').replace(/^\s*\*\s?/gm, ' ').trim();
+        const role = /^Mark:/.test(comment) ? 'mark' : /^Decoration:/.test(comment) ? 'decoration' : /^Wash:/.test(comment) ? 'wash' : 'text';
+
+        return { name: match[2], value: match[3], role, under: role === 'wash' ? (/`(\w+)`/.exec(comment)?.[1] ?? null) : null };
+    });
+}
+
+describe('the docs colour tokens', () => {
+    const tokens = colourRoles();
+    const surfaces: [string, string][] = [
+        ['docs-page', 'var(--docs-page)'],
+        ['white', '#ffffff'],
+        ['docs-surface', 'var(--docs-surface)'],
+    ];
+
+    it('gives every COLOURS token a role, from its doc comment', () => {
+        expect(tokens.map(({ name, value }) => [name, value])).toEqual(Object.entries(COLOURS));
+        expect(tokens.filter(({ role, under }) => role === 'wash' && (under === null || !(under in COLOURS))).map(({ name }) => name)).toEqual([]);
+    });
+
+    it('keeps each text colour at 4.5:1 and each mark at 3:1 on the page, white and the surface, and the text a wash names at 4.5:1 on it', () => {
+        const pairs = (minimum: number, role: ColourRole['role']) =>
+            below(
+                minimum,
+                tokens
+                    .filter((token) => token.role === role)
+                    .flatMap(({ name, value }) => surfaces.map(([on, surface]) => [`${name} (${role})`, value, on, surface] as [string, string, string, string])),
+            );
+        const washes = below(
+            4.5,
+            tokens
+                .filter(({ role }) => role === 'wash')
+                .map(({ name, value, under }) => [`${under} (text)`, COLOURS[under as keyof typeof COLOURS], name, value] as [string, string, string, string]),
+        );
+
+        expect([...pairs(4.5, 'text'), ...pairs(3, 'mark'), ...washes]).toEqual([]);
     });
 });
 

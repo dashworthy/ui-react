@@ -6,18 +6,31 @@
  * TerminalWindow take their corners and space from here.
  */
 
-/** Text and line colours outside the theme. */
+/**
+ * Text and line colours outside the theme. Each one's comment gives its
+ * role, and the contrast test holds it to that role on white, the page and
+ * the surface. A text colour, the default, reaches 4.5:1. A mark (`Mark:`),
+ * such as a line or an icon that carries meaning, reaches 3:1 and is never
+ * drawn as text. Decoration (`Decoration:`) carries no meaning. A wash
+ * (`Wash:`) is a background, and the text colour it names reaches 4.5:1 on
+ * it.
+ */
 export const COLOURS = {
     ink: '#0f1115',
+    /** Decoration: a hairline rule or border, which carries no meaning. */
     hairline: '#e6e8eb',
     muted: '#6b7280',
-    faint: '#9ca3af',
+    /** Mark: a quiet line or icon that carries meaning, at 3:1 or more; never text. */
+    faint: '#848b95',
+    /** Mark: an error's line, border or icon, at 3:1 or more; an error's text is `roseText`. */
     rose: '#e11d48',
     roseText: '#9f1239',
+    /** Wash: an error's background, under `roseText`. */
     roseWash: '#fff1f2',
     /** Green-700: 4.5:1 or more on the page, white and the surface, so it may be drawn as text. */
     green: '#15803d',
-    loop: '#ea580c',
+    /** Orange-700: a loop's colour, 4.5:1 or more, so it may be drawn as text, such as a loop's label. */
+    loop: '#c2410c',
 } as const;
 
 /**
