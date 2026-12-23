@@ -15,7 +15,7 @@
     "noUnusedParameters": true,
     "declaration": false,
     "noEmit": true,
-    "types": ["node", "vitest/globals", "@testing-library/jest-dom", "vite/client"],
+    "types": ["node", "vitest/globals", "@testing-library/jest-dom/vitest", "vite/client"],
     "paths": {
       "react": ["./node_modules/@types/react"],
       "react/*": ["./node_modules/@types/react/*"],
