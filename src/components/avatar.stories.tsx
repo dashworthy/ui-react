@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 import { Avatar, AvatarFallback, AvatarImage } from './avatar';
+import sampleAvatar from './sample-avatar.svg';
 
 const meta = {
     title: 'UI/Avatar',
@@ -14,8 +15,8 @@ type Story = StoryObj<typeof meta>;
 export const WithImage: Story = {
     render: (args) => (
         <Avatar {...args}>
-            <AvatarImage src="https://github.com/shadcn.png" alt="@shadcn" />
-            <AvatarFallback>CN</AvatarFallback>
+            <AvatarImage src={sampleAvatar} alt="Sample User" />
+            <AvatarFallback>SU</AvatarFallback>
         </Avatar>
     ),
 };
@@ -23,7 +24,7 @@ export const WithImage: Story = {
 export const Fallback: Story = {
     render: (args) => (
         <Avatar {...args}>
-            <AvatarFallback>AL</AvatarFallback>
+            <AvatarFallback>SU</AvatarFallback>
         </Avatar>
     ),
 };
