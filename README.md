@@ -269,14 +269,22 @@ import { CodeView } from '@dashworthy/ui-react/code';
   notes", so a note can never push an error out of view.
 - `copyable` (default `true`) shows Copy, which copies the real code. The button shows "Copied" or
   "Couldn't copy", and a screen reader hears which. When the clipboard API refuses the code, Copy
-  tries the browser's copy command, from an off-screen box that holds the real code. When that
-  fails too, a read-only box below the warning holds the raw code, selected, to copy by hand. It
-  says that it holds any hidden characters as they are. It shows each line break as a new line (a
-  textarea shows CR and CRLF as LF), but copying from it gives the real code, line breaks included.
+  tries the browser's copy command, from an off-screen box that holds the real code. That box sits
+  inside the view, so inside any dialog's focus trap, where it can take focus. The copy counts only
+  when the box's own copy listener ran and put the code on the clipboard; a copy event that went
+  elsewhere would copy the page's selection, or nothing. When the copy does not count, a read-only
+  box below the warning holds the raw code, selected, to copy by hand. It says that it holds any
+  hidden characters as they are. It shows each line break as a new line (a textarea shows CR and
+  CRLF as LF), but copying from it gives the real code, line breaks included.
 - Selecting the code by hand copies what the view draws, not the real code: the line numbers,
   markers and messages are left out, and so are the hidden characters the markers stand for (and
-  the spaces a ⟨300 spaces⟩ marker counts). Line breaks come out as LF. To copy the real code, use
-  Copy.
+  the whitespace a ⟨300 columns of whitespace⟩ marker counts). Past the view's budget of markers
+  (see [Hidden characters](#hidden-characters)), what stands for hidden characters is plain text,
+  and a selection copies it as drawn. Line breaks come out as LF. To copy the real code, use Copy.
+- The view draws the first 5,000 lines. When the code has more, a note above it says how many are
+  drawn, and how many messages are on lines not drawn yet, and a "Show 5,000 more lines" button
+  after them draws more and moves focus to the first new line. A `scrollToLine` past them draws up
+  to that line.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 
@@ -289,7 +297,8 @@ back.
 ### Hidden characters
 
 Both views draw each character that is invisible or that controls the text as a small labelled
-marker, such as ⟨U+202E⟩, instead of the character itself. That is every Unicode default-ignorable
+marker, such as ⟨U+202E⟩, instead of the character itself, and so a run of whitespace wide enough
+to push the rest of a line out of view. That is every Unicode default-ignorable
 code point (zero-width characters, bidirectional controls such as U+202E, which shows the text after
 it backwards, variation selectors and tag characters), every control character (such as NUL), the
 line and paragraph separators, and the interlinear annotation characters. So is every space other
@@ -301,31 +310,58 @@ text has them, and Copy still copies the real text.
 
 - Each marker names its character in a title and to screen readers. A character with no name is
   named by its code point.
-- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line shows at most 20
-  markers, then one that counts the rest.
-- A view draws at most 2,000 markers, so a text full of hidden characters can't stall the page.
-  From the first line that would take it past them, each line with hidden characters (or long runs
-  of spaces) gets one marker that counts them, such as ⟨21 hidden⟩, and the warning says how many
-  hidden characters those lines hold. A diff counts an unchanged line twice, as side by side draws
-  it on both sides.
-- A run of tag characters is one marker that shows how many there are and the first 60 characters
-  they spell, such as ⟨tags (114) “…”⟩. It is a button: it opens a popover with the whole text, drawn
-  only while it is open. Its title and screen-reader text hold the first 200 characters, then how
-  many more. A run of tag characters always gets its own marker, even past a line's 20 (but not past
-  the view's 2,000).
+- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line draws at most 20
+  runs, then one marker that counts the rest, such as ⟨+5 more⟩. A run of tag characters, a run of
+  whitespace and a lone CR get their own past a line's 20 too, up to 200 runs in all on a line, a
+  label or a message. Past those 200, one marker spells every tag character left on the line, such
+  as ⟨tags (4,800, in 4,800 runs) “…”⟩, and the ⟨+N more⟩ marker counts the rest of its hidden
+  characters and whitespace, which are left out, so the text after them stays in view.
+- The page can't stall, because past a budget everything is plain text. A view (a `CodeView`, or
+  one `DiffView`) draws at most 2,000 markers (chips, buttons and popovers), and a label or a
+  message at most 20 each. Only the markers drawn count: folded lines and lines not drawn yet take
+  none, and a diff takes an unchanged line's markers once in one column and twice side by side. Past
+  its budget, each run is drawn as plain, inert text in the same place:
+  - a run of tag characters as ⟨tags: …⟩ with the ASCII it spells, cut at 200 characters and then
+    "… and N more";
+  - any other run as its marker reads, such as ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨+5 more⟩ or ⟨300 columns of
+    whitespace⟩.
+
+  These are text nodes, with no button and no popover, so a payload past the budget can still be
+  read, two different payloads draw differently, and the page stays small. As a line, a label or a
+  message draws at most 200 runs, it holds at most about 200 of these, so a browser lays out even a
+  megabyte line quickly (text like ⟨…⟩ comes from a fallback font, and a long line of it is slow to
+  lay out). The warning says how
+  many runs are drawn as text, with one as a sample. Plain text such as ⟨U+200B⟩ looks like the same
+  characters typed into the text; the warning says the view has drawn some.
+- A view draws at most 5,000 lines (a diff, 5,000 rows after folding), then a "Show 5,000 more
+  lines" button. A note above says how many are not drawn yet: in a diff, how many changed lines
+  they hold, so a change is never left out without a word.
+- A run of tag characters, while the budget lasts, is one marker that shows how many there are and
+  the first 60 characters they spell, such as ⟨tags (114) “…”⟩. It is a button: it opens a popover
+  with the whole text, drawn only while it is open. Its screen-reader name holds the first 200
+  characters, then how many more. It has no title, so a screen reader reads that text once.
 - A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
-- A run of 40 or more spaces inside a line (after a character that is not a space, and before one)
-  is drawn as one marker, such as ⟨300 spaces⟩, so the text after it stays in view, in `CodeView`
-  and in both diff layouts. It always gets its own marker, even past a line's 20 (but not past the
-  view's 2,000), and it does not set off the warning. Indentation and trailing spaces are drawn as they are.
+- A run of spaces and tabs whose drawn width reaches 40 columns, with text after it on its line, is
+  drawn as one marker, such as ⟨300 columns of whitespace⟩, so the text after it stays in view, in
+  `CodeView` and in both diff layouts. A tab counts to the view's next tab stop (every 4 columns), so
+  tabs, spaces and both mixed count together. Indentation counts too: YAML folds a more-indented line
+  into the plain scalar above it, and a shell ignores the indent. A normal indent, up to 38 columns,
+  and whitespace at the end of a line, which nothing follows, are drawn as they are. A line with such
+  a marker sets off the warning.
 - A variation selector inside an emoji, and a zero width joiner between two emoji (as in a family
   emoji), is left as it is and does not set off the warning: there it has a visible job. So is a
   zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
   with them: Arabic, Syriac, N'Ko, Mongolian, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
-  Tamil, Telugu, Kannada, Malayalam, Sinhala, Myanmar or Khmer. Anywhere else, such as inside a
-  Latin, Greek or Cyrillic word or next to a digit or punctuation, it is marked, so a key with a
-  non-joiner inside it does not look like `requires_approval`.
-- The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too.
+  Tamil, Telugu, Kannada, Malayalam, Sinhala, Myanmar or Khmer. So are two more: a zero width joiner
+  after a Malayalam virama at the end of a word (the old encoding of a chillu), and a zero width
+  non-joiner after an Arabic letter and its haraka, before another Arabic letter. Anywhere else,
+  such as inside a Latin, Greek or Cyrillic word or next to a digit or punctuation, it is marked, so
+  a key with a non-joiner inside it does not look like `requires_approval`.
+- Inside a YAML key (with `language="yaml"`), every zero width joiner and non-joiner is marked,
+  whatever its script: a key is an identifier, and a joiner in it makes another key that draws the
+  same.
+- The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too, at
+  most 20 in each, then plain text.
 
 ## Diff
 
@@ -346,6 +382,9 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   screen reader hears "added" or "removed" for each changed line.
 - Unchanged runs fold to a "Show N unchanged lines" button, with `context` lines (default 3)
   kept next to each change.
+- It draws the first 5,000 rows after folding. When there are more, a note above says how many are
+  drawn and how many changed lines are not drawn yet, and a "Show 5,000 more lines" button after
+  them draws more and moves focus to the first new row.
 - The header counts the lines added and removed (+N −M). Identical texts show "No changes".
 - CRLF, LF and a lone CR (as YAML reads it) compare as the same line break. When the endings
   differ, the view says so, and when both sides mix their endings, it says how many lines end
@@ -364,8 +403,8 @@ algorithm on lines in linear space; `diffWords` does the same on words inside a 
 Each has a limit on its cost, so a huge rewrite can't stall the page, and says when it reached it:
 
 - A line diff searches for the fewest changes for at most 5 million steps, about 50 ms on an idle
-  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit; one that is not a number
-  at or above zero, such as `NaN`, means the default). Past that, it anchors on
+  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit; one that is not a whole
+  number at or above zero, such as `NaN`, `Infinity` or `2.5`, means the default). Past that, it anchors on
   the lines found exactly once on each side, as patience diff does, searches between them with as
   many steps again, and keeps whichever result keeps more lines. The result is still a correct diff,
   but it may show unchanged lines as removed and added: `diffLines` answers `approximate: true`
