@@ -18,33 +18,44 @@ The package is on [GitHub Packages](https://github.com/dashworthy/ui-react/pkgs/
 private to the dashworthy organization. It is not on the public npm registry.
 
 1. Tell npm where `@dashworthy` packages come from. Add an `.npmrc` beside the app's
-   `package.json`:
+   `package.json` and commit it. It holds the variable's name, never a token:
 
    ```ini
    @dashworthy:registry=https://npm.pkg.github.com
    //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
    ```
 
-2. Give npm a token that can read the organization's packages. The GitHub CLI's token works once
-   it has the `read:packages` scope:
+2. Make a token that can only read packages: a classic personal access token with the
+   `read:packages` scope and no other. GitHub Packages accepts only classic tokens, not
+   fine-grained ones. Keep it in your password manager or keychain, for example on macOS:
 
    ```bash
-   gh auth refresh -s read:packages      # once
-   export NODE_AUTH_TOKEN="$(gh auth token)"
+   security add-generic-password -a "$USER" -s npm-dashworthy-read -w   # asks for the token
    ```
 
-   A classic personal access token with `read:packages` also works. Without a token, the install
-   of `@dashworthy/ui-react` fails with a 401 or 404 from `npm.pkg.github.com`.
+   Do not use the GitHub CLI's token (`gh auth token`): it can also push code and change
+   workflows (`repo`, `workflow` and more).
 
-3. Install:
+3. Install, with the token set for that one command only:
 
    ```bash
-   npm install @dashworthy/ui-react
+   NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" npm install @dashworthy/ui-react
+   NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" npm ci
    ```
 
-In GitHub Actions, the workflow's own `GITHUB_TOKEN` installs the package. First, on the package's
-page, open **Package settings**, and under **Manage Actions access** add the app's repository with
-the **Read** role. Then:
+   Never `export NODE_AUTH_TOKEN` in a shell you keep open, as the install scripts of every
+   dependency installed from that shell can read an exported variable. The scripts of the one
+   command can still read it, which is why the token can only read packages. Without a token,
+   the install of `@dashworthy/ui-react` fails with a 401 or 404 from `npm.pkg.github.com`.
+
+Commit your app's lock file. It pins the exact version npm installed, so install from it with
+`npm ci` everywhere else, CI included.
+
+### GitHub Actions
+
+The workflow's own `GITHUB_TOKEN` installs the package. First, on the package's page, open
+**Package settings**, and under **Manage Actions access** add the app's repository with the
+**Read** role. Then give the token to the install step only:
 
 ```yaml
 permissions:
@@ -52,6 +63,9 @@ permissions:
   packages: read
 
 steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      persist-credentials: false
   - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
     with:
       node-version: 22
@@ -62,8 +76,50 @@ steps:
       NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-Commit your app's lock file. It pins the exact version npm installed, so install from it with
-`npm ci` everywhere else, CI included.
+### Docker builds and deploy servers
+
+A Docker build gets the read token as a build secret, which BuildKit mounts for one `RUN` and
+never writes into a layer. Never pass the token with `ARG` or `ENV`, or `COPY` a file that holds
+it: those stay in the image and its history.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+COPY package.json package-lock.json .npmrc ./
+RUN --mount=type=secret,id=npm_token,env=NODE_AUTH_TOKEN npm ci
+```
+
+```bash
+NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" \
+  docker build --secret id=npm_token,env=NODE_AUTH_TOKEN .
+```
+
+A deploy server that runs `npm ci` gets the read token the same way: from the deploy tool's
+secret store, for the `npm ci` command only. Never write it into the server's `.npmrc`, a shell
+profile or a file in the release. Give each server its own token, so you can revoke one alone.
+
+### Dependabot
+
+Dependabot needs a read token to see new versions. Store a classic token with only
+`read:packages` as a Dependabot secret (**Settings › Secrets and variables › Dependabot**), and
+name the registry in `.github/dependabot.yml`:
+
+```yaml
+version: 2
+registries:
+  dashworthy:
+    type: npm-registry
+    url: https://npm.pkg.github.com
+    token: ${{ secrets.DASHWORTHY_PACKAGES_READ_TOKEN }}
+updates:
+  - package-ecosystem: npm
+    directory: /
+    registries:
+      - dashworthy
+    schedule:
+      interval: weekly
+```
+
+### Peer dependencies
 
 React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
@@ -266,22 +322,70 @@ request and every push to `0.x`.
 
 ## Release
 
+### Before the first publish
+
+A package on GitHub Packages does not take its repository's visibility. A package published from
+a machine starts private, and a public package can never be made private again. So, once:
+
+- [ ] In the organization's settings, under **Packages › Package creation**, turn off **Public**,
+  so no one in the organization can create a public package.
+- [ ] Make sure the organization owns the `dashworthy` name on npmjs.com, so nobody else can
+  publish `@dashworthy/*` there. An app whose `.npmrc` lacks the scope line would install such a
+  package from npmjs.org instead (dependency confusion).
+- [ ] After the first publish, check on the package's page that it is private. Then, under
+  **Package settings › Manage Actions access**, give each app's repository the **Read** role.
+
+### From GitHub
+
 1. Set the new version in `package.json` (`npm version minor --no-git-tag-version`) in a pull
    request, and merge it into `0.x`.
 2. On GitHub, publish a release from `0.x` with the tag `v` and the version, such as `v0.2.0`.
+   For a pre-release, also tick **Set as a pre-release**.
 
-The `publish` workflow checks that the tag matches `package.json`, then runs `npm publish`, which
-runs `npm test` first (`prepublishOnly`) and sends the package to GitHub Packages. A version with a
-pre-release part, such as `0.2.0-next.1`, is published under the `next` dist-tag; install it with
-`npm install @dashworthy/ui-react@next`.
+The `publish` workflow then:
 
-To publish from your own machine instead, use a token with the `write:packages` scope. This
-repository's `.npmrc` sends `NODE_AUTH_TOKEN` to GitHub Packages:
+1. reads the registry's latest version, in a job whose token can only read packages;
+2. runs `npm ci` and `npm test`, with no token;
+3. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), with no
+   token. It refuses a release whose tag is not `v` and `package.json`'s version, a commit that
+   `origin/0.x` does not contain, or a working tree that the install or the tests changed, and
+   chooses the dist-tag;
+4. publishes with `npm publish --ignore-scripts --tag <dist-tag>`. Only this step has the token
+   that can publish, and `--ignore-scripts` keeps every package script from running with it.
+
+| Release | Dist-tag | Install it with |
+| --- | --- | --- |
+| A version with a pre-release part, such as `0.2.0-next.1`, or a release marked as a pre-release | `next` | `npm install @dashworthy/ui-react@next` |
+| A version above the registry's `latest` | `latest` | `npm install @dashworthy/ui-react` |
+| Any other version, such as a fix to an older line | `release-<major>`, such as `release-0` | `npm install @dashworthy/ui-react@release-0` |
+
+So `latest` never moves back to an older version.
+
+### From a machine
+
+Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
+set it for the one command:
 
 ```bash
-gh auth refresh -s write:packages
-NODE_AUTH_TOKEN="$(gh auth token)" npm publish
+git fetch origin --tags
+git switch --detach v0.2.0
+NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-write -w)" npm publish
 ```
+
+`npm publish` runs the release guard first (`prepublishOnly`), then `npm test`. The guard refuses
+the publish unless:
+
+- the working tree is clean, untracked files included;
+- `HEAD` has the tag `v` and `package.json`'s version;
+- `origin/0.x` contains `HEAD`, after the guard runs `git fetch origin 0.x`;
+- a pre-release version goes out under a dist-tag other than `latest`: publish it with
+  `npm publish --tag next`;
+- a version published under `latest` is above the registry's `latest`. Publish any other version
+  with `--tag release-<major>`, such as `npm publish --tag release-0`. The guard reads the
+  registry with `NODE_AUTH_TOKEN`, which a `write:packages` token can do.
+
+Here `npm test` and the build run with the write token in their environment, so publish from
+GitHub when you can.
 
 ## License
 
