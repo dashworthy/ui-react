@@ -1,7 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 import { docsPage, docsStoryParameters } from './docs-story';
-import { OutputLine, TerminalWindow, TERMINAL_TOKEN_CLASSES } from './terminal';
+import {
+    choiceClass,
+    choiceText,
+    lineStyle,
+    OutputLine,
+    TerminalPrefix,
+    TerminalWindow,
+    TERMINAL_TOKEN_CLASSES,
+} from './terminal';
 
 const meta = {
     title: 'Docs/TerminalWindow',
@@ -14,7 +22,7 @@ const meta = {
         children: (
             <pre className="px-4 py-3 font-mono text-[13px] leading-[1.75]">
                 <span className="block">
-                    <span className={TERMINAL_TOKEN_CLASSES.prompt}>$ </span>
+                    <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.prompt}>$ </TerminalPrefix>
                     <span className={TERMINAL_TOKEN_CLASSES.name}>loom</span>{' '}
                     <span className={TERMINAL_TOKEN_CLASSES.subcommand}>start</span>{' '}
                     <span className={TERMINAL_TOKEN_CLASSES.plain}>review</span>{' '}
@@ -24,6 +32,10 @@ const meta = {
                 <OutputLine text="Started r-12 · review, waiting at plan" first />
                 <OutputLine text='{"run":"r-12","stage":"plan","status":"waiting"}' first={false} />
                 <OutputLine text="loom: no flow named reveiw" first={false} />
+                <span className="block">
+                    <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.prompt}>$ </TerminalPrefix>
+                    <span className={TERMINAL_TOKEN_CLASSES.comment}># a comment, at 4.5:1 on the terminal</span>
+                </span>
             </pre>
         ),
     },
@@ -46,6 +58,41 @@ export const WithTabsAndActions: Story = {
             <button type="button" className="h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300">
                 Copy
             </button>
+        ),
+    },
+};
+
+/** Each line kind with its prefix, hidden from screen readers, and a prompt box whose ❯ marks the chosen answer. */
+export const LinesAndChoices: Story = {
+    args: {
+        title: 'agent — my-app',
+        children: (
+            <div className="flex flex-col gap-2.5 px-4 py-[18px] font-mono text-[13px] leading-[1.7] whitespace-pre-wrap">
+                {(
+                    [
+                        ['u', 'Run the factory on "Add a --version flag"'],
+                        ['c', 'loom next r-0001'],
+                        ['a', 'planner › wrote a plan in PLAN.md'],
+                        ['s', 'Stopped at gate plan-ok.'],
+                        ['y', 'loom gate approve r-0001'],
+                    ] as const
+                ).map(([kind, text]) => (
+                    <div key={kind} className={`${lineStyle[kind].line} flex`}>
+                        <TerminalPrefix className={`${lineStyle[kind].mark} flex-none`}>{lineStyle[kind].prefix}</TerminalPrefix>
+                        <span className="min-w-0">{text}</span>
+                    </div>
+                ))}
+                <div className={lineStyle.q.line}>
+                    Build to this plan?
+                    <div className="mt-2 flex flex-col gap-0.5">
+                        {['Approve', 'Reject, back to plan'].map((label, n) => (
+                            <div key={label} className={`px-2 py-1 ${choiceClass(n === 1, n !== 1)}`}>
+                                {choiceText(n === 1, n, label)}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </div>
         ),
     },
 };

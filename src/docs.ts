@@ -1,14 +1,55 @@
-export * from './components/docs/docs-router';
-export * from './components/docs/figure-frame';
-export * from './components/docs/terminal';
-export * from './lib/docs/stored';
-export * from './lib/docs/spec-lines';
-export * from './lib/docs/use-scroll-in';
+/*
+ * The ./docs entry. It names what it exports, so the docs' internals stay
+ * out: the figures' animation helpers (END, progress, rise), the terminal's
+ * drawing helpers (paint, typed, Caret) and the resetStored test helper.
+ * The docs components import those from their modules.
+ */
+export { DocsLink, DocsRouterProvider, useDocsRouter } from './components/docs/docs-router';
+export type { DocsLinkProps, DocsRouter } from './components/docs/docs-router';
+export { FigureFrame } from './components/docs/figure-frame';
+export {
+    choiceClass,
+    choiceText,
+    isAnimated,
+    jsonTokens,
+    lineStyle,
+    OUTPUT_LEAD,
+    OutputLine,
+    outputTokens,
+    stateOf,
+    TERMINAL_PALETTE,
+    TERMINAL_TOKEN_CLASSES,
+    TerminalPrefix,
+    TerminalWindow,
+    useReveal,
+} from './components/docs/terminal';
+export type { LineKind, Reveal, Token as TerminalToken, TokenColour } from './components/docs/terminal';
+export { useStored, writeStored } from './lib/docs/stored';
+export { specLines } from './lib/docs/spec-lines';
+export { useScrollIn } from './lib/docs/use-scroll-in';
 export * from './components/docs/callout';
 export * from './components/docs/steps';
 export * from './components/docs/field-table';
 export * from './components/docs/command-filter';
 export * from './components/docs/term-cards';
-export * from './components/docs/tutorial';
-export * from './components/docs/on-this-page';
-export * from './components/docs/docs-sidebar';
+export {
+    PageFooter,
+    ProgressBar,
+    StepHeading,
+    TutorialIntro,
+    TutorialProvider,
+} from './components/docs/tutorial';
+export type {
+    PageFooterProps,
+    ProgressBarProps,
+    StepHeadingProps,
+    TutorialIntroProps,
+    TutorialProviderProps,
+} from './components/docs/tutorial';
+export { parseProgress, progressKey, useProgress } from './lib/docs/tutorial';
+export { OnThisPage } from './components/docs/on-this-page';
+export type { OnThisPageProps, TocEntry } from './components/docs/on-this-page';
+export { DocsSidebar } from './components/docs/docs-sidebar';
+export type { DocsNavGroup, DocsNavItem, DocsPageIcon, DocsSidebarProps } from './components/docs/docs-sidebar';
+export { parseOpenGroups, sidebarKey, useOpenGroups } from './lib/docs/sidebar-state';
+export type { OpenGroups } from './lib/docs/sidebar-state';

@@ -1,4 +1,4 @@
-import type { Meta, StoryObj } from '@storybook/react-vite';
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 
 import { writeStored } from '../../lib/docs/stored';
 import { docsPage, docsStoryParameters } from './docs-story';
@@ -21,18 +21,28 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
+/** Draws a story in an article, where a tutorial page puts these parts, so the article's styles apply. */
+const inArticle: Decorator = (Story) => (
+    <article className="prose docs-prose max-w-none">
+        <Story />
+    </article>
+);
+
 /** Each step story keeps its progress under its own key, so marking one leaves the other as it is. */
 const NOT_DONE = progressKey('0.x', 'story-step-not-done');
 const DONE = progressKey('0.x', 'story-step-done');
 
-/** Under the lead of Loom's getting started page: what the reader needs, and what they make. */
+/** Under the lead of Loom's getting started page: what the reader needs, and what they make. Its items keep the article's links and code. */
 export const Intro: Story = {
+    decorators: [inArticle],
     render: () => (
         <TutorialIntro
             needs={[
                 'Node.js 24.15 or later',
                 <code key="git">git</code>,
-                'A coding agent, such as Claude Code',
+                <span key="agent">
+                    A coding agent, such as <a href="#claude-code">Claude Code</a>
+                </span>,
             ]}
             makes="A flow that plans a change, stops for your approval, then builds and reviews it. Then you run a task through it."
         />
@@ -41,6 +51,7 @@ export const Intro: Story = {
 
 /** With only what the reader makes, it spans the width. */
 export const IntroMakesOnly: Story = {
+    decorators: [inArticle],
     render: () => (
         <TutorialIntro
             makes={
@@ -52,8 +63,9 @@ export const IntroMakesOnly: Story = {
     ),
 };
 
-/** A step the reader has not marked. Click the button to mark it done. */
+/** A step the reader has not marked. Click the button, named "Mark as done, step 2", to mark it done. */
 export const StepNotDone: Story = {
+    decorators: [inArticle],
     beforeEach: () => {
         writeStored(NOT_DONE, null);
     },
@@ -68,6 +80,7 @@ export const StepNotDone: Story = {
 
 /** A step the reader marked done. */
 export const StepDone: Story = {
+    decorators: [inArticle],
     beforeEach: () => {
         writeStored(DONE, JSON.stringify(['1-write-the-flow']));
     },
@@ -82,6 +95,7 @@ export const StepDone: Story = {
 
 /** Outside a TutorialProvider, a step has its place and no button. */
 export const StepOutsideATutorial: Story = {
+    decorators: [inArticle],
     render: () => (
         <StepHeading id="3-check-the-flow" number={3} total={5}>
             Check the flow
@@ -100,6 +114,7 @@ export const Progress: Story = {
 
 /** Under a page: where to report a problem, and where to edit it. */
 export const Footer: Story = {
+    decorators: [inArticle],
     render: () => (
         <PageFooter
             issueUrl="https://github.com/workflowable/loom/issues/new?title=Docs%3A%20Getting%20started"
@@ -110,6 +125,7 @@ export const Footer: Story = {
 
 /** With only an issue page. */
 export const FooterReportOnly: Story = {
+    decorators: [inArticle],
     render: () => (
         <PageFooter issueUrl="https://github.com/workflowable/loom/issues/new?title=Docs%3A%20Getting%20started" />
     ),
