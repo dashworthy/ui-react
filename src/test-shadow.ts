@@ -28,3 +28,17 @@ export function inShadow(): Shadowed {
 
     return { host, shadow, mount };
 }
+
+/**
+ * Whether assistive technology skips `element`: it, or an element it is in,
+ * is aria-hidden or inert. Climbs out of a shadow root through its host.
+ */
+export function hiddenFromAssistiveTech(element: Element | null): boolean {
+    for (let at = element; at; at = at.parentElement ?? ((at.getRootNode() as ShadowRoot).host ?? null)) {
+        if (at.getAttribute('aria-hidden') === 'true' || at.hasAttribute('inert')) {
+            return true;
+        }
+    }
+
+    return false;
+}

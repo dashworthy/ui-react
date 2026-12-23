@@ -10,6 +10,9 @@ type Held<V> = { scope: unknown; sent: ReadonlyMap<string, V>; last: string | nu
  */
 type Told = { text: string | null; count: number; target: string | null };
 
+/** What a latch held for a scope, kept by a view that draws the latch's owner again (see `useActionLatch`'s `keep`). */
+export type LatchKeep = Map<unknown, { told: Told; held: Held<unknown> }>;
+
 export type ActionLatch<V> = {
     /** The value sent to `target` that still waits on the host, or null: its buttons take no other. */
     pending: (target: string) => V | null;
@@ -40,9 +43,10 @@ export type ActionLatch<V> = {
  * `scope` (another run) starts afresh, with nothing sent, no last target,
  * and no target for the failure.
  */
-export function useActionLatch<V>(failure: string | null | undefined, scope: unknown): ActionLatch<V> {
-    const [told, setTold] = useState<Told>({ text: null, count: 0, target: null });
-    const [held, setHeld] = useState<Held<V>>(() => ({ scope, sent: new Map(), last: null }));
+export function useActionLatch<V>(failure: string | null | undefined, scope: unknown, keep?: LatchKeep): ActionLatch<V> {
+    const kept = keep?.get(scope);
+    const [told, setTold] = useState<Told>(() => kept?.told ?? { text: null, count: 0, target: null });
+    const [held, setHeld] = useState<Held<V>>(() => (kept?.held as Held<V> | undefined) ?? { scope, sent: new Map(), last: null });
     let now = told;
     let current = held;
 
@@ -79,6 +83,7 @@ export function useActionLatch<V>(failure: string | null | undefined, scope: unk
 
     useLayoutEffect(() => {
         latest.current = current;
+        keep?.set(scope, { told: now, held: current as Held<unknown> });
     });
 
     const send = useCallback((target: string, value: V, act: () => void) => {

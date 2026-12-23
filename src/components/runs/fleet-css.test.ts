@@ -1,0 +1,189 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { compile, optimize } from '@tailwindcss/node';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+/*
+ | The fleet's classes, compiled as an app compiles them, after
+ | Tailwind and the theme. A stylesheet in a shadow root registers none of
+ | Tailwind's @property rules, so a --tw-* variable that only such a rule
+ | gives a value has none there, and a declaration that reads it with no
+ | fallback draws nothing: every `ring-*` and `shadow-*` (a box-shadow of
+ | var(--tw-ring-shadow) and the rest), `outline-2` with no `outline-solid`,
+ | `border` with no style, and a translate along one axis. The run tree's
+ | and the docs' checks are of the same kind (src/docs-css.test.ts), and so
+ | is the run timeline's, whose check this is.
+ */
+
+const SRC = resolve(__dirname, '../..');
+
+/** The fleet's own sources: the view, and its stories, which draw it in Storybook. The open tree is #26's run tree, whose classes its own tests check. */
+const SOURCES = ['components/runs/fleet.tsx', 'components/runs/fleet.stories.tsx'];
+
+async function build(candidates: string[]): Promise<string> {
+    const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n", { base: SRC, onDependency: () => {} });
+
+    return optimize(compiler.build(candidates)).code;
+}
+
+type Rule = { selector: string; body: string };
+
+/** The style rules of compiled CSS, flattened out of their at-rules. */
+function rules(css: string): Rule[] {
+    const found: Rule[] = [];
+    const open: string[] = [];
+    let text = '';
+
+    for (const char of css.replace(/\/\*[\s\S]*?\*\//g, '')) {
+        if (char === '{') {
+            open.push(text.trim());
+            text = '';
+        } else if (char === '}') {
+            const prelude = open.pop() ?? '';
+
+            if (!prelude.startsWith('@')) {
+                found.push({ selector: prelude.replace(/\s+/g, ' '), body: text.trim() });
+            }
+
+            text = '';
+        } else if (char === ';' && (open.length === 0 || open[open.length - 1].startsWith('@'))) {
+            text = '';
+        } else {
+            text += char;
+        }
+    }
+
+    return found;
+}
+
+/**
+ * The class lists of the fleet's sources, each the words of the string
+ * literals of one element's classes: a `className` attribute, or a `cn(…)`
+ * call, with every branch in it; any other string literal is a list of its
+ * own (a marker's classes in MARKERS, say). The value of another attribute,
+ * such as `variant="outline"`, is no class.
+ */
+function classLists(): string[][] {
+    const lists: string[][] = [];
+
+    for (const path of SOURCES) {
+        const file = resolve(SRC, path);
+        const words = (node: ts.Node, into: Set<string>): void => {
+            if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+                node.text.split(/\s+/).filter(Boolean).forEach((word) => into.add(word));
+            }
+
+            ts.forEachChild(node, (child) => words(child, into));
+        };
+        const visit = (node: ts.Node): void => {
+            const isClassName = ts.isJsxAttribute(node) && node.name.getText() === 'className';
+            const isCn = ts.isCallExpression(node) && node.expression.getText() === 'cn';
+
+            if (isClassName || isCn) {
+                const into = new Set<string>();
+
+                words(node, into);
+                lists.push([...into]);
+
+                return;
+            }
+
+            if (ts.isJsxAttribute(node)) {
+                return;
+            }
+
+            if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+                lists.push(node.text.split(/\s+/).filter(Boolean));
+            }
+
+            ts.forEachChild(node, visit);
+        };
+
+        visit(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX));
+    }
+
+    return lists;
+}
+
+/** A class's rules in compiled CSS: those whose selector holds the class as a whole. */
+function rulesOf(all: Rule[], name: string): Rule[] {
+    const escaped = CSS.escape(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const holds = new RegExp(`(^|[^\\w\\\\-])\\.${escaped}(?![\\w\\\\-])`);
+
+    return all.filter((rule) => holds.test(rule.selector));
+}
+
+/** The variants a class is drawn under, such as `focus-visible:` for `focus-visible:outline-2`. */
+const variantOf = (name: string) => name.slice(0, name.lastIndexOf(':') + 1);
+
+/**
+ * Each class in a list whose rule reads a variable only an @property rule
+ * gives a value, with no fallback, unless the rule or another class of the
+ * list under the same variants sets it, as `class { property }`: `border`
+ * passes beside `border-solid`, and `focus-visible:outline-2` beside
+ * `focus-visible:outline-solid`, as those set the style themselves.
+ */
+function shadowFaults(css: string, lists: string[][]): string[] {
+    const registered = new Set([...css.matchAll(/@property\s+(--[\w-]+)/g)].map((match) => match[1]));
+    const all = rules(css);
+    const declarationsOf = (rule: Rule) =>
+        rule.body
+            .split(';')
+            .map((declaration) => declaration.trim())
+            .filter(Boolean);
+    const setBy = (rule: Rule) => declarationsOf(rule).filter((declaration) => declaration.startsWith('--')).map((declaration) => declaration.split(':')[0].trim());
+    const faults = new Set<string>();
+
+    for (const list of lists) {
+        for (const name of list) {
+            const set = new Set(
+                list.filter((other) => variantOf(other) === variantOf(name)).flatMap((other) => rulesOf(all, other).flatMap(setBy)),
+            );
+
+            for (const rule of rulesOf(all, name)) {
+                for (const declaration of declarationsOf(rule).filter((one) => !one.startsWith('--'))) {
+                    const reads = [...declaration.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((match) => match[1]);
+
+                    if (reads.some((variable) => registered.has(variable) && !set.has(variable))) {
+                        faults.add(`${name} { ${declaration.split(':')[0].trim()} }`);
+                    }
+                }
+            }
+        }
+    }
+
+    return [...faults];
+}
+
+describe('RunFleet in a shadow root', () => {
+    it('finds each kind of class that draws nothing there, and passes those that set their own values', async () => {
+        const lists = [
+            ['ring-2'],
+            ['shadow-sm'],
+            ['outline-2'],
+            ['border', 'border-l-4'],
+            ['-translate-y-1/2'],
+            ['focus-visible:outline-2', 'outline-solid'],
+            ['border', 'border-solid'],
+            ['focus-visible:outline-2', 'focus-visible:outline-solid'],
+            ['[box-shadow:0_0_0_1px_currentColor]', 'border-dashed', '[border-width:1.5px]'],
+        ];
+
+        expect(shadowFaults(await build(lists.flat()), lists)).toEqual([
+            'ring-2 { box-shadow }',
+            'shadow-sm { box-shadow }',
+            'outline-2 { outline-style }',
+            'border { border-style }',
+            'border-l-4 { border-left-style }',
+            '-translate-y-1/2 { translate }',
+            'focus-visible:outline-2 { outline-style }',
+        ]);
+    });
+
+    it('draws every class of the fleet from no Tailwind variable that only an @property rule sets, unless it or a class beside it sets it', async () => {
+        const lists = classLists();
+
+        expect(shadowFaults(await build(lists.flat()), lists)).toEqual([]);
+    });
+});
