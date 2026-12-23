@@ -1,14 +1,14 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Seven views are built so far: ./run-tree, which takes
+ * data holds. Eight views are built so far: ./run-tree, which takes
  * `RunNode` and the types it holds, ./run-timeline, which takes
  * `RunTimelineStep`, which a `RunNode` serves as, ./time-split, which takes
  * `TimeSlice`s, ./lanes, which takes `RunLane`s, ./handoff, which takes a
- * `RunRelay`, ./sequence, which takes a `RunSequence`, and the ./timeline
- * Gantt, which takes `TimelineRow`. The other views are planned, and each
- * type below names the planned view it is for: ./branch-graph, ./crew,
- * ./fleet and ./inbox are planned, and take `RunNode` too.
+ * `RunRelay`, ./sequence, which takes a `RunSequence`, the ./timeline
+ * Gantt, which takes `TimelineRow`, and ./inbox, which takes `RunNode`s. The
+ * other views are planned, and each type below names the planned view it is
+ * for: ./branch-graph, ./crew and ./fleet are planned, and take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -80,7 +80,7 @@ export type RunHandoff = {
     items?: readonly RunHandoffItem[];
 };
 
-/** One of a part's latest steps (an event, a tool call), oldest first, for the planned views whose cards unfold them; ./run-tree does not show them. */
+/** One of a part's latest steps (an event, a tool call), oldest first, for ./inbox, whose cards unfold them; ./run-tree does not show them. A step with no label is left out. */
 export type RunStep = {
     id?: string;
     label: string;
@@ -120,7 +120,7 @@ export type RunPart = {
     context?: RunContext | null;
     /** The names of the tools it used. */
     tools?: readonly string[];
-    /** Its latest steps, oldest first, for the planned views that unfold them. */
+    /** Its latest steps, oldest first, for ./inbox, whose cards unfold them. */
     steps?: readonly RunStep[];
 };
 

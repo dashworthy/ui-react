@@ -81,6 +81,10 @@
     "./run-timeline": {
       "types": "./dist/run-timeline.d.ts",
       "import": "./dist/run-timeline.js"
+    },
+    "./inbox": {
+      "types": "./dist/inbox.d.ts",
+      "import": "./dist/inbox.js"
     }
   },
   "files": [

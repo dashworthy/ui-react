@@ -229,6 +229,13 @@ const LABELS = [
     'Approve Late', // run-timeline-gates.test.tsx: a gate's Approve on a step named Late
     'Approve Gate', // run-timeline-gates.test.tsx: a gate's Approve on a step named Gate
     'Bad Gateway', // run-timeline.stories.tsx: the HTTP status in a sample load error
+    // The inbox's labels, each the inbox's own word and a sample run's name
+    'Approve Ship', // inbox.test.tsx, inbox.stories.tsx: the Approve button of a run named "Ship 4.2 to staging"
+    'Approving Ship', // inbox.test.tsx, inbox.stories.tsx: that button once pressed
+    'Reject Ship', // inbox.test.tsx: the Reject button of that run
+    'Retry Migrate', // inbox.test.tsx, inbox.stories.tsx: the Retry button of a run named "Migrate the billing tables"
+    'Retrying Migrate', // inbox.test.tsx, inbox.stories.tsx: that button while its retry waits
+    'Stopping Release', // inbox.test.tsx: the Stop button of a run named "Release notes for 4.2", once pressed
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family

@@ -24,6 +24,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
 | `@dashworthy/ui-react/run-timeline` | `RunTimeline`, a run told step by step in the order its steps started, and the types it takes |
+| `@dashworthy/ui-react/inbox` | `RunInbox`, a calm board or list of runs in flight, waiting on a person and ended, and the types it takes |
 
 ## Install
 
@@ -1276,9 +1277,9 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
 one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
-diagram, the `./timeline` Gantt and the `./run-timeline` feed are built so far. The planned views,
-each its own entry taking the same shapes, are `./branch-graph`, `./crew`, `./fleet` and
-`./inbox`. A view shows only what its data holds, and shows answer and steering buttons only when
+diagram, the `./timeline` Gantt, the `./run-timeline` feed and the `./inbox` are built so far. The
+planned views, each its own entry taking the same shapes, are `./branch-graph`, `./crew` and
+`./fleet`. A view shows only what its data holds, and shows answer and steering buttons only when
 the app passes their callbacks.
 
 ### The shared shape
@@ -1302,7 +1303,7 @@ types in every entry, so data built for one view can be passed to another.
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
-| `steps` | `RunStep[]?` | Its latest steps, oldest first, for the planned views whose cards unfold them. The run tree does not show them. |
+| `steps` | `RunStep[]?` | Its latest steps, oldest first, each a `label`, and an `id`, `at` and `status` if it has them, for `./inbox`, whose cards unfold them. The run tree does not show them. |
 
 Only `id`, `name` and `status` are required. Leave out what your runs do not have: a run with no
 costs shows none, not `$0.00`.
@@ -2186,6 +2187,115 @@ const steps: RunTimelineStep[] = [
     start: '2026-12-22T14:06:00Z', end: '2026-12-22T14:09:00Z',
     gate: { question: 'Publish the release notes for 4.2?', answer: 'approve', by: 'Release lead',
       at: '2026-12-22T14:09:00Z', reason: 'Checked the links myself.' } },
+];
+```
+
+### Inbox
+
+```tsx
+import { RunInbox } from '@dashworthy/ui-react/inbox';
+
+<RunInbox runs={runs} timeZone={adapter.timezone} onOpen={(run) => router.visit(runUrl(run.id))} />;
+```
+
+A calm inbox of background work: a column of runs in flight, one of runs waiting on a person, and
+one of runs that have ended, side by side as a board, or one under another as a list. Each run is
+a `RunNode`, and only its own fields show: its children are not drawn. A card shows the run's
+name and `caption` (such as its project and flow), its status and time, its `activity`, and what
+it asks a person, or why it ended or waits, from its `reason`. It unfolds to the run's last
+`steps`, each with its status and when. Answer, steering and Open buttons show only when the app
+passes their callbacks.
+
+| Column | Its runs' statuses |
+| --- | --- |
+| Running | `running`, `waiting`, `not-started` (queued), and a status this library does not know |
+| Needs you | `needs-person` |
+| Ended | `done`, `failed`, `stopped` |
+
+| Prop | |
+| --- | --- |
+| `runs` | The `RunNode`s, each in its status's column, in the order given. Ids are meant to be unique: the first run of an id is drawn, and a later one is left out, as is an entry that is not an object with a string or number id. A numeric id is read as its text. Callbacks get your own objects. |
+| `layout` | `'board'` (the default), the columns side by side in a box 48rem wide or more and one under another below that, or `'list'`, one under another at any width. |
+| `onLayoutChange` | Shows Board and List over the inbox, the one shown pressed, and is called with the one the person picks. Hold the layout and pass it back as `layout`. |
+| `onOpen` | Shows Open on each card, called with its run, such as to go to its page. |
+| `onAnswer` | Shows Approve and Reject under what a run waiting on a person asks, called with the run and the answer. See the run views' Buttons above. A run takes a new answer once its status changes or it asks a new question, so keep its `reason` the same while one gate waits. |
+| `answerError` | Why the last answer sent was not taken: shown on the run it was for, or over the inbox when that run is not drawn or nothing was sent. |
+| `onSteer` | Shows Stop on a live run and Retry on a failed or stopped one, called with the run and the steer. |
+| `steerError` | Why the last Stop or Retry was not taken, shown as `answerError` is. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone a run's start and end and its steps' times are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `label` | The inbox's accessible name, a region's; `Inbox` by default. |
+
+- **Calm.** Nothing moves on its own: a card keeps its place in its column, in the order you give,
+  and moves only when its run's status puts it in another column. Nothing pulses or lights up; a
+  running run's icon spins only where the person has not asked for reduced motion. Each column
+  counts its runs beside its title, and says so when it holds none.
+- **Times.** A card's time is how long the run has run: to now while it is live, ticking each
+  second, or to its end. Its title gives the start and end, dated when they fall on different
+  days. A run not started, or with no start, shows no time. A tick draws only the live runs'
+  times, not their cards.
+- **Last steps.** A card with `steps` has a button that unfolds them, saying how many: the last 20
+  at most, oldest first, with how many earlier ones are not shown. Each step shows its `label`,
+  its status's icon (its status in words for a screen reader) and its `at`, as a time of day, and
+  dated when it is not today. A step that is not an object, or has no label, is left out. What is
+  unfolded stays unfolded, by run id, as the runs change.
+- **Answers and steering.** A run waiting on a person shows what it asks, `Asks:` and its
+  `reason`, and, with `onAnswer`, Approve and Reject beside it. With `onSteer`, a live run (running,
+  waiting or needing a person) has Stop, and a failed or stopped one Retry. They are the run views'
+  own buttons, with the same guards: a pointer's click counts once they have stood half a second
+  where they are, and a run takes one answer, and one Retry, until the host moves it on or passes
+  its message. When an answer or a steer moves a card to another column, focus follows it there.
+- **Screen readers.** The inbox is a region, each column a group named by its title and count
+  (`Needs you, 1 run`), and each card a list item named by its run's name and described by its
+  status, time, caption, activity and what it asks or why it ended. Runs that come to need a person
+  or end are told: those that arrive within a second together, each as it then is (`Ship 4.2 to
+  staging needs you. Nightly build failed.`), the first three and how many more. The runs the inbox
+  first draws are not told, nor are those of the first runs after an inbox drawn empty (while
+  loading).
+- **Many runs.** The inbox is for a few dozen runs. It draws at most 2,000 cards at first, as the
+  run tree draws at most 2,000, shared out between its columns: each column draws an even share,
+  and a column with fewer leaves the rest to the others. A column with more has a "Show more"
+  button that draws 2,000 more of it, says how many it added, and takes focus to the first of them.
+- **Phones and narrow boxes.** In a box under 48rem the board's columns stack, and a card's status
+  and time move under its name when they do not fit beside it. Names, captions and activities are
+  cut to a line, with the whole of each in its title; what a run asks, why it ended and its steps
+  wrap, a word with no break in it too, so nothing scrolls sideways at 320px.
+- **Colour.** Text is 4.5:1 or more on what it is drawn on, and a question's border, the layout
+  buttons' edges and every focus outline are 3:1 or more, in light and dark. Every border has a
+  style of its own, and a card's shadow and outlines are written with values of their own, so they
+  draw in a shadow root as well.
+- **Text from the data.** Names, captions, activities, reasons and step labels are each isolated
+  (`dir="auto"` with `unicode-bidi: isolate`) where they are shown, and the bidirectional controls
+  and marks are left out of titles, labels and what a screen reader hears. Text that is not a
+  string is drawn as the run tree draws it: a number as itself, anything else as none, and a run
+  with no name by its id.
+- **Repeated ids.** In development, the inbox warns once for each set of ids given twice, naming
+  the first 20, their controls written as escapes.
+- **Server rendering.** Without `now`, a live run shows no time, and without `timeZone` the times
+  are written in UTC, until the page has hydrated; then the browser fills them in, on the
+  viewer's clock and in the viewer's zone.
+
+A host can make its dashboard a person's inbox this way: the runs of the projects they are in that
+are in flight or ended in the last day, a few dozen at most, each with its project and flow as the
+`caption`, its latest events as `steps`, a gate waiting as `needs-person` with its question as the
+`reason`, Open going to the run's page, and no `onAnswer` or `onSteer` when it does not answer
+gates or steer runs:
+
+```ts
+import type { RunNode } from '@dashworthy/ui-react/inbox';
+
+const runs: RunNode[] = [
+  { id: 'run-209', name: 'Ship 4.2 to staging', caption: 'acme-api · deploy',
+    status: 'needs-person', start: '2026-12-22T13:42:00Z',
+    activity: 'Gate: staging sign-off',
+    reason: 'Deploy build 4.2.0-rc.3 to staging? The smoke tests passed.',
+    steps: [
+      { id: 'e-1', label: 'Built 4.2.0-rc.3', at: '2026-12-22T13:45:00Z', status: 'done' },
+      { id: 'e-2', label: 'Waiting for staging sign-off', at: '2026-12-22T13:55:00Z', status: 'needs-person' },
+    ] },
+  { id: 'run-205', name: 'Migrate the billing tables', caption: 'acme-api · migrate',
+    status: 'failed', start: '2026-12-22T13:13:00Z', end: '2026-12-22T13:19:00Z',
+    reason: 'Migration 0042 timed out after 300 s on the orders table.' },
 ];
 ```
 
