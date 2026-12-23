@@ -8,7 +8,10 @@ import tsupConfig from '../tsup.config';
 vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 
 interface Manifest {
+    private?: boolean;
     exports: Record<string, unknown>;
+    scripts?: Record<string, string>;
+    publishConfig?: Record<string, string>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
@@ -17,6 +20,11 @@ interface Manifest {
 const manifest = JSON.parse(
     readFileSync(resolve(__dirname, '../package.json'), 'utf8'),
 ) as Manifest;
+
+const npmrc = readFileSync(resolve(__dirname, '../.npmrc'), 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
 
 describe('package manifest', () => {
     it('maps the headless entry to its built files', () => {
@@ -59,5 +67,38 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
+    });
+});
+
+describe('publishing', () => {
+    it('publishes to GitHub Packages', () => {
+        expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');
+    });
+
+    // npm refuses to publish a private package whatever ignore-scripts says, so a plain npm publish fails closed.
+    it('keeps "private": true, so a plain npm publish refuses', () => {
+        expect(manifest.private).toBe(true);
+    });
+
+    // npm runs prepublishOnly before it packs, so a plain npm publish stops at once with what to run instead.
+    it('refuses a plain npm publish in prepublishOnly', () => {
+        expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs prepublish');
+    });
+
+    // npm run puts node_modules/.bin first on PATH, so a dependency's git, docker or node would run
+    // beside the write token. A release from a machine is node scripts/release.mjs in a fresh clone.
+    it('has no npm script that releases', () => {
+        expect(Object.entries(manifest.scripts ?? {}).filter(([name, command]) => /release/.test(name) || /scripts\/release\.mjs/.test(command))).toEqual([]);
+    });
+
+    // The scope's registry wins over the registry setting and --registry. The release scripts also pass it on npm's command line, which publishConfig cannot override.
+    it("maps the @dashworthy scope to GitHub Packages in the repository's .npmrc", () => {
+        expect(npmrc).toContain('@dashworthy:registry=https://npm.pkg.github.com');
+    });
+
+    it('sends a token to GitHub Packages and to no other registry', () => {
+        const tokens = npmrc.filter((line) => /_authToken|_auth\b|_password/.test(line));
+
+        expect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);
     });
 });

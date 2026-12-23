@@ -14,40 +14,112 @@ filter and sort payloads for the visualizations API.
 
 ## Install
 
-The package is private. It is not on the npm registry, and `package.json` sets `"private": true`,
-so `npm publish` refuses it. Install it from this repository by branch (`#0.x`) or by tag, and in
-no other way:
+The package is on [GitHub Packages](https://github.com/dashworthy/ui-react/pkgs/npm/ui-react),
+private to the dashworthy organization. It is not on the public npm registry.
 
-```bash
-npm install github:dashworthy/ui-react#0.x
-```
+1. Tell npm where `@dashworthy` packages come from. Add an `.npmrc` beside the app's
+   `package.json` and commit it. It holds the variable's name, never a token:
 
-Commit your app's lock file. It pins the exact commit npm installed, so install from it with
+   ```ini
+   @dashworthy:registry=https://npm.pkg.github.com
+   //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+   ```
+
+2. Make a token that can only read packages: a classic personal access token with the
+   `read:packages` scope and no other. GitHub Packages accepts only classic tokens, not
+   fine-grained ones. Keep it in your password manager or keychain, for example on macOS:
+
+   ```bash
+   security add-generic-password -a "$USER" -s npm-dashworthy-read -w   # asks for the token
+   ```
+
+   Do not use the GitHub CLI's token (`gh auth token`): it can also push code and change
+   workflows (`repo`, `workflow` and more).
+
+3. Install, with the token set for that one command only:
+
+   ```bash
+   NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" npm install @dashworthy/ui-react
+   NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" npm ci
+   ```
+
+   Never `export NODE_AUTH_TOKEN` in a shell you keep open, as the install scripts of every
+   dependency installed from that shell can read an exported variable. The scripts of the one
+   command can still read it, which is why the token can only read packages. Without a token,
+   the install of `@dashworthy/ui-react` fails with a 401 or 404 from `npm.pkg.github.com`.
+
+Commit your app's lock file. It pins the exact version npm installed, so install from it with
 `npm ci` everywhere else, CI included.
 
-This repository uses SHA-256 object ids, and npm's git code expects 40-character SHA-1 ids. Do not
-install `#pull/<n>` (it fails with `fatal: mismatched algorithms: client sha1; server sha256`), a
-branch that is or will be deleted, or a commit hash (`#<64 hex characters>`, which npm only partly
-handles).
+### GitHub Actions
 
-`npm update` resolves `#0.x` again and moves your lock file to the branch's newest commit. `0.x`
-can change and is not a protected branch, and npm runs the package's `prepare` script on your
-machine when it installs it. So read ui-react's new commits on `0.x` before you update.
+The workflow's own `GITHUB_TOKEN` installs the package. First, on the package's page, open
+**Package settings**, and under **Manage Actions access** add the app's repository with the
+**Read** role. Then give the token to the install step only:
 
-The repository is private, so git on the installing machine needs read access to it (an SSH key or
-HTTPS credentials for GitHub). npm clones the branch, installs its dev dependencies and builds
-`dist/` through the package's `prepare` script, then records the commit in your lock file.
+```yaml
+permissions:
+  contents: read
+  packages: read
 
-- **CI.** Your app's CI needs a deploy key or a token that can read this repository. The
-  `GITHUB_TOKEN` of another repository cannot. Give it to git through git's own configuration
-  (an SSH agent, a credential helper or a `url.<base>.insteadOf` rule). Never put a token in the
-  dependency's URL: npm writes that URL into your lock file.
-- **Install scripts.** With `npm install --ignore-scripts` or `ignore-scripts=true` in `.npmrc`,
-  npm does not run `prepare`, so the package installs with no `dist/` and its entries do not
-  resolve.
-- **First install.** To build the package, npm also downloads its dev dependencies (TypeScript,
-  tsup, Storybook, Vitest and others), so the first install takes longer than a registry install.
-  They are not added to your app's dependencies.
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      persist-credentials: false
+  - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+    with:
+      node-version: 22
+      registry-url: https://npm.pkg.github.com
+      scope: '@dashworthy'
+  - run: npm ci
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+```
+
+### Docker builds and deploy servers
+
+A Docker build gets the read token as a build secret, which BuildKit mounts for one `RUN` and
+never writes into a layer. Never pass the token with `ARG` or `ENV`, or `COPY` a file that holds
+it: those stay in the image and its history.
+
+```dockerfile
+# syntax=docker/dockerfile:1
+COPY package.json package-lock.json .npmrc ./
+RUN --mount=type=secret,id=npm_token,env=NODE_AUTH_TOKEN npm ci
+```
+
+```bash
+NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-read -w)" \
+  docker build --secret id=npm_token,env=NODE_AUTH_TOKEN .
+```
+
+A deploy server that runs `npm ci` gets the read token the same way: from the deploy tool's
+secret store, for the `npm ci` command only. Never write it into the server's `.npmrc`, a shell
+profile or a file in the release. Give each server its own token, so you can revoke one alone.
+
+### Dependabot
+
+Dependabot needs a read token to see new versions. Store a classic token with only
+`read:packages` as a Dependabot secret (**Settings › Secrets and variables › Dependabot**), and
+name the registry in `.github/dependabot.yml`:
+
+```yaml
+version: 2
+registries:
+  dashworthy:
+    type: npm-registry
+    url: https://npm.pkg.github.com
+    token: ${{ secrets.DASHWORTHY_PACKAGES_READ_TOKEN }}
+updates:
+  - package-ecosystem: npm
+    directory: /
+    registries:
+      - dashworthy
+    schedule:
+      interval: weekly
+```
+
+### Peer dependencies
 
 React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
@@ -247,6 +319,168 @@ Stories live next to their components (`*.stories.tsx`). Storybook supplies a fa
 
 GitHub Actions runs `npm ci` and `npm test` on Node 22, on Ubuntu and Windows, for every pull
 request and every push to `0.x`.
+
+## Release
+
+### Before the first publish
+
+A package on GitHub Packages does not take its repository's visibility. A package published from
+a machine starts private, and a public package can never be made private again. So, once:
+
+- [ ] In the organization's settings, under **Packages › Package creation**, turn off **Public**,
+  so no one in the organization can create a public package.
+- [ ] Make sure the organization owns the `dashworthy` name on npmjs.com, so nobody else can
+  publish `@dashworthy/*` there. An app whose `.npmrc` lacks the scope line would install such a
+  package from npmjs.org instead (dependency confusion).
+- [ ] In the repository's settings, under **Secrets and variables › Actions › Variables**, set
+  `RELEASE_FIRST_PUBLISH` to `true` for the first release only. The release guard counts the
+  registry's 404 as "never published" only while it is set, as a token without access, an
+  organization setting or a fault also gets a 404. Delete it once the first version is out: the
+  next release refuses while it is still set. From a machine, pass `--first-publish` instead.
+- [ ] After the first publish, check on the package's page that it is private. Then, under
+  **Package settings › Manage Actions access**, give each app's repository the **Read** role.
+
+### From GitHub
+
+1. Set the new version in `package.json` (`npm version minor --no-git-tag-version`) in a pull
+   request, and merge it into `0.x`.
+2. On GitHub, publish a release from `0.x` with the tag `v` and the version, such as `v0.2.0`.
+   For a pre-release, also tick **Set as a pre-release**. The tag must be on `0.x`'s own line:
+   the merge commit of the pull request, or a commit made on `0.x`, not a commit from inside a
+   merged branch.
+
+The `publish` workflow then runs two jobs:
+
+1. **build**, whose token can only read packages:
+   1. reads the registry's dist-tags and versions with the read token, in the one step that holds
+      it (the checkout also gets the job's read-only token, and keeps no credentials);
+   2. runs the release guard, [`scripts/release-guard.mjs`](scripts/release-guard.mjs), before
+      `npm ci`, so a release it refuses runs no dependency's code. It refuses a release whose tag
+      is not `v` and `package.json`'s version, a commit off `origin/0.x`'s first-parent line, or a
+      changed working tree;
+   3. runs `npm ci` and `npm test` with no token, checks that the working tree is still clean,
+      and packs the package with `npm pack` into a folder the step makes. GitHub keeps the
+      tarball for 7 days.
+2. **publish**, whose token can write packages. It does not trust the build, which ran
+   dependency code, and takes nothing from it but the tarball:
+   1. checks out the release commit itself, with no Node setup, no `npm ci` and no build:
+      `scripts/`, `package.json`, and the other files npm packs from outside `dist/`:
+      `README.md`, `LICENSE.md` and `src/theme.css`;
+   2. under the publish lock, runs the guard's tag and first-parent checks again, reads the
+      release from GitHub for its **pre-release** box as it is now, reads the registry, and
+      chooses the dist-tag;
+   3. reads the tarball strictly: only files and folders, each a plain path under `package/`,
+      each once. It holds only `package.json`, `dist/`, `src/theme.css` and the README and
+      LICENSE: npm makes manifest fields from other files, such as an install script from a
+      `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
+      `package.json` without `"private"` must be this checkout's without `"private"`, so the
+      build cannot change the name, the version or `publishConfig`;
+   4. rebuilds the tarball from what it read, with `"private"` lifted, and publishes it with
+      `npm publish <absolute path> --ignore-scripts --tag <dist-tag>`, from a fresh folder that is
+      also npm's `--prefix`, with a fresh npm config of two lines and an empty global config. npm
+      reads a relative path such as `release/x.tgz` as a GitHub repository, which it would clone,
+      build and publish, so the guard refuses one.
+
+| Release | Dist-tag | Install it with |
+| --- | --- | --- |
+| A version with a pre-release part, such as `0.2.0-next.1`, or a release marked as a pre-release | `next` | `npm install @dashworthy/ui-react@next` |
+| A version above the registry's `latest` | `latest`, and its line's tag too | `npm install @dashworthy/ui-react` |
+| Any other version while the major is 0, such as a fix to 0.2 | `release-0.<minor>`, such as `release-0.2` | `npm install @dashworthy/ui-react@release-0.2` |
+| Any other version from 1.0 on | `release-<major>`, such as `release-1` | `npm install @dashworthy/ui-react@release-1` |
+
+So `latest` never moves back to an older version, and each 0.x line has its own tag, as each
+minor version can break. A version that goes out under `latest` also moves its line's tag, so
+`release-0.2` names 0.2.0 from its release on. `next` and a line's tag only move forward: the
+guard refuses a version at or below the one they name.
+
+When you untick **Set as a pre-release** on a published release, GitHub sends `released`, and the
+workflow's **check-latest** job, with the read token and no lock, checks whether `latest` must
+move: to that version if it is published and above `latest`. Only then does the **move-latest**
+job run, under the lock, read the registry again, and move `latest` and the version's line tag.
+Both check out the release commit the same way, and install and build nothing.
+
+GitHub also sends `released` with every release published as a release, at the same time as
+`published`, so check-latest runs while the build is still going, and move-latest does not run:
+
+- For a version at or below `latest`, such as a fix to an older line, check-latest says that
+  `latest` stays, with no warning: the publish job publishes it under its line's tag.
+- For a version above `latest`, check-latest finds it not published yet, and says so as a
+  warning. The publish job publishes it under `latest` itself, so the warning needs nothing from
+  you once it has.
+
+The same holds when you untick the box before the release's publish job has run: the publish job
+reads it unticked and publishes under `latest`. If `latest` is not at the version once it is
+published, open the run of the `released` event and choose **Re-run all jobs**.
+
+The publish and move-latest jobs share one lock, so two never act on the dist-tags at once. A
+later release's publish job publishes under the dist-tag it chooses under the lock: if a higher
+version went out while it built, it goes out under its line's tag, not `latest`. GitHub keeps
+only one job waiting for the lock: a third cancels the waiting one. If a run's publish or
+move-latest job shows as cancelled or failed, open the run and choose **Re-run failed jobs**,
+which re-runs cancelled jobs too. After 7 days the tarball is gone: choose **Re-run all jobs**,
+which builds it again.
+
+Don't release from a machine while a run of the workflow is in progress: the registry cannot
+check that a dist-tag is still what the guard read when it moves it, and the lock only covers the
+workflow.
+
+### From a machine
+
+`package.json` keeps `"private": true`, so a plain `npm publish` refuses, even with
+`ignore-scripts` in your npm config. Publish with `node scripts/release.mjs` instead, run by
+`node` itself in a fresh clone, never through `npm run` or `npx`. It needs Docker, running, and
+refuses without it.
+
+Why a fresh clone, with no `npm ci` in it:
+
+- `npm run` and `npm exec` put `node_modules/.bin` first on `PATH`, so a dependency's bin named
+  `git`, `docker` or `node` would run in place of the real one, beside your token. The script
+  refuses when npm runs it, and when the clone has `node_modules`. It also runs `git`, `docker`
+  and `npm` only from `PATH` folders outside any `node_modules`.
+- git runs the programs that a clone's own config names: filter drivers, which `git status` and
+  `git archive` run, and `core.sshCommand` and credential helpers, which `git fetch` runs. The
+  script turns off only fsmonitor and hooks, so a clone you work in, where a tool could have
+  written to `.git/config`, is not one to release from.
+- Run it from the root of that clone, made with `git clone`, so that its `.git` is a folder of
+  its own. Started from any other folder, git would read the repository there, its config and its
+  tree, so the script refuses. It also refuses a linked worktree, whose `.git` is a file that
+  points at another clone's config, and a copy with no `.git`, inside another repository. It runs
+  `git` and `docker` in the clone's root, and git never looks for a repository above it.
+
+Use a second classic token, with the `write:packages` scope, kept apart from your read token, and
+set it for the one command:
+
+```bash
+git clone git@github.com:dashworthy/ui-react.git ui-react-release
+cd ui-react-release
+git switch --detach v0.2.0
+NODE_AUTH_TOKEN="$(security find-generic-password -s npm-dashworthy-write -w)" node scripts/release.mjs
+```
+
+`node scripts/release.mjs` ([`scripts/release.mjs`](scripts/release.mjs)) runs no dependency's
+code on your machine:
+
+1. It runs the release guard, then `git archive HEAD` into a temporary folder.
+2. It runs `npm ci`, `npm test` and `npm pack` in a throwaway Docker container, from a `node`
+   image pinned by its digest, with no token, no capabilities, and no folder of yours but the
+   archive's (read-only) and an output folder.
+3. On your machine, it checks and rebuilds the tarball as the publish job does, against the
+   clone's own `package.json`, `README.md`, `LICENSE.md` and `src/theme.css`, reads the registry
+   again, publishes the tarball by its absolute path with `--ignore-scripts` and a fresh npm
+   config, and moves the line's tag after a publish under `latest`. git runs with no token, and
+   with fsmonitor and hooks turned off.
+
+The guard refuses the release unless:
+
+- the working tree is clean, untracked files included;
+- `HEAD` has the tag `v` and `package.json`'s version;
+- `HEAD` is on `origin/0.x`'s first-parent line, after the guard fetches `0.x`;
+- `--tag` names the dist-tag the guard chooses, from the table above: no `--tag` for `latest`,
+  `--tag next` for a pre-release, and the line's tag for any other version, such as
+  `node scripts/release.mjs --tag release-0.2`. It reads the registry before the build and again
+  just before the publish, with `NODE_AUTH_TOKEN` alone;
+- the registry has the package, or you pass `--first-publish` for the first publish:
+  `node scripts/release.mjs --first-publish`.
 
 ## License
 
