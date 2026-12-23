@@ -1041,7 +1041,8 @@ It takes a `RunSequence`: `participants` and `messages`.
   the host's text with the diagram's own words sets each part of the host's apart (U+2068 …
   U+2069), as the run tree's do; accessible names do not. Text that is not a string is drawn as the
   run tree draws it: a number as text, anything else as none, and a participant with no name by its
-  id.
+  id. A participant, message or frame that is not an object with an id is left out, and a list that
+  is not an array is read as empty.
 - **Buttons.** Stop, Retry, Approve and Reject are guarded as the run tree's are (see
   [Buttons](#buttons)): a pointer's click counts only once a button has stood half a second where it
   is (since it appeared, its row moved, or the diagram's layout moved it), a key press at once, and
@@ -1056,12 +1057,15 @@ It takes a `RunSequence`: `participants` and `messages`.
   through the rows, Home and End go to the first and last, Enter or Space selects, and Tab goes on
   to the rows' buttons. When an answer or a steer moves a message on and its button goes, focus goes
   back to the row. A focused row, or the diagram, has an outline of its own, inside the row, apart
-  from the selected row's ring of `--primary` outside it.
+  from the selected row's solid outline of `--primary` outside it.
 - **Colour.** Every line, arrowhead, cross and frame stands 3:1 or more against the background, and
   every text 4.5:1, in both themes. A running message's line is drawn in `--info-line`, and pulses
-  no fainter than 3:1; a failed one in `--destructive-foreground`; one waiting on a person in the
-  warning amber mixed 70% with the foreground, as the theme's amber is under 3:1 on a light page;
-  and one stopped or not started with a thin muted line, not by fading it.
+  no fainter than 3:1; a failed one in `--destructive-foreground`; one waiting on a person in
+  `--warning-line`, the warning colour for a mark on the background (the time split's too); and one
+  stopped or not started with a thin muted line, not by fading it.
+- **Shadow roots.** Every border the diagram draws has a style of its own, and the selection, the
+  heads' shadow and the arrowheads set their own outline, box-shadow and translate, so it draws the
+  same in a shadow root, which sets none of Tailwind's `--tw-*` variables.
 
 To map a run: a transition is a call from one stage to the next, labelled with its route; a
 command run is a call to its command, answered by a reply with its result; a gate is a
