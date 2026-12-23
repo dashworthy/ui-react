@@ -635,31 +635,96 @@ prerendered page first shows the defaults.
 
 ### Field tables
 
-`FieldTable` reads a Required column of `yes` or `no`, and a Default column of `none` or `—`, as
-text: write those cells as plain strings. Any other default, such as `<code>24h</code>`, shows
-under the field. The filter reads each row's text from the page, so a row needs no text of its
-own. A row opens another table of the page in place when you give it `nested`: define that
-table's rows once, and use them for both.
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
 ### Glossary terms
 
 Put `TermCards` around the article, with the glossary and the address of its page. In the
-article, `<Term name="gate">gates</Term>` is a bold link to the glossary, and hovering or focusing
-it opens the word's card. A word the glossary does not have is bold only.
+article, `<Term name="gate">gates</Term>` is a bold link to the glossary, underlined with dots, and
+hovering or focusing it opens the word's card. The card sits right after its term in the page, so
+Tab goes on from the term into the card's links. A word the glossary does not have is bold only.
 
 ```tsx
 <TermCards terms={glossary} glossary="/docs/getting-started#words-youll-see">
   <article className="prose docs-prose">{page}</article>
 </TermCards>
 ```
+
 ### Tutorials
 
 A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
-heads each step with `StepHeading`, which has a "Mark as done" button. Read the steps done with
-`useProgress(key)` for the "On this page" rail.
+heads each step with `StepHeading`, which has a "Mark as done" button named for its step, such as
+"Mark as done, step 2". A site that shares its origin with another site's docs passes its own name
+too, as `progressKey(version, page, 'loom')`, so the two keep their progress apart.
+
+Read the steps done with `useProgress(key)` for the "On this page" rail and its `ProgressBar`.
+Count only the page's own steps: what is kept can still hold the id of a step since renamed.
+
+```tsx
+const [done] = useProgress(key);
+
+<ProgressBar done={steps.filter((step) => done.includes(step.id)).length} total={steps.length} />
+```
+
+In an article, `TutorialIntro` keeps its labels out of the article styles and resets its list,
+while what you give it keeps them, so its links and code look like the rest of the page.
+`ProgressBar` and `PageFooter` are `not-prose`.
+
+### On this page
+
+`OnThisPage` lists a page's headings from `toc` and marks the one in view: the last heading
+scrolled up past the top, or the last heading once the page is scrolled to its end. It follows the
+page's scroll, or the scroll of the element that holds the headings, and measures at most once a
+frame. On a tutorial, pass `done` from `useProgress(key)`: each step shows its number, or a check
+once done, under a `ProgressBar`.
+
 ### Sidebar
 
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
+Every group starts open. A group the reader closes stays closed for the version, kept under
+`sidebarKey(version)`, except the current page's group, which opens on each new page. Every copy
+of the sidebar on a page, such as a desktop one and a mobile one, follows the reader's choices. A
+site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
+two keep their choices apart.
+
+### Search
+
+`DocsSearch` searches a version's page titles, groups and headings. Pass `pages`, each with its
+`title`, `group`, `url` and `headings` (each a `title` and a `url` with its hash). The button opens
+it, and so do ⌘K and Ctrl+K. The button shows the reader's own keys, and before hydration it shows
+⌘K. A result matches when every word typed is in its title, and titles that start with the query
+come first.
+
+```tsx
+<DocsSearch pages={searchPages} version="0.x" />
+```
+
+A page can hold several copies, such as one in the header and one in a mobile menu. One ⌘K opens
+one copy's dialog: the copy whose button is on screen, as a copy hidden with `display: none` has
+none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
+result goes there through the router's `navigate`, which follows only web pages, so a result
+whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
+other docs components.
+
+### Version select
+
+`VersionSelect` shows "Version 0.x" for the version being read, on the server too, and lists
+`versions`, each with the URL of the same page in that version, or `null` when it has none. A
+version with no URL is listed but cannot be picked. Picking one goes there through the router's
+`navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
 
 ### Shell blocks
 

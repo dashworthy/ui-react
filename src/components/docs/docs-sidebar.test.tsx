@@ -1,10 +1,14 @@
 import { act, render as draw } from '@testing-library/react';
 import type { RenderResult } from '@testing-library/react';
 import { CirclePlay, ShieldCheck } from 'lucide-react';
+import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetStored } from '../../lib/docs/stored';
+import { FOCUS } from '../../lib/docs/tokens';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { DocsRouterProvider } from './docs-router';
 import type { DocsLinkProps } from './docs-router';
 import { DocsSidebar, sidebarKey } from './docs-sidebar';
@@ -190,13 +194,32 @@ describe('DocsSidebar', () => {
         expect(html).not.toMatch(/<ul[^>]* hidden=""/);
     });
 
-    it('applies kept closed groups after the server render', () => {
+    it('applies kept closed groups once it hydrates the server render, without a mismatch', async () => {
         localStorage.setItem(KEY, JSON.stringify({ Reference: false }));
 
-        render('Gates');
+        const sidebar = <DocsSidebar navigation={nav(groups, 'Gates')} version="0.x" />;
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const recoverable = vi.fn();
 
-        expect(open()).toEqual(['Get started', 'Write a flow', 'Run work']);
-        expect(visible()).not.toContain('Commands');
+        host = document.createElement('div');
+        host.innerHTML = renderToString(sidebar);
+        document.body.append(host);
+
+        expect(open()).toEqual(ALL);
+
+        try {
+            const root = await act(async () => hydrateRoot(host, sidebar, { onRecoverableError: recoverable }));
+
+            expect(open()).toEqual(['Get started', 'Write a flow', 'Run work']);
+            expect(visible()).not.toContain('Commands');
+            expect(recoverable).not.toHaveBeenCalled();
+            expect(errors).not.toHaveBeenCalled();
+
+            act(() => root.unmount());
+        } finally {
+            errors.mockRestore();
+            host.remove();
+        }
     });
 
     it('shows each group’s page count beside its heading, outside its button', () => {
@@ -242,7 +265,141 @@ describe('DocsSidebar', () => {
         // The current page's icon is in the accent colour, as its rule and text are.
         expect(icon('Gates')?.classList).toContain('lucide-shield-check');
         expect(icon('Gates')?.classList).toContain('text-docs-accent');
-        expect(icon('Workers')?.classList).toContain('text-slate-400');
+        expect(icon('Workers')?.classList).toContain('text-slate-500');
+    });
+
+    it('shows a plain page for a slug every object has, such as constructor, and opens a group named like one', () => {
+        const page = (slug: string, current = false) => ({ slug, title: `Page ${slug}`, url: `/docs/0.x/${slug}`, current });
+        const navigation: DocsNavGroup[] = [
+            { title: 'constructor', current: false, items: ['constructor', 'toString', '__proto__', 'hasOwnProperty'].map((slug) => page(slug)) },
+            { title: 'toString', current: true, items: [page('gates', true)] },
+            { title: '__proto__', current: false, items: [page('runs')] },
+        ];
+
+        render('Gates', navigation, { runs: CirclePlay });
+
+        const icons = () =>
+            Object.fromEntries([...host.querySelectorAll('a')].map((link) => [link.textContent, link.querySelector('svg')?.getAttribute('class')]));
+
+        expect(icons()).toEqual({
+            'Page constructor': expect.stringContaining('lucide-file'),
+            'Page toString': expect.stringContaining('lucide-file'),
+            'Page __proto__': expect.stringContaining('lucide-file'),
+            'Page hasOwnProperty': expect.stringContaining('lucide-file'),
+            'Page gates': expect.stringContaining('lucide-file'),
+            'Page runs': expect.stringContaining('lucide-circle-play'),
+        });
+        expect(open()).toEqual(['constructor', 'toString', '__proto__']);
+        expect(host.querySelectorAll('h2 > button[aria-expanded]')).toHaveLength(3);
+
+        act(() => heading('constructor').click());
+        act(() => heading('__proto__').click());
+
+        expect(open()).toEqual(['toString']);
+        // Kept as the groups' own keys; an object literal's __proto__ would set its prototype instead.
+        expect(localStorage.getItem(KEY)).toBe('{"constructor":false,"__proto__":false}');
+    });
+
+    it('closes the current group in every copy of the sidebar, and opens it again on the next page', () => {
+        const both = (current: string) => (
+            <>
+                <DocsSidebar navigation={nav(groups, current)} version="0.x" />
+                <DocsSidebar navigation={nav(groups, current)} version="0.x" />
+            </>
+        );
+
+        screen = draw(both('Gates'));
+        host = screen.container;
+
+        const [desktop, mobile] = [...host.querySelectorAll('nav')];
+        const openIn = (copy: Element) =>
+            [...copy.querySelectorAll('h2 > button')]
+                .filter((button) => button.getAttribute('aria-expanded') === 'true')
+                .map((button) => button.textContent);
+        const writeAFlow = [...mobile!.querySelectorAll<HTMLButtonElement>('h2 > button')].find((button) => button.textContent === 'Write a flow')!;
+
+        act(() => writeAFlow.click());
+
+        expect(openIn(mobile!)).toEqual(['Get started', 'Run work', 'Reference']);
+        expect(openIn(desktop!)).toEqual(['Get started', 'Run work', 'Reference']);
+
+        screen.rerender(both('Workers'));
+
+        expect(openIn(desktop!)).toEqual(ALL);
+        expect(openIn(mobile!)).toEqual(ALL);
+
+        screen.rerender(both('Gates'));
+
+        expect(openIn(desktop!)).toEqual(ALL);
+    });
+
+    it('keeps each site on one origin apart, under its own key', () => {
+        localStorage.setItem(sidebarKey('0.x', 'loom'), JSON.stringify({ Reference: false }));
+
+        screen = draw(<DocsSidebar navigation={nav(groups, 'Gates')} version="0.x" site="weft" />);
+        host = screen.container;
+        expect(open()).toEqual(ALL);
+
+        screen.rerender(<DocsSidebar navigation={nav(groups, 'Gates')} version="0.x" site="loom" />);
+        expect(open()).toEqual(['Get started', 'Write a flow', 'Run work']);
+    });
+
+    it('keeps the article styles off the sidebar', () => {
+        render('Gates');
+
+        expect(host.querySelector('nav')).toHaveClass('not-prose');
+    });
+
+    it('keeps text at 4.5:1, and icons and marks at 3:1, on the page, the surface and white', () => {
+        const navigation = nav(groups, 'Gates');
+
+        navigation[2]!.items[1]!.new = true;
+        render('Gates', navigation, { runs: CirclePlay, gates: ShieldCheck });
+        act(() => heading('Run work').click());
+
+        const sidebar = host.querySelector('nav')!;
+        const svgColour = (svg: Element) => docsColor(svg.getAttribute('class')!, 'text');
+        const triggers = [...sidebar.querySelectorAll<HTMLElement>('h2 > button')];
+        const links = [...sidebar.querySelectorAll<HTMLElement>('a')];
+        const current = links.find((link) => link.getAttribute('aria-current') === 'page')!;
+        const badge = [...sidebar.querySelectorAll<HTMLElement>('li > span')].find((span) => span.textContent === 'New')!;
+
+        expect(triggers.some((trigger) => trigger.dataset.state === 'open')).toBe(true);
+        expect(
+            below(4.5, [
+                ...triggers.map((trigger): ContrastPair => [
+                    `group "${trigger.textContent}"`,
+                    trigger.dataset.state === 'open' ? docsColor(trigger.className, 'data-[state=open]:text') : docsColor(trigger.className, 'text'),
+                ]),
+                ...[...sidebar.querySelectorAll<HTMLElement>('h2 > span')].map((count): ContrastPair => [`count ${count.textContent}`, docsColor(count.className, 'text')]),
+                ...links.map((link): ContrastPair => [`link "${link.textContent}"`, docsColor(link.className, 'text')]),
+                ['new badge', docsColor(badge.className, 'text')],
+            ]),
+        ).toEqual([]);
+        expect(
+            below(3, [
+                ...[...sidebar.querySelectorAll('svg')].map((svg): ContrastPair => [`icon ${[...svg.classList].find((name) => name.startsWith('lucide-'))}`, svgColour(svg)]),
+                ['current page edge', docsColor(current.className, 'border')],
+                ['new marker', docsColor(badge.querySelector('span')!.className, 'bg')],
+            ]),
+        ).toEqual([]);
+    });
+
+    it("draws the docs focus, FOCUS.ring, inside each control's edge, as a sidebar that scrolls clips what is outside it", () => {
+        render('Gates');
+
+        const sidebar = host.querySelector('nav')!;
+        const controls = sidebar.querySelectorAll('a, button');
+        const inset = FOCUS.ring.replace('focus-visible:outline-offset-2', 'focus-visible:-outline-offset-2').split(' ');
+
+        expect(controls.length).toBeGreaterThan(0);
+        // FOCUS.ring's every check but its offset, which is inside the edge here.
+        expect(focusRingFaults(sidebar).filter((fault) => !fault.endsWith(': no focus-visible:outline-offset-2'))).toEqual([]);
+
+        for (const control of controls) {
+            expect(inset.filter((token) => !control.classList.contains(token)), control.textContent!).toEqual([]);
+            expect(control, control.textContent!).not.toHaveClass('focus-visible:outline-offset-2');
+        }
     });
 
     it('shows a plain page for every page without icons', () => {
