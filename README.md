@@ -19,6 +19,10 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
 | `@dashworthy/ui-react/time-split` | `TimeSplit`, where a run's time went, and the types it takes |
+| `@dashworthy/ui-react/lanes` | `RunLanes`, a live timeline with a lane for each worker, and the types it takes |
+| `@dashworthy/ui-react/handoff` | `HandoffRelay`, a run's steps in order with what each handed on to the next, and the types it takes |
+| `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
+| `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
 
 ## Install
 
@@ -1195,10 +1199,10 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay and the `./sequence`
-diagram are built so far. The planned views, each its own entry taking the same shapes, are
-`./timeline` (a Gantt), `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what
-its data holds, and shows answer and steering buttons only when the app passes their callbacks.
+one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
+diagram and the `./timeline` Gantt are built so far. The planned views, each its own entry taking
+the same shapes, are `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its
+data holds, and shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
 
@@ -1813,6 +1817,143 @@ const relay: RunRelay = {
 ```
 
 Leave `lost` out if your runs hand on everything they record: nothing is then struck through.
+
+### Timeline
+
+```tsx
+import { Timeline } from '@dashworthy/ui-react/timeline';
+
+<Timeline rows={rows} timeZone={adapter.timezone} onSelect={(bar) => openVisit(bar.id)} />;
+```
+
+A Gantt of a run: a panel of rows beside a time axis with a header of two rows. A row is a stage
+of the run, in order, with the rows nested under it after it (a group's stages, a parallel
+stage's branches or a fan-out's items). Its bars are the stage's visits, and a gate's wait or a
+command's run on it, each drawn from its start to its end in its status's colour and icon. Bars
+that overlap on a row (a branch's visit and the command run inside it) stack into lanes, and the
+row grows to hold them. A live bar grows into now, where a line is drawn. The timeline is
+read-only: no dragging, resizing or editing.
+
+A row is a `TimelineRow`: `id`, `name`, `bars` (each a `RunPart`, the fields of a `RunNode`
+without `children`) and `children` (rows). A bar's `start` and `end` are read as the run tree reads
+them. Row ids are unique across the timeline, and so are bar ids; an id is a string, or a finite
+number, which the timeline holds as its text (`onSelect` still gets your own objects). A
+`selectedId` or a `defaultCollapsed` id may be a number too, read as its text. If a row id
+repeats, the first row with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
+id likewise keeps its first bar. Both come with a warning in development, which names the first
+20 of each, with any control or bidirectional character in them written as `\u{…}`, and counts
+the rest. A row sent without `bars`, or with `bars: null`, has none.
+
+| Prop | |
+| --- | --- |
+| `rows` | The `TimelineRow`s, in order. |
+| `onSelect` | Called with a bar and its row when the bar is clicked or tapped, or on Enter or Space. Without it, bars are not selectable. |
+| `selectedId` | The selected bar's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `defaultCollapsed` | Ids of the rows that start collapsed. |
+| `timeZone` | The zone the axis and a bar's times are shown in; pass the adapter's `timezone`. |
+| `label` | The grid's accessible name; `Timeline` by default. |
+| `className` | Classes for the timeline's outer box, such as a fixed height (`h-96`) in which its rows scroll under the header. |
+
+- **Axis.** The axis fits the whole run, from its first start to its last end (or now) with a
+  little room either side, at least ten seconds. Its ticks are as close as their labels allow:
+  every second up to every year, on the zone's own minutes, hours, days, months and years, and
+  every few years past that, grouped in the header's top row by the minute, hour, day, month or
+  year. At a clock change the ticks follow the zone's clock: an hour the clocks skip has no tick
+  or cell, and an hour they go through twice has both. Times carry their date when the window
+  crosses midnight in the zone, so a ten-minute run at 11:55 PM is dated.
+- **Live runs.** While a bar is live, the axis leaves room ahead of now and grows by a tenth when
+  now comes close to its end, so most ticks of the clock move only the live bars. A live bar's
+  growing end is marked by an edge in the foreground colour, 3:1 or more against its fill and the
+  page; nothing pulses or loops.
+- **Zoom.** Zoom in and Zoom out halve and double the time each pixel shows, up to about 400px a
+  second or an axis a million pixels wide, whichever comes first, keeping the moment in the
+  middle of the view in the middle; the axis then scrolls sideways in its own box, under the row
+  panel, and only the ticks near the part in view are drawn. Zoomed into a live run, the axis
+  keeps its scale as the run grows, and what is in view stays where it is; it is never narrower
+  than it fits. Rows of another run (another first row, or another first start) start at Fit.
+  Fit shows the whole run again.
+- **Lanes.** A bar is drawn at least 4px wide, and bars are packed into lanes by what they are
+  drawn over, so a gate answered within its second and a command that starts in that second sit
+  in two lanes. A bar's label stays beside the row panel while the bar runs on past it.
+- **Narrow screens.** The row panel takes 224px, or 40% of the box where that is less, so a phone
+  keeps most of the width for the axis.
+- **Collapsing.** A row with rows under it has a button that collapses it. Collapsed, the button
+  counts the rows inside and shows the most urgent status among their bars. Collapsing never
+  rescales the axis.
+- **Many rows.** The first 2,000 rows shown are drawn, in reading order (the rows in a collapsed
+  row do not count). After them, a "Show 2,000 more rows" button draws the next 2,000 and says how
+  many it drew; when it draws the last, the focus goes to the first of them. Rows of another run
+  start at 2,000 again. As the axis, the page or the window moves, only the labels of the rows in
+  view are moved: the rows in the timeline's box and on the screen, so a box with no fixed height,
+  as tall as its rows, moves no more of them than a fixed one.
+- **Tooltips.** A bar's tooltip, on hover or focus, gives its name, status, start, end, length,
+  and why it failed or what it asks. On a touch screen, where a tooltip does not open, a tap on a
+  bar opens the same details in a popover (and selects the bar, with `onSelect`). A tooltip holds
+  the first 280 characters of a reason; the popover holds all of it, scrolling within the screen.
+  A bar's accessible name holds the same times, and its description all of the reason, so nothing
+  is only in the tooltip.
+- **Colours.** Each bar has its status's colour and icon, an edge that stands 3:1 or more against
+  the page in both themes, and a label 4.5:1 or more on its fill. A status this library does not
+  know is drawn plainly, with a neutral icon.
+- **Keyboard.** The grid is one tab stop, the WAI-ARIA treegrid pattern. On a row, Down and Up
+  move through the rows shown, Home and End go to the first and last, Right expands a row or goes
+  to its first bar, Left collapses it or goes to its parent, and Enter or Space toggles it. On a
+  bar, Right and Left move along the row's bars in time order (Left from the first goes back to
+  the row), Home and End go to the row's first and last, Down and Up go to the bar nearest in time
+  on the row below or above (or to that row, when it has none), and Enter or Space selects. The
+  focused row or bar has an outline of its own, apart from the selected bar's ring, and a row
+  focused in a box of fixed height scrolls clear of the sticky header and row panel. A click on a
+  row's collapse button leaves focus on the row.
+- **Text from the data.** Row and bar names, captions and reasons are read as text: a number is
+  written out, and anything else (null, an object) is none. A name with no text shows the row's
+  or bar's id. Each is isolated where it is shown (`dir="auto"` with `unicode-bidi: isolate`).
+  Titles and labels leave out the bidirectional controls and the marks U+200E, U+200F and U+061C,
+  and a title that joins a name with the timeline's own words, such as a collapse button's, sets
+  the name apart between U+2068 and U+2069, so a right-to-left name cannot move the count after
+  it. Accessible names are read in order, and stay plain.
+- **Server rendering.** As in the run tree: without `now`, a live bar is drawn as a mark at its
+  start with no running length, and without `timeZone` the axis and times are in UTC, until the
+  page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's
+  zone.
+
+Build the rows from what your app records: a row per stage of the run's flow, a bar per visit
+from when it was entered to when it was left, a gate's wait from when it began waiting to when
+it was answered, and a command's run from when it started to its result:
+
+```ts
+import type { TimelineRow } from '@dashworthy/ui-react/timeline';
+
+const rows: TimelineRow[] = [
+  // A stage visited twice: two bars on its one row.
+  { id: 'edit', name: 'Edit', bars: [
+    { id: 'edit/1', name: 'Edit', status: 'done', visit: 1,
+      start: '2026-12-22T14:00:00Z', end: '2026-12-22T14:02:10Z' },
+    { id: 'edit/2', name: 'Edit', status: 'done', visit: 2,
+      start: '2026-12-22T14:04:00Z', end: '2026-12-22T14:05:30Z' },
+  ] },
+  // A parallel stage: its branches are rows under it, a branch's command run a bar beside its visit.
+  { id: 'verify', name: 'Verify',
+    bars: [{ id: 'verify/1', name: 'Verify', status: 'failed',
+      start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z' }],
+    children: [
+      { id: 'links', name: 'Links', bars: [
+        { id: 'links/1', name: 'Links', status: 'failed',
+          start: '2026-12-22T14:02:10Z', end: '2026-12-22T14:03:34Z' },
+        { id: 'check-links/1', name: 'check-links', caption: 'command', status: 'failed',
+          start: '2026-12-22T14:02:11Z', end: '2026-12-22T14:03:33Z', reason: 'Exit code 1.' },
+      ] },
+    ] },
+  // A gate waiting on a person: no end yet, so its bar grows into now.
+  { id: 'sign-off', name: 'Sign-off', bars: [
+    { id: 'sign-off/1/gate', name: 'Waiting for an approval', caption: 'gate',
+      status: 'needs-person', start: '2026-12-22T14:05:40Z' },
+  ] },
+];
+```
+
+A bar not started, or with no start, is left out; one that ended without an end time is drawn as
+a mark at its start. With nothing started, the timeline says so.
 
 ## Develop
 

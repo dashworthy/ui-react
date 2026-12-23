@@ -19,6 +19,7 @@ export default defineConfig({
       '@dashworthy/ui-react/lanes': resolve(__dirname, 'src/lanes.ts'),
       '@dashworthy/ui-react/handoff': resolve(__dirname, 'src/handoff.ts'),
       '@dashworthy/ui-react/sequence': resolve(__dirname, 'src/sequence.ts'),
+      '@dashworthy/ui-react/timeline': resolve(__dirname, 'src/timeline.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },

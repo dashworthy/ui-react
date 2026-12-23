@@ -411,10 +411,10 @@ describe('DiffView and what a text can hide', () => {
     });
 
     it('draws hidden characters in its labels as markers, and warns about them', () => {
-        const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel={'v6‮'} newLabel="v7" label={'flow​.yaml'} />);
+        const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel={'v6\u202E'} newLabel="v7" label={'flow​.yaml'} />);
 
         expect(markersIn(container).length).toBeGreaterThan(0);
-        expect(container.textContent).not.toMatch(/[‮​]/);
+        expect(container.textContent).not.toMatch(/[\u202E​]/);
         expect(screen.getByText(WARNING)).toBeVisible();
     });
 

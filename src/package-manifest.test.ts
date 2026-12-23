@@ -91,6 +91,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the timeline entry to its built files', () => {
+        expect(manifest.exports['./timeline']).toEqual({
+            types: './dist/timeline.d.ts',
+            import: './dist/timeline.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -126,6 +133,17 @@ describe('package manifest', () => {
         expect(manifest.devDependencies?.[name]).toBe(manifest.peerDependencies?.[name]);
     });
 
+    /* The README's table of entries, above Install, has a row for each entry the package exports. */
+    it('lists every exported entry in the README', () => {
+        const readme = readFileSync(resolve(__dirname, '../README.md'), 'utf8');
+        const table = readme.slice(0, readme.indexOf('\n## Install'));
+        const missing = Object.keys(manifest.exports).filter(
+            (key) => !table.includes(`| \`@dashworthy/ui-react${key.slice(1)}\` |`),
+        );
+
+        expect(missing).toEqual([]);
+    });
+
     it('builds every exported module from a tsup entry', () => {
         const entries = (tsupConfig as Options).entry as string[];
         const built = Object.values(manifest.exports)
@@ -139,6 +157,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/lanes.ts');
         expect(built).toContain('src/handoff.ts');
         expect(built).toContain('src/sequence.ts');
+        expect(built).toContain('src/timeline.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

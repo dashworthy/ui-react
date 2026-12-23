@@ -73,6 +73,10 @@
     "./sequence": {
       "types": "./dist/sequence.d.ts",
       "import": "./dist/sequence.js"
+    },
+    "./timeline": {
+      "types": "./dist/timeline.d.ts",
+      "import": "./dist/timeline.js"
     }
   },
   "files": [

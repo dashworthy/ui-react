@@ -533,7 +533,7 @@ describe('TimeSplit', () => {
             { id: 'b', name: null, ms: MINUTE },
             { id: 'c', name: 42, ms: MINUTE },
             { id: 'd', name: {}, ms: MINUTE },
-            { id: 7, name: '‏', ms: MINUTE },
+            { id: 7, name: '\u200F', ms: MINUTE },
         ] as unknown as TimeSlice[];
 
         try {

@@ -455,7 +455,7 @@ describe('ProblemsList', () => {
     });
 
     describe('text from the data', () => {
-        const hidden = /[‪-‮⁦-⁩‎‏؜​-‍⁠﻿]/;
+        const hidden = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C​-‍⁠﻿]/;
         const isolated = (element: HTMLElement) => {
             expect(element.tagName).toBe('SPAN');
             expect(element).toHaveAttribute('dir', 'auto');
@@ -485,7 +485,7 @@ describe('ProblemsList', () => {
 
         it('shows a bidi control in a kind as a mark, so it cannot turn the label round', () => {
             const { container } = render(
-                <ProblemsList problems={[{ severity: 'error', message: 'm', target: { id: 's', kind: 'Stage‮', label: 'review' } }]} onSelect={vi.fn()} />,
+                <ProblemsList problems={[{ severity: 'error', message: 'm', target: { id: 's', kind: 'Stage\u202E', label: 'review' } }]} onSelect={vi.fn()} />,
             );
 
             expect(screen.getByRole('list', { name: 'Stage⟨U+202E⟩ review' })).toBeInTheDocument();
@@ -495,7 +495,7 @@ describe('ProblemsList', () => {
         });
 
         it('shows a bidi control in a field as a mark, so it cannot turn the message round', () => {
-            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named ship.', field: 'To‮' }]} />);
+            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named ship.', field: 'To\u202E' }]} />);
 
             isolated(screen.getByText('To⟨U+202E⟩'));
             isolated(screen.getByText('No stage is named ship.'));
@@ -503,7 +503,7 @@ describe('ProblemsList', () => {
         });
 
         it('shows a bidi control inside a message as a mark, so a name cannot rewrite the rest of it', () => {
-            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named x‮.devas eb nac wolf ehT' }]} />);
+            const { container } = render(<ProblemsList problems={[{ severity: 'error', message: 'No stage is named x\u202E.devas eb nac wolf ehT' }]} />);
 
             expect(screen.getByText('No stage is named x⟨U+202E⟩.devas eb nac wolf ehT')).toBeInTheDocument();
             expect(container.textContent).not.toMatch(hidden);

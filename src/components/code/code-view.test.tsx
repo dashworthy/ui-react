@@ -571,10 +571,10 @@ describe('CodeView and what a text can hide', () => {
     });
 
     it('draws hidden characters in its label and in marker messages as markers too, and warns about them', () => {
-        const { container } = render(<CodeView code={FLOW} label={'flow‮.yaml'} markers={[{ line: 1, severity: 'error', message: 'bad​key' }]} />);
+        const { container } = render(<CodeView code={FLOW} label={'flow\u202E.yaml'} markers={[{ line: 1, severity: 'error', message: 'bad​key' }]} />);
 
         expect(markersIn(container).map((node) => node.getAttribute('data-hidden-character'))).toEqual(['U+202E', 'U+200B']);
-        expect(container.textContent).not.toMatch(/[‮​]/);
+        expect(container.textContent).not.toMatch(/[\u202E​]/);
         expect(screen.getByText(WARNING)).toBeVisible();
     });
 
