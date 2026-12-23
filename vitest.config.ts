@@ -9,6 +9,8 @@ export default defineConfig({
       '@dashworthy/ui-react/grid': resolve(__dirname, 'src/grid.ts'),
       '@dashworthy/ui-react/widgets': resolve(__dirname, 'src/widgets.ts'),
       '@dashworthy/ui-react/headless': resolve(__dirname, 'src/headless.ts'),
+      '@dashworthy/ui-react/versions': resolve(__dirname, 'src/versions.ts'),
+      '@dashworthy/ui-react/docs': resolve(__dirname, 'src/docs.ts'),
       '@dashworthy/ui-react/run-tree': resolve(__dirname, 'src/run-tree.ts'),
       '@dashworthy/ui-react/sequence': resolve(__dirname, 'src/sequence.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
@@ -17,7 +19,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
-    include: ['src/**/*.test.{ts,tsx}'],
+    // scripts/ holds the release guard, which publishing runs, and its tests.
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     setupFiles: ['./vitest.setup.ts'],
     // The grid's tests click through popovers and dialogs, up to 2.5s each alone, and passed 5s on a busy machine.
     testTimeout: 20_000,
