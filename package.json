@@ -44,8 +44,36 @@
       "types": "./dist/problems.d.ts",
       "import": "./dist/problems.js"
     },
+    "./code": {
+      "types": "./dist/code.d.ts",
+      "import": "./dist/code.js"
+    },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "import": "./dist/diff.js"
+    },
     "./theme.css": "./src/theme.css",
-    "./docs.css": "./src/docs.css"
+    "./docs.css": "./src/docs.css",
+    "./run-tree": {
+      "types": "./dist/run-tree.d.ts",
+      "import": "./dist/run-tree.js"
+    },
+    "./time-split": {
+      "types": "./dist/time-split.d.ts",
+      "import": "./dist/time-split.js"
+    },
+    "./lanes": {
+      "types": "./dist/lanes.d.ts",
+      "import": "./dist/lanes.js"
+    },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "import": "./dist/handoff.js"
+    },
+    "./sequence": {
+      "types": "./dist/sequence.d.ts",
+      "import": "./dist/sequence.js"
+    }
   },
   "files": [
     "dist",

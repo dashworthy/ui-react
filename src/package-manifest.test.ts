@@ -51,6 +51,46 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the code and diff entries to their built files', () => {
+        expect(manifest.exports['./code']).toEqual({ types: './dist/code.d.ts', import: './dist/code.js' });
+        expect(manifest.exports['./diff']).toEqual({ types: './dist/diff.d.ts', import: './dist/diff.js' });
+    });
+
+    it('maps the run-tree entry to its built files', () => {
+        expect(manifest.exports['./run-tree']).toEqual({
+            types: './dist/run-tree.d.ts',
+            import: './dist/run-tree.js',
+        });
+    });
+
+    it('maps the time-split entry to its built files', () => {
+        expect(manifest.exports['./time-split']).toEqual({
+            types: './dist/time-split.d.ts',
+            import: './dist/time-split.js',
+        });
+    });
+
+    it('maps the lanes entry to its built files', () => {
+        expect(manifest.exports['./lanes']).toEqual({
+            types: './dist/lanes.d.ts',
+            import: './dist/lanes.js',
+        });
+    });
+
+    it('maps the handoff entry to its built files', () => {
+        expect(manifest.exports['./handoff']).toEqual({
+            types: './dist/handoff.d.ts',
+            import: './dist/handoff.js',
+        });
+    });
+
+    it('maps the sequence entry to its built files', () => {
+        expect(manifest.exports['./sequence']).toEqual({
+            types: './dist/sequence.d.ts',
+            import: './dist/sequence.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -94,6 +134,11 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built).toContain('src/versions.ts');
+        expect(built).toContain('src/run-tree.ts');
+        expect(built).toContain('src/time-split.ts');
+        expect(built).toContain('src/lanes.ts');
+        expect(built).toContain('src/handoff.ts');
+        expect(built).toContain('src/sequence.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

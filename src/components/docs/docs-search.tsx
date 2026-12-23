@@ -2,7 +2,9 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command as CommandPrimitive } from 'cmdk';
 import { FileText, Hash, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from 'react';
 
+import { moveFocus, useHideOthers } from '../../lib/docs/shadow-focus';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { useDocsRouter } from './docs-router';
@@ -130,6 +132,9 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
     // --docs-* colours are, not in document.body.
     const [container, setContainer] = useState<ShadowRoot | null>(null);
     const opened = useRef(open);
+    const input = useRef<HTMLInputElement>(null);
+    // The dialog box while it is open: Radix mounts it a render after open turns true.
+    const [box, setBox] = useState<HTMLDivElement | null>(null);
     // The server cannot know the reader's keys: it renders ⌘K, and the reader's own follow on hydration.
     const apple = useSyncExternalStore(unchanging, onApple, () => true);
 
@@ -143,6 +148,10 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
         setContainer(root instanceof ShadowRoot ? root : null);
     }, []);
 
+    // In a shadow root, document.activeElement and the target document sees are the host, so Radix's focus trap, its
+    // aria-hidden and its scroll lock cannot see into the dialog. These do their work there, reading the root.
+    useHideOthers(container, box);
+
     useEffect(() => {
         if (!listen) {
             return;
@@ -150,6 +159,18 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
 
         return listenFor({ button: () => button.current, isOpen: () => opened.current, setOpen });
     }, [listen]);
+
+    // Keeps Tab in the dialog, going round its search box and Close.
+    const keepTab = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Tab' || !container) {
+            return;
+        }
+
+        event.preventDefault();
+        moveFocus([...event.currentTarget.querySelectorAll<HTMLElement>('input, button')], container, event.shiftKey ? 'previous' : 'next', true);
+    };
+    // The list scrolls itself: its wheel and touch stop at the root, before the scroll lock on document cancels them.
+    const ownScroll = container ? (event: SyntheticEvent) => event.stopPropagation() : undefined;
 
     const go = (url: string) => {
         setOpen(false);
@@ -178,7 +199,15 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
             </DialogPrimitive.Trigger>
             <DialogPrimitive.Portal container={container ?? undefined}>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] [translate:-50%_0] overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_10px_15px_-3px_rgb(0_0_0/0.1),0_4px_6px_-4px_rgb(0_0_0/0.1)] duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
+                <DialogPrimitive.Content
+                    ref={setBox}
+                    // The search box, in every DOM: Radix's own choice compares against document.activeElement.
+                    onOpenAutoFocus={(event) => {
+                        event.preventDefault();
+                        input.current?.focus();
+                    }}
+                    onKeyDown={keepTab}
+                    className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] [translate:-50%_0] overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_10px_15px_-3px_rgb(0_0_0/0.1),0_4px_6px_-4px_rgb(0_0_0/0.1)] duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
                     <DialogPrimitive.Title className="sr-only">Search the docs</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}
@@ -188,6 +217,7 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                         <div className="flex items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line px-3">
                             <Search className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
                             <CommandPrimitive.Input
+                                ref={input}
                                 placeholder={`Search the ${version} docs…`}
                                 className={cn(
                                     'h-12 w-full min-w-0 bg-transparent px-2 text-sm text-docs-ink placeholder:text-slate-500',
@@ -206,7 +236,7 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                                 <span className="sr-only">Close</span>
                             </DialogPrimitive.Close>
                         </div>
-                        <CommandPrimitive.List className="max-h-[min(420px,60vh)] scroll-py-1 overflow-x-hidden overflow-y-auto">
+                        <CommandPrimitive.List onWheel={ownScroll} onTouchMove={ownScroll} className="max-h-[min(420px,60vh)] scroll-py-1 overflow-x-hidden overflow-y-auto">
                             <CommandPrimitive.Empty className="py-6 text-center text-sm text-docs-body">
                                 No pages or headings match.
                             </CommandPrimitive.Empty>
