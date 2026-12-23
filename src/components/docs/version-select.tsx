@@ -1,5 +1,8 @@
+import * as SelectPrimitive from '@radix-ui/react-select';
+import { Check, ChevronDown } from 'lucide-react';
+
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../select';
 import { useDocsRouter } from './docs-router';
 
 /** A version of the docs, for the version select. */
@@ -23,14 +26,18 @@ export type VersionSelectProps = {
 
 /**
  * Picks the docs version. Each option already points at the same page in
- * that version, or its first page when the page is not there. Picking one
- * goes there through the host's router.
+ * that version, or its first page when the page is not there; a version
+ * with no page to go to is listed but cannot be picked. Picking one goes
+ * there through the host's router, which follows only web pages. The
+ * button names the version being read, on the server too, and the select is
+ * drawn light, in the docs colours.
  */
 export function VersionSelect({ version, versions, className }: VersionSelectProps) {
     const { navigate } = useDocsRouter();
+    const current = versions.find((v) => v.id === version);
 
     return (
-        <Select
+        <SelectPrimitive.Root
             value={version}
             onValueChange={(id) => {
                 const target = versions.find((v) => v.id === id);
@@ -40,23 +47,49 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
                 }
             }}
         >
-            <SelectTrigger
+            <SelectPrimitive.Trigger
                 aria-label="Docs version"
                 className={cn(
-                    'h-9 w-full rounded-[2px] bg-white text-sm text-docs-ink shadow-none',
+                    'not-prose flex h-9 w-full items-center justify-between gap-2 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm whitespace-nowrap text-docs-ink',
+                    FOCUS.ring,
                     className,
                 )}
             >
-                <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-                {versions.map((v) => (
-                    <SelectItem key={v.id} value={v.id}>
-                        <span>Version {v.label}</span>
-                        {v.latest && <span className="text-xs text-docs-body">latest</span>}
-                    </SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
+                {/* Its own text, not the picked option's, so the server render and a version missing from the list show it too. */}
+                <SelectPrimitive.Value>{`Version ${current?.label ?? version}`}</SelectPrimitive.Value>
+                <SelectPrimitive.Icon asChild>
+                    <ChevronDown aria-hidden="true" className="size-4 flex-none text-slate-500" />
+                </SelectPrimitive.Icon>
+            </SelectPrimitive.Trigger>
+            <SelectPrimitive.Portal>
+                <SelectPrimitive.Content
+                    position="popper"
+                    sideOffset={4}
+                    className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_4px_6px_-1px_rgb(0_0_0/0.1),0_2px_4px_-2px_rgb(0_0_0/0.1)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                >
+                    <SelectPrimitive.Viewport className="p-1">
+                        {versions.map((v) => (
+                            <SelectPrimitive.Item
+                                key={v.id}
+                                value={v.id}
+                                disabled={!v.url}
+                                className="relative flex w-full cursor-default items-center gap-2 rounded-[2px] py-1.5 pr-8 pl-2 text-sm text-docs-ink outline-none select-none data-[disabled]:text-slate-500 data-[highlighted]:bg-docs-surface data-[highlighted]:outline-solid data-[highlighted]:[outline-width:2px] data-[highlighted]:-outline-offset-2 data-[highlighted]:outline-docs-accent"
+                            >
+                                <SelectPrimitive.ItemText>{`Version ${v.label}`}</SelectPrimitive.ItemText>
+                                {v.latest && (
+                                    <span className="text-xs text-docs-body">
+                                        <span className="sr-only">, </span>
+                                        latest
+                                    </span>
+                                )}
+                                <SelectPrimitive.ItemIndicator className="absolute right-2 flex items-center">
+                                    <Check aria-hidden="true" className="size-4 text-docs-accent" />
+                                </SelectPrimitive.ItemIndicator>
+                            </SelectPrimitive.Item>
+                        ))}
+                    </SelectPrimitive.Viewport>
+                </SelectPrimitive.Content>
+            </SelectPrimitive.Portal>
+        </SelectPrimitive.Root>
     );
 }

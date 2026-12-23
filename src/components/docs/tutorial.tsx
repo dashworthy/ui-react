@@ -1,7 +1,8 @@
-import { Check, ExternalLink, Pencil } from 'lucide-react';
+import { Check, Circle, ExternalLink, Pencil } from 'lucide-react';
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
 
+import { FOCUS } from '../../lib/docs/tokens';
 import { useProgress } from '../../lib/docs/tutorial';
 import { cn } from '../../lib/utils';
 
@@ -12,7 +13,12 @@ export * from '../../lib/docs/tutorial';
  * StepHeading, such as step 2, "Write the workers", inside a
  * TutorialProvider. The reader marks a step done; the page keeps the
  * finished steps in localStorage, and the "On this page" rail shows them.
+ *
+ * In an article, the parts these draw for themselves, such as labels, the
+ * bar and the footer, are not-prose. What the page gives them, such as a
+ * step's heading or what the reader needs, keeps the article's styles.
  */
+
 
 /** The tutorial a page is, for its step headings: where its progress is kept. */
 const TutorialContext = createContext<string | null>(null);
@@ -40,7 +46,11 @@ export type StepHeadingProps = {
     children: ReactNode;
 };
 
-/** A step's heading: "Step 2 of 5" over it, and a button to mark it done. */
+/**
+ * A step's heading: "Step 2 of 5" over it, and a button to mark it done. The
+ * button's name stays "Mark as done, step 2" whether it is pressed or not, so
+ * a screen reader hears its state once, from aria-pressed.
+ */
 export function StepHeading({ id, number, total, children }: StepHeadingProps) {
     const key = useContext(TutorialContext);
     const [done, mark] = useProgress(key);
@@ -56,18 +66,21 @@ export function StepHeading({ id, number, total, children }: StepHeadingProps) {
                     <button
                         type="button"
                         aria-pressed={finished}
+                        aria-label={`Mark as done, step ${number}`}
                         onClick={() => mark(id, !finished)}
                         className={cn(
-                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border px-2.5 text-[12.5px] font-medium transition-colors',
+                            'ml-auto inline-flex h-7 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] px-2.5 text-[12.5px] font-medium transition-colors',
+                            FOCUS.ring,
                             finished
                                 ? 'border-[#16a34a]/30 bg-[#f0fdf4] text-[#15803d]'
                                 : 'border-docs-line bg-white text-slate-600 hover:border-docs-ink/40 hover:text-docs-ink',
                         )}
                     >
-                        <Check
-                            aria-hidden="true"
-                            className={cn('size-3.5', !finished && 'opacity-40')}
-                        />
+                        {finished ? (
+                            <Check aria-hidden="true" className="size-3.5" />
+                        ) : (
+                            <Circle aria-hidden="true" className="size-3.5" />
+                        )}
                         {finished ? 'Done' : 'Mark as done'}
                     </button>
                 )}
@@ -86,7 +99,12 @@ export type TutorialIntroProps = {
     makes?: ReactNode;
 };
 
-/** What a tutorial needs and what the reader makes, under its lead. */
+/**
+ * What a tutorial needs and what the reader makes, under its lead. In an
+ * article, its labels are not-prose and its list resets the article's
+ * bullets, indent and margins, while each item keeps the article's styles
+ * for its links and code.
+ */
 export function TutorialIntro({ needs = [], makes }: TutorialIntroProps) {
     if (needs.length === 0 && !makes) {
         return null;
@@ -96,18 +114,18 @@ export function TutorialIntro({ needs = [], makes }: TutorialIntroProps) {
         '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink';
 
     return (
-        <div className="mt-7 grid gap-px overflow-hidden rounded-[2px] border border-docs-line bg-docs-line sm:grid-cols-2">
+        <div className="mt-7 grid gap-px overflow-hidden rounded-[2px] border-solid [border-width:1px] border-docs-line bg-docs-line sm:grid-cols-2">
             {needs.length > 0 && (
                 <div className="bg-white px-5 py-4">
-                    <p className="font-mono text-[11px] tracking-wide text-slate-500 uppercase">
+                    <p className="not-prose font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                         You need
                     </p>
-                    <ul className="mt-2 space-y-1">
+                    <ul className="mt-2 mb-0 flex list-none flex-col gap-1 ps-0">
                         {needs.map((need, index) => (
                             <li
                                 key={index}
                                 className={cn(
-                                    'flex gap-2 text-[15px] leading-[1.55] text-docs-body',
+                                    'mt-0 mb-0 flex gap-2 ps-0 text-[15px] leading-[1.55] text-docs-body',
                                     code,
                                 )}
                             >
@@ -128,12 +146,12 @@ export function TutorialIntro({ needs = [], makes }: TutorialIntroProps) {
                         needs.length === 0 && 'sm:col-span-2',
                     )}
                 >
-                    <p className="font-mono text-[11px] tracking-wide text-slate-500 uppercase">
+                    <p className="not-prose font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                         You will make
                     </p>
                     <p
                         className={cn(
-                            'mt-2 text-[15px] leading-[1.55] text-docs-body',
+                            'mt-2 mb-0 text-[15px] leading-[1.55] text-docs-body',
                             code,
                         )}
                     >
@@ -147,18 +165,22 @@ export function TutorialIntro({ needs = [], makes }: TutorialIntroProps) {
 
 export type ProgressBarProps = { done: number; total: number };
 
-/** The bar of finished steps over the rail. */
+/**
+ * The bar of finished steps over the rail. A count past the total, such as
+ * one that still holds a renamed step's id, shows as all done.
+ */
 export function ProgressBar({ done, total }: ProgressBarProps) {
-    const share = total === 0 ? 0 : Math.min(1, done / total);
+    const finished = Math.max(0, Math.min(done, total));
+    const share = total === 0 ? 0 : finished / total;
 
     return (
-        <div className="mb-4">
+        <div className="not-prose mb-4">
             <div
                 role="progressbar"
                 aria-label="Steps done"
                 aria-valuemin={0}
                 aria-valuemax={total}
-                aria-valuenow={done}
+                aria-valuenow={finished}
                 className="h-1 overflow-hidden rounded-full bg-docs-line"
             >
                 <div
@@ -167,7 +189,7 @@ export function ProgressBar({ done, total }: ProgressBarProps) {
                 />
             </div>
             <p className="mt-1.5 text-[12px] text-slate-500">
-                {done} of {total} steps done
+                {finished} of {total} steps done
             </p>
         </div>
     );
@@ -187,11 +209,11 @@ export function PageFooter({ editUrl = null, issueUrl = null }: PageFooterProps)
     }
 
     return (
-        <div className="mt-14 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13.5px]">
+        <div className="not-prose mt-14 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13.5px]">
             {issueUrl && (
                 <a
                     href={issueUrl}
-                    className="inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink"
+                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink', FOCUS.ring)}
                 >
                     <ExternalLink className="size-3.5" aria-hidden="true" />
                     Something wrong or missing? Report it
@@ -200,7 +222,7 @@ export function PageFooter({ editUrl = null, issueUrl = null }: PageFooterProps)
             {editUrl && (
                 <a
                     href={editUrl}
-                    className="inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink"
+                    className={cn('inline-flex items-center gap-1.5 text-slate-600 hover:text-docs-ink', FOCUS.ring)}
                 >
                     <Pencil className="size-3.5" aria-hidden="true" />
                     Edit this page
