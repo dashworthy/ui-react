@@ -330,7 +330,8 @@ loads it with `location.assign`. That includes:
   non-ASCII space, which a router that trims the href would read as `javascript:`.
 
 Write links to your own pages as paths, not as full URLs. The link reads its address only from
-`href`: a prop with the same name in another case, such as `HREF`, is dropped. This holds for
+`href`. It drops every other prop that names an address: `href` in another case, such as `HREF`,
+and `xlink:href` or `xlinkHref` in any case, which an `<svg>` reads as the link. This holds for
 `DocsLink` and for the `Link` and `navigate` that `useDocsRouter()` gives back.
 
 ```tsx

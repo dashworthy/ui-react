@@ -509,6 +509,32 @@ describe('an href prop in another case, such as HREF', () => {
     });
 });
 
+describe('an xlink:href prop in any case', () => {
+    function RouterLink(props: DocsLinkProps) {
+        const { Link } = useDocsRouter();
+
+        return <Link {...props} />;
+    }
+
+    const hostLink = ({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href}>{children}</a>;
+
+    it.each(['xlink:href', 'XLINK:HREF', 'xlink:HREF'])('drops %s: inside an svg the parser reads it as the link', (name) => {
+        // Typed as a link's props, as a caller that spreads a spec's keys would have it.
+        const extra = { [name]: 'javascript:alert(1)' } as unknown as Partial<DocsLinkProps>;
+        const html = renderToStaticMarkup(
+            <svg>
+                <DocsLink href="javascript:alert(2)" {...extra}>Docs</DocsLink>
+                <RouterLink href="/docs/runs" {...extra}>Router</RouterLink>
+                <DocsRouterProvider Link={hostLink}>
+                    <DocsLink href="javascript:alert(2)" {...extra}>Host</DocsLink>
+                </DocsRouterProvider>
+            </svg>,
+        );
+
+        expect(html).not.toContain('alert(1)');
+    });
+});
+
 /** A host link component, made once, as a host's would be. */
 function HostLink({ href, children, ...props }: DocsLinkProps) {
     return (

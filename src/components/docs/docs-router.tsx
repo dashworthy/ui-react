@@ -92,11 +92,14 @@ function isForHost(href: string): boolean {
 }
 
 /**
- * An anchor's props without any whose name is `href` in another case, such as
- * `HREF`: the DOM reads it as the href, which the checks here never saw.
+ * An anchor's props without any other that names its address, which the
+ * checks here never saw: `href` in another case, such as `HREF`, which the
+ * DOM reads as the href; and `xlink:href` or `xlinkHref` in any case. React
+ * writes a prop named `xlink:href` out as it is in a server render, and
+ * inside an `<svg>` the parser reads it as the link.
  */
 function withoutHref<Props extends object>(props: Props): Props {
-    return Object.fromEntries(Object.entries(props).filter(([name]) => name.toLowerCase() !== 'href')) as Props;
+    return Object.fromEntries(Object.entries(props).filter(([name]) => !/^(?:xlink:?)?href$/i.test(name))) as Props;
 }
 
 /** Loads a page in the window, as a plain link does. */
