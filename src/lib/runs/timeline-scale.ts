@@ -516,8 +516,8 @@ export type LaneSpan = {
     end: number;
 };
 
-/** A binary min-heap, by `before`. */
-function heap<T>(before: (a: T, b: T) => boolean) {
+/** A binary min-heap, by `before`: a push and a pop each take about log n comparisons. Internal: the `./timeline` entry does not export it. */
+export function heap<T>(before: (a: T, b: T) => boolean) {
     const items: T[] = [];
 
     return {

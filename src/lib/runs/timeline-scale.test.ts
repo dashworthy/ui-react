@@ -7,6 +7,7 @@ import {
     MINUTE,
     majorCells,
     minorTicks,
+    heap,
     packLanes,
     SECOND,
     TICK_STEPS,
@@ -596,5 +597,36 @@ describe('packing lanes', () => {
 
         expect(large / small).toBeLessThan(8);
         expect(large).toBeLessThan(4_000 * 64);
+    });
+});
+
+/*
+ | The heaps under packLanes: a push and a pop each take about log n
+ | comparisons, so n of each take a small multiple of n log n. Counted
+ | through the comparator, so a heap that sorted on each push would fail
+ | it, where the reads of packLanes' input would not notice.
+ */
+describe('heap', () => {
+    it('pushes and pops 4,000 items in order, in at most 4·n·log2(n) comparisons', () => {
+        const n = 4_000;
+        let comparisons = 0;
+        const items = heap<number>((a, b) => {
+            comparisons += 1;
+
+            return a < b;
+        });
+        /* 4,000 numbers in a scrambled order: 7,919 is prime, so i·7,919 mod 4,000 visits each once. */
+        const values = Array.from({ length: n }, (_, i) => (i * 7_919) % n);
+
+        values.forEach((value) => items.push(value));
+
+        const popped: number[] = [];
+
+        while (items.size() > 0) {
+            popped.push(items.pop());
+        }
+
+        expect(popped).toEqual([...values].sort((a, b) => a - b));
+        expect(comparisons).toBeLessThanOrEqual(4 * n * Math.log2(n));
     });
 });
