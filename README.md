@@ -252,40 +252,74 @@ A `Problem` is `{ severity, message }`, with what else you have:
 
 | Field | Type | |
 | --- | --- | --- |
-| `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. |
+| `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. The list shows and counts any other level, or none, as an Error, which stops a save. |
 | `message` | `string` | |
 | `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `kind` and `id` are listed together, so a node and an edge can share an id. Leave it out for a problem about the whole. |
 | `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
 | `line` | `number?` | Its line in the document's text, from 1. |
 | `path` | `string?` | The error bag's path it came from. |
-| `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place. `problemsFromErrors` gives `["<path>",<n>]`. |
+| `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place, and by the id only when it is text or a number. `problemsFromErrors` gives `["<path>",<n>]`. |
 
 - **From an error bag.** `problemsFromErrors(errors, resolve)` takes a bag of dotted paths to
   messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and gives a
-  problem per message, in the bag's order. A named error bag is walked into dotted paths
-  (`{ createFlow: { name: '…' } }` gives `createFlow.name`), up to 32 levels deep. Only messages
-  that are text are kept; any other value is skipped. Your `resolve(path)` answers
+  problem per message, in the bag's order. Your `resolve(path)` answers
   `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
   that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
-  otherwise.
+  otherwise. The walk's rules:
+  - A named error bag is walked into dotted paths: `{ createFlow: { name: '…' } }` gives
+    `createFlow.name`. So is an object in an array, with its index as a segment:
+    `{ stages: [{ name: '…' }] }` gives `stages.0.name`. Each message in an array is a problem at
+    the array's own path.
+  - Only messages that are text, and not empty, are kept.
+  - The bag is walked 32 levels deep. The messages deeper than that are counted in one problem
+    about the whole: `3 more errors are nested too deep to show.`
+  - A bag that gives no problem, but holds a value that is not a message (a number, an empty
+    string, a date), gives one problem about the whole: `The server refused this, with errors that
+    cannot be shown.` So a refused save never says No problems. A bag that holds only `null`,
+    `undefined` and empty objects or arrays gives none.
+  - An object met a second time, in a cycle or shared under two keys, is walked once, under its
+    first path. JSON never shares an object, so only a bag built in code meets this.
 - **Order.** Groups follow the order each element first appears in `problems`, and problems keep
   their order within a group, so sort them as you want them shown. Problems about the whole form
   one group, named by `wholeLabel` (`General` by default).
-- **Selecting.** With `onSelect(target, problem)`, a problem about an element is a button, named
-  with the element (`Error Route review → ship: To: No stage is named ship.`), that you answer by
-  selecting the node or edge or focusing the field. Without it, problems are text. A problem
-  about the whole is always text.
+- **Data from JSON.** An entry of `problems` that is not an object, such as `null`, a hole, a
+  number or a string, is left out of the count and the rows. A kind, label, field or message that
+  is not text is not drawn.
+- **Selecting.** With `onSelect(target, problem)`, a problem about an element is a button that you
+  answer by selecting the node or edge or focusing the field. It is named, with `aria-labelledby`,
+  from the text drawn for it: its severity, the element's name above it, its field and message, and
+  its line (`Error Route review → ship: To: No stage is named ship.`). So the element's name is
+  drawn once for its group, not once in each button. Without `onSelect`, problems are text. A
+  problem about the whole is always text.
 - **Text.** Each kind, label, field and message is drawn isolated (`dir="auto"`), so a
-  right-to-left name cannot reorder the text beside it. Bidi controls and zero-width characters in
-  them show as marks, such as `⟨U+202E⟩`, so a name cannot turn a message round or pass for another.
+  right-to-left name cannot reorder the text beside it. Every character that draws as nothing in
+  them (each default-ignorable code point, such as a zero-width space, an invisible operator or a
+  variation selector, and each bidi control) shows as a mark, such as `⟨U+202E⟩`, so a name cannot
+  turn a message round or pass for another. A joiner that shapes the text is left alone, unmarked:
+  - a ZWJ or ZWNJ between two letters of one joining script (Arabic, Syriac, N'Ko, Mongolian,
+    Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala,
+    Myanmar or Khmer), as in the Persian `می‌خواهم` or the Sinhala `ශ්‍රී`, but never one next to
+    Latin, Greek, Cyrillic, a digit or punctuation;
+  - a ZWJ between two emoji, as in 👩‍💻, and a VS16 in an emoji or a keycap;
+  - a Malayalam ZWJ after a virama at the end of a word, and a ZWNJ after an Arabic letter with a
+    haraka, before another Arabic letter.
+
+  A budget keeps each piece short, whatever it holds. A run of one character is one mark with a
+  count, `⟨U+200B ×100,000⟩`. At most 20 marks are drawn in a piece; where the next would be, one
+  mark counts the rest, `⟨5 more hidden⟩`. Each piece is cut to 500 characters, ending in `…`,
+  never inside a mark or a character. `markHiddenCharacters(text)` does all this, for your own text.
 - **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
   problem with a line, its field before its message, for a text view's markers. A line counts
-  only when it is a whole number from 1, here and in the list.
+  only when it is a whole number from 1, here and in the list. Each message is marked and cut as
+  the list's text is. A field or message that is a number is written as its digits, and any other
+  value that is not text counts as none; a problem with neither gives no marker.
 - **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
   and `onOpenChange` to hold it yourself), and the count stays in view.
 - **Long lists.** The list draws the first 500 problems, counted across the groups, and a
   `Show 500 more` button under them draws 500 more at each press. The heading still counts every
-  problem. Focus stays on the button, or goes to the first new problem when the button goes.
+  problem, and a note beside the button says how many are drawn: `500 of 10000 shown`. Focus stays
+  on the button, and the live region says the new note, `1000 of 10000 shown`, as the button's
+  name does not change. When the button goes, focus goes to the first new problem.
 - **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
   shows: only the screen-reader live region is drawn, in a box that takes no space and drops your
   `className`.
