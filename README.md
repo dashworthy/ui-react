@@ -324,11 +324,18 @@ prerendered page first shows the defaults.
 
 ### Field tables
 
-`FieldTable` reads a Required column of `yes` or `no`, and a Default column of `none` or `—`, as
-text: write those cells as plain strings. Any other default, such as `<code>24h</code>`, shows
-under the field. The filter reads each row's text from the page, so a row needs no text of its
-own. A row opens another table of the page in place when you give it `nested`: define that
-table's rows once, and use them for both.
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
 
 ## Develop
 

@@ -25,7 +25,8 @@ export type FieldRead = {
  * Reads a table's Required and Default columns into each row, and gives the
  * columns left to show. A Required cell of `yes` or `required`, and a Default
  * cell of `none`, `no`, `—`, `-` or nothing, are read as text, so write them
- * as plain strings. Any other default, such as `<code>24h</code>`, is shown.
+ * as plain strings. A Default cell of `required` marks the field required.
+ * Any other default, such as `<code>24h</code>`, is shown.
  */
 export function readFields(
     head: string[],

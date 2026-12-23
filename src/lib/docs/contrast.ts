@@ -144,10 +144,14 @@ const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]
  * one solid 2px outline in the accent, which is 3:1 on every docs
  * background. `outline-none` or `outline-hidden` beside it hides it, as in
  * Tailwind 4 they set the outline style that `outline-2` reads, and an
- * opacity, such as `outline-docs-accent/25`, takes it below 3:1.
+ * opacity, such as `outline-docs-accent/25`, takes it below 3:1. Elements
+ * that match `skip`, such as the page's own links in a table's cells, are
+ * left out.
  */
-export function focusRingFaults(root: ParentNode): string[] {
-    return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].flatMap((element) => {
+export function focusRingFaults(root: ParentNode, skip?: string): string[] {
+    const focusable = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)];
+
+    return focusable.filter((element) => !skip || !element.matches(skip)).flatMap((element) => {
         const classes = [...element.classList];
         const name = `<${element.tagName.toLowerCase()}> ${element.textContent?.trim().slice(0, 40) || element.getAttribute('aria-label') || ''}`;
         const faults = [
