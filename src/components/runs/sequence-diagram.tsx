@@ -523,8 +523,8 @@ function RowAnswers({ message, label, place, handBack }: { message: SequenceMess
     useHandBackFocus([box], handBack);
 
     return (
-        /* #26's Reject is an outline Button: its border takes a style here, so it shows in a shadow root. */
-        <div ref={box} className="flex gap-1 [&>button]:border-solid">
+        /* #26's AnswerButtons give Reject's outline border a style of its own, so it shows in a shadow root. */
+        <div ref={box} className="flex gap-1">
             <AnswerButtons sending={actions.sentAnswer(message)} settled={settled} onAnswer={(given) => actions.answer(message, given)} name={label} size="sm" />
         </div>
     );

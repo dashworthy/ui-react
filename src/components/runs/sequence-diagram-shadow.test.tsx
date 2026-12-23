@@ -77,7 +77,9 @@ describe('SequenceDiagram in a shadow root', () => {
         const reject = screen.getByRole('button', { name: /^Reject/ });
         const more = screen.getByRole('button', { name: 'Show 1 more' });
 
-        expect(classes(reject).includes('border-solid') || classes(reject.parentElement).includes('[&>button]:border-solid')).toBe(true);
+        // Reject's own class, from #26's AnswerButtons: no wrapper sets it any more.
+        expect(reject).toHaveClass('border-solid');
+        expect(classes(reject.parentElement)).not.toContain('[&>button]:border-solid');
         expect(more).toHaveClass('border-solid');
     });
 
