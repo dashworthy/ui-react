@@ -1,6 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseTree } from '../../lib/docs/tree-spec';
 import { FolderTree } from './folder-tree';
 
@@ -20,17 +23,25 @@ function row(name: string): HTMLElement {
     return screen.getByText(name).closest('.flex.items-stretch') as HTMLElement;
 }
 
+/** The name of the folder whose list holds a row, or null for a row in no folder's list. */
+function folderOf(name: string): string | null {
+    const folder = screen.getByText(name).closest('li')?.parentElement?.closest('li');
+
+    return folder?.querySelector(':scope > .flex.items-stretch .flex.items-center')?.textContent ?? null;
+}
+
 describe('FolderTree', () => {
     afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
     it('draws each row in a figure with its caption', () => {
         render(<FolderTree source={loomFolder} />);
 
-        const figure = screen.getByRole('figure', { name: 'A folder tree' });
-
-        expect(within(figure).getByText('[ fig. 2 — the .loom folder ]')).toBeInTheDocument();
+        // A figure with a caption is named by it.
+        const figure = screen.getByRole('figure', { name: '[ fig. 2 — the .loom folder ]' });
 
         for (const name of ['.loom/', '.gitignore', 'store/', 'runs/', 'r-0001/', 'run.json', 'output/']) {
             expect(within(figure).getByText(name)).toBeInTheDocument();
@@ -42,6 +53,73 @@ describe('FolderTree', () => {
 
         expect(within(row('store/')).getByText('the run store: one SQLite file')).toBeInTheDocument();
         expect(within(row('runs/')).queryByText(/./, { selector: '.font-sans' })).toBeNull();
+    });
+
+    it("lists each row in its folder's list, so a screen reader hears which folder holds it", () => {
+        render(<FolderTree source={'loom/\n  flows/\n    default.yaml\n  config.yaml'} />);
+
+        expect(folderOf('flows/')).toBe('loom/');
+        expect(folderOf('default.yaml')).toBe('flows/');
+        expect(folderOf('config.yaml')).toBe('loom/');
+        expect(folderOf('loom/')).toBeNull();
+        expect(screen.getAllByRole('list')).toHaveLength(3);
+    });
+
+    it('works its guides out once, not again on each frame of the scroll-in', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        stubIntersectionObserver();
+
+        // A folder of 60 files, whose rows count each time they are read.
+        let reads = 0;
+        const rows = new Proxy(
+            Array.from({ length: 60 }, (_, n) => ({ depth: n === 0 ? 0 : 1, name: n === 0 ? 'loom/' : `f${n}` })),
+            {
+                get(target, key, receiver) {
+                    if (typeof key === 'string' && /^\d+$/.test(key)) {
+                        reads += 1;
+                    }
+
+                    return Reflect.get(target, key, receiver);
+                },
+            },
+        );
+
+        render(<FolderTree spec={{ caption: null, rows }} />);
+        lastObserver().report({ ratio: 0 });
+        lastObserver().report({ ratio: 1 });
+        reads = 0;
+        act(() => vi.advanceTimersByTime(16));
+
+        // A frame may read each row once; working the guides out again reads them about rows² times.
+        expect(reads).toBeLessThanOrEqual(rows.length);
+        expect(row('f1').style.opacity).not.toBe('1');
+    });
+
+    it('draws the same tree on the server and in the page', async () => {
+        const html = renderToString(<FolderTree source={loomFolder} />);
+        const container = document.createElement('div');
+        const errors: unknown[] = [];
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        expect(html).toContain('the run store: one SQLite file');
+
+        container.innerHTML = html;
+        document.body.append(container);
+
+        const root = await act(async () =>
+            hydrateRoot(container, <FolderTree source={loomFolder} />, {
+                onRecoverableError: (error) => errors.push(error),
+            }),
+        );
+
+        try {
+            expect(errors).toEqual([]);
+            expect(consoleError).not.toHaveBeenCalled();
+            expect(within(container).getByText('output/')).toBeInTheDocument();
+        } finally {
+            act(() => root.unmount());
+            container.remove();
+        }
     });
 
     it('draws a folder in ink and a file quieter', () => {
@@ -92,18 +170,16 @@ describe('FolderTree', () => {
     });
 
     it('offers a replay where it can play', () => {
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                observe() {}
-                disconnect() {}
-            },
-        );
+        stubIntersectionObserver();
 
         render(<FolderTree source={loomFolder} />);
 
         expect(screen.getByRole('button', { name: 'Play the figure again' })).toBeInTheDocument();
-        // Hidden until it plays.
+        // Drawn whole until the observer finds it out of view, then hidden until it plays.
+        expect(row('runs/').style.opacity).toBe('1');
+
+        lastObserver().report({ ratio: 0 });
+
         expect(row('runs/').style.opacity).toBe('0');
     });
 });

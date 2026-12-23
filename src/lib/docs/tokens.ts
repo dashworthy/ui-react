@@ -1,8 +1,9 @@
 /*
  * The docs components' design values that are not theme colours. Colours
  * the theme names (docs-ink, docs-accent, docs-surface, docs-line,
- * docs-body) are used as classes; these are the rest. The terminal's colours
- * are in components/docs/terminal.tsx.
+ * docs-body, docs-terminal) are used as classes; these are the rest. The
+ * terminal's colours are in components/docs/terminal.tsx. FigureFrame and
+ * TerminalWindow take their corners and space from here.
  */
 
 /** Text and line colours outside the theme. */

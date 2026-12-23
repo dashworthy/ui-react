@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseTerminal } from '../../lib/docs/terminal-spec';
 import { TerminalFigure } from './terminal-figure';
 
@@ -26,11 +27,11 @@ describe('TerminalFigure', () => {
     it('draws each window, named by its title, in a figure with its caption', () => {
         render(<TerminalFigure source={'caption: fig. 2 — two windows\n--- agent — my-app\n$ loom next r-0001\n--- you\nyou $ loom status'} />);
 
-        const figure = screen.getByRole('figure', { name: 'A terminal' });
+        // A figure with a caption is named by it, and a window is a named group, not a landmark.
+        const figure = screen.getByRole('figure', { name: '[ fig. 2 — two windows ]' });
 
-        expect(within(figure).getByText('[ fig. 2 — two windows ]')).toBeInTheDocument();
-        expect(within(figure).getByRole('region', { name: 'agent — my-app' })).toHaveTextContent('$ loom next r-0001');
-        expect(within(figure).getByRole('region', { name: 'you' })).toHaveTextContent('you $ loom status');
+        expect(within(figure).getByRole('group', { name: 'agent — my-app' })).toHaveTextContent('$ loom next r-0001');
+        expect(within(figure).getByRole('group', { name: 'you' })).toHaveTextContent('you $ loom status');
     });
 
     it('draws each line with the prefix and colours of its kind', () => {
@@ -62,13 +63,15 @@ describe('TerminalFigure', () => {
 
         expect(question).toHaveClass('rounded-[10px]');
         expect(within(question).getByText(/1\. Approve$/)).toHaveClass('text-zinc-300');
-        expect(within(question).getByText('❯ 2. Reject, back to plan')).toHaveClass('text-sky-400');
+        // The ❯ is a prefix of its own, hidden from screen readers, which hear (chosen).
+        expect(within(question).getByText('2. Reject, back to plan')).toHaveClass('text-sky-400');
+        expect(within(question).getByText('2. Reject, back to plan')).toHaveTextContent('❯ 2. Reject, back to plan (chosen)');
     });
 
     it('takes a spec the host read itself', () => {
         render(<TerminalFigure spec={parseTerminal('$ loom next r-0001')!} />);
 
-        expect(screen.getByRole('region', { name: 'terminal' })).toHaveTextContent('loom next r-0001');
+        expect(screen.getByRole('group', { name: 'terminal' })).toHaveTextContent('loom next r-0001');
     });
 
     it('shows a source with no lines as plain text', () => {
@@ -86,15 +89,14 @@ describe('TerminalFigure', () => {
     });
 
     it('hides the lines until it plays, keeping their space, where it can play', () => {
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                observe() {}
-                disconnect() {}
-            },
-        );
+        stubIntersectionObserver();
 
         render(<TerminalFigure source={gate} />);
+
+        // Drawn whole until the observer finds it out of view, then hidden until it plays.
+        expect(screen.getByText('Stopped at gate plan-ok.').parentElement).not.toHaveClass('invisible');
+
+        lastObserver().report({ ratio: 0 });
 
         expect(screen.getByText('Stopped at gate plan-ok.').parentElement).toHaveClass('invisible');
         expect(screen.getByText('Build to this plan?')).toHaveClass('invisible');

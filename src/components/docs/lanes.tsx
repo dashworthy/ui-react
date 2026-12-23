@@ -9,12 +9,15 @@ import { FigureFrame } from './figure-frame';
 
 /*
  * Lanes: who calls whom, in turn, drawn from a text spec (see parseLanes)
- * as one column a lane and an arrow a call.
+ * as one column a lane and an arrow a call. A screen reader hears who calls
+ * whom before each call, and whose note each note is, as the arrows say it
+ * to the eye.
  */
 
 /**
  * A label: `code` in mono, and a whole label that is a command (it starts
- * with one of `commands`, as a word) in mono.
+ * with one of `commands`, as a word) in mono. A backtick with no partner is
+ * shown as it is.
  */
 function LaneText({
     text,
@@ -39,17 +42,23 @@ function LaneText({
         return code(text);
     }
 
+    // Split at each backtick: the odd parts are code, but for a last one
+    // whose backtick has no partner, and an empty pair, which show as text.
+    const parts = text.split('`');
+
     return (
         <>
-            {text
-                .split(/(`[^`]+`)/)
-                .map((part, i) =>
-                    part.startsWith('`') ? (
-                        code(part.slice(1, -1), i)
-                    ) : (
-                        <Fragment key={i}>{part}</Fragment>
-                    ),
-                )}
+            {parts.map((part, i) => {
+                if (i % 2 === 0) {
+                    return <Fragment key={i}>{part}</Fragment>;
+                }
+
+                return part === '' || i === parts.length - 1 ? (
+                    <Fragment key={i}>{i === parts.length - 1 ? `\`${part}` : '``'}</Fragment>
+                ) : (
+                    code(part, i)
+                );
+            })}
         </>
     );
 }
@@ -135,9 +144,9 @@ function LanesFigure({
                         gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`,
                     }}
                 >
-                    {spec.lanes.map((label) => (
+                    {spec.lanes.map((label, i) => (
                         <div
-                            key={label}
+                            key={i}
                             className="mx-auto max-w-full rounded-[2px] border border-docs-ink bg-docs-ink px-2 py-1.5 text-center font-mono text-[11px] leading-snug text-white"
                         >
                             {label}
@@ -160,6 +169,7 @@ function LanesFigure({
                                         className="mx-1 rounded-[2px] border border-docs-accent bg-white px-2 py-1.5 text-center text-[12.5px] leading-snug text-docs-accent"
                                         style={{ gridColumn: step.lane + 1 }}
                                     >
+                                        <span className="sr-only">{`Note, ${spec.lanes[step.lane]}: `}</span>
                                         <LaneText text={step.text} commands={commands} />
                                     </span>
                                 </li>
@@ -194,12 +204,17 @@ function LanesFigure({
                                         opacity: stepIn(i),
                                     }}
                                 >
+                                    <span className="sr-only">
+                                        {self
+                                            ? `${spec.lanes[step.from]}, to itself: `
+                                            : `${spec.lanes[step.from]} to ${spec.lanes[step.to]}: `}
+                                    </span>
                                     <LaneText text={step.text} commands={commands} />
                                 </div>
                                 {!self && (
                                     <div
                                         aria-hidden="true"
-                                        className="absolute bottom-1.5 h-px bg-slate-400"
+                                        className="absolute bottom-1.5 h-px bg-slate-500"
                                         style={{
                                             left: `${left}%`,
                                             width: `${right - left}%`,
@@ -214,7 +229,7 @@ function LanesFigure({
                                     >
                                         <ArrowRight
                                             className={cn(
-                                                'absolute top-1/2 size-3 -translate-y-1/2 text-slate-400',
+                                                'absolute top-1/2 size-3 -translate-y-1/2 text-slate-500',
                                                 rightward
                                                     ? '-right-1'
                                                     : '-left-1 rotate-180',
