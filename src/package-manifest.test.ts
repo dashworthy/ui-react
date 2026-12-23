@@ -98,6 +98,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the run-timeline entry to its built files', () => {
+        expect(manifest.exports['./run-timeline']).toEqual({
+            types: './dist/run-timeline.d.ts',
+            import: './dist/run-timeline.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -158,6 +165,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/handoff.ts');
         expect(built).toContain('src/sequence.ts');
         expect(built).toContain('src/timeline.ts');
+        expect(built).toContain('src/run-timeline.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

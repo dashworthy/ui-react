@@ -77,6 +77,10 @@
     "./timeline": {
       "types": "./dist/timeline.d.ts",
       "import": "./dist/timeline.js"
+    },
+    "./run-timeline": {
+      "types": "./dist/run-timeline.d.ts",
+      "import": "./dist/run-timeline.js"
     }
   },
   "files": [

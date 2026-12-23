@@ -23,6 +23,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/handoff` | `HandoffRelay`, a run's steps in order with what each handed on to the next, and the types it takes |
 | `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
+| `@dashworthy/ui-react/run-timeline` | `RunTimeline`, a run told step by step in the order its steps started, and the types it takes |
 
 ## Install
 
@@ -164,6 +165,14 @@ ring. `theme.css` sets `--control` with its other colours, so a host that change
 `--control` too, and checks it for 3:1 against its own `--background` and `--muted`. `--input`
 still fills a `SelectTrigger` in dark mode, and draws the outline buttons, toggles and the
 calendar's month and year pickers.
+
+`Badge` and `Button` draw their shadow and their focus ring as box-shadows of their own, so they
+show in a shadow root too, where Tailwind's `shadow-*` and `ring-*` utilities draw nothing. A
+`shadow-*`, `inset-shadow-*`, ring width (`ring-2`, `focus-visible:ring-4`) or `inset-ring-*` in
+`className` still replaces them under the same variants, as `cn` takes either for the other. A ring
+colour alone (`focus-visible:ring-primary`) sets no box-shadow, so it no longer recolours the focus
+ring: set `--button-ring` or `--badge-ring` instead, as in
+`className="focus-visible:[--button-ring:var(--color-primary)]"`.
 
 ## Adapter
 
@@ -1200,9 +1209,10 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
 one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
-diagram and the `./timeline` Gantt are built so far. The planned views, each its own entry taking
-the same shapes, are `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its
-data holds, and shows answer and steering buttons only when the app passes their callbacks.
+diagram, the `./timeline` Gantt and the `./run-timeline` feed are built so far. The planned views,
+each its own entry taking the same shapes, are `./branch-graph`, `./crew`, `./fleet` and
+`./inbox`. A view shows only what its data holds, and shows answer and steering buttons only when
+the app passes their callbacks.
 
 ### The shared shape
 
@@ -1954,6 +1964,163 @@ const rows: TimelineRow[] = [
 
 A bar not started, or with no start, is left out; one that ended without an end time is drawn as
 a mark at its start. With nothing started, the timeline says so.
+
+### Run timeline
+
+```tsx
+import { RunTimeline } from '@dashworthy/ui-react/run-timeline';
+
+<RunTimeline run={run} timeZone={adapter.timezone} onSelect={(step) => openLogs(step.id)} />;
+```
+
+The run tree shows how a run is built. The run timeline tells it as a story: an ordered list of
+its steps, from top to bottom in the order they started. Each step has a status marker on a rail,
+and shows its name, its status in words, who ran it, when it started (how long ago, and the time
+of day in the zone), how long it took, the handoff it was given, and what it came to or why it
+failed.
+
+It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` that can also hold:
+
+| Field | Type | |
+| --- | --- | --- |
+| `by` | `RunActor?` | Who ran it: a `name`, a `kind` (`person`, `worker`, `tool` or `external`) and a `caption`, such as a worker's agent or model. |
+| `gate` | `RunGate?` | The gate it stops at: its `question` and, once it is answered, the `answer` (`approve` or `reject`), who answered (`by`), when (`at`) and why (`reason`). |
+| `attempt`, `maxAttempts` | `number?` | Which attempt this is, and how many it may take, for "Attempt 2 of 3". |
+| `earlierAttempts` | `RunTimelineStep[]?` | The attempts before this one, oldest first, each with an id of its own. Keep the step's own id from one attempt to the next. |
+
+| Prop | |
+| --- | --- |
+| `run` | The root step; its children are the steps. Null while it loads. |
+| `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable and their names are not buttons. |
+| `selectedId` | The selected step's id, when the app holds the selection (`null` for none). It marks one step: the one the person selected when it has this id, else the run's own step with it, else the first earlier attempt's. Without it, the timeline remembers the last step selected. |
+| `onAnswer` | Shows Approve and Reject on a gate that waits. A gate takes one answer (see Gates below, and [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken: null as you send, the message when it fails (see [Buttons](#buttons)). It is for the gate answered last, shows in an alert of its own beside that gate's step, and lets that gate take an answer again. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…" until the host says it was not taken or the step moves on, and Stop says "Stopping…" for 3 s. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken: null as you send, the message when it fails. It is for the step steered last, shows beside that step, and lets its Retry take a press again. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
+| `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
+| `loading` | With no run yet, the steps' place holds a skeleton. |
+| `error`, `onReload` | Why the run could not be loaded, in an alert in place of the steps, or over them when there is a run. With `onReload`, the alert has a Try again button. |
+| `label` | The list's accessible name; the run's name by default. |
+
+- **Rail.** The connector under a step is solid where the run has gone on past it and dashed where
+  it has not yet. Steps not started yet are muted. A run that has ended has an end marker with
+  its status, when it ended and its `reason`, with steps or without. "No steps yet." shows only
+  while a run with no steps has not ended; the summary over the list shows either way.
+- **Clock.** A live step's time ticks each second, and only the times draw again on a tick. When
+  nothing is live, how long ago each step started moves on each half minute.
+- **Gates.** A gate that waits is in an amber box that says "Waiting for an answer", with its
+  question and, with `onAnswer`, Approve and Reject, named with the attempt from the second
+  ("Approve Deploy, attempt 2"). A gate takes one answer: once one is pressed, both buttons are
+  disabled, and the one pressed says "Approving…" or "Rejecting…". They stay so until the host
+  says the answer was not taken (see [Buttons](#buttons)), or the gate moves on to another visit
+  or attempt, or another run comes. A new run object for the same gate does not count, and
+  neither does its step going on and coming back to wait, `error`, Try again, or a change to the
+  step's reason or the question. The host's message stands beside the gate's step, even once the
+  step has moved on, and over the timeline when the step is not drawn (in a closed branch, past
+  the budget, above where the timeline is drawn from, or gone).
+  An answered gate shows Approved or Rejected, who answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
+  "Answered" with its text, cut to 40 characters, and an empty one is no answer, so the gate still
+  waits. A `needs-person` step with no `gate` shows its `reason` as the question.
+- **Retries.** A step on a second or later attempt says "Attempt 2 of 3", and a button under it
+  opens its earlier attempts, each with why it failed. Earlier attempts are history: nothing in
+  them, at any depth, has Approve, Reject, Stop or Retry, and their gates show only the question
+  and the answer.
+- **Sub-steps.** A group's stages, a parallel stage's branches and a child run's steps are behind
+  a button that counts them. Closed, the button shows the icon and the words of the most urgent
+  status under it. A branch with something running, waiting, needing a person or failed opens by
+  itself, down to 8 levels under the run; if the reader closes it, it stays closed until a step
+  under it newly needs a person or fails.
+- **Depth.** The timeline decides how deep it draws as it draws, as the run tree does, so a run
+  that comes back nested deeper in an update is never drawn open first. A step 64 levels under
+  the step the timeline is drawn from opens neither its sub-steps nor its earlier attempts in
+  place, whatever the app or the run opened. Its button says how many more are nested and offers
+  "Open from here", which draws the timeline from that step, under a row with "Back to the top",
+  how many levels lie between, and the three steps just above it; focus goes to the step. As the
+  run moves on, a step 64 levels under the run or deeper stays open only if the reader opened it.
+  So the timeline never draws more than 64 levels: React commits nested elements by recursion,
+  so a chain drawn open overflows the stack a few hundred levels down.
+- **Width.** The timeline draws at most 2,000 steps at a time, as the run tree draws at most
+  2,000 cards, counted breadth first: the run's own steps, then what is open under them. A list
+  drawn in part says how many more it holds, with a button that draws up to 2,000 more. A branch
+  the count reaches with none left shows folded, with its count, and a press draws it. So a run
+  of 30,000 steps, or a step's 50,000 earlier attempts opened, draws 2,000, and a tick stays
+  short.
+- **Live updates.** Map again whenever the run changes and pass the new run. The timeline keeps
+  what is open and selected by each step's place in the run: its id among the run's own steps, or
+  its id and its earlier attempt's, never a bare id, so a step in an earlier attempt that shares an
+  id with a live one is apart from it. It does not scroll. Steps keep to the order they started,
+  so a step that arrives late with an earlier start goes in by its start, not at the end.
+- **Buttons that just appeared or moved.** Approve, Reject, Stop and Retry share the run tree's
+  guards (see [Buttons](#buttons)). A pointer's click counts only when its press began half a
+  second or more after the button appeared, or after it last moved on the screen: when a step
+  goes in above it, one above grows or shrinks (sub-steps that go in, a failure that goes), an
+  alert or the row of levels goes in over the steps, or the host's page grows above the
+  timeline. A scroll, of the steps or of the page, does not count. The timeline measures its
+  buttons only while the pointer is over it, as the tree does. A press that began before a move
+  never counts, so a click meant for what was there before does not land on it. A click
+  with no press on the button before it, from the keyboard or a screen reader (Firefox's has no
+  pointer events), counts at once. The second click of a double click on Stop or Retry never
+  counts.
+- **Screen readers** hear each change of status, politely, but never a clock tick and nothing on
+  the first load. Changes are gathered for a second and then told together, each step once, as
+  it then is: the first three, each cut to 200 characters, and how many more. A waiting gate that
+  asks again on its next visit or attempt says so, with its question ("Deploy asks again
+  (attempt 2): …").
+- **Another run.** A run with another id starts afresh, with nothing open, selected, pending or
+  heard, and its steps and buttons are drawn anew, so focus does not stay on the last run's
+  buttons. A gate's buttons are drawn anew too when its step's name changes, or another step
+  takes its id.
+- **Text from the data.** Each text a step or the run carries (its name, caption, reason and
+  activity, who ran it, its handoff, and its gate's question, who answered and why) is made text
+  once, as the run is indexed: a string as it is, a number written out, and anything else (null,
+  an object, an `Error`) as no text, so a host's mistake draws nothing rather than unmount the
+  page. A step with no name is named by its id, and so is a run with no name in the list's label.
+  Each is isolated where it shows (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left
+  override in one does not reorder the words after it. Tooltips and labels leave out the
+  bidirectional controls and marks, and a tooltip that joins text from the data with the
+  timeline's own words, such as a handoff's, sets the data apart with U+2068 and U+2069. A name
+  cut short has its whole text in its tooltip, and a failure longer than three lines has a Show
+  all button.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a step
+  shows no "ago" and a live step no running time, and the times of day are written in `timeZone`,
+  or UTC without one, until the page has hydrated; then the browser fills them in, on the viewer's
+  clock and in the viewer's zone. Pass `now` to draw them on the server too, but the timeline then
+  keeps to that clock and does not tick, so pass a moving one.
+- **Motion.** The spinner of a running step and the fade-in of a new step play only when the
+  viewer has not asked for reduced motion. The loading skeleton does not pulse then either.
+- **Keyboard.** Tab goes through each step's buttons in reading order. With `onSelect`, each name
+  is a button too: on a name, Down and Up go to the next and previous step's name, Home and End to
+  the first and last, and Enter or Space selects. When an answer, Stop or Retry moves a step on, so
+  the button pressed goes, focus goes back to the step's name, or to the step when names are not
+  buttons. A focused name, Show all, button that opens sub-steps or attempts, or step has an
+  outline of its own, apart from the selected step's ring.
+
+For a gate, an attempt and who ran a step, add to the tree that [Mapping your runs](#mapping-your-runs)
+builds:
+
+```ts
+import type { RunTimelineStep } from '@dashworthy/ui-react/run-timeline';
+
+const steps: RunTimelineStep[] = [
+  // The third attempt of a stage, run by a worker, with the two that failed before it.
+  { id: 'test/1', name: 'Test', caption: 'stage', status: 'running', attempt: 3, maxAttempts: 3,
+    by: { name: 'tester', kind: 'worker', caption: 'Claude Code' },
+    start: '2026-12-22T14:04:00Z',
+    earlierAttempts: [
+      { id: 'test/1#1', name: 'Test', status: 'failed', attempt: 1, reason: '2 tests failed.',
+        start: '2026-12-22T14:02:00Z', end: '2026-12-22T14:03:00Z' },
+      { id: 'test/1#2', name: 'Test', status: 'failed', attempt: 2, reason: '1 test failed.',
+        start: '2026-12-22T14:03:00Z', end: '2026-12-22T14:04:00Z' },
+    ] },
+  // A gate, answered.
+  { id: 'sign-off/1', name: 'Sign-off', caption: 'gate', status: 'done',
+    start: '2026-12-22T14:06:00Z', end: '2026-12-22T14:09:00Z',
+    gate: { question: 'Publish the release notes for 4.2?', answer: 'approve', by: 'Release lead',
+      at: '2026-12-22T14:09:00Z', reason: 'Checked the links myself.' } },
+];
+```
 
 ## Develop
 
