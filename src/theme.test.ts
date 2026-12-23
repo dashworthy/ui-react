@@ -4,10 +4,20 @@ import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(resolve(__dirname, 'theme.css'), 'utf8');
 
-/** The custom properties a selector's block sets, by name. */
+/** The custom properties a selector's block sets, by name, read to the block's own closing brace, past any block inside it. */
 function block(selector: string): Record<string, string> {
     const start = css.indexOf(`${selector} {`);
-    const body = css.slice(start, css.indexOf('}', start));
+    let end = css.indexOf('{', start);
+
+    for (let depth = 0; end < css.length; end += 1) {
+        depth += css[end] === '{' ? 1 : css[end] === '}' ? -1 : 0;
+
+        if (depth === 0) {
+            break;
+        }
+    }
+
+    const body = css.slice(start, end);
 
     return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
 }
