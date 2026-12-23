@@ -294,8 +294,12 @@ text has them, and Copy still copies the real text.
 
 - Each marker names its character in a title and to screen readers. A character with no name is
   named by its code point.
-- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A run of tag
-  characters shows what it spells. A line shows at most 20 markers, then one that counts the rest.
+- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line shows at most 20
+  markers, then one that counts the rest.
+- A run of tag characters is one marker that shows how many there are and the first 60 characters
+  they spell, such as ⟨tags (114) “…”⟩. It is a button: it opens a popover with the whole text, drawn
+  only while it is open. Its title and screen-reader text hold the first 200 characters, then how
+  many more. A run of tag characters always gets its own marker, even past a line's 20.
 - A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
 - A run of 40 or more spaces inside a line (after a character that is not a space, and before one)
   is drawn as one marker, such as ⟨300 spaces⟩, so the text after it stays in view, in `CodeView`

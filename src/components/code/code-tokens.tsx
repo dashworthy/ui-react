@@ -8,6 +8,7 @@ import type { CodeLanguage, CodeToken, CodeTokenKind } from '../../lib/code/toke
 import { tokenizeYaml } from '../../lib/code/yaml-tokens';
 import type { WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';
+import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 
 /** The theme colour each kind of token is drawn in; plain text takes the view's own colour. */
 const TOKEN_CLASSES: Record<CodeTokenKind, string | undefined> = {
@@ -39,21 +40,49 @@ export function codeLines(code: string, language?: CodeLanguage): CodeToken[][] 
     return /[\r\n]$/.test(code) ? lines.slice(0, -1) : lines;
 }
 
+const CHIP =
+    'mx-px inline-block select-none rounded-xs border border-code-marker-warning bg-code-marker-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic';
+
 /**
  * Hidden or bidirectional characters drawn as a small labelled marker, such as ⟨U+202E⟩ or
  * ⟨U+200B ×40⟩, in place of the characters themselves, so they can neither hide nor reorder the
- * text around them. A marker is not selectable: selecting the code never picks up its label.
+ * text around them. A marker is not selectable: selecting the code never picks up its label. A
+ * run of tag characters is a button that opens the whole text they spell, unless `still` (for a
+ * marker no one sees, such as one in a screen reader's name for the view).
  */
-function MarkerChip({ marker }: { marker: HiddenMarker }) {
+function MarkerChip({ marker, still }: { marker: HiddenMarker; still?: boolean }) {
+    if (marker.kind === 'tags' && !still) {
+        return <TagsChip marker={marker} />;
+    }
+
     return (
-        <span
-            data-hidden-character={marker.kind === 'character' ? marker.code : marker.kind}
-            title={markerTitle(marker)}
-            className="mx-px inline-block select-none rounded-xs border border-code-marker-warning bg-code-marker-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic"
-        >
+        <span data-hidden-character={marker.kind === 'character' ? marker.code : marker.kind} title={markerTitle(marker)} className={CHIP}>
             <span aria-hidden="true">{markerText(marker)}</span>
             <span className="sr-only">{markerSpoken(marker)}</span>
         </span>
+    );
+}
+
+/**
+ * A run of tag characters, as a button. The chip shows the first 60 characters they spell, and
+ * its popover the whole text, which is drawn only while the popover is open.
+ */
+function TagsChip({ marker }: { marker: Extract<HiddenMarker, { kind: 'tags' }> }) {
+    return (
+        <Popover>
+            <PopoverTrigger
+                data-hidden-character="tags"
+                title={markerTitle(marker)}
+                className={cn(CHIP, 'cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground')}
+            >
+                <span aria-hidden="true">{markerText(marker)}</span>
+                <span className="sr-only">{markerSpoken(marker)}</span>
+            </PopoverTrigger>
+            <PopoverContent aria-label="Text spelled in tag characters" className="w-96 max-w-[calc(100vw-2rem)] p-3 font-sans text-xs">
+                <p className="mb-1.5 text-muted-foreground">{marker.count.toLocaleString('en-US')} tag characters, which draw as nothing, spell:</p>
+                <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-muted px-2 py-1 font-mono">{marker.spells}</p>
+            </PopoverContent>
+        </Popover>
     );
 }
 
@@ -126,12 +155,18 @@ function cutPieces(texts: string[], runs: HiddenRun[]): Drawn[][] {
     return out;
 }
 
-const drawParts = (parts: Drawn[]) =>
-    parts.map((part, index) => (typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <MarkerChip key={index} marker={part} />));
+const drawParts = (parts: Drawn[], still?: boolean) =>
+    parts.map((part, index) =>
+        typeof part === 'string' ? <Fragment key={index}>{part}</Fragment> : <MarkerChip key={index} marker={part} still={still} />,
+    );
 
-/** Text with its hidden characters drawn as markers: for a label or a message as much as for code. */
-export function Visible({ text }: { text: string }): ReactNode {
-    return drawParts(cutPieces([text], hiddenRuns(text))[0]);
+/**
+ * Text with its hidden characters drawn as markers: for a label or a message as much as for code.
+ * `still` draws a run of tag characters as a plain marker, not a button, for text only a screen
+ * reader reads.
+ */
+export function Visible({ text, still }: { text: string; still?: boolean }): ReactNode {
+    return drawParts(cutPieces([text], hiddenRuns(text))[0], still);
 }
 
 /**

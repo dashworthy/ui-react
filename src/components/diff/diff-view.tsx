@@ -269,10 +269,10 @@ export function DiffView({
                 {label && (
                     <>
                         {' '}
-                        to <Visible text={label} />
+                        to <Visible text={label} still />
                     </>
                 )}{' '}
-                from <Visible text={oldLabel} /> to <Visible text={newLabel} />
+                from <Visible text={oldLabel} still /> to <Visible text={newLabel} still />
             </span>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1">
                 {label && (
@@ -352,10 +352,10 @@ export function DiffView({
                                 {shown === 'unified' ? (
                                     <tr>
                                         <th scope="col">
-                                            <Visible text={oldLabel} /> line
+                                            <Visible text={oldLabel} still /> line
                                         </th>
                                         <th scope="col">
-                                            <Visible text={newLabel} /> line
+                                            <Visible text={newLabel} still /> line
                                         </th>
                                         <th scope="col">Change</th>
                                         <th scope="col">Code</th>
@@ -363,18 +363,18 @@ export function DiffView({
                                 ) : (
                                     <tr>
                                         <th scope="col">
-                                            <Visible text={oldLabel} /> line
+                                            <Visible text={oldLabel} still /> line
                                         </th>
                                         <th scope="col">Change</th>
                                         <th scope="col">
-                                            <Visible text={oldLabel} />
+                                            <Visible text={oldLabel} still />
                                         </th>
                                         <th scope="col">
-                                            <Visible text={newLabel} /> line
+                                            <Visible text={newLabel} still /> line
                                         </th>
                                         <th scope="col">Change</th>
                                         <th scope="col">
-                                            <Visible text={newLabel} />
+                                            <Visible text={newLabel} still />
                                         </th>
                                     </tr>
                                 )}

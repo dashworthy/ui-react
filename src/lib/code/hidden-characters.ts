@@ -147,12 +147,15 @@ function nameOf(code: number): string | undefined {
 /** At most this many markers are drawn on one line; past it, one marker counts the rest. */
 export const MAX_MARKERS_PER_LINE = 20;
 
-/** How long a tag-character marker's spelled text may be before it is cut short. */
+/** How much of the text a run of tag characters spells its marker shows, before it is cut short. */
 const MAX_SPELLED = 60;
 
+/** How much of that text a marker's title and screen-reader text hold, before they count the rest. */
+const MAX_NAMED = 200;
+
 /**
- * What a marker stands for: a run of one hidden character, a run of tag characters and the text
- * they spell, the hidden characters past a line's cap, or a run of spaces inside a line.
+ * What a marker stands for: a run of one hidden character, a run of tag characters and the whole
+ * text they spell, the hidden characters past a line's cap, or a run of spaces inside a line.
  */
 export type HiddenMarker =
     | { kind: 'character'; code: string; name: string | undefined; count: number }
@@ -260,11 +263,11 @@ function isHidden(text: string, index: number, code: number): boolean {
     return true;
 }
 
-/** The ASCII a run of tag characters spells, cut short with an ellipsis. */
+/** The whole of the ASCII a run of tag characters spells. */
 function spelled(text: string, start: number, end: number): string {
     let out = '';
 
-    for (let at = start; at < end && out.length <= MAX_SPELLED; at += 2) {
+    for (let at = start; at < end; at += 2) {
         const code = text.codePointAt(at)! - TAGS_START;
 
         if (code >= 0x20 && code <= 0x7e) {
@@ -272,15 +275,16 @@ function spelled(text: string, start: number, end: number): string {
         }
     }
 
-    return out.length > MAX_SPELLED ? `${out.slice(0, MAX_SPELLED)}…` : out;
+    return out;
 }
 
 /**
  * The runs of hidden characters in a text, in order. A run is one character repeated, tag
  * characters in a row, or a run of spaces inside a line. The first `maxMarkers` runs each get a
  * marker; the next gets a marker that counts every hidden character from there on, and the rest
- * get none, but for a run of spaces, which always gets its own marker so the text after it stays
- * in view. Linear in the text's length.
+ * get none. A run of tag characters, which spells text, and a run of spaces, which can push text
+ * out of view, always get their own marker, so what they hide can always be read. Linear in the
+ * text's length.
  */
 export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): HiddenRun[] {
     const runs: HiddenRun[] = [];
@@ -296,7 +300,7 @@ export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Hid
         const { start, end, code, count } = open;
         open = undefined;
 
-        if (drawn < maxMarkers) {
+        if (drawn < maxMarkers || isTag(code)) {
             const marker: HiddenMarker = isTag(code)
                 ? { kind: 'tags', count, spells: spelled(text, start, end) }
                 : { kind: 'character', code: codeOf(code), name: nameOf(code), count };
@@ -399,14 +403,21 @@ export function splitHidden(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Te
 
 const counted = (count: number) => count.toLocaleString('en-US');
 
-/** What a marker shows: ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨tags “…”⟩, ⟨+5 more⟩ or ⟨300 spaces⟩. */
+/** The first `most` characters of a text a run of tag characters spells, in quotes, then how many more there are. */
+function quoted(spells: string, most: number): string {
+    return spells.length > most ? `“${spells.slice(0, most)}” and ${counted(spells.length - most)} more` : `“${spells}”`;
+}
+
+/** What a marker shows: ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨tags (36) “…”⟩, ⟨+5 more⟩ or ⟨300 spaces⟩. */
 export function markerText(marker: HiddenMarker): string {
     if (marker.kind === 'spaces') {
         return `⟨${counted(marker.count)} spaces⟩`;
     }
 
     if (marker.kind === 'tags') {
-        return `⟨tags “${marker.spells}”⟩`;
+        const shown = marker.spells.length > MAX_SPELLED ? `${marker.spells.slice(0, MAX_SPELLED)}…` : marker.spells;
+
+        return `⟨tags (${counted(marker.count)}) “${shown}”⟩`;
     }
 
     if (marker.kind === 'more') {
@@ -423,7 +434,7 @@ export function markerTitle(marker: HiddenMarker): string {
     }
 
     if (marker.kind === 'tags') {
-        return `${counted(marker.count)} tag characters, which draw as nothing and spell “${marker.spells}”`;
+        return `${counted(marker.count)} tag characters, which draw as nothing and spell ${quoted(marker.spells, MAX_NAMED)}`;
     }
 
     if (marker.kind === 'more') {
@@ -442,7 +453,7 @@ export function markerSpoken(marker: HiddenMarker): string {
     }
 
     if (marker.kind === 'tags') {
-        return `${counted(marker.count)} hidden tag characters, spelling “${marker.spells}”`;
+        return `${counted(marker.count)} hidden tag characters, spelling ${quoted(marker.spells, MAX_NAMED)}`;
     }
 
     if (marker.kind === 'more') {
