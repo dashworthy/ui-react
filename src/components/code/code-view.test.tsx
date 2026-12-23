@@ -87,7 +87,7 @@ describe('CodeView', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
         expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy. Select the code and copy it instead.");
-        expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: "Couldn't copy" })).toBeVisible();
     });
 
     it('says the code could not be copied where the browser has no clipboard', async () => {
@@ -154,29 +154,46 @@ describe('CodeView', () => {
         expect(within(highlighted[0]).getByText('(highlighted)')).toHaveClass('sr-only');
     });
 
-    it('scrolls to a line and marks it as the current one, and again when the line changes', () => {
-        const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    it('scrolls its own region to a line, not the page, marks it as the current one, and scrolls again when the line changes', () => {
+        const page = vi.spyOn(Element.prototype, 'scrollIntoView');
+        const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
         const { rerender } = render(<CodeView code={FLOW} label="flow" scrollToLine={3} />);
-
+        const region = screen.getByRole('region', { name: 'flow' });
         const current = () => screen.getAllByRole('row').find((row) => row.getAttribute('aria-current') === 'location');
 
-        expect(within(current()!).getAllByRole('cell')[0]).toHaveTextContent('3');
-        expect(scroll).toHaveBeenLastCalledWith({ block: 'center' });
-        expect(scroll.mock.contexts.at(-1)).toBe(current());
+        expect(current()).toHaveAttribute('data-line', '3');
+        expect(scrollTop).toHaveBeenCalledTimes(1);
+        expect(scrollTop.mock.contexts[0]).toBe(region);
 
         rerender(<CodeView code={FLOW} label="flow" scrollToLine={1} />);
 
-        expect(within(current()!).getAllByRole('cell')[0]).toHaveTextContent('1');
-        expect(scroll.mock.contexts.at(-1)).toBe(current());
-        scroll.mockRestore();
+        expect(current()).toHaveAttribute('data-line', '1');
+        expect(scrollTop).toHaveBeenCalledTimes(2);
+        expect(page).not.toHaveBeenCalled();
+        page.mockRestore();
+        scrollTop.mockRestore();
+    });
+
+    it('does not scroll again when only the code changes, but scrolls once the line it was given appears', () => {
+        const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
+        const { rerender } = render(<CodeView code="" label="flow" scrollToLine={3} />);
+
+        expect(scrollTop).not.toHaveBeenCalled();
+
+        rerender(<CodeView code={FLOW} label="flow" scrollToLine={3} />);
+        expect(scrollTop).toHaveBeenCalledTimes(1);
+
+        rerender(<CodeView code={`${FLOW}extra: 1\n`} label="flow" scrollToLine={3} />);
+        expect(scrollTop).toHaveBeenCalledTimes(1);
+        scrollTop.mockRestore();
     });
 
     it('ignores a line to scroll to that is not in the code', () => {
-        const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+        const scrollTop = vi.spyOn(Element.prototype, 'scrollTop', 'set');
         render(<CodeView code={FLOW} label="flow" scrollToLine={40} />);
 
-        expect(scroll).not.toHaveBeenCalled();
-        scroll.mockRestore();
+        expect(scrollTop).not.toHaveBeenCalled();
+        scrollTop.mockRestore();
     });
 
     it('shows each marker under its line with its severity in words, and one past the end after the last line', () => {
@@ -204,6 +221,60 @@ describe('CodeView', () => {
             'marker|Error: The flow ends too soon',
         ]);
         expect(screen.getAllByText('Error:')[0]).toHaveClass('sr-only');
+    });
+
+    it('shows a marker outside the code after the last line, without marking the last line, and reads a fractional line as the one below it', () => {
+        render(
+            <CodeView
+                code={FLOW}
+                label="flow"
+                markers={[
+                    { line: 2.7, severity: 'warning', message: 'Pin the version' },
+                    { line: 9, severity: 'error', message: 'The flow ends too soon' },
+                    { line: 0, severity: 'info', message: 'Before the first line' },
+                ]}
+            />,
+        );
+
+        expect(rows()).toEqual([
+            '1|name: review # the flow',
+            '2|version: 7',
+            'marker|Warning: Pin the version',
+            '3|stages:',
+            '4|  - name: plan',
+            'marker|Error: The flow ends too soon',
+            'marker|Note: Before the first line',
+        ]);
+        expect(screen.getAllByRole('row').filter((row) => row.hasAttribute('data-severity')).map((row) => row.getAttribute('data-line'))).toEqual(['2']);
+    });
+
+    it('draws the focus ring of the scroll region inside it, where the rounded frame cannot clip it', () => {
+        render(<CodeView code={FLOW} label="flow" />);
+
+        expect(screen.getByRole('region', { name: 'flow' }).className).toContain('focus-visible:ring-inset');
+    });
+
+    it('shows hidden and bidirectional characters as labelled markers, warns about them, and still copies the real text', async () => {
+        const code = 'run: npm test\u202e # tset mpn\nname: a\u200bb\n';
+        const writeText = stubClipboard(() => Promise.resolve());
+        const { container } = render(<CodeView code={code} label="flow" />);
+        const shown = [...container.querySelectorAll('[data-hidden-character]')];
+
+        expect(screen.getByText(/hidden or bidirectional Unicode characters/)).toBeVisible();
+        expect(shown.map((node) => node.getAttribute('data-hidden-character'))).toEqual(['U+202E', 'U+200B']);
+        expect(shown[0]).toHaveAttribute('title', 'U+202E right-to-left override');
+        expect(shown[0]).toHaveTextContent('⟨U+202E⟩');
+        expect(screen.getByRole('table').textContent).not.toMatch(/[\u202e\u200b]/);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(writeText).toHaveBeenCalledWith(code);
+    });
+
+    it('shows no warning when the code has no hidden characters', () => {
+        render(<CodeView code={FLOW} label="flow" />);
+
+        expect(screen.queryByText(/hidden or bidirectional Unicode characters/)).not.toBeInTheDocument();
     });
 
     it('marks a line that has a marker', () => {

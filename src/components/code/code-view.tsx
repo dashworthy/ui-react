@@ -4,7 +4,7 @@ import type { CodeLanguage } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
 import { Toggle } from '../toggle';
-import { CodeTokens, codeLines } from './code-tokens';
+import { CodeTokens, HiddenCharactersNotice, codeLines } from './code-tokens';
 import { useCopy } from './use-copy';
 
 export type CodeMarkerSeverity = 'error' | 'warning' | 'info';
@@ -28,7 +28,11 @@ export type CodeViewProps = {
     highlightLines?: number[];
     /** A line to scroll into view and mark as the current one, as a `#L12` link would. */
     scrollToLine?: number;
-    /** Messages pinned to lines. A marker past the last line is shown after it. */
+    /**
+     * Messages pinned to lines. A line that is not a whole number counts as the whole number below
+     * it (2.7 is line 2). A marker outside the code, before line 1 or past the last line, is shown
+     * after the last line, on its own.
+     */
     markers?: CodeMarker[];
     className?: string;
 };
@@ -89,22 +93,45 @@ export function CodeView({
     const [wrap, setWrap] = useState(defaultWrap);
     const { state, copy } = useCopy(code);
     const rowsByLine = useRef(new Map<number, HTMLTableRowElement>());
+    const region = useRef<HTMLDivElement>(null);
+    const scrolledTo = useRef<number | undefined>(undefined);
     const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
-    const markersByLine = useMemo(() => {
+    const { markersByLine, outside } = useMemo(() => {
         const byLine = new Map<number, CodeMarker[]>();
+        const after: CodeMarker[] = [];
 
         for (const marker of markers ?? []) {
-            const line = Math.min(Math.max(1, marker.line), lines.length);
-            byLine.set(line, [...(byLine.get(line) ?? []), marker]);
+            const line = Math.floor(marker.line);
+
+            if (line >= 1 && line <= lines.length) {
+                byLine.set(line, [...(byLine.get(line) ?? []), marker]);
+            } else {
+                after.push(marker);
+            }
         }
 
-        return byLine;
+        return { markersByLine: byLine, outside: after };
     }, [markers, lines.length]);
 
+    // Scrolls the code's own region (never the page) to centre the line: once when scrollToLine
+    // changes, or when its line first appears, and not again each time the code changes.
     useEffect(() => {
-        if (scrollToLine !== undefined) {
-            rowsByLine.current.get(scrollToLine)?.scrollIntoView({ block: 'center' });
+        if (scrollToLine === undefined) {
+            scrolledTo.current = undefined;
+
+            return;
         }
+
+        const row = rowsByLine.current.get(scrollToLine);
+
+        if (scrolledTo.current === scrollToLine || !row || !region.current) {
+            return;
+        }
+
+        const rowBox = row.getBoundingClientRect();
+        const regionBox = region.current.getBoundingClientRect();
+        region.current.scrollTop += rowBox.top - regionBox.top - (region.current.clientHeight - rowBox.height) / 2;
+        scrolledTo.current = scrollToLine;
     }, [scrollToLine, lines]);
 
     const status = state === 'copied' ? 'Copied to the clipboard.' : state === 'failed' ? "Couldn't copy. Select the code and copy it instead." : '';
@@ -124,8 +151,8 @@ export function CodeView({
                     )}
                     {copyable && (
                         <Button variant="ghost" size="sm" onClick={() => void copy()}>
-                            {state === 'copied' ? <Check aria-hidden /> : <Copy aria-hidden />}
-                            {state === 'copied' ? 'Copied' : 'Copy'}
+                            {state === 'copied' ? <Check aria-hidden /> : state === 'failed' ? <CircleX aria-hidden /> : <Copy aria-hidden />}
+                            {state === 'copied' ? 'Copied' : state === 'failed' ? "Couldn't copy" : 'Copy'}
                         </Button>
                     )}
                 </div>
@@ -133,7 +160,14 @@ export function CodeView({
                     {status}
                 </span>
             </div>
-            <div role="region" aria-labelledby={labelId} tabIndex={0} className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            <HiddenCharactersNotice texts={[code]} />
+            <div
+                ref={region}
+                role="region"
+                aria-labelledby={labelId}
+                tabIndex={0}
+                className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+            >
                 {lines.length === 0 ? (
                     <div className="px-3 py-2">
                         <p className="text-code-line-number">No lines.</p>
@@ -185,6 +219,9 @@ export function CodeView({
                                     </Fragment>
                                 );
                             })}
+                            {outside.map((marker, index) => (
+                                <MarkerRow key={`outside-${index}`} marker={marker} wrap={wrap} />
+                            ))}
                         </tbody>
                     </table>
                 )}
