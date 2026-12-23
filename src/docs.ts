@@ -31,3 +31,5 @@ export { Step, Steps } from './components/docs/steps';
 export type { StepProps, StepsProps } from './components/docs/steps';
 export { FieldTable } from './components/docs/field-table';
 export type { FieldTableNested, FieldTableProps, FieldTableRow } from './components/docs/field-table';
+export { CommandFilter } from './components/docs/command-filter';
+export type { CommandFilterGroup, CommandFilterProps, CommandFilterRow } from './components/docs/command-filter';

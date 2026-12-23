@@ -1,6 +1,9 @@
 import type {
     CalloutProps,
     CalloutVariant,
+    CommandFilterGroup,
+    CommandFilterProps,
+    CommandFilterRow,
     DocsLinkProps,
     DocsRouter,
     FieldTableNested,
@@ -27,4 +30,7 @@ export type DocsPublicTypes = [
     FieldTableNested,
     FieldTableProps,
     FieldTableRow,
+    CommandFilterGroup,
+    CommandFilterProps,
+    CommandFilterRow,
 ];

@@ -13,6 +13,7 @@ describe('the docs entry', () => {
         expect(Object.keys(api).sort()).toEqual(
             [
                 'Callout',
+                'CommandFilter',
                 'DocsLink',
                 'DocsRouterProvider',
                 'FieldTable',
