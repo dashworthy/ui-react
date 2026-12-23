@@ -714,6 +714,21 @@ describe('RunTimeline answers that come back', () => {
         ]);
     });
 
+    /* As the run tree's (#26): the host's message stands beside the step it was for, though the step has moved on since. */
+    it('shows an answer not taken beside its step, once the step has moved on', async () => {
+        const onAnswer = vi.fn();
+        const moved = run([node('sign-off', 'running', { name: 'Sign-off', start: at(0) })]);
+        const { rerender } = render(<RunTimeline run={waiting()} now={T0} onAnswer={onAnswer} />);
+
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={moved} now={T0} onAnswer={onAnswer} />);
+        rerender(<RunTimeline run={moved} now={T0} onAnswer={onAnswer} {...({ answerError: 'Too late: it moved on.' } as object)} />);
+
+        expect(within(step('sign-off')).getByRole('alert')).toHaveTextContent('Too late: it moved on.');
+        expect(screen.getAllByRole('alert')).toHaveLength(1);
+    });
+
     it('takes an answer again once the app passes a new answerError, and shows it beside the gate', async () => {
         const onAnswer = vi.fn();
         const shown = waiting();
@@ -773,6 +788,45 @@ describe('RunTimeline Retry while the host waits', () => {
             ['build', 'retry'],
         ]);
         expect(within(step('build')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
+    });
+
+    /* As the run tree's (#26): one latch holds Stop as it holds Retry, so a second Stop sends nothing until the host answers. */
+    it('sends one Stop until the host moves the step on or says it was not taken', async () => {
+        const onSteer = vi.fn();
+        const live = run([node('build', 'running', { start: at(0) })]);
+        const view = (shown: RunTimelineStep, steerError?: string) => (
+            <RunTimeline
+                run={shown}
+                now={T0 + 10_000}
+                onSteer={(steered, steer) => onSteer(steered.id, steer.type)}
+                {...({ steerError } as object)}
+            />
+        );
+        const stop = () => screen.getByRole('button', { name: 'Stop build' });
+        const { rerender } = render(view(live));
+
+        settle();
+        await userEvent.click(stop());
+        settle();
+        await userEvent.click(stop());
+
+        expect(onSteer.mock.calls).toEqual([['build', 'stop']]);
+
+        rerender(view(live, 'The server did not stop it.'));
+        settle();
+        await userEvent.click(stop());
+
+        expect(onSteer.mock.calls).toEqual([
+            ['build', 'stop'],
+            ['build', 'stop'],
+        ]);
+
+        rerender(view(run([node('build', 'waiting', { start: at(0) })]), 'The server did not stop it.'));
+        rerender(view(live, 'The server did not stop it.'));
+        settle();
+        await userEvent.click(stop());
+
+        expect(onSteer.mock.calls).toHaveLength(3);
     });
 });
 

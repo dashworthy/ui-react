@@ -94,14 +94,14 @@ export type TimelineContextValue = {
     turnOf: (key: string) => number;
     /** The answer sent to a gate that still waits on the host, or null (see `useActionLatch`). */
     sentAnswer: (gate: string) => RunAnswer | null;
-    /** The host's message on the last answer sent, and the gate it was for; null for none. */
-    answerError: { target: string; text: string } | null;
+    /** The host's message on the last answer sent, and the key of the step it was for; null for none. */
+    answerError: { key: string; text: string } | null;
     /** Steers a step, by its entry's key. */
     steer?: (key: string, step: RunTimelineStep, steer: RunSteer) => void;
     /** How many `steerError`s have come: one set, or changed, after a press on Retry lets it take one again. */
     steerCount: number;
     /** The host's message on the last steer, and the key of the step it was for; null for none. */
-    steerError: { step: string; text: string } | null;
+    steerError: { key: string; text: string } | null;
     /** The name of a step anywhere in the run, by id, for the step that gave a handoff. */
     nameOf: (id: string) => string | null;
     /** True once the timeline has first drawn: a step drawn after that fades in, where motion is welcome. */
@@ -448,6 +448,19 @@ function Handoff({ handoff }: { handoff: StepTexts['handoff'] }) {
     );
 }
 
+/**
+ * A latch's target for what is sent to a step: the run, the step's key, what
+ * was sent (`answer`, `stop` or `retry`), its attempt and visit, and its
+ * turn (how many times it has moved on since it was first sent to), so the
+ * same gate or step takes one, and one that moves on is another. It is JSON
+ * of text and numbers only, never of the host's objects.
+ */
+export function sentTarget(runId: string | null, key: string, sent: string, step: RunTimelineStep, turn: number): string {
+    const visit = typeof step.visit === 'number' && Number.isFinite(step.visit) ? step.visit : 1;
+
+    return JSON.stringify([runId, key, sent, attemptNumber(step), visit, turn]);
+}
+
 /** The words on an answer's button, as it waits to be pressed and once it is being sent. */
 const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
     approve: { text: 'Approve', sending: 'Approving…' },
@@ -482,7 +495,7 @@ function GateAnswers({
     place: string;
     handBack: () => void;
 }) {
-    const { answer, sentAnswer, answerError } = useTimeline();
+    const { answer, sentAnswer } = useTimeline();
     const buttons = useRef<HTMLDivElement>(null);
     const settled = useSettledClick(place, buttons);
     const sending = sentAnswer(gate);
@@ -520,9 +533,6 @@ function GateAnswers({
                     );
                 })}
             </div>
-            {answerError !== null && answerError.target === gate ? (
-                <NotTaken title="The answer was not taken" text={answerError.text} />
-            ) : null}
         </>
     );
 }
@@ -612,7 +622,7 @@ function Gate({
                         step={step}
                         stepName={stepName}
                         entryKey={entryKey}
-                        gate={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, turnOf(entryKey)])}
+                        gate={sentTarget(runId, entryKey, 'answer', step, turnOf(entryKey))}
                         place={place}
                         handBack={handBack}
                     />
@@ -818,7 +828,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
     const selected = selectedKey === key;
     /* What the run has yet to reach reads quieter than what happened, in a muted colour still 4.5:1 or more. */
     const ahead = step.status === 'not-started';
-    const { select, toggle, openFrom, more, steer, steerCount, steerError } = timeline;
+    const { select, toggle, openFrom, more, steer, steerCount, answerError, steerError } = timeline;
     const steerHere = useCallback((node: RunTimelineStep, given: RunSteer) => steer?.(key, node, given), [steer, key]);
     /** A click on the step selects it; one on its buttons, or on a step under it, does not. */
     const onClick = select
@@ -918,7 +928,10 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                 {steer && !history ? (
                     <SteerButtons node={step} onSteer={steerHere} handBackFocus={handBack} place={place} failures={steerCount} />
                 ) : null}
-                {steerError !== null && steerError.step === key && !history ? (
+                {answerError !== null && answerError.key === key && !history ? (
+                    <NotTaken title="The answer was not taken" text={answerError.text} />
+                ) : null}
+                {steerError !== null && steerError.key === key && !history ? (
                     <NotTaken title="The step was not steered" text={steerError.text} />
                 ) : null}
 

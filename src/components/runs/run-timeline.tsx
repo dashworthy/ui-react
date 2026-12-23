@@ -25,6 +25,7 @@ import {
     Moment,
     MoreSteps,
     NOTHING_OPEN,
+    sentTarget,
     Started,
     StepItem,
     TimelineContext,
@@ -429,16 +430,13 @@ function Loading() {
 
 const subscribeToNothing = () => () => undefined;
 
-/** A message the host passes, and how many times one has come: set, or changed to another. */
-type Told = { text: string | null; count: number };
+/** The key of the step a latch's target is for (see `sentTarget`): the second of its parts. */
+const targetKey = (target: string): string => (JSON.parse(target) as [unknown, string])[1];
 
+/** Where a latch's last value went, by its step's key, with the host's message on it; null for none. */
+const placedFailure = (failure: { target: string; text: string } | null) =>
+    failure === null ? null : { key: targetKey(failure.target), text: failure.text };
 
-/** Counts a message each time it is set or changes, not when it clears. */
-function told(last: Told, text: string | null | undefined): Told {
-    const next = text || null;
-
-    return next === last.text ? last : { text: next, count: next === null ? last.count : last.count + 1 };
-}
 
 /**
  * A run told in order, step by step: an ordered list of its steps in the
@@ -507,29 +505,20 @@ export function RunTimeline({
     }, [telling]);
 
     /*
-     | The answers sent, by gate (the run, the step, its attempt and visit),
-     | held here, not in a gate's buttons, so a gate drawn again (its question
-     | or its step's name changed) still waits on what was sent, until the
-     | host passes a new `answerError`.
+     | What was sent, by target (see `sentTarget`), held here, not in the
+     | buttons, as the run tree's is: a gate drawn again (its question or its
+     | step's name changed) still waits on what was sent, and a second Stop
+     | sends nothing, until the host passes a new error, the step moves on,
+     | or another run comes.
      */
     const answers = useActionLatch<RunAnswer>(answerError, runId);
-
-    /* The host's message when a steer was not taken, counted as it comes, and the step last steered in this run. */
-    const [steerTold, setSteerTold] = useState<Told>({ text: null, count: 0 });
-    const steerNow = told(steerTold, steerError);
-
-    if (steerNow !== steerTold) {
-        setSteerTold(steerNow);
-    }
-
-    const [lastSteered, setLastSteered] = useState<{ run: string | null; step: string } | null>(null);
-    const steeredHere = lastSteered !== null && lastSteered.run === runId ? lastSteered.step : null;
+    const steers = useActionLatch<RunSteer['type']>(steerError, runId);
 
     const [settled, setSettled] = useState(false);
-    const latest = useRef({ onSelect, onAnswer, onSteer, runId });
+    const latest = useRef({ onSelect, onAnswer, onSteer, runId, turns: view.turns });
 
     useLayoutEffect(() => {
-        latest.current = { onSelect, onAnswer, onSteer, runId };
+        latest.current = { onSelect, onAnswer, onSteer, runId, turns: view.turns };
     });
 
     useEffect(() => setSettled(true), []);
@@ -569,21 +558,33 @@ export function RunTimeline({
         latest.current.onSelect?.(step);
     }, []);
     const sendAnswer = answers.send;
-    const answer = useCallback(
-        (gate: string, key: string, step: RunTimelineStep, given: RunAnswer) => {
+    /** Follows a step something is sent to, so its turn moves on with its status (see `TimelineView.turns`). */
+    const follow = useCallback(
+        (key: string, step: RunTimelineStep) =>
             setView((current) =>
                 current.turns.has(key) ? current : { ...current, turns: new Map(current.turns).set(key, { status: step.status, turn: 0 }) },
-            );
+            ),
+        [],
+    );
+    const answer = useCallback(
+        (gate: string, key: string, step: RunTimelineStep, given: RunAnswer) => {
+            follow(key, step);
             sendAnswer(gate, given, () => latest.current.onAnswer?.(step, given));
         },
-        [sendAnswer],
+        [follow, sendAnswer],
     );
     const turns = view.turns;
     const turnOf = useCallback((key: string) => turns.get(key)?.turn ?? 0, [turns]);
-    const steer = useCallback((key: string, step: RunTimelineStep, given: RunSteer) => {
-        setLastSteered({ run: latest.current.runId, step: key });
-        latest.current.onSteer?.(step, given);
-    }, []);
+    const sendSteer = steers.send;
+    const steer = useCallback(
+        (key: string, step: RunTimelineStep, given: RunSteer) => {
+            const { runId: run, turns: now } = latest.current;
+
+            follow(key, step);
+            sendSteer(sentTarget(run, key, given.type, step, now.get(key)?.turn ?? 0), given.type, () => latest.current.onSteer?.(step, given));
+        },
+        [follow, sendSteer],
+    );
     const nameOf = useCallback((id: string) => index?.names.get(id) ?? null, [index]);
     const toggle = useCallback(
         (kind: OpenKind, key: string) =>
@@ -648,7 +649,7 @@ export function RunTimeline({
     const topsDrawn = drawn.get(topList) ?? 0;
     const selectable = onSelect !== undefined;
     const answering = onAnswer !== undefined;
-    const steers = onSteer !== undefined;
+    const steering = onSteer !== undefined;
     const context = useMemo<TimelineContextValue>(
         () => ({
             clock,
@@ -663,10 +664,10 @@ export function RunTimeline({
             answer: answering ? answer : undefined,
             turnOf,
             sentAnswer: answers.pending,
-            answerError: answers.failure,
-            steer: steers ? steer : undefined,
-            steerCount: steerNow.count,
-            steerError: steerNow.text !== null && steeredHere !== null ? { step: steeredHere, text: steerNow.text } : null,
+            answerError: placedFailure(answers.failure),
+            steer: steering ? steer : undefined,
+            steerCount: steers.count,
+            steerError: placedFailure(steers.failure),
             nameOf,
             settled,
         }),
@@ -686,11 +687,10 @@ export function RunTimeline({
             turnOf,
             answers.pending,
             answers.failure,
-            steers,
+            steering,
             steer,
-            steerNow.count,
-            steerNow.text,
-            steeredHere,
+            steers.count,
+            steers.failure,
             nameOf,
             settled,
         ],
@@ -745,6 +745,11 @@ export function RunTimeline({
 
     const showsLoading = loading && run === null;
     const hasSteps = tops.length > 0;
+    /* A message on nothing sent in this run, or on a step no longer in it, has no step to stand beside. */
+    const unplaced = (text: string | null | undefined, failure: { target: string } | null) =>
+        text && (failure === null || !index?.entries.has(targetKey(failure.target))) ? text : null;
+    const answerUnplaced = unplaced(answerError, answers.failure);
+    const steerUnplaced = unplaced(steerError, steers.failure);
     const listId = JSON.stringify([runId, drawnFrom?.key ?? null]);
 
     /* Once drawn from another step, the first step drawn takes focus: its name, or the step itself. */
@@ -813,8 +818,8 @@ export function RunTimeline({
                             </div>
                         </Alert>
                     ) : null}
-                    {answerError && answers.failure === null ? <NotTaken title="The answer was not taken" text={answerError} /> : null}
-                    {steerNow.text !== null && steeredHere === null ? <NotTaken title="The step was not steered" text={steerNow.text} /> : null}
+                    {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
+                    {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
                     {showsLoading ? <Loading /> : null}
                     {index !== null && drawnFrom !== null ? <LevelsAbove index={index} from={drawnFrom} openFrom={openFrom} /> : null}
                     {run !== null && index !== null && hasSteps ? (
