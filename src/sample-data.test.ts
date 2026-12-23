@@ -236,6 +236,9 @@ const LABELS = [
     'Retry Migrate', // inbox.test.tsx, inbox.stories.tsx: the Retry button of a run named "Migrate the billing tables"
     'Retrying Migrate', // inbox.test.tsx, inbox.stories.tsx: that button while its retry waits
     'Stopping Release', // inbox.test.tsx: the Stop button of a run named "Release notes for 4.2", once pressed
+    // The crew's labels, each the crew's own word and a sample member's name
+    'Retry Chart', // crew.test.tsx: the Retry button of a member named Chart
+    'Retrying Chart', // crew.test.tsx: that button while its retry waits
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family

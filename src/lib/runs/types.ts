@@ -1,15 +1,15 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Nine views are built so far: ./run-tree, which takes
- * `RunNode` and the types it holds, ./run-timeline, which takes
+ * data holds. Ten views are built so far: ./run-tree and ./crew, which
+ * take `RunNode` and the types it holds, ./run-timeline, which takes
  * `RunTimelineStep`, which a `RunNode` serves as, ./time-split, which takes
  * `TimeSlice`s, ./lanes, which takes `RunLane`s, ./handoff, which takes a
  * `RunRelay`, ./sequence, which takes a `RunSequence`, the ./timeline
  * Gantt, which takes `TimelineRow`, ./inbox, which takes `RunNode`s, and
- * ./fleet, which takes a list of `RunNode`s. The other views are planned,
- * and each type below names the planned view it is for: ./branch-graph and
- * ./crew are planned, and take `RunNode` too.
+ * ./fleet, which takes a list of `RunNode`s. The other view is planned, and
+ * each type below names the planned view it is for: ./branch-graph is
+ * planned, and takes `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
