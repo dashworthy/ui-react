@@ -65,7 +65,7 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
                 <SelectPrimitive.Content
                     position="popper"
                     sideOffset={4}
-                    className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                    className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_4px_6px_-1px_rgb(0_0_0/0.1),0_2px_4px_-2px_rgb(0_0_0/0.1)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
                 >
                     <SelectPrimitive.Viewport className="p-1">
                         {versions.map((v) => (
