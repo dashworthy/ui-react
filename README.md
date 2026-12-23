@@ -209,22 +209,25 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 />;
 ```
 
-- `onConfirm(reason)` returns a Promise. While it is pending, the dialog says it is working, its
-  buttons and its close button are disabled, and it can be neither sent again nor closed. When the
-  promise resolves, the dialog closes and focus goes back to what opened it; a second press as it
-  fades out sends nothing. When the promise rejects, the dialog stays open with the reason as
+- `onConfirm(reason)` returns a Promise (or any thenable). While it is pending, the dialog says it
+  is working, its buttons and its close button are disabled, and it can be neither sent again nor
+  closed. When the promise resolves, the dialog closes and focus goes back to what opened it; a
+  second press as it fades out sends nothing. A controlled host that keeps `open` true can send
+  again. When the promise rejects, the dialog stays open with the reason as
   typed and shows the rejection's message (an `Error`'s message or a string; anything else reads
   "That didn't work. Try again.").
 - `error` is the host's message about the reason, such as Inertia's `errors.reason`, shown beside
   it in place of the dialog's own message about a refusal. A message already set when the dialog
-  opens, or when the reason is sent, belongs to an earlier attempt: it shows only once it changes,
-  or once that send is refused.
-- Each opening starts afresh. If a controlled dialog is closed while its confirm is pending, the
-  next opening is not pending, and the old promise's result changes nothing.
+  opens, or when the reason is sent, belongs to an earlier attempt: it shows once it changes, or
+  when that send is refused with no words of its own, as a validation response is. A refusal with
+  its own words (an `Error`'s message or a string) shows those words instead.
+- Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
+  If a controlled dialog is closed while its confirm is pending, the next opening is not pending,
+  and the old promise's result changes nothing.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
-- The reason grows with its text to 16rem, then scrolls, so a long paste keeps the title and the
-  buttons on screen.
+- The reason grows with its text to 16rem or 35% of the window's height, whichever is less, then
+  scrolls, so a long paste keeps the title and the buttons on screen.
 - It keeps its own open state from a `trigger` element or `defaultOpen`, or takes `open` and
   `onOpenChange`. With no trigger element (`false` and `null` included), it gives focus back to
   the element that had it as the dialog opened; `onCloseAutoFocus` lets the host move focus
@@ -269,14 +272,16 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
 - There is no delete: a version a run used is kept.
 - `pointerLog` adds a Publishing history of each publish and roll back, newest first, to the
   millisecond. Moves at the same moment show the one given later first, so send them oldest first.
-- `hasMore` and `onLoadMore` add Load more versions. While its promise is pending the list is busy.
-  Resolve it once the older versions are in `versions`: focus then goes to the first of them. A
-  rejection's message shows by the button, which stays to try again.
+- `hasMore` and `onLoadMore` add Load more versions. While its promise (or any thenable) is
+  pending the list is busy. Resolve it once the older versions are in `versions`: focus then goes
+  to the first of them. A rejection's message shows by the button, which stays to try again.
 - `heading` and `headingLevel` set the list's heading (`Versions`, level 2); the publishing
   history's heading is one level below.
 - Relative times count whole units: "1 day ago" is 24 hours, not the day before. They are read once
   the list has mounted and again each minute, so a server render and its hydration agree; until
-  then only the date and time show. `now` fixes the time they count from.
+  then only the date and time show. A client-only app's first paint has no relative times either:
+  they appear a moment later. `now` fixes the time they count from and shows them on the first
+  paint.
 
 ## Headless hooks
 

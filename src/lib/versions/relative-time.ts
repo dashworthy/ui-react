@@ -45,8 +45,9 @@ export function relativeTime(thenMs: number, nowMs: number): string {
 /**
  * The time relative times count from: `now` when given, otherwise the time
  * read once the component mounts and again each minute. Null until then, so
- * a server render and its hydration read no clock and agree. Taking `now`
- * away reads the time again at once.
+ * a server render and its hydration read no clock and agree. A client-only
+ * app's first paint gets null too, and relative times a moment later. Taking
+ * `now` away reads the time again at once.
  */
 export function useMinuteClock(now?: Date): number | null {
     const [tick, setTick] = useState<number | null>(null);
