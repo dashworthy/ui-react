@@ -85,13 +85,22 @@ export type ComposedStory = ComponentType & {
  * through Testing Library, then updates state without an act warning, and a
  * play that waits for a later update still sees it. Wrapping the play in
  * `act` instead would hold every update until the play ended.
+ *
+ * A story with a play needs real timers, or fake ones made with
+ * `vi.useFakeTimers({ shouldAdvanceTime: true })`: the wrapper waits on a
+ * `setTimeout`, which it advances only under Jest's fake timers, so under
+ * Vitest's it never returns. A story with no play skips the wrapper, so it
+ * renders under any timers.
  */
 export async function renderStory(Story: ComposedStory) {
     const result = render(<Story />);
+    const { play } = Story;
 
-    await getConfig().asyncWrapper(async () => {
-        await Story.play?.({ canvasElement: result.container });
-    });
+    if (play) {
+        await getConfig().asyncWrapper(async () => {
+            await play({ canvasElement: result.container });
+        });
+    }
 
     return result;
 }

@@ -38,6 +38,7 @@ const ClickedOnce: StoryObj<typeof meta> = {
 };
 
 afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.restoreAllMocks();
 });
@@ -68,3 +69,15 @@ it('lets a play function wait for a later update', async () => {
     expect(screen.getByRole('button')).toHaveTextContent('Saved');
     expect(error).not.toHaveBeenCalled();
 });
+
+it('renders a story with no play under fake timers', async () => {
+    vi.useFakeTimers();
+
+    try {
+        await renderStory(composeStory({}, meta));
+    } finally {
+        vi.useRealTimers();
+    }
+
+    expect(screen.getByRole('button')).toHaveTextContent('Clicked 0');
+}, 3000);
