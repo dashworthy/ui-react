@@ -6,6 +6,7 @@ import type {
     CommandFilterGroup,
     CommandFilterProps,
     CommandFilterRow,
+    CompareSide,
     DocsLinkProps,
     DocsNavGroup,
     DocsNavItem,
@@ -77,4 +78,5 @@ export type DocsPublicTypes = [
     ShellCli,
     CodeBlockProps,
     CodeTab,
+    CompareSide,
 ];

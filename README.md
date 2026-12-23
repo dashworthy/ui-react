@@ -908,6 +908,21 @@ outline. On the terminal, where the accent is under 3:1, the white ring carries 
 draws a 2px sky-400 outline inside its edge, as the block clips what is outside it. Tab moves onto
 the shown tab, and the arrow keys, Home and End move between tabs, in a shadow root too.
 
+### Compare
+
+`Compare` shows the wrong way and the right way side by side, or stacked on a phone. Each side
+takes `lang` and `code`, a `title`, which may be React content, and a `file` to show over the code:
+
+```tsx
+<Compare
+  wrong={{ title: 'Without --handoff', lang: 'text', code: wrongRun }}
+  right={{ title: 'With --handoff', file: 'notes/run.txt', lang: 'text', code: rightRun }}
+/>
+```
+
+Each side is a figure named by its title, after the word Wrong or Right, so a screen reader hears
+which side is which. A side without a title shows the word.
+
 ## Code
 
 `CodeView` (from `@dashworthy/ui-react/code`) shows code read-only, with line numbers and a Copy

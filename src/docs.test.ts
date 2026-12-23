@@ -65,6 +65,8 @@ describe('the docs entry', () => {
                 'CodeBlock',
                 'CopyButton',
                 'HighlightedCode',
+                // Comparisons.
+                'Compare',
             ].sort(),
         );
     });

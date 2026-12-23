@@ -75,3 +75,5 @@ export type { ShellCli } from './components/docs/shell-code';
 export { CodeBlock, CopyButton } from './components/docs/code-block';
 export type { CodeBlockProps, CodeTab } from './components/docs/code-block';
 export { HighlightedCode } from './components/docs/highlighted-code';
+export { Compare } from './components/docs/compare';
+export type { CompareSide } from './components/docs/compare';
