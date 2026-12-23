@@ -185,10 +185,10 @@ operator reference.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree` is the first; `./branch-graph`, `./crew`, `./fleet`, `./handoff`,
-`./lanes`, `./inbox`, `./sequence`, `./time-split` and the `./timeline` Gantt follow, each its own
-entry taking the same shapes. A view shows only what its data holds, and shows answer and steering
-buttons only when the app passes their callbacks.
+one app's. `./run-tree` is the one view built so far. The planned views, each its own entry taking
+the same shapes, are `./timeline` (a Gantt), `./lanes`, `./handoff`, `./sequence`, `./time-split`,
+`./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
+shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
 
@@ -197,21 +197,21 @@ types in every entry, so data built for one view can be passed to another.
 
 | Field | Type | |
 | --- | --- | --- |
-| `id` | `string` | Unique in the tree. A stage visited twice is two nodes, two ids. |
+| `id` | `string` | Unique in the tree. A stage visited twice is two nodes, two ids. If an id repeats, the first node with it, depth first, is drawn, and a later one is left out with what is under it, with a warning in development. |
 | `name` | `string` | |
 | `status` | `RunStatus` | See below. |
 | `caption` | `string?` | A word or two under the name: what the node is (`group`, `command`), or a worker's model. |
-| `start`, `end` | `RunMoment?` | An ISO string, epoch milliseconds or a `Date`; a string with no offset is UTC. Leave `end` out while the node is live: its time runs to now. |
+| `start`, `end` | `RunMoment?` | An ISO or database string (`2026-12-22T14:03:07+00:00`, `2026-12-22 14:03:07`), epoch milliseconds or a `Date`. A string with no offset is UTC. Any other string, and a number past what a `Date` holds (such as epoch nanoseconds), is no moment. Leave `end` out while the node is live: its time runs to now. |
 | `children` | `RunNode[]?` | In order: a group's stages, a parallel stage's branches or items, a branch's commands. |
 | `parallel` | `boolean?` | The children run at the same time rather than one after another. |
 | `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
 | `activity` | `string?` | One line on what it is doing, or its latest event. |
-| `reason` | `string?` | Why it failed, or what it asks a person. |
-| `handoff` | `RunHandoff?` | The last handoff it was given: `from` (the giver's id), `text`, `at`, and for `./handoff` the `items` passed on. |
+| `reason` | `string?` | Why it failed or stopped, what it waits on, or what it asks a person. A card with one opens it in a dialog. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from`, `at` and `text`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. |
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
-| `steps` | `RunStep[]?` | Its latest steps, oldest first, for the views whose cards unfold them. |
+| `steps` | `RunStep[]?` | Its latest steps, oldest first, for the planned views whose cards unfold them. The run tree does not show them. |
 
 Only `id`, `name` and `status` are required. Leave out what your runs do not have: a run with no
 costs shows none, not `$0.00`.
@@ -226,10 +226,11 @@ costs shows none, not `$0.00`.
 | `not-started` | Not started | `outline`, dashed |
 | `done` | Done | `success` |
 
-The table is in order of urgency, most urgent first; where a view sums up several nodes (a folded
-branch, a fleet's card), the most urgent status shows. Colours are theme.css's status tokens, so
-they follow dark mode and your overrides. Each status has its own icon as well, so colour is never
-the only sign.
+The table is in order of urgency, most urgent first; where a view sums up several nodes (such as a
+folded branch), the most urgent status shows. Colours are theme.css's status tokens, so they follow
+dark mode and your overrides. Each status has its own icon as well, so colour is never the only
+sign. A status this library does not know, such as a newer server's, is drawn with a neutral icon
+and its own name, cut at 40 characters, and ranks below every status in the table.
 
 `onAnswer(node, 'approve' | 'reject')` answers a node that needs a person, and
 `onSteer(node, steer)` steers one, with `{ type: 'stop' }`, `{ type: 'retry' }` or
@@ -256,9 +257,9 @@ scrolls sideways in its own box.
 | `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject in a needs-person card's dialog. |
 | `onSteer` | Shows Stop on a live card and Retry on a failed or stopped one, and Retry in a failed card's dialog. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultFolded` | Ids of the nodes whose branches start folded. |
-| `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `timeZone` | The zone the start and end in a time's tooltip are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A tooltip dates its start and end when they fall on different days there. |
 | `formatCost` | How a cost is written; US dollars by default. |
 | `label` | The tree's accessible name; the run's name by default. |
 
@@ -267,17 +268,33 @@ scrolls sideways in its own box.
   failed because a branch's command failed is one failure. A screen reader hears a count change;
   the run's cost and tokens, at the bar's end, change too often to be read out.
 - **Folding.** A card with children has a fold button that counts what it holds. Folded, the
-  button takes the colour of the most urgent status it hides.
-- **Reasons.** A failed card's status opens why it failed, and a needs-person card's opens what
-  it asks, in a dialog. Approve, Reject and Retry show there only with their callbacks.
+  button takes the colour and the icon of the most urgent status it hides. A card 64 levels under
+  the root, or deeper, starts folded, its button saying how many more are nested, and opens one
+  level at a time: React commits nested elements by recursion, so a chain drawn open overflows
+  the stack a few hundred levels down (past about 500 in Chromium).
+- **Reasons.** A card's status opens its reason in a dialog when it has one: why it failed or
+  stopped, what it waits on, or what it asks a person. A failed or needs-person card opens it even
+  without one when the app can retry or answer it. Approve, Reject and Retry show there only with
+  their callbacks.
 - **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
-  for a moment, and a screen reader hears who handed what to whom. Handoffs already there when the
-  tree first draws do not light.
+  for a moment, and a screen reader hears who handed what to whom: the first three that arrive
+  together, each cut to 200 characters, and how many more. Handoffs already there when the tree
+  first draws do not light.
+- **Text from the data.** Names, captions, activities, handoffs, tools and reasons are each
+  isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
+  not reorder the words after it, and the bidirectional controls are left out of tooltips and
+  labels.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live card
+  draws no running time, and a time's tooltip is written in `timeZone`, or UTC without one, until
+  the page has hydrated; then the browser fills them in, on the viewer's clock and in the
+  viewer's zone. Pass `now` to draw live times on the server too, but the tree then keeps to that
+  clock and does not tick, so pass a moving one.
 - **Keyboard.** The tree is one Tab stop, as the WAI-ARIA tree pattern has it: Tab lands on the
   card last focused (at first the selected card, or the run), Tab again reaches that card's own
   buttons and then leaves the tree, and Shift+Tab comes back to the same card. On a card, Down
   and Up move through the cards shown, Right unfolds a branch or goes into it, Left folds it or
-  goes to the parent, Home and End go to the first and last card, and Enter or Space selects.
+  goes to the parent, Home and End go to the first and last card, and Enter or Space selects. The
+  focused card has an outline of its own, apart from the selected card's ring.
   Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
 
@@ -319,7 +336,9 @@ const run: RunNode = {
 A dependency wait on another run is `waiting`, a branch cancelled because another failed is
 `stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
-changes and pass the new tree; the tree keeps what is folded and selected by id.
+changes and pass the new tree; the tree keeps what is folded and selected by id. A run with
+another root id is another run: it starts with its own `defaultFolded`, nothing selected, and the
+Tab stop on its root.
 
 ## Develop
 
