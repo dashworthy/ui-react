@@ -1,7 +1,7 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
 
 import { shownTab, useChosenTabs } from '../../lib/docs/tab-choice';
 import { FOCUS } from '../../lib/docs/tokens';
@@ -106,7 +106,7 @@ export function CopyButton({
             onClick={copy}
             disabled={disabled}
             className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border-solid [border-width:1px] border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 motion-safe:transition-[color,background-color,border-color] hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
                 FOCUS.ring,
                 className,
             )}
@@ -125,9 +125,39 @@ export function CopyButton({
     );
 }
 
-/** A tab in a block's dark bar: light text, white when chosen, and the docs focus ring when focused. */
+/**
+ * A tab in a block's dark bar: light text, white when chosen, and the docs
+ * focus ring when focused. Its colours change in a transition that leaves out
+ * outline-color, so the ring does not fade in from the text's colour, and none
+ * plays under reduced motion; Copy's the same.
+ */
 const TAB =
-    'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 data-[state=active]:bg-white/10 data-[state=active]:text-white';
+    'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 motion-safe:transition-[color,background-color] hover:text-slate-200 data-[state=active]:bg-white/10 data-[state=active]:text-white';
+
+/*
+ * Radix's roving focus stops when document.activeElement changes, but in a
+ * shadow root that is the host and never changes: it would focus, and so
+ * show, every tab in turn and stop on the last. So the list moves focus
+ * itself, one focus() each, and Radix's handlers are skipped.
+ */
+function moveFocus(event: KeyboardEvent<HTMLElement>) {
+    const all = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
+    const at = all.indexOf(event.currentTarget);
+    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[event.key];
+
+    if (to !== undefined) {
+        event.preventDefault();
+        all[(to + all.length) % all.length]?.focus();
+    }
+}
+
+/** Tab onto the list: on to the shown tab. */
+function toShownTab(event: FocusEvent<HTMLElement>) {
+    if (event.target === event.currentTarget) {
+        event.preventDefault();
+        event.currentTarget.querySelector<HTMLElement>('[role=tab][data-state=active]')?.focus();
+    }
+}
 
 /** The list of a block's tabs, named for screen readers. */
 function TabList({ tabs, className }: { tabs: CodeTab[]; className?: string }) {
@@ -135,12 +165,14 @@ function TabList({ tabs, className }: { tabs: CodeTab[]; className?: string }) {
         <TabsPrimitive.List
             aria-label="Show the code in"
             className={cn('flex items-center', className)}
+            onFocus={toShownTab}
         >
             {tabs.map((tab, n) => (
                 <TabsPrimitive.Trigger
                     key={n}
                     value={String(n)}
                     className={cn(TAB, FOCUS.ring)}
+                    onKeyDown={moveFocus}
                 >
                     {tab.label ?? `Tab ${n + 1}`}
                 </TabsPrimitive.Trigger>
@@ -291,7 +323,7 @@ export function CodeBlock(props: CodeBlockProps) {
             <CopyButton
                 code={copyText(current)}
                 // Shown at all times where the reader cannot hover, such as on a tablet.
-                className="absolute top-2.5 right-2.5 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
+                className="absolute top-2.5 right-2.5 opacity-100 motion-safe:transition-[opacity,color,background-color,border-color] [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
             />
             <Code
                 tab={current}
