@@ -3,6 +3,7 @@ import type {
     Problem,
     ProblemCounts,
     ProblemErrorBag,
+    ProblemErrorValue,
     ProblemGroup,
     ProblemLineMarker,
     ProblemLocation,
@@ -45,11 +46,13 @@ const isContainer = (value: unknown): value is object => isPlainObject(value) ||
 const isMessage = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
- * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. A named error
- * bag's nesting, `{ createFlow: { name: '…' } }`, is walked into dotted paths, `createFlow.name`, and
- * so is an object inside an array, with its index as a segment: `{ stages: [{ name: '…' }] }` gives
- * `stages.0.name`. An array's messages are each a problem at the array's own path. Only messages that
- * are text are kept.
+ * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. A bag may be an
+ * object or an array. A named error bag's nesting, `{ createFlow: { name: '…' } }`, is walked into
+ * dotted paths, `createFlow.name`, and so is an object inside an array, with its index as a segment:
+ * `{ stages: [{ name: '…' }] }` gives `stages.0.name`. An array's messages are each a problem at the
+ * array's own path. So a bag that is an array, `['The flow could not be saved.']`, gives problems at
+ * the path `''`, which is about the whole and is not resolved, and a GraphQL error list,
+ * `[{ message: '…' }]`, gives `0.message`. Only messages that are text are kept.
  *
  * `resolve` says where each path is; a path it does not know (it answers `null` or `undefined`)
  * gives a problem about the whole, so no error is dropped. A path with several messages gives a
@@ -59,15 +62,16 @@ const isMessage = (value: unknown): value is string => typeof value === 'string'
  * So that a failed save never says No problems, two more problems, about the whole, can follow:
  * - the bag is walked 32 levels deep; the messages deeper than that are counted in one problem,
  *   "3 more errors are nested too deep to show.", with the id `["too-deep"]`;
- * - a bag that gives no problem, but holds a value that is not a message (a number, an empty string,
- *   a date), gives "The server refused this, with errors that cannot be shown.", with the id
- *   `["refused"]`. A bag that holds nothing but null, undefined and empty objects or arrays gives none.
+ * - a bag that gives no problem, but is or holds a value that is not a message (a number, `true` or
+ *   `false`, an empty string, a date, or a bag that is a string), gives "The server refused this,
+ *   with errors that cannot be shown.", with the id `["refused"]`. A bag that is or holds nothing but
+ *   null, undefined and empty objects or arrays gives none.
  *
  * An object met a second time, in a cycle or shared under two keys, is walked once, under its first
  * path, so that a bag built in code cannot make the walk grow without end.
  */
 export function problemsFromErrors(
-    errors: ProblemErrorBag,
+    errors: ProblemErrorBag | readonly ProblemErrorValue[],
     resolve: (path: string) => ProblemLocation | null | undefined,
 ): Problem[] {
     const problems: Problem[] = [];
@@ -119,13 +123,15 @@ export function problemsFromErrors(
         }
     };
 
-    if (isPlainObject(errors)) walk(errors, '', 1);
+    if (isContainer(errors)) walk(errors, '', 1);
+    else refused = errors !== null && errors !== undefined;
 
     while (stack.length > 0) {
         const { path, value, depth } = stack.pop()!;
 
         if (isContainer(value)) {
             if (walked.has(value)) continue;
+
             if (depth < MAX_DEPTH) walk(value, path, depth + 1);
             else count(value);
             continue;
@@ -137,7 +143,8 @@ export function problemsFromErrors(
         }
 
         // Only these four, so a resolver that answers a wider object cannot replace the message, id or path.
-        if (!located.has(path)) located.set(path, resolve(path) ?? {});
+        // The path '', a message in a bag that is an array, is the whole, so it is not resolved.
+        if (!located.has(path)) located.set(path, (path === '' ? undefined : resolve(path)) ?? {});
 
         const { target, field, line, severity } = located.get(path)!;
         // The place among the messages at this path so far, as a flat and a nested path can be the same.

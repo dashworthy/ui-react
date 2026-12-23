@@ -137,8 +137,27 @@ describe('problemsFromErrors', () => {
             }
         });
 
-        it('gives nothing, and does not throw, for a bag that is not an object', () => {
-            for (const bag of [null, undefined, 5, 'Required.', ['Required.']]) {
+        // Round 1 gave nothing for these. No error is dropped, so a refused save never says No problems.
+        it('keeps the messages of a bag that is an array, and says a bag of other text was refused', () => {
+            expect(problemsFromErrors(['The flow could not be saved.'] as unknown as ProblemErrorBag, none)).toEqual([
+                { id: '["",0]', path: '', severity: 'error', message: 'The flow could not be saved.' },
+            ]);
+            expect(problemsFromErrors('Server error.' as unknown as ProblemErrorBag, none).map((problem) => problem.id)).toEqual(['["refused"]']);
+        });
+
+        it('walks the objects in a bag that is an array, as a GraphQL error list holds them', () => {
+            expect(problemsFromErrors([{ message: 'Name is taken.' }] as unknown as ProblemErrorBag, none).map((problem) => [problem.path, problem.message])).toEqual([
+                ['0.message', 'Name is taken.'],
+            ]);
+            expect(problemsFromErrors([{ message: 5 }] as unknown as ProblemErrorBag, none).map((problem) => problem.id)).toEqual(['["refused"]']);
+        });
+
+        it('says that any other bag that is not empty was refused, and gives nothing for null, undefined or an empty array', () => {
+            for (const bag of [5, 0, true, false, '', new Date(0)]) {
+                expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none).map((problem) => problem.id)).toEqual(['["refused"]']);
+            }
+
+            for (const bag of [null, undefined, []]) {
                 expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none)).toEqual([]);
             }
         });

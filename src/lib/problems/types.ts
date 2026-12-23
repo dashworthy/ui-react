@@ -37,7 +37,8 @@ export type ProblemLocation = Pick<Problem, 'target' | 'field' | 'line'> & {
 };
 
 /**
- * An error bag as Inertia hands it to a page: each dotted path to its message, or its messages. A
+ * An error bag as Inertia hands it to a page: each dotted path to its message, or its messages.
+ * `problemsFromErrors` also takes a bag that is an array of messages or objects. A
  * named error bag nests a level, `{ createFlow: { name: '…' } }`, which is walked to `createFlow.name`;
  * an object in an array, `{ stages: [{ name: '…' }] }`, is walked to `stages.0.name`.
  */
