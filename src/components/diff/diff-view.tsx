@@ -182,10 +182,18 @@ export function DiffView({
 
     const numberWidth = `calc(${String(Math.max(sides.oldTokens.length, sides.newTokens.length)).length}ch + 1rem)`;
 
-    const endingsDiffer = diff.endings.old !== 'none' && diff.endings.new !== 'none' && diff.endings.old !== diff.endings.new;
-    const endingsNote = (
+    // Two sides that mix their line endings in the same way can still end the same lines differently.
+    const { old: oldEnding, new: newEnding, differOn } = diff.endings;
+    const sameKind = oldEnding === newEnding;
+    const endingsDiffer = (oldEnding !== 'none' && newEnding !== 'none' && !sameKind) || differOn > 0;
+    const endingsNote = sameKind ? (
         <>
-            <Visible text={oldLabel} /> uses {ENDING_NAMES[diff.endings.old]} and <Visible text={newLabel} /> uses {ENDING_NAMES[diff.endings.new]}.
+            {differOn.toLocaleString('en-US')} {differOn === 1 ? 'line ends' : 'lines end'} differently in <Visible text={oldLabel} /> and{' '}
+            <Visible text={newLabel} />, which both use {ENDING_NAMES[oldEnding]}.
+        </>
+    ) : (
+        <>
+            <Visible text={oldLabel} /> uses {ENDING_NAMES[oldEnding]} and <Visible text={newLabel} /> uses {ENDING_NAMES[newEnding]}.
         </>
     );
 

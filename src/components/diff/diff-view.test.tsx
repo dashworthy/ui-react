@@ -65,6 +65,25 @@ describe('DiffView', () => {
         expect(screen.getByText('No changes. Only the line endings differ: v6 uses CRLF and v7 uses LF.')).toBeInTheDocument();
     });
 
+    it('says when lines end differently though both sides use the same kind of line endings', () => {
+        const { unmount } = render(<DiffView oldText={'a\r\nb\n'} newText={'a\nb\r\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(
+            screen.getByText('No changes. Only the line endings differ: 2 lines end differently in v6 and v7, which both use mixed line endings.'),
+        ).toBeInTheDocument();
+
+        unmount();
+        render(<DiffView oldText={'a\r\nb\nc\n'} newText={'a\nb\r\nd\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('The line endings differ: 2 lines end differently in v6 and v7, which both use mixed line endings.')).toBeInTheDocument();
+    });
+
+    it('counts one line that ends differently as one line', () => {
+        render(<DiffView oldText={'a\r\nb\n'} newText={'a\r\nb\r\nc\n'} oldLabel="v6" newLabel="v7" />);
+
+        expect(screen.getByText('The line endings differ: 1 line ends differently in v6 and v7, which both use mixed line endings.')).toBeInTheDocument();
+    });
+
     it('notes differing line endings beside real changes', () => {
         render(<DiffView oldText={'a\r\nb\r\n'} newText={'a\nc\n'} oldLabel="v6" newLabel="v7" />);
 
