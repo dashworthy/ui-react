@@ -39,7 +39,19 @@ function scalarKind(text: string): CodeTokenKind {
     return NUMBERS.some((pattern) => pattern.test(text)) ? 'number' : 'string';
 }
 
+/** YAML's own whitespace: a space or a tab. Every other character, a no-break space included, is content. */
 const isSpace = (char: string | undefined) => char === ' ' || char === '\t';
+
+/** The index of the first character at or after `at` that is not a space or a tab. */
+function skipSpaces(line: string, at: number): number {
+    let end = at;
+
+    while (isSpace(line[end])) {
+        end++;
+    }
+
+    return end;
+}
 const isFlowIndicator = (char: string | undefined) => char === ',' || char === '[' || char === ']' || char === '{' || char === '}';
 
 /** Whether a colon at `at` ends a key: a space, the line's end, or (in a flow) an indicator follows it. */
@@ -145,8 +157,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         const char = line[at];
 
         if (isSpace(char)) {
-            const end = line.slice(at).search(/[^ \t]/);
-            const stop = end === -1 ? line.length : at + end;
+            const stop = skipSpaces(line, at);
             out.push('text', line.slice(at, stop));
             at = stop;
             continue;
@@ -194,13 +205,19 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         }
 
         if ((char === '|' || char === '>') && depth === 0) {
-            const marker = /^[|>][0-9+-]*/.exec(line.slice(at))![0];
-            const after = line.slice(at + marker.length);
+            // A block scalar's marker: `|` or `>`, its indicators, then only spaces or a comment.
+            let markerEnd = at + 1;
 
-            if (after.trim() === '' || /^[ \t]+#/.test(after)) {
-                out.push('block', marker);
+            while (markerEnd < line.length && /[0-9+-]/.test(line[markerEnd])) {
+                markerEnd++;
+            }
+
+            const rest = skipSpaces(line, markerEnd);
+
+            if (rest === line.length || (line[rest] === '#' && rest > markerEnd)) {
+                out.push('block', line.slice(at, markerEnd));
                 next = { kind: 'block', indent: nodeIndent };
-                at += marker.length;
+                at = markerEnd;
                 continue;
             }
         }
@@ -214,8 +231,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
                 return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: nodeIndent } };
             }
 
-            const colon = end + (line.slice(end).length - line.slice(end).trimStart().length);
-            const isKey = endsKey(line, colon, depth > 0);
+            const isKey = endsKey(line, skipSpaces(line, end), depth > 0);
             out.push(isKey ? 'key' : 'string', line.slice(at, end));
 
             if (isKey) {
@@ -247,7 +263,15 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
             end++;
         }
 
-        const text = line.slice(at, end).trimEnd();
+        // The scalar ends before its trailing spaces and tabs. Its first character is never one
+        // (the loop reads those as text above), so the scalar is never empty and `at` always moves on.
+        let stop = end;
+
+        while (stop > at + 1 && isSpace(line[stop - 1])) {
+            stop--;
+        }
+
+        const text = line.slice(at, stop);
         const isKey = endsKey(line, end, depth > 0);
         out.push(isKey ? 'key' : scalarKind(text), text);
 
@@ -255,7 +279,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
             nodeIndent = at;
         }
 
-        at += text.length;
+        at = stop;
     }
 
     if (depth > 0) {

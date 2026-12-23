@@ -1,6 +1,26 @@
+import { Script, createContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { CodeToken } from './tokens';
 import { tokenizePlain, tokenizeYaml } from './yaml-tokens';
+
+// vm's timeout stops any script on this thread, so a tokenizer that loops for ever fails the test
+// in a second instead of hanging the run.
+const sandbox = createContext({ tokenize: tokenizeYaml, input: '', output: [] as CodeToken[][] });
+const call = new Script('output = tokenize(input)');
+
+/** tokenizeYaml, given at most `ms` (a second by default, on a loaded machine) to answer. */
+function tokenizeWithin(text: string, ms = 1000): CodeToken[][] {
+    sandbox.input = text;
+    call.runInContext(sandbox, { timeout: ms });
+
+    return sandbox.output as CodeToken[][];
+}
+
+/** Every whitespace character JavaScript's trim() removes, and NEL, which it does not. */
+const UNICODE_SPACES = [
+    '\t', '\v', '\f', ' ', '\u00a0', '\ufeff', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005',
+    '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\r', '\u0085',
+];
 
 /** The tokens of each line, without the whitespace-only `text` tokens, as `kind:text`. */
 function kinds(lines: CodeToken[][]): string[][] {
@@ -284,6 +304,61 @@ describe('tokenizeYaml', () => {
         expect(found('comment', '# rejected')).toBe(true);
         expect(found('key', 'gates')).toBe(true);
         expect(found('string', 'npm test')).toBe(true);
+    });
+});
+
+describe('tokenizeYaml on any text', () => {
+    // Each as written, and with a no-break space, an ideographic space, a form feed or a lone carriage return.
+    it.each([
+        'a ',
+        'key: value ',
+        'note: see  # c',
+        'a: 1\r',
+        'text: hello\u3000',
+        'a: b\f',
+        '- item ',
+        'k: [a , b]',
+        'a\u00a0',
+        'key: value\u00a0',
+        'note: see\u00a0 # c',
+        '- item\u00a0',
+        'k: [a\u00a0, b]',
+        'k: [a\u2028, b]',
+        '\u00a0',
+        'a:\u00a0b',
+        'a: b\ufeff',
+        'a: b\v',
+        'a: b\r\r\nc: d',
+        'name\u00a0: plan',
+        'run: npm test\u00a0 # check',
+        'tools: [read\u00a0, grep]',
+        'run: npm test\u3000 # hi',
+        'a: b\u200b',
+    ])('answers for %j and keeps every character', (text) => {
+        const lines = tokenizeWithin(text);
+
+        expect(texts(lines)).toEqual(text.split(/\r\n|\n/));
+        expect(lines.flat().every((token) => token.text !== '')).toBe(true);
+    });
+
+    it('answers, and keeps every character, for random text of YAML punctuation and every kind of whitespace', () => {
+        const alphabet = [...'-:#?,[]{}&*!|>\'"%@`~.', 'a', 'b', '1', ...UNICODE_SPACES, '\n', '\r\r\n', '\u00a0:', '\u00a0,', '\u00a0#'];
+        let seed = 20261222;
+        const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+
+        for (let run = 0; run < 3000; run++) {
+            const text = Array.from({ length: 1 + Math.floor(random() * 24) }, () => alphabet[Math.floor(random() * alphabet.length)]).join('');
+            const lines = tokenizeWithin(text);
+
+            expect(texts(lines), JSON.stringify(text)).toEqual(text.split(/\r\n|\n/));
+        }
+    });
+
+    it('reads a 128 KB line of block markers, keys and spaces in linear time', () => {
+        const line = '| a: '.repeat((64 * 1024) / 5) + ' '.repeat(64 * 1024);
+        const lines = tokenizeWithin(line, 500);
+
+        expect(texts(lines)).toEqual([line]);
     });
 });
 
