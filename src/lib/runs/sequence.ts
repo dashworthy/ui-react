@@ -1,5 +1,6 @@
 import { formatClockTime, formatDuration } from './format';
 import { isLive, statusLabel } from './status';
+import { cutText, plainText } from './text';
 import { toMs } from './time';
 import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from './types';
 
@@ -136,15 +137,37 @@ export function frameRuns(rows: readonly SequenceMessage[], columnOf: (id: strin
     return runs.sort((a, b) => a.firstRow - b.firstRow || a.depth - b.depth);
 }
 
-const FRAME_PHRASES: Record<SequenceFrame['kind'], string> = {
-    parallel: 'in parallel',
-    loop: 'in a loop',
-    retry: 'in a retry',
-};
+/*
+ | A Map, not an object: a frame's kind comes from a host's data, and one
+ | named `__proto__` or `constructor` must find nothing, not a key of
+ | Object's own.
+ */
+const FRAME_PHRASES: ReadonlyMap<string, string> = new Map([
+    ['parallel', 'in parallel'],
+    ['loop', 'in a loop'],
+    ['retry', 'in a retry'],
+]);
 
-/** A frame as a phrase: `in parallel: Verify branches`, or `in a loop` with no label. */
+/** The most characters of a kind's own name shown for a kind the library does not know, as for a status. */
+const UNKNOWN_KIND_LENGTH = 40;
+
+/**
+ * A kind the library does not know (a newer server's), as it is shown: its
+ * own name, cut at 40 characters and without bidirectional controls.
+ */
+export function unknownKindName(kind: string): string {
+    return cutText(plainText(String(kind)), UNKNOWN_KIND_LENGTH);
+}
+
+/**
+ * A frame as a phrase: `in parallel: Verify branches`, or `in a loop` with
+ * no label. A frame of a kind the library does not know is `in a batch
+ * frame`, by its kind's own name.
+ */
 export function framePhrase(frame: SequenceFrame): string {
-    return frame.label ? `${FRAME_PHRASES[frame.kind]}: ${frame.label}` : FRAME_PHRASES[frame.kind];
+    const phrase = FRAME_PHRASES.get(frame.kind) ?? `in a ${unknownKindName(frame.kind)} frame`;
+
+    return frame.label ? `${phrase}: ${frame.label}` : phrase;
 }
 
 /** Ends `text` with a full stop, unless it already ends a sentence. */

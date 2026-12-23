@@ -1,7 +1,14 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from '../../lib/runs/types';
+import type {
+    RunSequence,
+    RunStatus,
+    SequenceFrame,
+    SequenceMessage,
+    SequenceParticipant,
+    SequenceParticipantKind,
+} from '../../lib/runs/types';
 import { SequenceDiagram } from './sequence-diagram';
 import { emptySequence, failedSequence, releaseSequence, waitingSequence } from './sequence-fixtures';
 
@@ -257,6 +264,46 @@ describe('SequenceDiagram messages', () => {
         expect(screen.getByText('No messages yet.')).toBeInTheDocument();
         expect(screen.queryByRole('list', { name: 'Messages' })).toBeNull();
         expect(within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem')).toHaveLength(2);
+    });
+
+    /*
+     | A newer server may send a status, a participant's kind or a frame's
+     | kind this library does not know, or a host a key of a plain object:
+     | each is drawn plainly, by its own name, as the run tree draws an
+     | unknown status, and nothing throws.
+     */
+    it('draws a status, a participant kind or a frame kind it does not know plainly, by its own name', () => {
+        render(
+            <SequenceDiagram
+                sequence={{
+                    participants: [
+                        worker('edit'),
+                        worker('bot', { kind: 'robot' as SequenceParticipantKind }),
+                        worker('proto', { kind: '__proto__' as SequenceParticipantKind }),
+                    ],
+                    messages: [
+                        message('a', 'edit', 'bot', {
+                            label: 'Go',
+                            at: at(0),
+                            status: 'paused' as RunStatus,
+                            frames: [{ id: 'b', kind: 'batch' as SequenceFrame['kind'], label: 'Nightly' }],
+                        }),
+                        message('b', 'bot', 'proto', { label: 'On', at: at(5), status: 'constructor' as RunStatus }),
+                    ],
+                }}
+                timeZone="UTC"
+            />,
+        );
+
+        const head = (id: string) => document.querySelector<HTMLElement>(`[data-participant-id="${id}"]`)!;
+
+        expect(head('bot')).toHaveTextContent('Bot, robot');
+        expect(head('proto')).toHaveTextContent('Proto, __proto__');
+        expect(within(row('a')).getByText('paused')).toBeInTheDocument();
+        expect(part('a', 'line')!.className).toContain('border-muted-foreground');
+        expect(part('b', 'line')!.className).toContain('border-muted-foreground');
+        expect(part('a', 'frame')!.querySelector('[data-part="frame-tab"]')).toHaveTextContent('batch · Nightly');
+        expect(row('a')).toHaveTextContent('Edit to Bot, call: Go. 2:00:00 PM, at the start. paused. In a batch frame: Nightly.');
     });
 
     /*

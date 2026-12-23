@@ -1,9 +1,25 @@
-import { BotIcon, ExternalLinkIcon, RotateCcwIcon, SquareIcon, TerminalIcon, UserIcon, XIcon } from 'lucide-react';
+import {
+    BotIcon,
+    CircleHelpIcon,
+    ExternalLinkIcon,
+    RotateCcwIcon,
+    SquareIcon,
+    TerminalIcon,
+    UserIcon,
+    XIcon,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
 import { formatClockTime, formatDuration } from '../../lib/runs/format';
-import { describeMessage, frameRuns, orderMessages, sequenceColumns, sequenceStart } from '../../lib/runs/sequence';
+import {
+    describeMessage,
+    frameRuns,
+    orderMessages,
+    sequenceColumns,
+    sequenceStart,
+    unknownKindName,
+} from '../../lib/runs/sequence';
 import type { FrameRun, SequenceColumn } from '../../lib/runs/sequence';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
 import { toMs } from '../../lib/runs/time';
@@ -67,29 +83,44 @@ const FOOT_REM = 0.5;
 const FRAME_INSET_REM = 0.25;
 const FRAME_STEP_REM = 0.375;
 
-const KINDS: Record<SequenceParticipantKind, { icon: LucideIcon; text: string }> = {
-    person: { icon: UserIcon, text: 'a person' },
-    worker: { icon: BotIcon, text: 'a worker' },
-    tool: { icon: TerminalIcon, text: 'a tool' },
-    external: { icon: ExternalLinkIcon, text: 'outside the run' },
-};
+/*
+ | Maps, not objects: a kind or a status comes from a host's data, and one
+ | named `__proto__` or `constructor` must find nothing, not a key of
+ | Object's own. Each lookup has a plain look for what it does not know (a
+ | newer server's kind or status), as the run tree draws an unknown status.
+ */
+const KINDS: ReadonlyMap<string, { icon: LucideIcon; text: string }> = new Map<
+    SequenceParticipantKind,
+    { icon: LucideIcon; text: string }
+>([
+    ['person', { icon: UserIcon, text: 'a person' }],
+    ['worker', { icon: BotIcon, text: 'a worker' }],
+    ['tool', { icon: TerminalIcon, text: 'a tool' }],
+    ['external', { icon: ExternalLinkIcon, text: 'outside the run' }],
+]);
 
-const FRAME_TABS: Record<SequenceFrame['kind'], string> = {
-    parallel: 'par',
-    loop: 'loop',
-    retry: 'retry',
-};
+/** A participant of a kind the library does not know: a neutral icon, and its kind's own name. */
+const kindOf = (kind: string) => KINDS.get(kind) ?? { icon: CircleHelpIcon, text: unknownKindName(kind) };
+
+const FRAME_TABS: ReadonlyMap<string, string> = new Map<SequenceFrame['kind'], string>([
+    ['parallel', 'par'],
+    ['loop', 'loop'],
+    ['retry', 'retry'],
+]);
 
 /** The colour of a message's line and its arrowhead, by status. Whole class names, so Tailwind finds them. */
-const LINES: Record<RunStatus, string> = {
-    done: 'border-foreground/60 text-foreground/60',
-    running: 'border-info text-info',
-    'needs-person': 'border-warning text-warning',
-    waiting: 'border-muted-foreground text-muted-foreground',
-    failed: 'border-destructive text-destructive',
-    stopped: 'border-muted-foreground text-muted-foreground',
-    'not-started': 'border-muted-foreground text-muted-foreground',
-};
+const LINES: ReadonlyMap<string, string> = new Map<RunStatus, string>([
+    ['done', 'border-foreground/60 text-foreground/60'],
+    ['running', 'border-info text-info'],
+    ['needs-person', 'border-warning text-warning'],
+    ['waiting', 'border-muted-foreground text-muted-foreground'],
+    ['failed', 'border-destructive text-destructive'],
+    ['stopped', 'border-muted-foreground text-muted-foreground'],
+    ['not-started', 'border-muted-foreground text-muted-foreground'],
+]);
+
+/** A status's line colour: a muted one for a status the library does not know. */
+const lineOf = (status: RunStatus) => LINES.get(status) ?? 'border-muted-foreground text-muted-foreground';
 
 /** A percentage written as briefly as it reads: `25%`, `16.6667%`. */
 const percent = (value: number) => `${Number(value.toFixed(4))}%`;
@@ -98,7 +129,7 @@ const columnsTemplate = (count: number) => `${GUTTER_REM}rem repeat(${count}, mi
 
 function ParticipantHead({ column, index }: { column: SequenceColumn; index: number }) {
     const { participant, implicit } = column;
-    const { icon: Icon, text } = KINDS[participant.kind];
+    const { icon: Icon, text } = kindOf(participant.kind);
     const spoken = [participant.name, text, participant.caption].filter(Boolean).join(', ');
 
     return (
@@ -172,7 +203,7 @@ function FramePiece({ run, opens, closes, top, bottom }: { run: FrameRun; opens:
         marginTop: opens ? `${top * TAB_REM}rem` : '0rem',
         marginBottom: closes ? `${bottom * FOOT_REM}rem` : '0rem',
     };
-    const tab = [FRAME_TABS[run.frame.kind], run.frame.label].filter(Boolean).join(' · ');
+    const tab = [FRAME_TABS.get(run.frame.kind) ?? unknownKindName(run.frame.kind), run.frame.label].filter(Boolean).join(' · ');
 
     return (
         <span
@@ -351,14 +382,14 @@ function MessageRow({
             className={cn(
                 'absolute inset-x-0 top-1/2 border-t-2',
                 kind === 'reply' ? 'border-dashed' : 'border-solid',
-                LINES[status],
+                lineOf(status),
                 status === 'running' && 'motion-safe:animate-pulse',
             )}
         />
     );
     const end = self || from > to ? 'left' : 'right';
     /* The head takes the line's colour: the class sets both its border and its text colour, the head's fill. */
-    const head = failed ? <Cross side={end} className={LINES[status]} /> : <Arrowhead direction={end} className={LINES[status]} />;
+    const head = failed ? <Cross side={end} className={lineOf(status)} /> : <Arrowhead direction={end} className={lineOf(status)} />;
     const metaRow = meta ? (
         <div data-part="meta" className={cn('flex min-w-0 items-center gap-2 pt-0.5', self ? 'pl-2' : 'justify-center px-2')}>
             {status !== 'done' || message.detail ? (
@@ -446,9 +477,9 @@ function MessageRow({
             >
                 {self ? (
                     <div data-part="drawing" aria-hidden="true" className="ml-[50%] flex min-h-7 items-start gap-1.5">
-                        <span data-part="loop" className={cn('relative mt-1 h-5 w-7 shrink-0 rounded-r-md border-y-2 border-r-2', kind === 'reply' ? 'border-dashed' : 'border-solid', LINES[status])}>
+                        <span data-part="loop" className={cn('relative mt-1 h-5 w-7 shrink-0 rounded-r-md border-y-2 border-r-2', kind === 'reply' ? 'border-dashed' : 'border-solid', lineOf(status))}>
                             <span data-part="track" className="absolute inset-x-0 bottom-0 h-0">
-                                {failed ? <Cross side="left" className={LINES[status]} /> : <Arrowhead direction="left" className={LINES[status]} />}
+                                {failed ? <Cross side="left" className={lineOf(status)} /> : <Arrowhead direction="left" className={lineOf(status)} />}
                             </span>
                         </span>
                         <span data-part="label" title={message.label} className="max-w-36 truncate bg-background px-1 text-xs leading-5">

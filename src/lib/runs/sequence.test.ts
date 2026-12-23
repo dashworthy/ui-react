@@ -254,6 +254,19 @@ describe('describeMessage', () => {
         ).toBe('Edit to Verify, call: Go. Done. In a retry.');
     });
 
+    it('names a frame of a kind it does not know by the kind’s own name, and a status by its own', () => {
+        expect(
+            describe_(
+                message('a', 'edit', 'verify', {
+                    label: 'Go',
+                    status: 'paused' as SequenceMessage['status'],
+                    frames: [{ id: 'b', kind: '__proto__' as SequenceFrame['kind'] }],
+                }),
+                { start: null },
+            ),
+        ).toBe('Edit to Verify, call: Go. paused. In a __proto__ frame.');
+    });
+
     it('leaves out the time of a message that does not say when it was sent', () => {
         expect(describe_(message('a', 'edit', 'verify', { label: 'Go' }))).toBe('Edit to Verify, call: Go. Done.');
     });
