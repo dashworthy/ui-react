@@ -1,10 +1,12 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { OTPInputContext } from 'input-otp';
 import { describe, expect, it } from 'vitest';
 import { modeColor, over, paint, ratio, stateColor } from '../test-contrast';
 import type { Rgb, ThemeMode } from '../test-contrast';
 import { renderWithAdapter } from '../test-support';
 import { Checkbox } from './checkbox';
+import { DateRangeFilter } from './grid/floating-filter-sidebar';
 import { FilterValueInput } from './grid/filter-value-input';
 import { Input } from './input';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from './input-otp';
@@ -273,6 +275,60 @@ describe('Non-text contrast', () => {
             expectBoundary("A filter row's Input", input, variants);
         },
     );
+
+    it("draws a filter set's date range trigger with the filter row's border, at 3:1, in light and dark", () => {
+        const select = classesOf(CONTROLS.SelectTrigger());
+
+        render(
+            <DateRangeFilter
+                filter={{ field: 'floating_filter_Created At', header: 'Created At', type: 'date_range', meta: {} }}
+                value={{}}
+                timeZone="UTC"
+                onChange={() => {}}
+            />,
+        );
+
+        // A field, not a button: full width, an icon and its value, beside the rows' Selects and Inputs.
+        const trigger = classesOf(screen.getByRole('button', { name: 'Any date' }));
+
+        for (const mode of MODES) {
+            expect(first(trigger, [], 'border', mode), `the date range's border in ${mode}`).toBe(
+                stateNames(select, mode).rest,
+            );
+        }
+
+        expectBoundary('The date range trigger', trigger, []);
+    });
+
+    it("marks an InputOTP's active slot with a solid indicator of 3:1 that differs from the resting border", () => {
+        const slot = (char: string, isActive: boolean) => ({ char, isActive, hasFakeCaret: false, placeholderChar: null });
+        const { container } = render(
+            <OTPInputContext.Provider value={{ slots: [slot('1', true), slot('2', false)], isFocused: true, isHovering: false }}>
+                <InputOTPSlot index={0} />
+                <InputOTPSlot index={1} />
+            </OTPInputContext.Provider>,
+        );
+
+        const [active, resting] = [...container.querySelectorAll('[data-slot="input-otp-slot"]')].map(classesOf);
+        // A ring draws only with a width; its colour alone is not an indicator.
+        const hasRing = active.some((name) => /^ring-(\[\d+px\]|\d)$/.test(name));
+
+        for (const mode of MODES) {
+            const rest = first(resting, [], 'border', mode);
+            const colours = [first(active, [], 'border', mode), hasRing ? modeColor(active, '', 'ring', mode) : null];
+            const indicators = colours.filter((name): name is string => {
+                if (name === null || name === rest) {
+                    return false;
+                }
+
+                const { rgb, alpha } = paint(name, mode);
+
+                return alpha === 1 && ratio(rgb, page(mode)) >= NON_TEXT;
+            });
+
+            expect(indicators, `the active slot's indicators (${colours.join(', ')}) against ${rest} in ${mode}`).not.toEqual([]);
+        }
+    });
 
     it("draws a version row's focus as a solid outline with 3:1 against the page, in light and dark", () => {
         renderWithAdapter(
