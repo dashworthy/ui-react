@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { stylesheetFor, unknownClasses, winner } from '../../lib/docs/cascade';
-import { below, colourOf } from '../../lib/docs/contrast';
+import { below, docsColor } from '../../test-contrast';
 import { Callout } from './callout';
 import type { CalloutVariant } from './callout';
 
@@ -78,14 +78,24 @@ describe('Callout', () => {
         expect(await unknownClasses(container, ['not-prose'])).toEqual([]);
     });
 
+    it('draws its border with a style of its own, so it shows in a shadow root too', async () => {
+        const { container } = render(<Callout variant="warning">Text</Callout>);
+        const note = screen.getByRole('note');
+        const sheet = await stylesheetFor(container);
+
+        // Tailwind's `border` reads --tw-border-style, which only an @property rule sets, and a shadow root registers none.
+        expect(winner(note, ['border-style'], sheet)?.value).toBe('solid');
+        expect(winner(note, ['border-width'], sheet)?.value).toBe('1px');
+    });
+
     it('keeps its label and text at 4.5:1, and the marker that tells a warning at 3:1', () => {
         for (const variant of ['note', 'tip', 'warning'] as CalloutVariant[]) {
             const { unmount } = render(<Callout variant={variant}>Text</Callout>);
             const note = screen.getByRole('note');
             const label = note.firstElementChild!;
 
-            expect(below(4.5, [[`${variant} label`, colourOf(label.className, 'text')], [`${variant} text`, colourOf(note.className, 'text')]])).toEqual([]);
-            expect(below(3, [[`${variant} marker`, colourOf(label.querySelector('[aria-hidden="true"]')!.className, 'bg')]])).toEqual([]);
+            expect(below(4.5, [[`${variant} label`, docsColor(label.className, 'text')], [`${variant} text`, docsColor(note.className, 'text')]])).toEqual([]);
+            expect(below(3, [[`${variant} marker`, docsColor(label.querySelector('[aria-hidden="true"]')!.className, 'bg')]])).toEqual([]);
             unmount();
         }
     });

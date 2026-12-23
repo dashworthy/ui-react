@@ -1,13 +1,15 @@
 import { useId } from 'react';
 import type { ReactNode, Ref } from 'react';
 
-import { RADII, SPACE } from '../../lib/docs/tokens';
+import { FOCUS, RADII, SPACE } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /**
  * The frame of a docs figure, such as a diagram or a titled code block: a
- * light box with a bracketed caption, `[ fig. … ]`, over its content. The
- * caption names the figure; without one, `label` does.
+ * light box with a bracketed caption, `[ fig. … ]`, over its content. A
+ * caption that starts with `fig` or `figure`, in any case, has no second
+ * `fig.` put in front. The caption names the figure; without one, `label`
+ * does.
  */
 export function FigureFrame({
     caption,
@@ -34,7 +36,8 @@ export function FigureFrame({
         <figure
             ref={figureRef}
             className={cn(
-                'group/figure not-prose relative border border-docs-line bg-docs-surface px-3 py-5 sm:px-6',
+                // Each border sets its own style and width, not Tailwind's border, which reads --tw-border-style: a shadow root never sets it.
+                'group/figure not-prose relative border-solid [border-width:1px] border-docs-line bg-docs-surface px-3 py-5 sm:px-6',
                 RADII.box,
                 SPACE.figure,
             )}
@@ -43,7 +46,7 @@ export function FigureFrame({
         >
             {caption !== null && (
                 <figcaption id={captionId} className="mb-5 text-center font-mono text-[11px] text-slate-500">
-                    [ {plain || /^fig\b/i.test(caption) ? caption : `fig. ${caption}`} ]
+                    [ {plain || /^fig(?:ure)?\b/i.test(caption) ? caption : `fig. ${caption}`} ]
                 </figcaption>
             )}
             {onReplay && (
@@ -52,7 +55,12 @@ export function FigureFrame({
                     onClick={onReplay}
                     aria-label="Play the figure again"
                     title="Play again"
-                    className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-docs-accent"
+                    className={cn(
+                        'absolute top-3 right-3 z-10 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100',
+                        // It may sit over a terminal's bar, where the accent alone is under 3:1. The bar is positioned and
+                        // later in the tree, so without z-10 it would paint over the control and take its clicks.
+                        FOCUS.ring,
+                    )}
                 >
                     ↻
                 </button>
