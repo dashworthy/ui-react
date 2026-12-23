@@ -10,6 +10,7 @@ import {
     lineStyle,
     OutputLine,
     stateOf,
+    TerminalPrefix,
     TerminalWindow,
     typed,
     useReveal,
@@ -19,12 +20,18 @@ import {
  * A terminal figure: an agent session drawn from a text spec (see
  * parseTerminal) in the landing page's terminal windows. Once it is in view,
  * a session of 20 lines or fewer plays in: the user's lines and the commands
- * type, and every other line appears after the one before.
+ * type, and every other line appears after the one before. A line still to
+ * come is see-through, not hidden, so a screen reader hears the whole
+ * session at once; a line that types gives it its whole text, and hides the
+ * typing from it.
  */
+
+/** A line still to come: drawn see-through, so it keeps its space and screen readers still read it. */
+const TO_COME = 'opacity-0';
 
 export type TerminalFigureProps =
     | {
-          /** The session, as text: `--- title` starts a window, and a mark starts each line (see parseTerminal). */
+          /** The session, as text: `window: title` starts a window, and a mark starts each line (see parseTerminal). */
           source: string;
           spec?: never;
       }
@@ -48,17 +55,23 @@ export function TerminalFigure({ source, spec }: TerminalFigureProps) {
     return <TerminalFigureWindows spec={session} />;
 }
 
-function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
-    const ref = useRef<HTMLDivElement>(null);
-    // One step per line, in order across the windows: a command, the user's
-    // line and the person's command type; everything else appears.
+/**
+ * A session's steps, one a line in order across the windows: a command, the
+ * user's line and the person's command type, as many characters as they
+ * hold; everything else appears, a 0. `firstStep` is each item's first step,
+ * by window.
+ */
+export function terminalSteps(spec: TerminalSpec): { steps: number[]; firstStep: number[][] } {
     const steps: number[] = [];
     const firstStep = spec.windows.map((window) =>
         window.items.map((item) => {
             const at = steps.length;
 
             if (item.type === 'output') {
-                steps.push(...item.lines.map(() => 0));
+                // A push a line: spreading a long output's lines into one call passes the call stack's limit.
+                for (let n = 0; n < item.lines.length; n += 1) {
+                    steps.push(0);
+                }
             } else if (
                 item.type === 'line' &&
                 ['c', 'y', 'u'].includes(item.kind)
@@ -71,6 +84,13 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
             return at;
         }),
     );
+
+    return { steps, firstStep };
+}
+
+function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const { steps, firstStep } = terminalSteps(spec);
     const reveal = useReveal(ref, steps);
     const hidden = (step: number) => stateOf(reveal, step) !== 'shown';
 
@@ -104,7 +124,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                                     className={cn(
                                                         'block',
                                                         hidden(step + n) &&
-                                                            'invisible',
+                                                            TO_COME,
                                                     )}
                                                 >
                                                     <OutputLine
@@ -125,7 +145,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                             key={i}
                                             className={cn(
                                                 style.line,
-                                                hidden(step) && 'invisible',
+                                                hidden(step) && TO_COME,
                                             )}
                                         >
                                             {item.text}
@@ -167,17 +187,14 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                         className={cn(
                                             style.line,
                                             'flex',
-                                            state === 'hidden' && 'invisible',
+                                            state === 'hidden' && TO_COME,
                                         )}
                                     >
-                                        <span
-                                            className={cn(
-                                                style.mark,
-                                                'flex-none whitespace-pre',
-                                            )}
+                                        <TerminalPrefix
+                                            className={cn(style.mark, 'flex-none')}
                                         >
                                             {style.prefix}
-                                        </span>
+                                        </TerminalPrefix>
                                         <span className="min-w-0">
                                             {state === 'typing' &&
                                             steps[step] > 0

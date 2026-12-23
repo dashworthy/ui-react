@@ -100,7 +100,8 @@ describe('TroubleshootCards', () => {
 
         expect(screen.getByText(/✕ loom: there is no run r-0009/)).toHaveClass('text-[#fb7185]');
         expect(screen.getByText(/✓ r-0001 · Fix the login redirect/)).toHaveClass('text-[#86efac]');
-        expect(screen.getByText('# start again')).toHaveClass('italic', 'text-slate-500');
+        // #4 raised the terminal's comment colour to 4.5:1.
+        expect(screen.getByText('# start again')).toHaveClass('italic', 'text-[#7c8aa0]');
         expect(screen.getByText('r-0003')).toHaveTextContent('⎿ r-0003');
     });
 
