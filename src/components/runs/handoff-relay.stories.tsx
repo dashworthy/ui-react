@@ -58,7 +58,8 @@ export const Empty: Story = { args: { relay: emptyRelay() } };
 
 /**
  * An app that answers and steers, so the sign-off's dialog has Approve and
- * Reject, and the failed verify a Retry. Mill passes neither.
+ * Reject, and the failed verify a Retry. A host that does neither passes
+ * neither.
  */
 export const WithAnswersAndSteering: Story = {
     args: { onAnswer: fn(), onSteer: fn() },

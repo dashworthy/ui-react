@@ -100,6 +100,14 @@ describe('relayHandoffKey', () => {
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, text: 'Stop' }));
         expect(relayHandoffKey(base)).not.toBe(relayHandoffKey({ ...base, at: '2026-12-22T14:00:01Z' }));
     });
+
+    /* A JSON API may send a null id: that is no id. */
+    it('takes a null id for none', () => {
+        const base = { from: 'plan', to: 'build', at: '2026-12-22T14:00:00Z', text: 'Go' };
+
+        expect(relayHandoffKey({ ...base, id: null })).toBe(relayHandoffKey(base));
+        expect(relayHandoffKey({ ...base, id: null })).not.toBe(relayHandoffKey({ ...base, id: null, to: 'check' }));
+    });
 });
 
 describe('groupHandoffItems', () => {
@@ -197,6 +205,20 @@ describe('useRelayArrivals', () => {
         expect(result.current).toEqual([relayHandoffKey(next)]);
 
         rerender({ data: relay([given, next, { from: 'check', to: 'ship', text: 'Checked' }], { id: 'run-2' }) });
+        expect(result.current).toEqual([]);
+    });
+
+    it('takes a null id for none, telling runs apart by their steps', () => {
+        const { result, rerender } = renderHook(({ data }) => useRelayArrivals(data), {
+            initialProps: { data: relay([given], { id: null }) },
+        });
+
+        rerender({ data: relay([given, next]) });
+        expect(result.current).toEqual([relayHandoffKey(next)]);
+
+        rerender({
+            data: { id: null, steps: [step('a'), step('b')], handoffs: [{ from: 'a', to: 'b', text: 'New run' }] },
+        });
         expect(result.current).toEqual([]);
     });
 

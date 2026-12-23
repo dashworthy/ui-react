@@ -182,8 +182,9 @@ export function HandoffRelay({
     const names = new Map(relay.steps.map((step) => [step.id, step.name] as const));
     const nameOf = (id: string | null | undefined) => (id ? (names.get(id) ?? null) : null);
 
-    const isSelected = (key: string, id: string | undefined) =>
-        selectedId !== undefined ? id !== undefined && id === selectedId : ownSelected === key;
+    /** A step or handoff the app names by id; one with no id (none, or null) is never the app's. */
+    const isSelected = (key: string, id: string | null | undefined) =>
+        selectedId !== undefined ? typeof id === 'string' && id === selectedId : ownSelected === key;
     const selector = (key: string, selection: HandoffRelaySelection) =>
         onSelect
             ? () => {

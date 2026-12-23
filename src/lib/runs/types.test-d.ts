@@ -46,7 +46,7 @@ describe('run types', () => {
     });
 
     it('lets a relay say which run it is, so another run is drawn afresh', () => {
-        expectTypeOf<RunRelay['id']>().toEqualTypeOf<string | undefined>();
+        expectTypeOf<RunRelay['id']>().toEqualTypeOf<string | null | undefined>();
     });
 
     it('steers with a stop, a retry or a message', () => {

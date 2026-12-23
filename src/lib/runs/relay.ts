@@ -35,12 +35,12 @@ export function placeHandoffs(relay: RunRelay): RunHandoff[][] {
 }
 
 /**
- * What tells one handoff of a relay from another: its id, or without one its
- * giver, its taker, its moment and its text. The taker counts, as a fan-out
- * hands the same words to each branch at once.
+ * What tells one handoff of a relay from another: its id, or without one
+ * (none, or null) its giver, its taker, its moment and its text. The taker
+ * counts, as a fan-out hands the same words to each branch at once.
  */
 export function relayHandoffKey(handoff: RunHandoff): string {
-    if (handoff.id !== undefined) {
+    if (handoff.id !== undefined && handoff.id !== null) {
         return `id:${handoff.id}`;
     }
 
@@ -106,7 +106,7 @@ export function useRelayArrivals(relay: RunRelay, holdMs: number = HANDOFF_LIGHT
 
     useEffect(() => {
         const now: Seen = {
-            id: relay.id,
+            id: relay.id ?? undefined,
             steps: new Set(relay.steps.map((step) => step.id)),
             keys: new Set(relay.handoffs.map(relayHandoffKey)),
         };

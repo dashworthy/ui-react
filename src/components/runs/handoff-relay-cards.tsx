@@ -14,7 +14,7 @@ import { formatClockTime, formatDuration, formatTokens } from '../../lib/runs/fo
 import { groupHandoffItems } from '../../lib/runs/relay';
 import type { HandoffItemGroup } from '../../lib/runs/relay';
 import { statusAccentClass } from '../../lib/runs/status';
-import { spanMs, spanOf, toMs } from '../../lib/runs/time';
+import { runsToNow, spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunHandoff, RunPart } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
@@ -117,7 +117,8 @@ export type RelayStepCardProps = {
     /** Its place in the relay, from 1, and how many steps there are. */
     position: number;
     count: number;
-    now: number;
+    /** Now, or null while there is none (see `useNow`), when a live step shows no time. */
+    now: number | null;
     timeZone?: string;
     formatCost: (amount: number) => string;
     /** Selects the step; undefined when the relay is not selectable. */
@@ -130,8 +131,9 @@ export type RelayStepCardProps = {
 
 /**
  * One step of a relay, its column's head: its number, name and caption, a
- * visit or attempt badge, its status and time, ticking while live, and its
- * activity, cost and tokens when it has them.
+ * visit or attempt badge, its status and time, ticking while live (and not
+ * shown while there is no now), and its activity, cost and tokens when it
+ * has them.
  */
 export function RelayStepCard({
     step,
@@ -145,7 +147,7 @@ export function RelayStepCard({
     status,
     children,
 }: RelayStepCardProps) {
-    const span = spanOf(step, now);
+    const span = now === null && runsToNow(step) ? null : spanOf(step, now ?? 0);
     const ms = spanMs(span);
     const visit = visitText(step);
     const usage = [

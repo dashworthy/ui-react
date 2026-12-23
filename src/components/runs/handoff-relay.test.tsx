@@ -439,6 +439,16 @@ describe('HandoffRelay selection', () => {
         expect(stepCard('Draft').closest('li')).not.toHaveAttribute('aria-current');
     });
 
+    /* A handoff whose id is null has none: the app's null, nothing selected, is not its id. */
+    it('marks no handoff with no id when the app selects nothing', () => {
+        const { from, to, text, at: given } = toEdit;
+
+        render(<HandoffRelay relay={relay({ handoffs: [toDraft, { from, to, text, at: given, id: null }] })} now={NOW} selectedId={null} />);
+
+        expect(handoffCard('Handoff from Draft to Edit')).not.toHaveAttribute('data-selected');
+        expect(handoffCard('Handoff from Draft to Edit').closest('li')).not.toHaveAttribute('aria-current');
+    });
+
     it('keeps to the selection the app holds over the last card clicked', async () => {
         const onSelect = vi.fn();
 
