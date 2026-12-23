@@ -27,6 +27,9 @@ import type {
     FlowReading,
     FlowSpec,
     FolderTreeProps,
+    LanesProps,
+    LanesSpec,
+    LaneStep,
     LineKind,
     NodeKind,
     OnThisPageProps,
@@ -103,4 +106,7 @@ export type DocsPublicTypes = [
     FolderTreeProps,
     TreeRowSpec,
     TreeSpec,
+    LanesProps,
+    LaneStep,
+    LanesSpec,
 ];

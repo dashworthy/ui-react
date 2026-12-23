@@ -86,6 +86,9 @@ describe('the docs entry', () => {
                 // The folder tree.
                 'FolderTree',
                 'parseTree',
+                // Lanes.
+                'Lanes',
+                'parseLanes',
             ].sort(),
         );
     });

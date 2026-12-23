@@ -516,13 +516,13 @@ operator reference.
 
 ## Docs
 
-`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
-as JSX and uses these components for the parts that are more than text: code blocks, field
-tables, diagrams, folder trees, the sidebar, search and the "On this page" list. They share links
+`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages as
+JSX and uses these components for the parts that are more than text: code blocks, field tables,
+diagrams, folder trees, lanes, the sidebar, search and the "On this page" list. They share links
 that go through the site's router, the figure frame, the terminal window and the article styles in
-`docs.css`. Each component has stories under **Docs** in Storybook. The hooks that animate the
-docs' figures and terminals as they scroll into view serve the docs' own components, which draw
-what they give back, so the entry does not export them.
+`docs.css`. Each component has stories under **Docs** in Storybook. The hooks that animate the docs'
+figures and terminals as they scroll into view serve the docs' own components, which draw what they
+give back, so the entry does not export them.
 
 ### Article styles
 

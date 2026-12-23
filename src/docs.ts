@@ -89,3 +89,7 @@ export { FolderTree } from './components/docs/folder-tree';
 export type { FolderTreeProps } from './components/docs/folder-tree';
 export { parseTree } from './lib/docs/tree-spec';
 export type { TreeRowSpec, TreeSpec } from './lib/docs/tree-spec';
+export { Lanes } from './components/docs/lanes';
+export type { LanesProps } from './components/docs/lanes';
+export { parseLanes } from './lib/docs/lanes-spec';
+export type { LaneStep, LanesSpec } from './lib/docs/lanes-spec';
