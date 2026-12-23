@@ -590,3 +590,94 @@ describe('TermCards, in a shadow root', () => {
         act(() => root!.unmount());
     });
 });
+
+/** As inShadow(), but closed: a web component that keeps its root to itself. */
+function inClosedShadow() {
+    const host = document.createElement('div');
+
+    document.body.append(host);
+
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const mount = document.createElement('div');
+
+    shadow.append(mount);
+
+    return { shadow, mount };
+}
+
+describe('TermCards, in a closed shadow root', () => {
+    afterEach(() => document.body.replaceChildren());
+
+    function drawn() {
+        const { shadow, mount } = inClosedShadow();
+
+        render(
+            <TermCards terms={terms} glossary={GLOSSARY}>
+                <p>
+                    A <Term name="gate">gate</Term> stops a run.
+                </p>
+            </TermCards>,
+            { container: mount },
+        );
+
+        const gate = within(mount).getByRole('link', { name: 'gate' });
+        const card = () => {
+            const id = gate.getAttribute('aria-describedby')?.split(' ').pop();
+
+            return id ? shadow.getElementById(id) : null;
+        };
+
+        return { gate, card };
+    }
+
+    it('keeps the card open on a press on its own link, or on its term', () => {
+        const { gate, card } = drawn();
+
+        act(() => gate.focus());
+
+        const open = card()!;
+
+        fireEvent.pointerDown(within(open).getByRole('link', { name: 'All terms' }));
+        expect(card()).toBe(open);
+
+        fireEvent.pointerDown(gate);
+        expect(card()).toBe(open);
+    });
+
+    it('follows the term on a second tap of a touch screen', () => {
+        const { gate, card } = drawn();
+        const tap = () => {
+            const down = new Event('pointerdown', { bubbles: true, composed: true });
+            let prevented = false;
+            const follow = (event: Event) => {
+                prevented = event.defaultPrevented;
+                event.preventDefault();
+            };
+
+            Object.defineProperty(down, 'pointerType', { value: 'touch' });
+            act(() => {
+                gate.dispatchEvent(down);
+            });
+            document.addEventListener('click', follow);
+            act(() => {
+                gate.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }));
+            });
+            document.removeEventListener('click', follow);
+
+            return prevented;
+        };
+
+        expect(tap()).toBe(true);
+        expect(card()).not.toBeNull();
+        expect(tap()).toBe(false);
+    });
+
+    it('still closes the card on a press outside it', () => {
+        const { gate, card } = drawn();
+
+        act(() => gate.focus());
+        fireEvent.pointerDown(document.body);
+
+        expect(card()).toBeNull();
+    });
+});

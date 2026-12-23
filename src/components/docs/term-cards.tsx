@@ -118,6 +118,9 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
     const card = useRef<HTMLDivElement>(null);
     const timer = useRef<number | undefined>(undefined);
     const touched = useRef(false);
+    // Whether the last press was on the open term or in its card, as the article saw it: a listener inside the root sees
+    // where a press was, where one on document, outside a closed shadow root, sees only the host.
+    const pressedOpen = useRef(false);
     // The open card as the event listeners see it, set as soon as it opens or closes.
     const current = useRef<Open | null>(null);
     const cardId = useId();
@@ -198,6 +201,7 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
 
         const onDown = (event: PointerEvent) => {
             touched.current = event.pointerType === 'touch';
+            pressedOpen.current = ofOpen(event.target as Node);
         };
 
         // A key press means the keyboard again, after a tap.
@@ -288,8 +292,11 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
         // On document, a press inside a shadow root has the host as its target, so the press's path says where it was.
         const onDown = (event: PointerEvent) => {
             const path = event.composedPath();
+            const inside = pressedOpen.current || path.includes(open.host) || path.includes(open.anchor);
 
-            if (!path.includes(open.host) && !path.includes(open.anchor)) {
+            pressedOpen.current = false;
+
+            if (!inside) {
                 hide();
             }
         };

@@ -194,13 +194,13 @@ const LABELS = [
 /**
  * English function words and common docs imperative verbs that are not given names. A capitalised match loses its
  * leading words in this set before it is judged, so "Install Loom" is "Loom", and one word is no full name. Never add a
- * word that is also a given name, as Will, Mark, Grace, Rose, Bill or May.
+ * word that is also a given name, as Will, Mark, Grace, Rose, Bill or May, or An, My or Go.
  */
 const STOP_WORDS = new Set([
-    ...['The', 'A', 'An', 'Your', 'My', 'Our', 'This', 'That', 'These', 'Each', 'Every', 'All', 'No'],
+    ...['The', 'A', 'Your', 'Our', 'This', 'That', 'These', 'Each', 'Every', 'All', 'No'],
     ...['For', 'From', 'With', 'To', 'Of', 'In', 'On', 'At', 'By', 'About', 'Into', 'And', 'Or', 'If', 'When', 'How', 'What', 'Why', 'Where'],
     ...['Install', 'Run', 'Get', 'Set', 'Add', 'Use', 'Open', 'Show', 'Create', 'Delete', 'Remove', 'Start', 'Stop', 'Read', 'Write'],
-    ...['Build', 'Check', 'Make', 'Try', 'See', 'Go', 'Learn', 'Configure', 'Update'],
+    ...['Build', 'Check', 'Make', 'Try', 'See', 'Learn', 'Configure', 'Update'],
 ]);
 
 /** A name match without its leading STOP_WORDS, or nothing where fewer than two words are left. */
@@ -230,7 +230,7 @@ const RASTER_ALLOWED: readonly string[] = [];
  */
 const LINK_HOSTS: ReadonlyArray<{ host: string; path?: RegExp }> = [
     { host: 'npm.pkg.github.com' }, // package-manifest.test.ts: the registry the package publishes to, and its .npmrc token line
-    // components/docs/steps.stories.tsx and steps.test.tsx: the clone link of this library's own repository, shown as a docs step
+    // components/docs/steps.stories.tsx and steps.test.tsx: the clone link of Loom's repository, the product the docs describe, shown as a docs step
     { host: 'github.com', path: /^\/workflowable\/loom(?:\.git)?(?:[/?#]|$)/ },
     { host: 'www.w3.org', path: /^\/2000\/svg$/ }, // sample-avatar.svg: the SVG namespace, a name that loads nothing
 ];
@@ -1000,6 +1000,11 @@ describe('the checks', () => {
     it('flags the name left after a leading stop word', () => {
         expect(findingsOf('name', story, 'const by = <p>By Jane Doe</p>;')).toEqual(['Jane Doe']);
         expect(findingsOf('name', story, 'const by = <p>For Rowan Pellamy</p>;')).toEqual(['Rowan Pellamy']);
+    });
+
+    // Given names that are also function words: An and My (Vietnamese), Go (Japanese). The surnames are fictional.
+    it.each(['An Pellamy', 'My Haddleby', 'Go Brandwyke'])('flags the full name %s, whose given name is also a function word', (name) => {
+        expect(findingsOf('name', story, `const owner = <p>${name}</p>;`)).toEqual([name]);
     });
 
     it('does not drop a word that is also a given name', () => {
