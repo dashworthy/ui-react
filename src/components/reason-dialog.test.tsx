@@ -368,6 +368,8 @@ describe('ReasonDialog', () => {
 
         // A class check: jsdom lays nothing out. The Storybook build measures it in a browser.
         expect(reason().className).toMatch(/(^|\s)max-h-\S+/);
+        // In a short window too: the cap follows the viewport's height, so the buttons fit below it.
+        expect(reason().className).toMatch(/(^|\s)max-h-\[min\([^\]]*dvh\)\]/);
         expect(reason()).toHaveClass('overflow-y-auto');
         expect(screen.getByRole('dialog').className).toMatch(/(^|\s)max-h-\S+/);
         expect(screen.getByRole('dialog')).toHaveClass('overflow-y-auto');

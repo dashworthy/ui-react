@@ -325,6 +325,8 @@ function ReasonForm({
                 <Textarea
                     ref={field}
                     id={`${id}-reason`}
+                    // At most 16rem, or about a third of a short window, so the title and buttons stay on screen.
+                    className="max-h-[min(16rem,35dvh)]"
                     value={reason}
                     placeholder={placeholder}
                     readOnly={pending}
