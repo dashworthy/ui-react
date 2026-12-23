@@ -3,7 +3,7 @@ import { Command as CommandPrimitive } from 'cmdk';
 import { FileText, Hash, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { FOCUS_OUTLINE } from '../../lib/docs/focus';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { useDocsRouter } from './docs-router';
 
@@ -113,7 +113,7 @@ function onApple(): boolean {
 const unchanging = () => () => {};
 
 const ITEM =
-    'relative flex cursor-default items-center gap-2 rounded-[2px] px-2 py-2.5 text-sm text-docs-ink select-none data-[selected=true]:bg-docs-surface data-[selected=true]:outline-2 data-[selected=true]:-outline-offset-2 data-[selected=true]:outline-docs-accent [&_svg]:size-4 [&_svg]:shrink-0';
+    'relative flex cursor-default items-center gap-2 rounded-[2px] px-2 py-2.5 text-sm text-docs-ink select-none data-[selected=true]:bg-docs-surface data-[selected=true]:outline-solid data-[selected=true]:[outline-width:2px] data-[selected=true]:-outline-offset-2 data-[selected=true]:outline-docs-accent [&_svg]:size-4 [&_svg]:shrink-0';
 
 /**
  * Search over the page titles and headings of the current docs version.
@@ -154,40 +154,42 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                     type="button"
                     aria-keyshortcuts="Meta+K Control+K"
                     className={cn(
-                        'not-prose flex h-10 items-center gap-2.5 rounded-[2px] border border-docs-line bg-white px-3 text-sm text-docs-body transition-colors hover:border-docs-ink/40 focus-visible:outline-offset-2',
-                        FOCUS_OUTLINE,
+                        'not-prose flex h-10 items-center gap-2.5 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm text-docs-body transition-colors hover:border-docs-ink/40',
+                        FOCUS.ring,
                         className,
                     )}
                 >
                     <Search className="size-4" aria-hidden="true" />
                     <span className="flex-1 text-left">Search docs</span>
-                    <kbd className="hidden rounded-[2px] border border-docs-line bg-docs-surface px-1.5 font-mono text-[11px] text-docs-body sm:inline">
+                    <kbd className="hidden rounded-[2px] border-solid [border-width:1px] border-docs-line bg-docs-surface px-1.5 font-mono text-[11px] text-docs-body sm:inline">
                         {apple ? '⌘K' : 'Ctrl K'}
                     </kbd>
                 </button>
             </DialogPrimitive.Trigger>
             <DialogPrimitive.Portal>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border border-docs-line bg-white text-docs-ink shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
+                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink shadow-lg duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
                     <DialogPrimitive.Title className="sr-only">Search the docs</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}
                     </DialogPrimitive.Description>
                     {/* The padding sits below the list, which scrolls, so a result it cuts is not cut flush at the edge. */}
                     <CommandPrimitive filter={docsSearchFilter} className="flex flex-col pb-2">
-                        <div className="flex items-center gap-2 border-b border-docs-line px-3">
+                        <div className="flex items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line px-3">
                             <Search className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
                             <CommandPrimitive.Input
                                 placeholder={`Search the ${version} docs…`}
                                 className={cn(
-                                    'h-12 w-full min-w-0 bg-transparent px-2 text-sm text-docs-ink placeholder:text-slate-500 focus-visible:-outline-offset-2',
-                                    FOCUS_OUTLINE,
+                                    'h-12 w-full min-w-0 bg-transparent px-2 text-sm text-docs-ink placeholder:text-slate-500',
+                                    // Inside its edge, as the dialog clips what is outside it.
+                                    FOCUS.ring,
+                                    'focus-visible:-outline-offset-2',
                                 )}
                             />
                             <DialogPrimitive.Close
                                 className={cn(
-                                    'flex size-7 flex-none items-center justify-center rounded-[2px] text-slate-500 hover:text-docs-ink focus-visible:outline-offset-0',
-                                    FOCUS_OUTLINE,
+                                    'flex size-7 flex-none items-center justify-center rounded-[2px] text-slate-500 hover:text-docs-ink',
+                                    FOCUS.ring,
                                 )}
                             >
                                 <X className="size-4" aria-hidden="true" />
