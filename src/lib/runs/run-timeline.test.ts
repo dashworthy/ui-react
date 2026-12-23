@@ -274,12 +274,12 @@ describe('describeChanges at length', () => {
     });
 
     it('cuts each change to 200 characters, without bidirectional controls', () => {
-        const name = `${'x'.repeat(300)}‮`;
+        const name = `${'x'.repeat(300)}\u202E`;
         const said = describeChanges(stepStates(run([step('long', 'not-started', { name })])), stepStates(run([step('long', 'running', { name })])));
 
         expect(Array.from(said)).toHaveLength(200);
         expect(said.endsWith('…')).toBe(true);
-        expect(said).not.toContain('‮');
+        expect(said).not.toContain('\u202E');
     });
 });
 

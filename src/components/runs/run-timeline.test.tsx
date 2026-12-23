@@ -996,7 +996,7 @@ describe('RunTimeline long text', () => {
     });
 
     it('gives a step’s name a title, without bidirectional controls, with or without onSelect', () => {
-        const name = 'Build the release notes for 4.2 and every page they link to‮';
+        const name = 'Build the release notes for 4.2 and every page they link to\u202E';
         const long = () => run([node('build', 'done', { name, start: at(0), end: at(5) })]);
         const { rerender } = render(<RunTimeline run={long()} now={T0 + 10_000} />);
 
@@ -1178,9 +1178,9 @@ describe('RunTimeline isolates the data’s text', () => {
         render(
             <RunTimeline
                 run={run([
-                    node('plan', 'done', { name: 'Plan‮', start: at(0), end: at(5) }),
+                    node('plan', 'done', { name: 'Plan\u202E', start: at(0), end: at(5) }),
                     node('ship', 'needs-person', {
-                        name: 'Ship‮',
+                        name: 'Ship\u202E',
                         start: at(6),
                         handoff: { from: 'plan', text: 'approved by security' },
                         gate: { question: 'Ship it?' },
@@ -1194,7 +1194,7 @@ describe('RunTimeline isolates the data’s text', () => {
         const handoff = partOf('ship', 'handoff')!;
         const isolated = [...handoff.querySelectorAll('[dir="auto"]')].map((element) => element.textContent);
 
-        expect(isolated).toEqual(['Plan‮', 'approved by security']);
+        expect(isolated).toEqual(['Plan\u202E', 'approved by security']);
         expect(handoff).toHaveAttribute('title', 'From \u2068Plan\u2069: \u2068approved by security\u2069');
         expect(screen.getByRole('button', { name: 'Approve Ship' })).toHaveAttribute('aria-label', 'Approve Ship');
         expect(screen.getByRole('list', { name: 'Run 81' })).toBeInTheDocument();
