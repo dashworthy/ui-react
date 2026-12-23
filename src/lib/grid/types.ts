@@ -66,7 +66,15 @@ export type ColumnFilterSet = {
 /** A grid row: a flat map of aliased field -> value (e.g. column_name -> 'Ada'). */
 export type GridRow = Record<string, unknown>;
 
-/** One filter set of a data request: its conditions and how they combine. */
+/**
+ * One filter set of a data request: its conditions and how they combine.
+ * The headless entry's `FilterSetPayload` is the same wire shape, generic
+ * over a filter set builder's fields: given them, a condition's field is one
+ * of their keys and its value is `FilterValue | null`, that field's type or a
+ * list of it. A grid learns its fields from its schema at run time, so here a
+ * field is any string and a value is `unknown`, as `FilterSetPayload` is with
+ * no fields given.
+ */
 export type GridRequestFilterSet = {
     filter_set_operator: FilterSetOperator;
     filters: Array<{
