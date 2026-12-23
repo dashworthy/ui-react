@@ -739,8 +739,15 @@ describe('RunTimeline at length', () => {
     it('draws a run of 500 steps, folded', () => {
         render(<RunTimeline run={longTimeline(T0, 500)} now={T0} />);
 
-        expect(idsIn(screen.getByRole('list', { name: 'A run of 500 steps' }))).toHaveLength(500);
-        expect(screen.getByRole('button', { name: '3 sub-steps of Step 10' })).toHaveAttribute('aria-expanded', 'false');
+        // Queries by label and within one step: a role query over 500 steps takes jsdom a long time.
+        const list = screen.getByLabelText('A run of 500 steps');
+
+        expect(list).toHaveRole('list');
+        expect(idsIn(list)).toHaveLength(500);
+        expect(within(step('step-10')).getByRole('button', { name: '3 sub-steps of Step 10' })).toHaveAttribute(
+            'aria-expanded',
+            'false',
+        );
     });
 
     it('fires no event for a key it does not handle', () => {

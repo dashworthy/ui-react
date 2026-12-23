@@ -19,7 +19,7 @@ import { cn } from '../../lib/utils';
 import { Alert, AlertTitle } from '../alert';
 import { Button } from '../button';
 import { Skeleton } from '../skeleton';
-import { Dot, Duration, Marker, Moment, Started, StepItem, TimelineContext } from './run-timeline-step';
+import { Duration, Facts, Marker, Moment, Started, StepItem, TimelineContext } from './run-timeline-step';
 import type { TimelineClock, TimelineContextValue } from './run-timeline-step';
 
 export type RunTimelineProps = {
@@ -171,20 +171,16 @@ function Summary({ run }: { run: RunTimelineStep }) {
     const start = stepSpan(run, 0)?.start ?? null;
 
     return (
-        <div data-slot="run-timeline-summary" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-            <RunStatusBadge status={run.status} className="mr-1" />
-            <span className="font-medium text-foreground">
-                {steps} {steps === 1 ? 'step' : 'steps'}
+        <Facts data-slot="run-timeline-summary" className="[&>p]:gap-y-1">
+            <span className="inline-flex items-center gap-2.5">
+                <RunStatusBadge status={run.status} />
+                <span className="font-medium text-foreground">
+                    {steps} {steps === 1 ? 'step' : 'steps'}
+                </span>
             </span>
-            {start !== null ? (
-                <>
-                    <Dot />
-                    <Started at={start} visible />
-                    <Dot />
-                    <Duration step={run} />
-                </>
-            ) : null}
-        </div>
+            {start !== null ? <Started at={start} visible /> : null}
+            {start !== null ? <Duration step={run} /> : null}
+        </Facts>
     );
 }
 
@@ -195,16 +191,14 @@ function End({ run }: { run: RunTimelineStep }) {
     return (
         <div data-part="end" className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-center gap-x-3">
             <Marker status={run.status} />
-            <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <Facts>
                 <span className="font-medium text-foreground">{statusLabel(run.status)}</span>
                 {end !== null ? (
-                    <>
-                        <Dot />
-                        <span>ended </span>
-                        <Moment at={end} />
-                    </>
+                    <span>
+                        ended <Moment at={end} />
+                    </span>
                 ) : null}
-            </p>
+            </Facts>
         </div>
     );
 }

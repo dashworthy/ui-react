@@ -10,8 +10,19 @@ import {
     WorkflowIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { createContext, memo, useCallback, useContext, useId, useRef, useState, useSyncExternalStore } from 'react';
-import type { MouseEvent } from 'react';
+import {
+    Children,
+    createContext,
+    isValidElement,
+    memo,
+    useCallback,
+    useContext,
+    useId,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
+import type { ComponentProps, MouseEvent } from 'react';
 import { formatAgo, formatDuration, formatMoment } from '../../lib/runs/format';
 import { attemptText, gateOf, orderSteps, passedSteps, stepSpan } from '../../lib/runs/run-timeline';
 import type { ShownGate } from '../../lib/runs/run-timeline';
@@ -129,8 +140,30 @@ function Connector({ passed, small }: { passed: boolean; small: boolean }) {
 }
 
 /** A dot between two parts of a line, for the eye only. */
-export function Dot() {
+function Dot() {
     return <span aria-hidden="true"> · </span>;
+}
+
+/**
+ * A line of facts with a dot between each, that wraps between facts. Each
+ * fact carries its dot in front of it, in a margin the line's box clips, so
+ * a line never ends with a dot and a wrapped line never starts with one.
+ */
+export function Facts({ children, className, ...props }: ComponentProps<'div'>) {
+    return (
+        <div className={cn('min-w-0 overflow-hidden text-xs text-muted-foreground', className)} {...props}>
+            <p className="-ml-4 flex flex-wrap items-center gap-y-0.5">
+                {Children.toArray(children).map((fact, index) => (
+                    <span key={isValidElement(fact) && fact.key !== null ? fact.key : index} className="inline-flex max-w-full min-w-0 items-center">
+                        <span aria-hidden="true" className="w-4 shrink-0 text-center">
+                            {' · '}
+                        </span>
+                        {fact}
+                    </span>
+                ))}
+            </p>
+        </div>
+    );
 }
 
 /**
@@ -338,27 +371,24 @@ function Gate({ step, gate, handBack }: { step: RunTimelineStep; gate: ShownGate
 
     return (
         <div data-part="gate" className="mt-2 rounded-md border p-3 text-sm">
-            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                {gate.answer !== null ? (
-                    <Badge variant={approved ? 'success' : 'destructive'}>
-                        <AnswerIcon aria-hidden="true" />
-                        {approved ? 'Approved' : 'Rejected'}
-                    </Badge>
-                ) : (
-                    <span className="font-medium text-foreground">Not answered</span>
-                )}
-                {gate.by ? (
-                    <span>
-                        by <span className="font-medium text-foreground">{gate.by}</span>
-                    </span>
-                ) : null}
-                {gate.at !== null ? (
-                    <>
-                        <Dot />
-                        <Moment at={gate.at} />
-                    </>
-                ) : null}
-            </p>
+            <Facts className="[&>p]:gap-y-1">
+                <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                    {gate.answer !== null ? (
+                        <Badge variant={approved ? 'success' : 'destructive'}>
+                            <AnswerIcon aria-hidden="true" />
+                            {approved ? 'Approved' : 'Rejected'}
+                        </Badge>
+                    ) : (
+                        <span className="font-medium text-foreground">Not answered</span>
+                    )}
+                    {gate.by ? (
+                        <span>
+                            by <span className="font-medium text-foreground">{gate.by}</span>
+                        </span>
+                    ) : null}
+                </span>
+                {gate.at !== null ? <Moment at={gate.at} /> : null}
+            </Facts>
             {question}
             {gate.reason ? (
                 <blockquote className="mt-1.5 border-l-2 pl-2 text-muted-foreground italic [overflow-wrap:anywhere]">
@@ -443,6 +473,8 @@ export const StepItem = memo(function StepItem({ step, depth, passed, expanded, 
     const title = attempt !== undefined ? `Attempt ${attempt}` : step.name;
     const attemptBadge = attempt === undefined ? attemptText(step) : null;
     const selected = selectedId !== null && selectedId === step.id;
+    /* What the run has yet to reach reads quieter than what happened, in a muted colour still 4.5:1 or more. */
+    const ahead = step.status === 'not-started';
     const { select, toggle, steer } = timeline;
     /** A click on the step selects it; one on its buttons, or on a step under it, does not. */
     const onClick = select
@@ -492,12 +524,15 @@ export const StepItem = memo(function StepItem({ step, depth, passed, expanded, 
                                 data-timeline-focus=""
                                 aria-pressed={selected}
                                 onClick={() => select(step)}
-                                className="max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                className={cn(
+                                    'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                                    ahead && 'text-muted-foreground',
+                                )}
                             >
                                 {title}
                             </button>
                         ) : (
-                            <span className="max-w-full truncate font-medium">{title}</span>
+                            <span className={cn('max-w-full truncate font-medium', ahead && 'text-muted-foreground')}>{title}</span>
                         )}
                         {step.caption ? <span className="text-xs text-muted-foreground">{step.caption}</span> : null}
                         {(step.visit ?? 1) > 1 ? (
@@ -514,23 +549,13 @@ export const StepItem = memo(function StepItem({ step, depth, passed, expanded, 
                     <Duration step={step} />
                 </div>
 
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-                    <span data-part="status" className="font-medium text-foreground">
+                <Facts className="mt-0.5">
+                    <span data-part="status" className={cn('font-medium', !ahead && 'text-foreground')}>
                         {statusLabel(step.status)}
                     </span>
-                    {step.by ? (
-                        <>
-                            <Dot />
-                            <By actor={step.by} />
-                        </>
-                    ) : null}
-                    {start !== null ? (
-                        <>
-                            <Dot />
-                            <Started at={start} />
-                        </>
-                    ) : null}
-                </p>
+                    {step.by ? <By actor={step.by} /> : null}
+                    {start !== null ? <Started at={start} /> : null}
+                </Facts>
 
                 <Outcome step={step} gate={gate} />
                 <Handoff step={step} />
