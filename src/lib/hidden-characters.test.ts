@@ -62,36 +62,36 @@ describe('markHiddenCharacters', () => {
 
     describe('joiners', () => {
         it.each([
-            ['Persian, a ZWNJ after the prefix mi', 'می‌خواهم'],
-            ['Persian, a ZWNJ after the prefix nemi', 'نمی‌شود'],
-            ['Persian, a ZWNJ before the plural ha', 'بررسی‌ها'],
-            ['Sinhala, Sri', 'ශ්‍රී'],
-            ['Devanagari, a half form', 'क्‍ष'],
-            ['Malayalam, an old-style chillu before a space', 'അവന്‍ വന്നു'],
-            ['Malayalam, an old-style chillu at the end', 'അവന്‍'],
-            ['Malayalam, an old-style chillu before a full stop', 'അവന്‍.'],
-            ['Arabic, a ZWNJ after a letter with a fatha', 'مَ‌ن'],
-            ['Persian, a ZWNJ after a letter with a hamza above', 'خانهٔ‌من'],
-            ['an emoji sequence, technologist', '\u{1F469}‍\u{1F4BB}'],
-            ['an emoji sequence, a family', '\u{1F468}‍\u{1F469}‍\u{1F467}'],
-            ['an emoji sequence with VS16, the rainbow flag', '\u{1F3F3}️‍\u{1F308}'],
-            ['an emoji sequence with a skin tone', '\u{1F469}\u{1F3FD}‍\u{1F4BB}'],
-            ['an emoji with VS16', '❤️'],
-            ['a keycap', '1️⃣'],
+            ['Persian, a ZWNJ after the prefix mi', 'می\u200Cخواهم'],
+            ['Persian, a ZWNJ after the prefix nemi', 'نمی\u200Cشود'],
+            ['Persian, a ZWNJ before the plural ha', 'بررسی\u200Cها'],
+            ['Sinhala, Sri', 'ශ්\u200Dරී'],
+            ['Devanagari, a half form', 'क्\u200Dष'],
+            ['Malayalam, an old-style chillu before a space', 'അവന്\u200D വന്നു'],
+            ['Malayalam, an old-style chillu at the end', 'അവന്\u200D'],
+            ['Malayalam, an old-style chillu before a full stop', 'അവന്\u200D.'],
+            ['Arabic, a ZWNJ after a letter with a fatha', 'مَ\u200Cن'],
+            ['Persian, a ZWNJ after a letter with a hamza above', 'خانهٔ\u200Cمن'],
+            ['an emoji sequence, technologist', '\u{1F469}\u200D\u{1F4BB}'],
+            ['an emoji sequence, a family', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'],
+            ['an emoji sequence with VS16, the rainbow flag', '\u{1F3F3}\uFE0F\u200D\u{1F308}'],
+            ['an emoji sequence with a skin tone', '\u{1F469}\u{1F3FD}\u200D\u{1F4BB}'],
+            ['an emoji with VS16', '❤\uFE0F'],
+            ['a keycap', '1\uFE0F\u20E3'],
         ])('leaves a joiner or selector alone where it shapes the text: %s', (_name, text) => {
             expect(markHiddenCharacters(text)).toBe(text);
         });
 
         it.each([
-            ['between Latin letters', 're‌view', 're⟨U+200C⟩view'],
-            ['after an emoji and before a letter', 'ok \u{1F44D}‍x', 'ok \u{1F44D}⟨U+200D⟩x'],
-            ['between an Arabic letter and a digit', 'می‌1', 'می⟨U+200C⟩1'],
-            ['between a Latin and an Arabic letter', 'a‌ب', 'a⟨U+200C⟩ب'],
-            ['between letters of two joining scripts', 'क‍ന', 'क⟨U+200D⟩ന'],
-            ['after an Arabic letter with a fatha, before a Latin letter', 'مَ‌x', 'مَ⟨U+200C⟩x'],
-            ['after a Malayalam virama, before a Latin letter', 'ന്‍x', 'ന്⟨U+200D⟩x'],
-            ['a ZWNJ after a Malayalam virama at the end', 'ന്‌', 'ന്⟨U+200C⟩'],
-            ['at the start', '‍abc', '⟨U+200D⟩abc'],
+            ['between Latin letters', 're\u200Cview', 're⟨U+200C⟩view'],
+            ['after an emoji and before a letter', 'ok \u{1F44D}\u200Dx', 'ok \u{1F44D}⟨U+200D⟩x'],
+            ['between an Arabic letter and a digit', 'می\u200C1', 'می⟨U+200C⟩1'],
+            ['between a Latin and an Arabic letter', 'a\u200Cب', 'a⟨U+200C⟩ب'],
+            ['between letters of two joining scripts', 'क\u200Dന', 'क⟨U+200D⟩ന'],
+            ['after an Arabic letter with a fatha, before a Latin letter', 'مَ\u200Cx', 'مَ⟨U+200C⟩x'],
+            ['after a Malayalam virama, before a Latin letter', 'ന്\u200Dx', 'ന്⟨U+200D⟩x'],
+            ['a ZWNJ after a Malayalam virama at the end', 'ന്\u200C', 'ന്⟨U+200C⟩'],
+            ['at the start', '\u200Dabc', '⟨U+200D⟩abc'],
         ])('still marks a joiner %s', (_name, text, shown) => {
             expect(markHiddenCharacters(text)).toBe(shown);
         });

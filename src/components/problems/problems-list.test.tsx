@@ -528,7 +528,7 @@ describe('ProblemsList', () => {
                 <ProblemsList
                     problems={[
                         { severity: 'error', message: 'A.', target: { id: 's1', kind: 'Stage', label: 'review' } },
-                        { severity: 'warning', message: 'B.', target: { id: 's2', kind: 'Stage', label: 're⁡view' } },
+                        { severity: 'warning', message: 'B.', target: { id: 's2', kind: 'Stage', label: 're\u2061view' } },
                     ]}
                 />,
             );
@@ -538,8 +538,8 @@ describe('ProblemsList', () => {
         });
 
         it('draws a Persian message and label with their joiners, unmarked', () => {
-            const message = 'این مرحله هرگز اجرا نمی‌شود.';
-            const label = 'بررسی‌ها';
+            const message = 'این مرحله هرگز اجرا نمی\u200Cشود.';
+            const label = 'بررسی\u200Cها';
 
             render(<ProblemsList problems={[{ severity: 'error', message, target: { id: 's', kind: 'Stage', label } }]} />);
 
