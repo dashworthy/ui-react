@@ -163,7 +163,7 @@ export const CrewCard = memo(function CrewCard({ node, giverName, idBase, lit = 
             data-lit={lit || undefined}
             onClick={onClick}
             className={cn(
-                'relative w-60 shrink-0 overflow-hidden rounded-lg border border-l-4 border-solid bg-card text-left text-sm text-card-foreground @max-2xl:w-full @max-2xl:min-w-48',
+                'relative w-60 shrink-0 overflow-hidden rounded-lg border border-l-4 border-solid bg-card text-left text-sm text-card-foreground @max-2xl:w-full @max-2xl:min-w-40',
                 statusAccentClass(node.status),
                 isMutedMember(node) ? 'border-dashed bg-muted/40' : CARD_SHADOW,
                 onClick && 'cursor-pointer',

@@ -283,6 +283,11 @@ export function CrewDetails({
                     <DialogTitle aria-label={`${plainText(name)}: ${label}`} className="pr-6 [overflow-wrap:anywhere]">
                         <Isolated>{name}</Isolated>: {label}
                     </DialogTitle>
+                    {caption ? (
+                        <p data-part="caption" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                            <Isolated>{caption}</Isolated>
+                        </p>
+                    ) : null}
                     <DialogDescription
                         ref={description}
                         tabIndex={-1}
@@ -301,11 +306,6 @@ export function CrewDetails({
                 </DialogHeader>
 
                 <dl data-part="facts" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-                    {caption ? (
-                        <Row term="Caption">
-                            <Isolated>{caption}</Isolated>
-                        </Row>
-                    ) : null}
                     {visit !== null ? <Row term="Visit">{visit}</Row> : null}
                     <TimeRow node={node} timeZone={timeZone} />
                     {reason && activity ? (

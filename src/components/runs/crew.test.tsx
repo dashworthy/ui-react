@@ -139,7 +139,8 @@ describe('RunCrew layout', () => {
         render(<RunCrew run={crewRun(T0)} now={T0} />);
 
         expect(document.querySelector('[data-slot="run-crew"]')).toHaveClass('@container');
-        expect(card('compare')).toHaveClass('w-60', '@max-2xl:w-full');
+        // Narrow, a card fills the width, down to 10rem deep in the crew: a phone at 320px holds three levels.
+        expect(card('compare')).toHaveClass('w-60', '@max-2xl:w-full', '@max-2xl:min-w-40');
         expect(item('Research').querySelector(':scope > [data-part="branches"] > [role="group"]')).toHaveClass('flex', '@max-2xl:flex-col');
         expect(item('Fetch')).toHaveClass('pt-6', '@max-2xl:pl-5');
         expect(item('Fetch').querySelector(':scope > [data-part="drop"]')).toHaveClass('left-1/2', '@max-2xl:left-0', '@max-2xl:border-b');
@@ -179,8 +180,9 @@ describe('RunCrew details', () => {
                 .map((term) => [term.textContent, term.nextElementSibling!.textContent]),
         );
 
+        // The caption (a model, a role) stands under the name, and the facts under what it says.
+        expect(dialog().querySelector('[data-part="caption"]')).toHaveTextContent('small model');
         expect(facts).toEqual({
-            Caption: 'small model',
             Visit: 'Attempt 2',
             Time: '1m 20s, from 1:56:40 PM to 1:58:00 PM',
             Activity: 'Gave up after 3 tries',
