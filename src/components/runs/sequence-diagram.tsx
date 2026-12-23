@@ -37,8 +37,7 @@ import {
     unknownKindName,
 } from '../../lib/runs/sequence';
 import type { FramePiece as FramePieceData, FrameRow, SequenceColumn } from '../../lib/runs/sequence';
-import { SettleLayoutContext, useSettledClick } from '../../lib/runs/settled-click';
-import type { SettleLayout } from '../../lib/runs/settled-click';
+import { SettleLayoutContext, useSettledClick, useSettleLayout } from '../../lib/runs/settled-click';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
 import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
@@ -1059,58 +1058,15 @@ export function SequenceDiagram({
     const steerUnplaced = unplaced(steerError, actions.steerError);
 
     /*
-     | Where the guards of the buttons that answer or steer measure from, and
-     | what tells them the layout may have moved, as the run tree's do: each
-     | commit here, a change of size of the diagram, and a scroll along it.
-     | They measure from the diagram's own box, so a row that comes in above
-     | a button, an alert over the diagram or a scroll sideways moves it,
-     | while a scroll of the page does not.
+     | The guards of the buttons that answer or steer measure from the
+     | viewport, after each commit here while the pointer is over the
+     | diagram, and take each place afresh on a scroll and as the pointer
+     | comes in (see #26's `useSettleLayout`): a row that comes in above a
+     | button, or an alert over the diagram, makes it wait, and a scroll
+     | does not.
      */
     const frame = useRef<HTMLDivElement>(null);
-    const [layout] = useState(() => {
-        const checks = new Set<() => void>();
-        const value: SettleLayout = {
-            watch: (check) => {
-                checks.add(check);
-
-                return () => {
-                    checks.delete(check);
-                };
-            },
-            origin: () => frame.current,
-        };
-
-        return { value, run: () => checks.forEach((check) => check()) };
-    });
-
-    useLayoutEffect(() => layout.run());
-    useEffect(() => {
-        const along = scroller.current;
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
-        let pending = 0;
-        const onScroll = () => {
-            if (pending === 0) {
-                pending = requestAnimationFrame(() => {
-                    pending = 0;
-                    layout.run();
-                });
-            }
-        };
-
-        for (const part of [frame.current, along?.firstElementChild ?? null]) {
-            if (part !== null) {
-                observer?.observe(part);
-            }
-        }
-
-        along?.addEventListener('scroll', onScroll, { passive: true });
-
-        return () => {
-            observer?.disconnect();
-            along?.removeEventListener('scroll', onScroll);
-            cancelAnimationFrame(pending);
-        };
-    }, [layout]);
+    const settle = useSettleLayout(frame);
 
     /** The rows' keys, on a select button only: a key pressed on a row's own button is that button's. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
@@ -1140,8 +1096,14 @@ export function SequenceDiagram({
 
     return (
         <SequenceActionsContext.Provider value={actions}>
-            <SettleLayoutContext.Provider value={layout.value}>
-                <div ref={frame} data-slot="sequence" className={cn('flex min-w-0 flex-col gap-3', className)}>
+            <SettleLayoutContext.Provider value={settle.layout}>
+                <div
+                    ref={frame}
+                    data-slot="sequence"
+                    onPointerEnter={settle.onPointerEnter}
+                    onPointerLeave={settle.onPointerLeave}
+                    className={cn('flex min-w-0 flex-col gap-3', className)}
+                >
                     {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
                     {steerUnplaced ? <NotTaken title="The message was not steered" text={steerUnplaced} /> : null}
                     <div

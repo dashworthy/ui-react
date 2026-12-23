@@ -48,11 +48,14 @@ export type ConditionPatch = Partial<{
     value: FloatingRangeValue;
 }>;
 
+/** A filter field's type: a column type, or `floating` for a floating (date) field. */
+export type FilterFieldType = ColumnType | 'floating';
+
 /** A field the builder offers: a filterable column, or a floating (date) field. */
 export type FilterField = {
     field: string;
     header: string;
-    type: ColumnType | 'floating';
+    type: FilterFieldType;
     operators: FilterOperator[];
 };
 

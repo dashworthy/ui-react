@@ -73,7 +73,8 @@ describe('SequenceDiagram answers and steers, once', () => {
         const { steers } = draw({ sequence: sequence(message('a', 'running')) });
 
         await user.dblClick(screen.getByRole('button', { name: 'Stop a' }));
-        await user.click(screen.getByRole('button', { name: 'Stop a' }));
+        /* #26's Stop says "Stopping…" after a press, and takes no other for a while (see STOP_HOLD_MS). */
+        await user.click(screen.getByRole('button', { name: 'Stopping a…' }));
 
         expect(steers).toEqual(['stop']);
     });

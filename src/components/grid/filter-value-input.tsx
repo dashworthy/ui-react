@@ -1,11 +1,11 @@
 import { MAX_RELATIVE_DAYS, parseRelativeDays, relativeDaysValue } from '../../lib/grid/saved-state';
-import type { FilterField } from '../../lib/grid/filter-sort-draft';
+import type { FilterFieldType } from '../../lib/grid/filter-sort-draft';
 import { Input } from '../input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../select';
 
 type FilterValueInputProps = {
     /** The field's type: a column type, or `floating` for a floating (date) field. */
-    type: FilterField['type'];
+    type: FilterFieldType;
     /** The draft value, raw as typed. */
     raw: string;
     onChange: (raw: string) => void;
