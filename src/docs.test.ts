@@ -49,6 +49,27 @@ describe('the docs entry', () => {
                 'parseOpenGroups',
                 'sidebarKey',
                 'useOpenGroups',
+                'DocsSearch',
+                'VersionSelect',
+                // Shell blocks.
+                'ShellCliProvider',
+                'ShellCode',
+                'ShellCommandLine',
+                'ShellInline',
+                'chunks',
+                'commandTokens',
+                'isShell',
+                'shellCopyText',
+                'useShellCli',
+                // Code blocks.
+                'CodeBlock',
+                'CopyButton',
+                'HighlightedCode',
+                // Comparisons.
+                'Compare',
+                // Command cards.
+                'COMMAND_MODE_KEY',
+                'CommandCard',
             ].sort(),
         );
     });

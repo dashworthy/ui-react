@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markHiddenCharacters, READ_LIMIT } from './hidden-characters';
+import { HIDDEN_CHARACTER, isHiddenAt, markHiddenCharacters, READ_LIMIT } from './hidden-characters';
 
 const bidiControls = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c];
 const zeroWidth = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff];
@@ -160,5 +160,50 @@ describe('markHiddenCharacters', () => {
         it('leaves spaces other than U+0020 alone, as they are not controls', () => {
             expect(markHiddenCharacters('Enregistrer\u202F!\u00A0ok\u2028')).toBe('Enregistrer\u202F!\u00A0ok\u2028');
         });
+    });
+});
+
+describe('the shared rule, for a view that draws its own marks', () => {
+    it('names the characters the rule can mark: default-ignorable, bidirectional and control characters but tab, LF and CR', () => {
+        for (const char of ['\u200B', '\u202E', '\u0000', '\u007F', '\u0085', '\u00AD', '\u{E0041}', '\uFE0F']) {
+            expect(HIDDEN_CHARACTER.test(char), char).toBe(true);
+        }
+
+        // Spaces other than U+0020, the line separators and the Braille blank are a code view's to add, not the rule's.
+        for (const char of ['\t', '\n', '\r', ' ', '\u00A0', '\u202F', '\u3000', '\u2028', '\u2029', '\uFFF9', '\u2800', 'a']) {
+            expect(HIDDEN_CHARACTER.test(char), char).toBe(false);
+        }
+    });
+
+    it('says whether the character at an index is drawn as a mark, joiners and selectors in a word or an emoji left alone', () => {
+        expect(isHiddenAt('re\u200Bview', 2)).toBe(true);
+        expect(isHiddenAt('a\u0001b', 1)).toBe(true);
+        expect(isHiddenAt('requires_appro\u200Cval', 14)).toBe(true);
+        expect(isHiddenAt('\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645', 2)).toBe(false);
+        expect(isHiddenAt('\u{1F469}\u200D\u{1F4BB}', 2)).toBe(false);
+        expect(isHiddenAt('\u2764\uFE0F', 1)).toBe(false);
+        expect(isHiddenAt('1\uFE0F\u20E3', 1)).toBe(false);
+        expect(isHiddenAt('\u0D15\u0D4D\u200D ', 2)).toBe(false);
+        // Not one the rule marks at all.
+        expect(isHiddenAt('a\u202Fb', 1)).toBe(false);
+        expect(isHiddenAt('a\tb', 1)).toBe(false);
+    });
+
+    it('agrees with markHiddenCharacters on every character it marks', () => {
+        const texts = [
+            'plain text',
+            're\u200Bview \u202E',
+            '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+            '\u{1F469}\u200D\u{1F4BB} and \u{1F44D}\u200Dx',
+            '\u0D15\u0D02\u0D4D\u200D ',
+            '\u0628\u064E\u0651\u064B\u0652\u200C\u0628',
+            'Il est l\u00E0\u202F!',
+        ];
+
+        for (const text of texts) {
+            const marked = [...text].some((_, index, chars) => isHiddenAt(text, chars.slice(0, index).join('').length));
+
+            expect(markHiddenCharacters(text) !== text, text).toBe(marked);
+        }
     });
 });

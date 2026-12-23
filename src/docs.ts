@@ -56,3 +56,26 @@ export { DocsSidebar } from './components/docs/docs-sidebar';
 export type { DocsNavGroup, DocsNavItem, DocsPageIcon, DocsSidebarProps } from './components/docs/docs-sidebar';
 export { parseOpenGroups, sidebarKey, useOpenGroups } from './lib/docs/sidebar-state';
 export type { OpenGroups } from './lib/docs/sidebar-state';
+export { DocsSearch } from './components/docs/docs-search';
+export type { DocsSearchPage, DocsSearchProps } from './components/docs/docs-search';
+export { VersionSelect } from './components/docs/version-select';
+export type { DocsVersion, VersionSelectProps } from './components/docs/version-select';
+export {
+    chunks,
+    commandTokens,
+    isShell,
+    ShellCliProvider,
+    ShellCode,
+    ShellCommandLine,
+    shellCopyText,
+    ShellInline,
+    useShellCli,
+} from './components/docs/shell-code';
+export type { ShellCli } from './components/docs/shell-code';
+export { CodeBlock, CopyButton } from './components/docs/code-block';
+export type { CodeBlockProps, CodeTab } from './components/docs/code-block';
+export { HighlightedCode } from './components/docs/highlighted-code';
+export { Compare } from './components/docs/compare';
+export type { CompareSide } from './components/docs/compare';
+export { COMMAND_MODE_KEY, CommandCard } from './components/docs/command-card';
+export type { CommandCardOption, CommandCardProps, ValueCheck } from './components/docs/command-card';
