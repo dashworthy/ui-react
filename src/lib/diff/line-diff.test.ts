@@ -545,7 +545,7 @@ describe('the step limit as an option', () => {
     const old = textOf(50, (index) => `line ${index}`);
     const now = textOf(50, (index) => (index % 2 === 0 ? `line ${index} edited` : `line ${index}`));
 
-    it('reads a limit that is not a finite number at or above zero as the default', () => {
+    it('reads a limit that is not a whole number at or above zero, Infinity and 2.5 among them, as the default', () => {
         const exact = diffLines(old, now);
         const oldLines = old.split('\n');
         const newLines = now.split('\n');
@@ -553,7 +553,7 @@ describe('the step limit as an option', () => {
 
         expect(exact.lines.filter((line) => line.kind === 'equal')).toHaveLength(25);
 
-        for (const maxSteps of [Number.NaN, -1, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+        for (const maxSteps of [Number.NaN, -1, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 2.5]) {
             const diff = diffLines(old, now, { maxSteps });
 
             expect(diff.lines.map(show), String(maxSteps)).toEqual(exact.lines.map(show));

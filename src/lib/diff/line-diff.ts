@@ -15,8 +15,8 @@ const MAX_DIFF_STEPS = 5_000_000;
 /** The steps a search may still take, shared by every part of one diff. `spent` says it ran out. */
 type Budget = { left: number; spent: boolean };
 
-/** A step limit as given, or `fallback` when it is not a finite number at or above zero (NaN, negative or infinite). */
-const stepsOr = (given: number | undefined, fallback: number) => (given !== undefined && Number.isFinite(given) && given >= 0 ? given : fallback);
+/** A step limit: `given` when it is a whole number at or above zero, else `fallback` (so NaN, Infinity and 2.5 mean the default). */
+const stepsOr = (given: number | undefined, fallback: number) => (given !== undefined && Number.isInteger(given) && given >= 0 ? given : fallback);
 
 /**
  * Finds a shortest edit script from `a` to `b` with Myers' O(ND) algorithm, in linear space
@@ -407,8 +407,8 @@ function linesOf(text: string): Side {
  * changed, and the side without one is marked `noNewline`.
  *
  * Myers' search finds the fewest changes within `maxSteps` (default 5 million, about 50 ms; a limit
- * that is not a finite number at or above zero means the default, here and in the other diffs). Past
- * them, the diff anchors on the lines found exactly once on each side, as patience diff does, and
+ * that is not a whole number at or above zero, such as NaN or Infinity, means the default, here
+ * and in the other diffs). Past them, the diff anchors on the lines found exactly once on each side, as patience diff does, and
  * searches between them with as many steps again. It keeps whichever result keeps more lines, and
  * says it is `approximate`.
  */
