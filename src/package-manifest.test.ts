@@ -8,6 +8,7 @@ import tsupConfig from '../tsup.config';
 vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 
 interface Manifest {
+    private?: boolean;
     exports: Record<string, unknown>;
     scripts?: Record<string, string>;
     publishConfig?: Record<string, string>;
@@ -74,9 +75,19 @@ describe('publishing', () => {
         expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');
     });
 
-    // A publish from a machine checks the commit, the tag and the dist-tag before the tests run.
-    it('runs the release guard first, before the tests, on npm publish', () => {
-        expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs && npm test');
+    // npm refuses to publish a private package whatever ignore-scripts says, so a plain npm publish fails closed.
+    it('keeps "private": true, so a plain npm publish refuses', () => {
+        expect(manifest.private).toBe(true);
+    });
+
+    // npm runs prepublishOnly before it packs, so a plain npm publish stops at once with what to run instead.
+    it('refuses a plain npm publish in prepublishOnly', () => {
+        expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs prepublish');
+    });
+
+    // The release script lifts "private" in the packed copy alone, and publishes that tarball.
+    it('publishes from a machine through npm run release', () => {
+        expect(manifest.scripts?.release).toBe('node scripts/release.mjs');
     });
 
     // The scope's registry wins over --registry and over a user's npm config, so the package can never go to npmjs.org.
