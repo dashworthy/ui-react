@@ -154,7 +154,7 @@ describe('tokenizeYaml', () => {
     });
 
     it('keeps a colon with no space after it in a plain value', () => {
-        expect(kinds(tokenizeYaml('url: http://x.io:8080/a'))).toEqual([['key:url', 'punctuation::', 'string:http://x.io:8080/a']]);
+        expect(kinds(tokenizeYaml('url: http://x.example:8080/a'))).toEqual([['key:url', 'punctuation::', 'string:http://x.example:8080/a']]);
     });
 
     it('colours a block scalar and every line of its body, blank lines and # included, until the indent falls back', () => {

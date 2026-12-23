@@ -185,6 +185,8 @@ const LABELS = [
     'Edge Start',
     // components/docs/steps.stories.tsx, once STOP_WORDS drops its leading "For": a product name
     'Claude Code',
+    // components/code/code-view.stories.tsx: Vitest's summary label, in the test run the PlainText story shows
+    'Test Files',
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
