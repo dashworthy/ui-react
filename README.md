@@ -827,8 +827,9 @@ them. Row ids are unique across the timeline, and so are bar ids; an id is a str
 number, which the timeline holds as its text (`onSelect` still gets your own objects). If a row id
 repeats, the first row
 with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
-id likewise keeps its first bar. Both come with a warning in development. A row sent without
-`bars`, or with `bars: null`, has none.
+id likewise keeps its first bar. Both come with a warning in development, which names the first
+20 of each, with any control or bidirectional character in them written as `\u{…}`, and counts
+the rest. A row sent without `bars`, or with `bars: null`, has none.
 
 | Prop | |
 | --- | --- |
@@ -889,9 +890,13 @@ id likewise keeps its first bar. Both come with a warning in development. A row 
   focused row or bar has an outline of its own, apart from the selected bar's ring, and a row
   focused in a box of fixed height scrolls clear of the sticky header and row panel. A click on a
   row's collapse button leaves focus on the row.
-- **Text from the data.** Row and bar names, captions and reasons are each isolated
-  (`dir="auto"` with `unicode-bidi: isolate`), and the bidirectional controls are left out of
-  titles and labels.
+- **Text from the data.** Row and bar names, captions and reasons are read as text: a number is
+  written out, and anything else (null, an object) is none. A name with no text shows the row's
+  or bar's id. Each is isolated where it is shown (`dir="auto"` with `unicode-bidi: isolate`).
+  Titles and labels leave out the bidirectional controls and the marks U+200E, U+200F and U+061C,
+  and a title that joins a name with the timeline's own words, such as a collapse button's, sets
+  the name apart between U+2068 and U+2069, so a right-to-left name cannot move the count after
+  it. Accessible names are read in order, and stay plain.
 - **Server rendering.** As in the run tree: without `now`, a live bar is drawn as a mark at its
   start with no running length, and without `timeZone` the axis and times are in UTC, until the
   page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's
