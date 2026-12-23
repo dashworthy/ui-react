@@ -14,7 +14,7 @@ import {
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 import { useActionLatch } from '../../lib/runs/action-latch';
-import type { ActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch, LatchKeep } from '../../lib/runs/action-latch';
 import { formatCost as formatDollars, formatTokens, resolveTimeZone } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
@@ -386,6 +386,9 @@ type TreeActions = {
 
 const RunTreeActionsContext = createContext<TreeActions | null>(null);
 
+/** Where a view that draws a run tree again for the same run (the fleet) keeps what the tree's latches held. Not exported from the entry. */
+export const RunTreeKeepContext = createContext<{ answers: LatchKeep; steers: LatchKeep; turns: Map<unknown, Turns> } | null>(null);
+
 /**
  * A latch's target for what is sent to a node (`'answer'`, `'stop'` or
  * `'retry'`): the node's id as it is (so 5 and "5" stay apart), its
@@ -416,7 +419,7 @@ function steerGroup(status: unknown): 'stop' | 'retry' | null {
 
 type Turn = { id: unknown; group: string | null; turn: number };
 
-type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
+export type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
 
 /** What a node's turn follows by default: the steering button its status shows. */
 const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
@@ -425,7 +428,36 @@ const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
 type TurnsOptions = {
     /** What a node's turn follows, as a stable function: its steering by default, and for an answer, the question asked. */
     groupOf?: (node: RunNode) => string | null;
+    /** Where a run's turns are kept for when its view comes back (the fleet's folded trees), by run id. */
+    keep?: Map<unknown, Turns>;
 };
+
+/**
+ * Each followed node's turn moved on where its group changed since (see
+ * `useTurns`); the same object when none did. A node the data leaves out for
+ * a while has not moved on.
+ */
+export function moveTurns(turns: Turns, index: RunIndex, groupOf: (node: RunNode) => string | null = retryGroup): Turns {
+    let of: Map<string, Turn> | null = null;
+
+    for (const [key, was] of turns.of) {
+        const entry = index.nodes.get(was.id as string);
+
+        /* Left out of the data for a while: it has not moved on. */
+        if (entry === undefined) {
+            continue;
+        }
+
+        const group = groupOf(entry.node);
+
+        if (!Object.is(group, was.group)) {
+            of ??= new Map(turns.of);
+            of.set(key, { ...was, group, turn: was.turn + 1 });
+        }
+    }
+
+    return of === null ? turns : { ...turns, of };
+}
 
 /**
  * How many times each node a retry went to has moved on since, for the
@@ -443,35 +475,19 @@ type TurnsOptions = {
 export function useTurns(
     index: RunIndex,
     runId: unknown,
-    { groupOf = retryGroup }: TurnsOptions = {},
+    { groupOf = retryGroup, keep }: TurnsOptions = {},
 ): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
-    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
+    const [stored, setTurns] = useState<Turns>(() => keep?.get(runId) ?? { runId, of: new Map() });
     let turns = stored;
 
     if (!Object.is(turns.runId, runId)) {
         turns = { runId, of: new Map() };
         setTurns(turns);
     } else {
-        let of: Map<string, Turn> | null = null;
+        const moved = moveTurns(turns, index, groupOf);
 
-        for (const [key, was] of turns.of) {
-            const entry = index.nodes.get(was.id as string);
-
-            /* Left out of the data for a while: it has not moved on. */
-            if (entry === undefined) {
-                continue;
-            }
-
-            const group = groupOf(entry.node);
-
-            if (!Object.is(group, was.group)) {
-                of ??= new Map(turns.of);
-                of.set(key, { ...was, group, turn: was.turn + 1 });
-            }
-        }
-
-        if (of !== null) {
-            turns = { runId, of };
+        if (moved !== turns) {
+            turns = moved;
             setTurns(turns);
         }
     }
@@ -481,6 +497,7 @@ export function useTurns(
 
     useLayoutEffect(() => {
         latest.current = turns;
+        keep?.set(runId, turns);
     });
 
     const note = useCallback((node: RunNode) => {
@@ -1209,9 +1226,10 @@ export function RunTree({
     /* A host's message is text: anything else, such as an `Error`, is no message. */
     const answerSaid = dataText(answerError) || null;
     const steerSaid = dataText(steerError) || null;
-    const answers = useActionLatch<RunAnswer>(answerSaid, run.id);
-    const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id);
-    const { turnOf, note } = useTurns(index, run.id);
+    const keep = useContext(RunTreeKeepContext);
+    const answers = useActionLatch<RunAnswer>(answerSaid, run.id, keep?.answers);
+    const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id, keep?.steers);
+    const { turnOf, note } = useTurns(index, run.id, { keep: keep?.turns });
     /* Each Stop is a target of its own, as no Stop is held: the latch only says which card a message is for. */
     const stops = useRef(0);
     const sendAnswer = answers.send;

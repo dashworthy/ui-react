@@ -31,7 +31,8 @@
       "@dashworthy/ui-react/timeline": ["./src/timeline.ts"],
       "@dashworthy/ui-react/run-timeline": ["./src/run-timeline.ts"],
       "@dashworthy/ui-react/inbox": ["./src/inbox.ts"],
-      "@dashworthy/ui-react/crew": ["./src/crew.ts"]
+      "@dashworthy/ui-react/crew": ["./src/crew.ts"],
+      "@dashworthy/ui-react/fleet": ["./src/fleet.ts"]
     }
   },
   "include": ["src", "scripts"]

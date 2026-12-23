@@ -119,6 +119,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the fleet entry to its built files', () => {
+        expect(manifest.exports['./fleet']).toEqual({
+            types: './dist/fleet.d.ts',
+            import: './dist/fleet.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -181,6 +188,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/timeline.ts');
         expect(built).toContain('src/run-timeline.ts');
         expect(built).toContain('src/inbox.ts');
+        expect(built).toContain('src/fleet.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

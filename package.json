@@ -89,6 +89,10 @@
     "./crew": {
       "types": "./dist/crew.d.ts",
       "import": "./dist/crew.js"
+    },
+    "./fleet": {
+      "types": "./dist/fleet.d.ts",
+      "import": "./dist/fleet.js"
     }
   },
   "files": [
