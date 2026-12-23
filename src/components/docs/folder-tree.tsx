@@ -1,15 +1,17 @@
 import { FileText, Folder } from 'lucide-react';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { parseTree } from '../../lib/docs/tree-spec';
-import type { TreeSpec } from '../../lib/docs/tree-spec';
+import type { TreeRowSpec, TreeSpec } from '../../lib/docs/tree-spec';
 import { progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
 import { cn } from '../../lib/utils';
 import { FigureFrame } from './figure-frame';
 
 /*
  * A folder tree: files and folders drawn from a text spec (see parseTree),
- * with hairline guides that draw down as each row comes in.
+ * with hairline guides that draw down as each row comes in. Each folder's
+ * rows are a list inside its item, so a screen reader hears which folder
+ * holds each file, and how deep.
  */
 
 /** The ms between one row's scroll-in and the next's. */
@@ -41,27 +43,61 @@ export function FolderTree({ source, spec }: FolderTreeProps) {
     return <TreeFigure spec={tree} />;
 }
 
+/** A guide in a row's indent: `line` draws it, `elbow` turns it to the row, and `stops` ends it at the row. */
+type Guide = { line: boolean; elbow: boolean; stops: boolean };
+
+/** A row with its place in the spec, its guides and the rows in it. */
+type TreeNode = { at: number; row: TreeRowSpec; guides: Guide[]; children: TreeNode[] };
+
+/**
+ * The rows nested in their folders, with each row's guides: one a level.
+ * An ancestor's guide runs on while that ancestor has a later sibling, and
+ * a row's own guide stops at it when it is the last in its folder. Two
+ * passes over the rows, so the work grows with the rows and their depth.
+ */
+function treeNodes(rows: readonly TreeRowSpec[]): TreeNode[] {
+    // Whether each row has a later sibling: read from the end, `open[d]` is
+    // whether the next row at depth d or less is at depth d.
+    const goesOn: boolean[] = new Array<boolean>(rows.length);
+    const open: boolean[] = [];
+
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const { depth } = rows[i];
+        goesOn[i] = open[depth] === true;
+        open.length = depth + 1;
+        open[depth] = true;
+    }
+
+    const top: TreeNode[] = [];
+    // The latest row at each depth: a row's ancestors, while it is read.
+    const path: TreeNode[] = [];
+
+    rows.forEach((row, at) => {
+        const guides = Array.from({ length: row.depth }, (_, d): Guide => {
+            const last = d === row.depth - 1;
+
+            return {
+                line: last || goesOn[path[d + 1].at],
+                elbow: last,
+                stops: last && !goesOn[at],
+            };
+        });
+        const node: TreeNode = { at, row, guides, children: [] };
+
+        (row.depth === 0 ? top : path[row.depth - 1].children).push(node);
+        path.length = row.depth;
+        path[row.depth] = node;
+    });
+
+    return top;
+}
+
 function TreeFigure({ spec }: { spec: TreeSpec }) {
     const { rows } = spec;
     const ref = useRef<HTMLElement>(null);
-    const { time, replay, canPlay } = useScrollIn(
-        ref,
-        rows.length * TREE_GAP + 320,
-    );
-    // Whether a row at this depth has a later sibling, so its guide goes on.
-    const goesOn = (i: number, depth: number) => {
-        for (const r of rows.slice(i + 1)) {
-            if (r.depth < depth) {
-                return false;
-            }
-
-            if (r.depth === depth) {
-                return true;
-            }
-        }
-
-        return false;
-    };
+    const { time, replay, canPlay } = useScrollIn(ref, rows.length * TREE_GAP + 320);
+    // Worked out once a spec, not on every frame of the scroll-in.
+    const nodes = useMemo(() => treeNodes(rows), [rows]);
 
     return (
         <FigureFrame
@@ -70,80 +106,67 @@ function TreeFigure({ spec }: { spec: TreeSpec }) {
             figureRef={ref}
             onReplay={canPlay ? replay : undefined}
         >
-            <div className="mx-auto max-w-xl rounded-[2px] border border-docs-line bg-white py-2 font-mono text-[12px]">
-                {rows.map((row, i) => {
-                    const folder = row.name.endsWith('/');
-                    const Icon = folder ? Folder : FileText;
-
-                    return (
-                        <div
-                            key={i}
-                            className="flex items-stretch pr-3"
-                            style={rise(progress(time, i * TREE_GAP, 260))}
-                        >
-                            <span className="w-3 flex-none" />
-                            {Array.from({ length: row.depth }, (_, d) => {
-                                const last = d === row.depth - 1;
-                                // An ancestor's guide shows while it has siblings below.
-                                const ancestor = rows
-                                    .slice(0, i)
-                                    .findLast((r) => r.depth === d + 1);
-                                const line = last
-                                    ? true
-                                    : ancestor !== undefined &&
-                                      goesOn(rows.indexOf(ancestor), d + 1);
-
-                                return (
-                                    <span
-                                        key={d}
-                                        className="relative w-4 flex-none"
-                                    >
-                                        {line && (
-                                            <span
-                                                style={{
-                                                    // The guide draws down as its row comes in.
-                                                    transform: `scaleY(${progress(time, i * TREE_GAP, 260)})`,
-                                                    transformOrigin: 'top',
-                                                }}
-                                                className={cn(
-                                                    'absolute left-[5px] w-px bg-docs-line',
-                                                    last &&
-                                                        !goesOn(i, row.depth)
-                                                        ? 'top-0 h-[14px]'
-                                                        : 'inset-y-0',
-                                                )}
-                                            />
-                                        )}
-                                        {last && (
-                                            <span className="absolute top-[14px] left-[5px] h-px w-2.5 bg-docs-line" />
-                                        )}
-                                    </span>
-                                );
-                            })}
-                            <div className="flex min-w-0 flex-1 flex-col py-1.5 sm:flex-row sm:items-center sm:gap-4">
-                                <span
-                                    className={cn(
-                                        'flex items-center gap-2',
-                                        folder ? 'text-docs-ink' : 'text-slate-600',
-                                    )}
-                                >
-                                    <Icon
-                                        className="size-3.5 flex-none"
-                                        aria-hidden="true"
-                                    />
-                                    {row.name}
-                                </span>
-                                {row.note && (
-                                    <span className="pl-[22px] font-sans text-[12.5px] leading-snug text-slate-500 sm:ml-auto sm:pl-0 sm:text-right">
-                                        {row.note}
-                                    </span>
-                                )}
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
+            <ul
+                role="list"
+                className="mx-auto max-w-xl list-none rounded-[2px] border border-docs-line bg-white py-2 pl-0 font-mono text-[12px]"
+            >
+                {nodes.map((node) => (
+                    <TreeItem key={node.at} node={node} time={time} />
+                ))}
+            </ul>
         </FigureFrame>
+    );
+}
+
+/** A row, and the list of the rows in it when it is a folder that holds any. */
+function TreeItem({ node, time }: { node: TreeNode; time: number }) {
+    const { at, row, guides, children } = node;
+    const folder = row.name.endsWith('/');
+    const Icon = folder ? Folder : FileText;
+    const shown = progress(time, at * TREE_GAP, 260);
+
+    return (
+        <li>
+            <div className="flex items-stretch pr-3" style={rise(shown)}>
+                <span className="w-3 flex-none" />
+                {guides.map((guide, d) => (
+                    <span key={d} className="relative w-4 flex-none">
+                        {guide.line && (
+                            <span
+                                style={{
+                                    // The guide draws down as its row comes in.
+                                    transform: `scaleY(${shown})`,
+                                    transformOrigin: 'top',
+                                }}
+                                className={cn(
+                                    'absolute left-[5px] w-px bg-docs-line',
+                                    guide.stops ? 'top-0 h-[14px]' : 'inset-y-0',
+                                )}
+                            />
+                        )}
+                        {guide.elbow && <span className="absolute top-[14px] left-[5px] h-px w-2.5 bg-docs-line" />}
+                    </span>
+                ))}
+                <div className="flex min-w-0 flex-1 flex-col py-1.5 sm:flex-row sm:items-center sm:gap-4">
+                    <span className={cn('flex items-center gap-2', folder ? 'text-docs-ink' : 'text-slate-600')}>
+                        <Icon className="size-3.5 flex-none" aria-hidden="true" />
+                        {row.name}
+                    </span>
+                    {row.note && (
+                        <span className="pl-[22px] font-sans text-[12.5px] leading-snug text-slate-500 sm:ml-auto sm:pl-0 sm:text-right">
+                            {row.note}
+                        </span>
+                    )}
+                </div>
+            </div>
+            {children.length > 0 && (
+                <ul role="list" className="m-0 list-none p-0">
+                    {children.map((child) => (
+                        <TreeItem key={child.at} node={child} time={time} />
+                    ))}
+                </ul>
+            )}
+        </li>
     );
 }
 
