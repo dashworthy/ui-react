@@ -7,7 +7,20 @@ const css = readFileSync(resolve(__dirname, 'theme.css'), 'utf8');
 /** The custom properties a selector's block sets, by name. */
 function block(selector: string): Record<string, string> {
     const start = css.indexOf(`${selector} {`);
-    const body = css.slice(start, css.indexOf('}', start));
+    // The block ends at the brace that closes it, past any nested block such as a @keyframes.
+    let depth = 0;
+    let end = start;
+
+    for (let index = css.indexOf('{', start); index < css.length; index++) {
+        depth += css[index] === '{' ? 1 : css[index] === '}' ? -1 : 0;
+
+        if (depth === 0) {
+            end = index;
+            break;
+        }
+    }
+
+    const body = css.slice(start, end);
 
     return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
 }
