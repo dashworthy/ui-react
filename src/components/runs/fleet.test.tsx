@@ -977,3 +977,97 @@ describe('RunFleet announcements repeated', () => {
         expect(announcer().textContent).toBe('Run b: Failed.');
     });
 });
+
+/** The project's runs, with the docs run's Check stage (and the run) in `status`: failed, or running once retried. No attempt or visit, as the run tree allows. */
+function runsWithCheck(status: RunStatus): RunNode[] {
+    return projectRuns(T0).map((one) =>
+        one.id !== 'docs-rebuild'
+            ? one
+            : {
+                  ...one,
+                  status,
+                  end: status === 'running' ? undefined : one.end,
+                  children: one.children!.map((child) =>
+                      child.id === 'check' ? { ...child, status, end: status === 'running' ? undefined : child.end } : child,
+                  ),
+              },
+    );
+}
+
+const checkStage = () => screen.getByRole('treeitem', { name: /^Check, / });
+const retryOf = () => within(checkStage()).getByRole('button', { name: /^Retry(ing)? Check/ });
+
+describe('RunFleet Retry turns kept across a fold', () => {
+    it('control: re-arms Retry once the stage, retried, ran and failed again, the tree left open', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const { rerender } = render(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        await press(user, retryOf());
+
+        expect(retryOf()).toHaveAttribute('aria-disabled', 'true');
+
+        rerender(<RunFleet runs={runsWithCheck('running')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+        rerender(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        expect(retryOf()).not.toHaveAttribute('aria-disabled');
+
+        await press(user, retryOf());
+
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+
+    it('T1: keeps Retry re-armed across a fold once the stage moved on while its tree was open', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const { rerender } = render(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        await press(user, retryOf());
+        rerender(<RunFleet runs={runsWithCheck('running')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+        rerender(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        /* Moved on, so Retry takes a press; fold the tree and open it again. */
+        await toggle(user, 'docs-rebuild');
+        await toggle(user, 'docs-rebuild');
+
+        expect(retryOf()).not.toHaveAttribute('aria-disabled');
+
+        await press(user, retryOf());
+
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+
+    it('control: still holds a Retry that waits, across a fold with no move', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        await press(user, retryOf());
+        await toggle(user, 'docs-rebuild');
+        await toggle(user, 'docs-rebuild');
+        await press(user, retryOf());
+
+        expect(onSteer).toHaveBeenCalledTimes(1);
+    });
+
+    it('N1: re-arms Retry once the stage, retried, ran and failed again while its tree was folded', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const { rerender } = render(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+
+        await press(user, retryOf());
+
+        /* The person folds the tree while the retry runs; the host's updates come to the fleet. */
+        await toggle(user, 'docs-rebuild');
+        rerender(<RunFleet runs={runsWithCheck('running')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+        rerender(<RunFleet runs={runsWithCheck('failed')} now={T0} defaultOpenId="docs-rebuild" onSteer={onSteer} />);
+        await toggle(user, 'docs-rebuild');
+
+        expect(retryOf()).not.toHaveAttribute('aria-disabled');
+
+        await press(user, retryOf());
+
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+});

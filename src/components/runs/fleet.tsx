@@ -37,7 +37,7 @@ import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { CARD_BUDGET, RunTree, RunTreeKeepContext } from './run-tree';
+import { CARD_BUDGET, moveTurns, RunTree, RunTreeKeepContext } from './run-tree';
 import { BUTTON_FOCUS, useHandBackFocus } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 
@@ -497,6 +497,18 @@ export function RunFleet({
     const open = openKey === null ? null : (byKey.get(openKey) ?? null);
     const drawn = useMemo(() => drawnRuns(runs, view.shown, open?.key ?? null), [runs, view.shown, open]);
     const drawnKeys = useMemo(() => new Set(drawn.map(({ key }) => key)), [drawn]);
+    /* A folded run's kept turns move on with each update the fleet is given, as its tree is not there to see it; the open tree moves its own. */
+    const [keep] = useState(() => ({ answers: new Map(), steers: new Map(), turns: new Map() }));
+
+    useLayoutEffect(() => {
+        for (const [key, kept] of keep.turns) {
+            const item = byKey.get(key as string);
+
+            if (item !== undefined && key !== open?.key) {
+                keep.turns.set(key, moveTurns(kept, item.index));
+            }
+        }
+    }, [keep, byKey, open]);
     const hidden = runs.length - drawn.length;
 
     /*
@@ -531,7 +543,6 @@ export function RunFleet({
      | the first after none, are what was there, and are not told.
      */
     const [told, setTold] = useState('');
-    const [keep] = useState(() => ({ answers: new Map(), steers: new Map(), turns: new Map() }));
     const [sentFrom, setSentFrom] = useState<{ answer: string | null; steer: string | null }>({ answer: null, steer: null });
     const statuses = useRef<FleetStatuses | null>(null);
     const gathered = useRef<{ keys: string[]; timer?: ReturnType<typeof setTimeout> }>({ keys: [] });

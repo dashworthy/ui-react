@@ -419,6 +419,22 @@ type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
 
 export type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
 
+/** Each followed node's turn moved on where its steering group changed since (see `useTurns`); the same object when none did. */
+export function moveTurns(turns: Turns, index: RunIndex, groupOf: (node: RunNode | undefined) => 'stop' | 'retry' | null = (node) => steerGroup(node?.status)): Turns {
+    let of: Map<string, Turn> | null = null;
+
+    for (const [key, was] of turns.of) {
+        const group = groupOf(index.nodes.get(was.id as string)?.node);
+
+        if (!Object.is(group, was.group)) {
+            of ??= new Map(turns.of);
+            of.set(key, { ...was, group, turn: was.turn + 1 });
+        }
+    }
+
+    return of === null ? turns : { ...turns, of };
+}
+
 /**
  * How many times each node a retry went to has moved on since, for the
  * latch's targets: a card that goes from Retry to Stop and back (failed,
@@ -428,7 +444,7 @@ export type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
  * are followed, so each draw looks at a handful, and another run starts
  * with none.
  */
-function useTurns(index: RunIndex, runId: string, keep?: Map<unknown, Turns>): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
+function useTurns(index: RunIndex, runId: string, { keep }: { keep?: Map<unknown, Turns> } = {}): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
     const [stored, setTurns] = useState<Turns>(() => keep?.get(runId) ?? { runId, of: new Map() });
     let turns = stored;
 
@@ -436,19 +452,10 @@ function useTurns(index: RunIndex, runId: string, keep?: Map<unknown, Turns>): {
         turns = { runId, of: new Map() };
         setTurns(turns);
     } else {
-        let of: Map<string, Turn> | null = null;
+        const moved = moveTurns(turns, index);
 
-        for (const [key, was] of turns.of) {
-            const group = steerGroup(index.nodes.get(was.id as string)?.node.status);
-
-            if (!Object.is(group, was.group)) {
-                of ??= new Map(turns.of);
-                of.set(key, { ...was, group, turn: was.turn + 1 });
-            }
-        }
-
-        if (of !== null) {
-            turns = { runId, of };
+        if (moved !== turns) {
+            turns = moved;
             setTurns(turns);
         }
     }
@@ -1189,7 +1196,7 @@ export function RunTree({
     const keep = useContext(RunTreeKeepContext);
     const answers = useActionLatch<RunAnswer>(answerSaid, run.id, keep?.answers);
     const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id, keep?.steers);
-    const { turnOf, note } = useTurns(index, run.id, keep?.turns);
+    const { turnOf, note } = useTurns(index, run.id, { keep: keep?.turns });
     /* Each Stop is a target of its own, as no Stop is held: the latch only says which card a message is for. */
     const stops = useRef(0);
     const sendAnswer = answers.send;
