@@ -226,6 +226,21 @@ describe('useTurns, as the crew counts a Retry’s turns', () => {
         expect(result.current.turnOf(chartOf(run('running', 'other')))).toBe(0);
     });
 
+    it('follows what the groupOf in its options gives, as an answer follows the question asked', () => {
+        const asks = (reason: string) => indexRun(node('run', 'running', { children: [node('chart', 'needs-person', { reason })] }));
+        const question = (member: RunNode) => (member.status === 'needs-person' ? String(member.reason) : null);
+        const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id, { groupOf: question }), { initialProps: { index: asks('Ship it?') } });
+
+        act(() => {
+            result.current.note(chartOf(asks('Ship it?')));
+        });
+        rerender({ index: asks('Ship it?') });
+        expect(result.current.turnOf(chartOf(asks('Ship it?')))).toBe(0);
+
+        rerender({ index: asks('Ship it now?') });
+        expect(result.current.turnOf(chartOf(asks('Ship it now?')))).toBe(1);
+    });
+
     it('keeps its turns for a lead whose id is NaN, as the same run drawn again', () => {
         const nan = (status: RunStatus) => indexRun(node(Number.NaN as unknown as string, 'running', { children: [node('chart', status)] }));
         const { result, rerender } = renderHook(({ index }) => useTurns(index, index.root.id), { initialProps: { index: nan('failed') } });

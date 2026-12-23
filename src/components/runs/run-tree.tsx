@@ -421,6 +421,12 @@ type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
 /** What a node's turn follows by default: the steering button its status shows. */
 const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
 
+/** `useTurns`' options: an object, so that more can join them. */
+type TurnsOptions = {
+    /** What a node's turn follows, as a stable function: its steering by default, and for an answer, the question asked. */
+    groupOf?: (node: RunNode) => string | null;
+};
+
 /**
  * How many times each node a retry went to has moved on since, for the
  * latch's targets: a card that goes from Retry to Stop and back (failed,
@@ -430,14 +436,14 @@ const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
  * (a run drawn with no children as it reloads). Keyed by the id as it is.
  * Only nodes sent to are followed, so each draw looks at a handful, and
  * another run (another `runId`, compared with `Object.is`) starts with
- * none. `groupOf`, a stable function, says what a node's turn follows: its
+ * none. The options' `groupOf` says what a node's turn follows: its
  * steering by default, and a view may follow a gate's question with it
  * too. Shared by the run views that take a `RunIndex`: no entry exports it.
  */
 export function useTurns(
     index: RunIndex,
     runId: unknown,
-    groupOf: (node: RunNode) => string | null = retryGroup,
+    { groupOf = retryGroup }: TurnsOptions = {},
 ): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
     const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
     let turns = stored;
