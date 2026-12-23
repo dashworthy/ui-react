@@ -1189,10 +1189,10 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree`, `./time-split`, `./lanes` and the `./handoff` relay are built so far. The
-planned views, each its own entry taking the same shapes, are `./timeline` (a Gantt), `./sequence`,
-`./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
-shows answer and steering buttons only when the app passes their callbacks.
+one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay and the `./sequence`
+diagram are built so far. The planned views, each its own entry taking the same shapes, are
+`./timeline` (a Gantt), `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what
+its data holds, and shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
 
@@ -1430,6 +1430,109 @@ tell them apart. Every tick colour stands 3:1 or more against the page in both t
 - **Server rendering.** A server's clock is not the viewer's. Without `now`, a growing part shows
   the time counted so far until the page has hydrated; then it grows on the viewer's clock. Pass
   `now` to grow it on the server too.
+
+### Sequence
+
+```tsx
+import { SequenceDiagram } from '@dashworthy/ui-react/sequence';
+
+<SequenceDiagram sequence={sequence} label="Release notes for 4.2" />;
+```
+
+A sequence diagram: a column for each participant, with its lifeline, and a row for each message
+between them, in time order. A call is a solid arrow and a reply a dashed one; a failed message is
+crossed where it would have arrived, and one waiting on a person is amber. A frame boxes the
+messages sent in parallel (`par`), repeated (`loop`) or tried again (`retry`). Each row gives its
+time into the sequence, with the time of day on hover; a live message shows how long it has gone
+on, ticking each second, and its status, and any message shows its `detail`. A wide diagram
+scrolls sideways in its own box, each column at least 10rem.
+
+It takes a `RunSequence`: `participants` and `messages`.
+
+| `SequenceParticipant` | |
+| --- | --- |
+| `id`, `name` | |
+| `kind` | `person`, `worker` (a stage, an agent), `tool` (a command) or `external` (another run). Each has its own icon. A kind this library does not know is drawn with a neutral icon and its own name. |
+| `caption` | A word or two under the name. |
+| `description` | Given on hover and to a screen reader. |
+
+| `SequenceMessage` | |
+| --- | --- |
+| `id`, `label` | Ids are meant to be unique; of two messages with one id (a number and its string being one), the first is drawn, and a development build warns of the ids given twice, as the run tree does. A message with no label says none. |
+| `from`, `to` | Participants' ids; the same id twice for a message a participant sends itself, drawn as a loop. |
+| `kind` | `call` (the default) or `reply`. |
+| `replyTo` | The call a reply answers: a screen reader hears how long after its call it came. |
+| `at` | When it was sent. Rows are drawn in this order; one with no `at` stays after the message before it. |
+| `status` | `done` by default. `failed` is crossed, `needs-person` amber, and a live status ticks. |
+| `frames` | The frames round it, outermost first: `{ id, kind: 'parallel' \| 'loop' \| 'retry', label? }`. Adjacent messages that share a frame's `id` are boxed together. A message is drawn in its first 8, with a "+N frames" tag for the rest. |
+| `detail` | One line more: a command's output, a transition's reason. |
+
+| Prop | |
+| --- | --- |
+| `sequence` | The `RunSequence`. |
+| `onSelect` | Called with a message when its row is clicked, or on Enter or Space on its select button. Without it, rows are not selectable. |
+| `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
+| `id` | The run's id. Another id is another run: the buttons wait half a second again, and nothing sent is still waited on. |
+| `onAnswer` | Shows Approve and Reject on a message waiting on a person. A message takes one answer until the host moves it on or says it was not taken (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer was not taken, shown on that message, or over the diagram when it is not drawn. Set, or changed, after a press, it lets that message take an answer again. |
+| `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one, the run tree's own. Each takes one press until the host moves the message on or says it was not taken. |
+| `steerError` | The host's message on why the last Stop or Retry was not taken, shown as `answerError` is. Set, or changed, after a press, it lets Stop and Retry take a press again. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `label` | The diagram's accessible name; `Sequence` by default. |
+
+- **Participants left out.** A message that names an id no participant has still gets its two
+  ends, in one dashed Unknown column at the end that every such id shares; its words name each id.
+- **Size.** What the diagram draws grows with what it shows, not with what the host sends: the
+  lifelines are one layer behind the rows, the columns stop at 24 (the rest fold into one dashed
+  "N more" column), the rows at 2,000 with a "Show 2,000 more" button, and a message draws at most
+  8 frames. Frames that cross without nesting each take a depth of their own, the eighth at most.
+  A tick of the viewer's clock draws only the live rows again.
+- **Screen readers.** The rows are an ordered list of the messages in words, such as "Verify to
+  check-links, call: npm run links. 2:07:51 PM, 6m 38s in. Failed: exit code 1. In parallel: Verify
+  branches." The arrows, lifelines and frames are hidden from it. A legend under the diagram keys
+  the lines for a sighted reader.
+- **Statuses and kinds it does not know.** A message's status this library does not know is drawn
+  plainly, as the run tree draws one, with a muted line; a frame's kind it does not know is named
+  by its own name, cut at 40 characters.
+- **Text from the data.** Participants' names, captions and descriptions, messages' labels and
+  details and frames' labels are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a
+  right-to-left override in one does not reorder the words after it, and the bidirectional controls
+  and marks are left out of tooltips, labels and what a screen reader hears. A tooltip that joins
+  the host's text with the diagram's own words sets each part of the host's apart (U+2068 …
+  U+2069), as the run tree's do; accessible names do not. Text that is not a string is drawn as the
+  run tree draws it: a number as text, anything else as none, and a participant with no name by its
+  id. A participant, message or frame that is not an object with an id is left out, and a list that
+  is not an array is read as empty.
+- **Buttons.** Stop, Retry, Approve and Reject are guarded as the run tree's are (see
+  [Buttons](#buttons)): a pointer's click counts only once a button has stood half a second where it
+  is (since it appeared, its row moved, or the diagram's layout moved it), a key press at once, and
+  a message takes one answer and one steer until the host says it was not taken, the message moves
+  on, or another run comes.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
+  message shows no length, and without `timeZone` the times of day are written in UTC, until the
+  page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** Without `onSelect`, Tab reaches the diagram, and the arrow keys scroll it. With
+  `onSelect`, each row has a select button, named by the row's words and `aria-current` when
+  selected, beside the row's own buttons. The select buttons are one Tab stop: Down and Up move
+  through the rows, Home and End go to the first and last, Enter or Space selects, and Tab goes on
+  to the rows' buttons. When an answer or a steer moves a message on and its button goes, focus goes
+  back to the row. A focused row, or the diagram, has an outline of its own, inside the row, apart
+  from the selected row's solid outline of `--primary` outside it.
+- **Colour.** Every line, arrowhead, cross and frame stands 3:1 or more against the background, and
+  every text 4.5:1, in both themes. A running message's line is drawn in `--info-line`, and pulses
+  no fainter than 3:1; a failed one in `--destructive-foreground`; one waiting on a person in
+  `--warning-line`, the warning colour for a mark on the background (the time split's too); and one
+  stopped or not started with a thin muted line, not by fading it.
+- **Shadow roots.** Every border the diagram draws has a style of its own, and the selection, the
+  heads' shadow and the arrowheads set their own outline, box-shadow and translate, so it draws the
+  same in a shadow root, which sets none of Tailwind's `--tw-*` variables.
+
+To map a run: a transition is a call from one stage to the next, labelled with its route; a
+command run is a call to its command, answered by a reply with its result; a gate is a
+`needs-person` call to the person, answered once they answer; a wait on another run is a
+`waiting` call to that run; a parallel stage's messages share a `parallel` frame, and a loop back's
+visits a `loop` frame.
 
 ### Mapping your runs
 

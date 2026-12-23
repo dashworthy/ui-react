@@ -69,6 +69,10 @@
     "./handoff": {
       "types": "./dist/handoff.d.ts",
       "import": "./dist/handoff.js"
+    },
+    "./sequence": {
+      "types": "./dist/sequence.d.ts",
+      "import": "./dist/sequence.js"
     }
   },
   "files": [

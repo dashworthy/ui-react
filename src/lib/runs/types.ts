@@ -1,12 +1,13 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Four views are built so far: ./run-tree, which takes `RunNode`
+ * data holds. Five views are built so far: ./run-tree, which takes `RunNode`
  * and the types it holds, ./time-split, which takes `TimeSlice`s, ./lanes,
- * which takes `RunLane`s, and ./handoff, which takes a `RunRelay`. The other
- * views are planned, and each type below names the planned view it is for:
- * ./timeline (a Gantt) and ./sequence are planned, and so are ./branch-graph,
- * ./crew, ./fleet and ./inbox, which take `RunNode` too.
+ * which takes `RunLane`s, ./handoff, which takes a `RunRelay`, and ./sequence,
+ * which takes a `RunSequence`. The other views are planned, and each type
+ * below names the planned view it is for: ./timeline (a Gantt) is planned,
+ * and so are ./branch-graph, ./crew, ./fleet and ./inbox, which take
+ * `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -178,12 +179,12 @@ export type RunRelay = {
     handoffs: readonly RunHandoff[];
 };
 
-/* ./sequence, planned ------------------------------------------------------- */
+/* ./sequence --------------------------------------------------------------- */
 
-/** Who takes part in a sequence, for the planned sequence view: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
+/** Who takes part in a sequence: a person, a worker (a stage, an agent), a tool (a command), or something outside the run (another run). */
 export type SequenceParticipantKind = 'person' | 'worker' | 'tool' | 'external';
 
-/** A column of a sequence diagram, with its lifeline, for the planned sequence view. */
+/** A column of a sequence diagram, with its lifeline. */
 export type SequenceParticipant = {
     id: string;
     name: string;
@@ -192,7 +193,7 @@ export type SequenceParticipant = {
     description?: string | null;
 };
 
-/** A box drawn round adjacent messages, for the planned sequence view: sent at the same time, repeated, or tried again. */
+/** A box drawn round adjacent messages: sent at the same time, repeated, or tried again. */
 export type SequenceFrame = {
     id: string;
     kind: 'parallel' | 'loop' | 'retry';
@@ -200,7 +201,7 @@ export type SequenceFrame = {
 };
 
 /**
- * A row of a sequence diagram, for the planned sequence view: a call from one participant to another (or to
+ * A row of a sequence diagram: a call from one participant to another (or to
  * itself), or a reply to a call. `status` defaults to done: a failed message
  * is crossed, a needs-person one is amber, and a running call has no reply yet.
  */
@@ -219,7 +220,7 @@ export type SequenceMessage = {
     detail?: string | null;
 };
 
-/** A sequence diagram's participants and messages, for the planned sequence view. */
+/** A sequence diagram's participants and messages, for ./sequence. */
 export type RunSequence = {
     participants: readonly SequenceParticipant[];
     messages: readonly SequenceMessage[];
