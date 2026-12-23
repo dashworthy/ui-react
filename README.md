@@ -368,9 +368,11 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 | --- | --- |
 | `run` | The root step; its children are the steps. Null while it loads. |
 | `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable and their names are not buttons. |
-| `selectedId` | The selected step's id, when the app holds the selection (`null` for none). Without it, the timeline remembers the last step selected. |
-| `onAnswer` | Shows Approve and Reject on a gate that waits. |
-| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `selectedId` | The selected step's id, when the app holds the selection (`null` for none). It marks one step: the one the person selected when it has this id, else the run's own step with it, else the first earlier attempt's. Without it, the timeline remembers the last step selected. |
+| `onAnswer` | Shows Approve and Reject on a gate that waits. A gate takes one answer (see Gates below). |
+| `answerError` | Why the last answer sent was not taken: the host's message. It shows in an alert of its own beside that gate, and a value set or changed after the press lets the gate take an answer again. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…" and takes no other until the step's status or attempt changes, or a new `steerError` comes. |
+| `steerError` | Why the last Stop or Retry was not taken: the host's message. It shows in an alert of its own beside that step, and a value set or changed after the press lets Retry take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
 | `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
@@ -385,11 +387,13 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 - **Clock.** A live step's time ticks each second, and only the times draw again on a tick. When
   nothing is live, how long ago each step started moves on each half minute.
 - **Gates.** A gate that waits is in an amber box that says "Waiting for an answer", with its
-  question and, with `onAnswer`, Approve and Reject. A gate takes one answer: once one is
-  pressed, both buttons are disabled, and the one pressed says "Approving…" or "Rejecting…", until
-  the gate is answered or the step moves on. When `error` comes, or Try again is pressed, and the
-  gate still waits, the buttons work again. An answered gate shows Approved or Rejected, who
-  answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
+  question and, with `onAnswer`, Approve and Reject, named with the attempt from the second
+  ("Approve Deploy, attempt 2"). A gate takes one answer: once one is pressed, both buttons are
+  disabled, and the one pressed says "Approving…" or "Rejecting…". They stay so until the app
+  passes a new `answerError` (a value set or changed after the press), or the gate moves on to
+  another visit or attempt, or another run comes. A new run object for the same gate does not
+  count, and neither does `error`, Try again, or a change to the step's reason or the question.
+  An answered gate shows Approved or Rejected, who answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
   "Answered" with its text, cut to 40 characters, and an empty one is no answer, so the gate still
   waits. A `needs-person` step with no `gate` shows its `reason` as the question.
 - **Retries.** A step on a second or later attempt says "Attempt 2 of 3", and a button under it
@@ -404,14 +408,26 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
   its button saying how many more are nested, and opens one level at a time: React commits nested
   elements by recursion, so a chain drawn open overflows the stack a few hundred levels down.
 - **Live updates.** Map again whenever the run changes and pass the new run. The timeline keeps
-  what is open and selected by id, and does not scroll. Steps keep to the order they started, so a
-  step that arrives late with an earlier start goes in by its start, not at the end. A Stop,
-  Retry, Approve or Reject button that has just appeared, or whose step has just moved, takes a
-  pointer's click only once it has stood for half a second and been pressed since, so a click
-  meant for what was there before does not land on it; a key press is not delayed. A screen
-  reader hears each change of status, politely, but never a clock tick and nothing on the first
-  load: the first three changes that arrive together, each cut to 200 characters, and how many
-  more. A run with another id starts afresh, with nothing open, selected, pending or heard.
+  what is open and selected by each step's place in the run: its id among the run's own steps, or
+  its id and its earlier attempt's, never a bare id, so a step in an earlier attempt that shares an
+  id with a live one is apart from it. It does not scroll. Steps keep to the order they started,
+  so a step that arrives late with an earlier start goes in by its start, not at the end.
+- **Buttons that just appeared or moved.** Approve, Reject, Stop and Retry take a pointer's click
+  only when its press began half a second or more after the button appeared, or after it last
+  moved on the screen: when a step goes in above it, or one above grows or shrinks (sub-steps
+  that go in, a failure that goes, Show all). A press that began before a move never counts, so a
+  click meant for what was there before does not land on it. A click with no press on the button
+  before it, from the keyboard or a screen reader (Firefox's has no pointer events), counts at
+  once. The second click of a double click on Stop or Retry never counts.
+- **Screen readers** hear each change of status, politely, but never a clock tick and nothing on
+  the first load. Changes are gathered for a second and then told together, each step once, as
+  it then is: the first three, each cut to 200 characters, and how many more. A waiting gate that
+  asks again on its next visit or attempt says so, with its question ("Deploy asks again
+  (attempt 2): …").
+- **Another run.** A run with another id starts afresh, with nothing open, selected, pending or
+  heard, and its steps and buttons are drawn anew, so focus does not stay on the last run's
+  buttons. A gate's buttons are drawn anew too when its step's name changes, or another step
+  takes its id.
 - **Text from the data.** Names, captions, handoffs, questions, answers and reasons are each
   isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
   not reorder the words after it, and the bidirectional controls are left out of tooltips and
