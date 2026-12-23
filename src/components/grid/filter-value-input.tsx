@@ -12,6 +12,8 @@ type FilterValueInputProps = {
     /** Pressing Enter in a text box. */
     onSubmit?: () => void;
     disabled?: boolean;
+    /** A text box's hint while it is empty: "Value" unless given, as for a value the box cannot hold as text. */
+    placeholder?: string;
 };
 
 /**
@@ -19,7 +21,7 @@ type FilterValueInputProps = {
  * number, date or text box otherwise. A floating field takes a date or a
  * rolling "N days ago", kept as `-N days`, which the server resolves.
  */
-export function FilterValueInput({ type, raw, onChange, onSubmit, disabled }: FilterValueInputProps) {
+export function FilterValueInput({ type, raw, onChange, onSubmit, disabled, placeholder = 'Value' }: FilterValueInputProps) {
     const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing && onSubmit) {
             event.preventDefault();
@@ -90,7 +92,7 @@ export function FilterValueInput({ type, raw, onChange, onSubmit, disabled }: Fi
     return (
         <Input
             type={type === 'number' ? 'number' : type === 'date' || type === 'datetime' ? 'date' : 'text'}
-            placeholder="Value"
+            placeholder={placeholder}
             aria-label="Filter value"
             value={raw}
             disabled={disabled}

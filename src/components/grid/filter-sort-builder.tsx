@@ -16,6 +16,8 @@ import {
     updateCondition,
 } from '../../lib/grid/filter-sort-draft';
 import type { DraftSet } from '../../lib/grid/filter-sort-draft';
+import { operatorsFor } from '../../lib/grid/filter-operators';
+import { describeValue } from '../../lib/grid/filter-value';
 import type { FloatingFilterSchema, GridColumnSchema } from '../../lib/grid/types';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
@@ -70,7 +72,7 @@ export function FilterSortBuilder({
     const headerOf = (field: string) => fieldsByKey.get(field)?.header ?? columns.find((c) => c.field === field)?.header ?? field;
 
     const [tab, setTab] = useState(initialTab);
-    const [draft, setDraft] = useState<DraftSet[]>(() => draftOf(value.filterSets));
+    const [draft, setDraft] = useState<DraftSet[]>(() => draftOf(value.filterSets, undefined, schema));
     const sortManager = useSortManager({
         initialSorts: value.sorts.map((sort) => ({ field: sort.field, operator: sort.sort_operator })),
     });
@@ -277,7 +279,7 @@ export function FilterSortBuilder({
                                                             <SelectValue placeholder="Operator" />
                                                         </SelectTrigger>
                                                         <SelectContent>
-                                                            {(field?.operators ?? []).map((operator) => (
+                                                            {operatorsFor(field?.operators ?? [], condition.operator).map((operator) => (
                                                                 <SelectItem key={operator} value={operator}>
                                                                     {operator}
                                                                 </SelectItem>
@@ -288,6 +290,7 @@ export function FilterSortBuilder({
                                                         <FilterValueInput
                                                             type={field?.type ?? 'text'}
                                                             raw={condition.raw}
+                                                            placeholder={condition.kept ? describeValue(condition.kept.value) : undefined}
                                                             disabled={!field}
                                                             onChange={(raw) =>
                                                                 setDraft((current) =>

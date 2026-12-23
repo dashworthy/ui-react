@@ -258,6 +258,93 @@ describe('ManagedDataGrid quick filter', () => {
     });
 });
 
+/*
+ | A chip whose filter holds null (People's "No role", in [null]; Projects'
+ | "Mine", notIn [null]) goes through the grid's own editors: the column's
+ | popover and Advanced keep it while its condition is not edited. Active is
+ | the control, whose value the editors show as text.
+ */
+describe.each([
+    ['Active', FilterOperator.In, ['active']],
+    ['No status', FilterOperator.In, [null]],
+    ['Any status', FilterOperator.NotIn, [null]],
+] as const)('a pressed chip in the editors (%s)', (name, operator, value) => {
+    async function pressedChip() {
+        const grid = renderGrid({ search: undefined });
+
+        await screen.findByText(SAMPLE_PEOPLE[0]);
+        await grid.user.click(chip(name));
+        await waitFor(() => expect(grid.lastBody().filter_sets).toEqual([chipSet(operator, value)]));
+
+        return grid;
+    }
+
+    it('lets Advanced apply another change, keeping the chip', async () => {
+        const { lastBody, user } = await pressedChip();
+
+        await user.click(screen.getByRole('button', { name: /advanced \(1\)/i }));
+        const sheet = await screen.findByRole('dialog', { name: /advanced filter and sort/i });
+
+        expect(within(sheet).queryByRole('status')).toBeNull();
+        expect(within(sheet).getByRole('combobox', { name: 'Filter operator' })).toHaveTextContent(operator);
+        expect(within(sheet).getByRole('textbox', { name: 'Filter value' })).toHaveAttribute(
+            'placeholder',
+            value[0] === null ? '(none)' : 'Value',
+        );
+
+        await user.click(within(sheet).getByRole('radio', { name: /sort/i }));
+        await user.click(within(sheet).getByRole('combobox', { name: 'Sort by field' }));
+        await user.click(await screen.findByRole('option', { name: 'Name' }));
+        await user.click(within(sheet).getByRole('button', { name: /^sort$/i }));
+        await user.click(within(sheet).getByRole('button', { name: 'Apply' }));
+
+        await waitFor(() => expect(lastBody().sorts).toEqual([{ field: 'column_name', sort_operator: 'asc' }]));
+        expect(lastBody().filter_sets).toEqual([chipSet(operator, value)]);
+        expect(pressed()).toEqual([name]);
+    });
+
+    it("keeps the chip when its column's popover is applied unchanged, showing its operator and value", async () => {
+        const { lastBody, user } = await pressedChip();
+        const before = lastBody();
+
+        await user.click(screen.getByRole('button', { name: 'Filter Status' }));
+
+        expect(await screen.findByRole('combobox', { name: 'Filter operator' })).toHaveTextContent(operator);
+        expect(screen.getByRole('textbox', { name: 'Filter value' })).toHaveAttribute(
+            'placeholder',
+            value[0] === null ? '(none)' : 'Value',
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+        expect(pressed()).toEqual([name]);
+        expect(lastBody().filter_sets).toEqual(before.filter_sets);
+    });
+
+    it("replaces the chip's filter once its condition is edited in the popover", async () => {
+        const { lastBody, user } = await pressedChip();
+
+        await user.click(screen.getByRole('button', { name: 'Filter Status' }));
+        await user.clear(await screen.findByRole('textbox', { name: 'Filter value' }));
+        await user.type(screen.getByRole('textbox', { name: 'Filter value' }), 'invited');
+        await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+        await waitFor(() => expect(lastBody().filter_sets).toEqual([chipSet(operator, ['invited'])]));
+        expect(pressed()).toEqual(operator === FilterOperator.In ? ['Invited'] : []);
+    });
+
+    it("drops the chip's filter when its condition is removed in the popover", async () => {
+        const { lastBody, user } = await pressedChip();
+
+        await user.click(screen.getByRole('button', { name: 'Filter Status' }));
+        await user.click(await screen.findByRole('button', { name: 'Remove filter' }));
+        await user.click(screen.getByRole('button', { name: 'Apply' }));
+
+        await waitFor(() => expect(lastBody().filter_sets).toEqual([]));
+        expect(pressed()).toEqual(['All']);
+    });
+});
+
 /** Waits out the timers Radix moves focus in. */
 const settle = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 

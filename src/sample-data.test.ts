@@ -161,6 +161,7 @@ const LABELS = [
     'Accepted At', // chart-days.test.ts: a date range's field
     'Filter Name', // column-filter.test.tsx, managed-data-grid.advanced.test.tsx: a column's filter button
     'Filter Role', // managed-data-grid.advanced.test.tsx: a column's filter button
+    'Filter Status', // managed-data-grid.quick-filter.test.tsx: a column's filter button
     'Remove Name', // filter-sort-builder.test.tsx: a sort's remove button
     'Move Logins', // filter-sort-builder.test.tsx: a sort's move button
     'Match Any', // filter-set-editor.test.tsx: a filter set's match option

@@ -292,8 +292,13 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   Pressing the pressed chip goes back to that option. The chip pressed follows the field's filter:
   when the popover sets a filter no chip names, no chip is pressed. The chips are one Tab stop,
   and the arrow keys, Home and End move between them.
+- A chip's filter that a text box cannot hold, such as `in [null]` or `notIn [null]`, goes through
+  the column's popover and Advanced unchanged: each lists the chip's operator even when the
+  column's type does not offer it, shows the value as a hint (`(none)` for null), and keeps it as
+  it is until that condition is edited.
 - **`rowActions`** adds a last column, pinned right, with a ⋯ button on each row, named
-  "Actions for" and `rowLabel(row)` (the row's key without `rowLabel`). Its menu lists the items
+  "Actions for" and `rowLabel(row)` (the row's key without `rowLabel`, or when it gives no text
+  or blank text). Its menu lists the items
   `rowActions(row)` gives when it opens, and each item's `run` gets the row. A `destructive` item
   takes the destructive colour, set off by a separator. A click or a key in the menu never opens
   the row (`onRowClick`) or selects it.

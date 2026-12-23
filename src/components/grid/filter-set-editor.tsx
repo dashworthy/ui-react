@@ -1,10 +1,16 @@
 import { Plus, X } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import {
     defaultOperatorFor,
     OPERATORS_BY_TYPE,
+    operatorsFor,
 } from '../../lib/grid/filter-operators';
-import { parseValue, toRaw } from '../../lib/grid/filter-value';
+import {
+    describeValue,
+    parseValue,
+    showsValue,
+    toRaw,
+} from '../../lib/grid/filter-value';
 import type { ColumnFilterSet, GridColumnSchema } from '../../lib/grid/types';
 import { Button } from '../button';
 import { CardFooter, CardHeader } from '../card';
@@ -29,6 +35,10 @@ type FilterSetEditorProps = {
  * useFilterSetBuilder. Draft condition values are raw strings; they are parsed
  * on Apply. The builder is seeded once at mount from `value` — the wrapper
  * remounts this on each popover open, which is what discards abandoned edits.
+ *
+ * A committed value the text box cannot show (see `showsValue`), such as a
+ * quick filter's `[null]`, is kept on its condition and applied again as it
+ * was until that condition is edited; its box shows it in words as a hint.
  */
 export function FilterSetEditor({
     column,
@@ -62,17 +72,50 @@ export function FilterSetEditor({
         initialFilters,
     });
 
+    // The committed values the box cannot show, by the id the builder gave each seeded condition.
+    const [kept] = useState(
+        () =>
+            new Map(
+                filters.flatMap((f, index) => {
+                    const seed = value?.filters[index];
+
+                    return seed && !showsValue(seed, column.type)
+                        ? [[f.id, seed.value] as const]
+                        : [];
+                }),
+            ),
+    );
+    // The seeded conditions edited since: they send what their box holds.
+    const [edited, setEdited] = useState<ReadonlySet<string>>(new Set());
+    const keptFor = (id: string) =>
+        edited.has(id) || !kept.has(id) ? undefined : { value: kept.get(id) };
+
+    const edit = (
+        id: string,
+        patch: { operator?: FilterOperator; value?: string },
+    ) => {
+        setEdited((current) => new Set(current).add(id));
+        updateFilter(id, patch);
+    };
+
     const apply = () => {
-        const conditions = filters
-            .filter((f) => String(f.value ?? '').trim() !== '')
-            .map((f) => ({
-                operator: f.operator,
-                value: parseValue(
-                    String(f.value ?? ''),
-                    f.operator,
-                    column.type,
-                ),
-            }));
+        const conditions = filters.flatMap((f) => {
+            const held = keptFor(f.id);
+            const raw = String(f.value ?? '');
+
+            if (held) {
+                return [{ operator: f.operator, value: held.value }];
+            }
+
+            return raw.trim() === ''
+                ? []
+                : [
+                      {
+                          operator: f.operator,
+                          value: parseValue(raw, f.operator, column.type),
+                      },
+                  ];
+        });
 
         onApply(
             conditions.length === 0
@@ -93,7 +136,7 @@ export function FilterSetEditor({
         if (filters.length > 1) {
             removeFilter(id);
         } else {
-            updateFilter(id, { value: '' });
+            edit(id, { value: '' });
         }
     };
 
@@ -133,7 +176,7 @@ export function FilterSetEditor({
                                 <Select
                                     value={f.operator}
                                     onValueChange={(next) =>
-                                        updateFilter(f.id, {
+                                        edit(f.id, {
                                             operator: next as FilterOperator,
                                         })
                                     }
@@ -146,7 +189,10 @@ export function FilterSetEditor({
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
-                                        {operators.map((op) => (
+                                        {operatorsFor(
+                                            operators,
+                                            f.operator,
+                                        ).map((op) => (
                                             <SelectItem key={op} value={op}>
                                                 {op}
                                             </SelectItem>
@@ -167,9 +213,12 @@ export function FilterSetEditor({
                             <FilterValueInput
                                 type={column.type}
                                 raw={String(f.value ?? '')}
-                                onChange={(raw) =>
-                                    updateFilter(f.id, { value: raw })
+                                placeholder={
+                                    keptFor(f.id)
+                                        ? describeValue(keptFor(f.id)?.value)
+                                        : undefined
                                 }
+                                onChange={(raw) => edit(f.id, { value: raw })}
                                 onSubmit={apply}
                             />
                         </div>
