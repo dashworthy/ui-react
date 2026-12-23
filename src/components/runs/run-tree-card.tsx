@@ -10,7 +10,7 @@ import {
     formatTokens,
 } from '../../lib/runs/format';
 import { RunStatusBadge, statusAccentClass } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { spanMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import { spanAt } from '../../lib/runs/tree';
@@ -109,7 +109,7 @@ function visitText(node: RunNode): string | null {
  */
 export function cardDescriptionIds(entry: RunIndexEntry, hasNow: boolean, idBase: string): string {
     return [
-        entry.node.caption ? 'caption' : null,
+        dataText(entry.node.caption) !== '' ? 'caption' : null,
         visitText(entry.node) !== null ? 'visit' : null,
         showsTime(entry.span, hasNow) ? 'time' : null,
         'details',
@@ -147,7 +147,7 @@ function LiveTime({ parts, ...shown }: { parts: SpanParts; whole: boolean; idBas
 export type RunTreeCardProps = {
     /** The card's node in the run's index: the node, and its whole subtree's time and totals. */
     entry: RunIndexEntry;
-    /** The name of the node that gave this one its handoff, when it is in the tree. */
+    /** The name of the node that gave this one its handoff (see `nodeName`), when it is in the tree. */
     giverName: string | null;
     /** Prefix of the ids the tree item's description points at. */
     idBase: string;
@@ -182,6 +182,10 @@ export function RunTreeCard({
     children,
 }: RunTreeCardProps) {
     const { node, totals } = entry;
+    /* Text from the data, as text whatever the host sent (see `dataText`): a card with no name shows its id. */
+    const name = nodeName(node);
+    const caption = dataText(node.caption);
+    const activity = dataText(node.activity);
     /* A card with children shows its whole branch's time and totals; a leaf's are its own. */
     const whole = entry.children.length > 0;
     const usage = [
@@ -189,10 +193,10 @@ export function RunTreeCard({
         totals.tokens !== null ? `${formatTokens(totals.tokens)} tokens` : null,
     ].filter((part): part is string => part !== null);
     const visit = visitText(node);
-    const tools = node.tools ?? [];
+    const tools = Array.isArray(node.tools) ? node.tools.map(dataText).filter((tool) => tool !== '') : [];
     const toolsShown = tools.slice(0, TOOLS_SHOWN);
     const handoff = node.handoff;
-    const handoffText = handoff?.text ?? null;
+    const handoffText = dataText(handoff?.text) || null;
     const fixedSpan = entry.span.live ? null : spanAt(entry.span, 0);
 
     return (
@@ -211,12 +215,12 @@ export function RunTreeCard({
         >
             <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium" title={plainText(node.name)}>
-                        <Isolated>{node.name}</Isolated>
+                    <p className="truncate font-medium" title={plainText(name)}>
+                        <Isolated>{name}</Isolated>
                     </p>
-                    {node.caption ? (
+                    {caption ? (
                         <p id={`${idBase}-caption`} className="truncate text-xs text-muted-foreground">
-                            <Isolated>{node.caption}</Isolated>
+                            <Isolated>{caption}</Isolated>
                         </p>
                     ) : null}
                 </div>
@@ -237,20 +241,19 @@ export function RunTreeCard({
             </div>
 
             <div id={`${idBase}-details`}>
-                {node.activity ? (
-                    <p
-                        data-part="activity"
-                        title={plainText(node.activity)}
-                        className="mt-2 truncate text-xs text-muted-foreground"
-                    >
-                        <Isolated>{node.activity}</Isolated>
+                {activity ? (
+                    <p data-part="activity" title={plainText(activity)} className="mt-2 truncate text-xs text-muted-foreground">
+                        <Isolated>{activity}</Isolated>
                     </p>
                 ) : null}
 
                 {handoff && (handoffText || giverName) ? (
                     <p
                         data-part="handoff"
-                        title={plainText([giverName, handoffText].filter(Boolean).join(': '))}
+                        title={[giverName, handoffText]
+                            .filter((part): part is string => Boolean(part))
+                            .map((part) => isolate(plainText(part)))
+                            .join(': ')}
                         className="mt-1 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
                     >
                         <CornerDownRightIcon aria-hidden="true" className="size-3 shrink-0" />
@@ -283,7 +286,7 @@ export function RunTreeCard({
                     <ul
                         data-part="tools"
                         aria-label="Tools"
-                        title={plainText(tools.join(', '))}
+                        title={tools.map((tool) => isolate(plainText(tool))).join(', ')}
                         className="mt-2 flex flex-wrap gap-1"
                     >
                         {toolsShown.map((tool, index) => (

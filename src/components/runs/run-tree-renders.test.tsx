@@ -61,4 +61,19 @@ describe('RunTree’s work on a tick and on a focus move', () => {
         expect(screen.getByRole('treeitem', { name: /^Collect,/ })).toHaveFocus();
         expect(drawn.mock.calls.length).toBeLessThanOrEqual(2);
     });
+
+    /*
+     | Folding is decided as each card draws, but what folds a branch by
+     | default stays the same object while it holds the same branches, so a
+     | fold draws again only the card folded.
+     */
+    it('draws again only the card whose branch is folded', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} />);
+
+        drawn.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: /^Fold Draft,/ }));
+
+        expect(screen.getByRole('treeitem', { name: /^Draft,/ })).toHaveAttribute('aria-expanded', 'false');
+        expect(drawn.mock.calls.length).toBeLessThanOrEqual(1);
+    });
 });

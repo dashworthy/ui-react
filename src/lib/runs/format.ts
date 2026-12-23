@@ -62,12 +62,34 @@ const clockFormatters: Record<ClockKind, Map<string, Intl.DateTimeFormat>> = {
     day: new Map(),
 };
 
+/** How many spellings of a zone are remembered (see `zoneSpellings`). */
+const SPELLINGS_KEPT = 32;
+
+/*
+ | The zone each of the last 32 spellings written resolves to, when it is
+ | spelt another way (`US/Eastern`, `america/new_york`): writing it again
+ | finds its formatter without making one to resolve it. The oldest goes
+ | first, so the map stays small however many spellings come. A zone the
+ | browser does not know is not remembered.
+ */
+const zoneSpellings = new Map<string, string>();
+
+function rememberSpelling(spelling: string, zone: string): void {
+    zoneSpellings.delete(spelling);
+    zoneSpellings.set(spelling, zone);
+
+    if (zoneSpellings.size > SPELLINGS_KEPT) {
+        zoneSpellings.delete(zoneSpellings.keys().next().value!);
+    }
+}
+
 /** The viewer's own zone, as it resolved when first written in: a page keeps it, as it kept the formatter. */
 let viewerZone: string | undefined;
 
 function clockFormatter(kind: ClockKind, timeZone: string | undefined): Intl.DateTimeFormat {
     const kept = clockFormatters[kind];
-    const known = kept.get(timeZone ?? viewerZone ?? '');
+    const asked = timeZone ?? viewerZone ?? '';
+    const known = kept.get(asked) ?? kept.get(zoneSpellings.get(asked) ?? '');
 
     if (known !== undefined) {
         return known;
@@ -86,6 +108,8 @@ function clockFormatter(kind: ClockKind, timeZone: string | undefined): Intl.Dat
 
     if (timeZone === undefined) {
         viewerZone ??= zone;
+    } else if (timeZone !== zone) {
+        rememberSpelling(timeZone, zone);
     }
 
     kept.set(zone, formatter);
@@ -100,8 +124,9 @@ const NARROW_SPACE = /\u202f/g;
  * The time of day of an epoch moment, with seconds (`2:03:07 PM`), in
  * `timeZone` (pass the adapter's `timezone`), the viewer's own zone without
  * one, and UTC for an empty zone or one the browser does not know, as the
- * grid shows its moments. Nothing for a number that is no moment, past what
- * a Date holds, rather than throw.
+ * grid shows its moments. A zone spelt another way than it resolves to
+ * makes its formatter once, not on every call. Nothing for a number that is
+ * no moment, past what a Date holds, rather than throw.
  */
 export function formatClockTime(ms: number, timeZone?: string): string {
     return isMomentMs(ms) ? clockFormatter('time', timeZone).format(ms).replace(NARROW_SPACE, ' ') : '';

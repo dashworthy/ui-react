@@ -84,8 +84,9 @@ export function DateRangeFilter({
                         <Button
                             variant="outline"
                             size="sm"
+                            // A field, not a button: it draws the form controls' border, and focuses as they do.
                             className={cn(
-                                'w-full justify-start font-normal',
+                                'w-full justify-start border-control font-normal focus-visible:border-primary',
                                 isSet ? 'pr-8' : 'text-muted-foreground',
                             )}
                         >

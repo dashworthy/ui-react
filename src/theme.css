@@ -1,6 +1,6 @@
 @import 'tw-animate-css';
 
-/* This folder when used from source, and the built components once installed from npm. */
+/* This folder when used from source, and the built components once an app installs the package from this git repository. */
 @source './';
 @source '../dist';
 
@@ -64,6 +64,8 @@
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
+    /* A form control's border: 3:1 against the page and the control's fill (WCAG 1.4.11). */
+    --color-control: var(--control, var(--muted-foreground));
 
     --color-chart-1: var(--chart-1);
     --color-chart-2: var(--chart-2);
@@ -79,6 +81,17 @@
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-ring: var(--sidebar-ring);
+
+    /* Docs (the ./docs entry): an article's ink, text, accent, page and lines. */
+    --color-docs-ink: var(--docs-ink);
+    --color-docs-body: var(--docs-body);
+    --color-docs-accent: var(--docs-accent);
+    --color-docs-surface: var(--docs-surface);
+    --color-docs-page: var(--docs-page);
+    --color-docs-line: var(--docs-line);
+    --color-docs-terminal: var(--docs-terminal);
+    --color-docs-terminal-bar: var(--docs-terminal-bar);
+    --font-docs-heading: var(--docs-font-heading);
 }
 
 :root {
@@ -108,6 +121,7 @@
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
+    --control: oklch(0.556 0 0);
     --ring: oklch(0.87 0 0);
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
@@ -123,6 +137,26 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.87 0 0);
+}
+
+/*
+ * The docs components' colours. They are drawn light, so .dark leaves them
+ * as they are. Override them in your own :root, such as --docs-accent for a
+ * site's brand colour. They are set on :host too, as Tailwind sets its theme,
+ * so a shadow root that holds this CSS has them; there, override them on the
+ * host element.
+ */
+:root,
+:host {
+    --docs-ink: #0a2540;
+    --docs-body: #425466;
+    --docs-accent: #4f46e5;
+    --docs-surface: #f6f9fc;
+    --docs-page: #fbfbfa;
+    --docs-line: #e3e8ee;
+    --docs-terminal: #0b1324;
+    --docs-terminal-bar: #111b2e;
+    --docs-font-heading: var(--font-sans);
 }
 
 .dark {
@@ -152,6 +186,7 @@
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.269 0 0);
     --input: oklch(0.269 0 0);
+    --control: oklch(0.708 0 0);
     --ring: oklch(0.439 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);

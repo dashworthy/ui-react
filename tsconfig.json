@@ -5,6 +5,7 @@
     "moduleResolution": "Bundler",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
+    "allowJs": true,
     "strict": true,
     "isolatedModules": true,
     "esModuleInterop": true,
@@ -22,9 +23,10 @@
       "@dashworthy/ui-react/grid": ["./src/grid.ts"],
       "@dashworthy/ui-react/widgets": ["./src/widgets.ts"],
       "@dashworthy/ui-react/headless": ["./src/headless.ts"],
+      "@dashworthy/ui-react/docs": ["./src/docs.ts"],
       "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"],
       "@dashworthy/ui-react/time-split": ["./src/time-split.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "scripts"]
 }
