@@ -26,6 +26,7 @@
       "@dashworthy/ui-react/docs": ["./src/docs.ts"],
       "@dashworthy/ui-react/code": ["./src/code.ts"],
       "@dashworthy/ui-react/diff": ["./src/diff.ts"],
+      "@dashworthy/ui-react/branch-graph": ["./src/branch-graph.ts"],
       "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"],
       "@dashworthy/ui-react/time-split": ["./src/time-split.ts"],
       "@dashworthy/ui-react/timeline": ["./src/timeline.ts"]

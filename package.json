@@ -54,6 +54,10 @@
     },
     "./theme.css": "./src/theme.css",
     "./docs.css": "./src/docs.css",
+    "./branch-graph": {
+      "types": "./dist/branch-graph.d.ts",
+      "import": "./dist/branch-graph.js"
+    },
     "./run-tree": {
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"

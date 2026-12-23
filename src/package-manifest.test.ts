@@ -56,6 +56,13 @@ describe('package manifest', () => {
         expect(manifest.exports['./diff']).toEqual({ types: './dist/diff.d.ts', import: './dist/diff.js' });
     });
 
+    it('maps the branch-graph entry to its built files', () => {
+        expect(manifest.exports['./branch-graph']).toEqual({
+            types: './dist/branch-graph.d.ts',
+            import: './dist/branch-graph.js',
+        });
+    });
+
     it('maps the run-tree entry to its built files', () => {
         expect(manifest.exports['./run-tree']).toEqual({
             types: './dist/run-tree.d.ts',
@@ -152,6 +159,7 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built).toContain('src/versions.ts');
+        expect(built).toContain('src/branch-graph.ts');
         expect(built).toContain('src/run-tree.ts');
         expect(built).toContain('src/time-split.ts');
         expect(built).toContain('src/lanes.ts');
