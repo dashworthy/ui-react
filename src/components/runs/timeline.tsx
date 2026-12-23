@@ -5,7 +5,7 @@ import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react';
 import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
 import { isKnownStatus, isLive, statusBadgeVariant, statusIcon, statusLabel, statusRank } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { cutText, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import {
@@ -103,6 +103,10 @@ const INDENT_PX = 16;
 const STICKY_LABEL_GAP_PX = 6;
 /** The Now marker's width: it is kept this far, halved, inside either end of the axis. */
 const NOW_MARKER_PX = 32;
+/** The most rows drawn at first, in reading order, and the most a press of "Show more" adds. */
+export const ROW_BUDGET = 2_000;
+/** The most of a reason a tooltip holds; the popover a tap opens, and the bar's description, hold all of it. */
+const TOOLTIP_REASON_CHARACTERS = 280;
 
 /*
  | Each bar's colours: whole class names, so Tailwind finds them in this
@@ -138,6 +142,8 @@ const BAR_FOCUS =
 
 /** A bar as the index holds it: its part, when it ran apart from now, and its place among the timeline's bars. */
 type IndexedBar = {
+    /** Its id as text: a number from the data is held as its text. */
+    id: string;
     bar: RunPart;
     start: number;
     /** Its end; null while it is live, or when it ended without one. */
@@ -187,6 +193,10 @@ type RowIndex = {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
+/** A row's or a bar's id as the timeline holds it: a string, or a finite number as its text; null for anything else. */
+const idOf = (value: unknown): string | null =>
+    typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : null;
+
 /** The more urgent of two, the first found of two alike. */
 const moreUrgent = (one: Urgent | null, other: Urgent | null): Urgent | null =>
     one === null ? other : other === null ? one : other.rank < one.rank || (other.rank === one.rank && other.order < one.order) ? other : one;
@@ -224,13 +234,14 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
 
     while (stack.length > 0) {
         const { row, parent, level } = stack.pop()!;
+        const id = isObject(row) ? idOf(row.id) : null;
 
-        if (!isObject(row) || typeof row.id !== 'string') {
+        if (!isObject(row) || id === null) {
             continue;
         }
 
-        if (entries.has(row.id)) {
-            duplicates.rows.push(row.id);
+        if (entries.has(id)) {
+            duplicates.rows.push(id);
             continue;
         }
 
@@ -239,18 +250,20 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
         let live = false;
 
         for (const bar of Array.isArray(row.bars) ? (row.bars as unknown[]) : []) {
-            if (!isObject(bar) || typeof bar.id !== 'string') {
+            const barId = isObject(bar) ? idOf(bar.id) : null;
+
+            if (!isObject(bar) || barId === null) {
                 continue;
             }
 
-            if (barRows.has(bar.id)) {
-                duplicates.bars.push(bar.id);
+            if (barRows.has(barId)) {
+                duplicates.bars.push(barId);
                 continue;
             }
 
             const part = bar as RunPart;
 
-            barRows.set(part.id, row.id);
+            barRows.set(barId, id);
             urgent = moreUrgent(urgent, { status: part.status, rank: statusRank(part.status), order: order.length });
 
             const start = toMs(part.start);
@@ -265,7 +278,7 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
             const end = toMs(part.end);
             const runs = end === null && isLive(part.status);
 
-            bars.push({ bar: part, start, end: end === null ? null : Math.max(end, start), live: runs, serial: ordinal });
+            bars.push({ id: barId, bar: part, start, end: end === null ? null : Math.max(end, start), live: runs, serial: ordinal });
             live ||= runs;
             first = Math.min(first, start);
             last = Math.max(last, end === null ? start : Math.max(end, start));
@@ -274,7 +287,7 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
         bars.sort((a, b) => a.start - b.start);
 
         const entry: RowEntry = {
-            id: row.id,
+            id,
             row: row as TimelineRow,
             name: typeof row.name === 'string' ? row.name : String(row.name ?? ''),
             parent,
@@ -288,21 +301,21 @@ function indexRows(rows: readonly TimelineRow[]): RowIndex {
             live,
         };
 
-        entries.set(row.id, entry);
+        entries.set(id, entry);
         order.push(entry);
-        own.set(row.id, urgent);
+        own.set(id, urgent);
 
         if (live) {
-            liveRows.push(row.id);
+            liveRows.push(id);
         }
 
         if (parent === null) {
-            roots.push(row.id);
+            roots.push(id);
         } else {
-            entries.get(parent)!.children.push(row.id);
+            entries.get(parent)!.children.push(id);
         }
 
-        push(row.children, row.id, level + 1);
+        push(row.children, id, level + 1);
     }
 
     const number = (ids: string[]) =>
@@ -365,6 +378,8 @@ function shownRows(index: RowIndex, collapsed: ReadonlySet<string>): string[] {
 
 /** A bar drawn on the axis: its part, when it ran as of now, its lane on its row, and its place for a DOM id. */
 type DrawnBar = {
+    /** Its id as text (see `IndexedBar`). */
+    id: string;
     bar: RunPart;
     span: RunSpan;
     lane: number;
@@ -396,6 +411,7 @@ function packRows(index: RowIndex, minLength: number): ReadonlyMap<string, RowBa
         packed.set(id, {
             lanes: count,
             bars: entry.bars.map((bar, i) => ({
+                id: bar.id,
                 bar: bar.bar,
                 span: { start: bar.start, end: bar.live ? bar.start : bar.end, live: bar.live },
                 lane: lanes[i],
@@ -484,9 +500,26 @@ function timesText(span: RunSpan, moment: MomentWriter, hasNow: boolean): string
         : `${from} to ${moment(span.end)}, ${formatDuration(span.end - span.start)}`;
 }
 
-/** A bar's details, in its tooltip and the popover a tap opens: its name, its status, when it ran and how long, and why it failed or what it asks. */
-function BarDetails({ drawn, moment, hasNow }: { drawn: DrawnBar; moment: MomentWriter; hasNow: boolean }) {
+/**
+ * A bar's details, in its tooltip and the popover a tap opens: its name, its
+ * status, when it ran and how long, and why it failed or what it asks. The
+ * reason is cut to `reasonCharacters` when given, as a tooltip does not
+ * scroll; it wraps anywhere, as a command's output may have no spaces.
+ */
+function BarDetails({
+    drawn,
+    moment,
+    hasNow,
+    reasonCharacters,
+}: {
+    drawn: DrawnBar;
+    moment: MomentWriter;
+    hasNow: boolean;
+    reasonCharacters?: number;
+}) {
     const { bar, span } = drawn;
+    const reason =
+        reasonCharacters !== undefined && typeof bar.reason === 'string' ? cutText(bar.reason, reasonCharacters) : bar.reason;
     const from = `From ${moment(span.start)}`;
     const when = span.live ? `${from}, still going` : span.end === null ? `${from}, end not known` : `${from} to ${moment(span.end)}`;
 
@@ -500,9 +533,9 @@ function BarDetails({ drawn, moment, hasNow }: { drawn: DrawnBar; moment: Moment
             {span.end !== null && (hasNow || !span.live) ? (
                 <p className="tabular-nums">{formatDuration(span.end - span.start)}</p>
             ) : null}
-            {bar.reason ? (
-                <p className="max-w-xs whitespace-normal opacity-80">
-                    <Isolated>{bar.reason}</Isolated>
+            {reason ? (
+                <p className="max-w-xs whitespace-normal opacity-80 [overflow-wrap:anywhere]">
+                    <Isolated>{reason}</Isolated>
                 </p>
             ) : null}
         </div>
@@ -528,6 +561,9 @@ function isDevelopment(): boolean {
 }
 
 const subscribeToNothing = () => () => undefined;
+
+/** A count as a person reads it: `2,000`. */
+const countText = (count: number) => count.toLocaleString('en-US');
 
 type BarProps = {
     drawn: DrawnBar;
@@ -565,8 +601,8 @@ const Bar = memo(function TimelineBar({
     register,
     onTap,
 }: BarProps) {
-    const { bar, span, lane } = drawn;
-    const key = barKey(bar.id);
+    const { id, bar, span, lane } = drawn;
+    const key = barKey(id);
     const ref = useCallback((element: HTMLElement | null) => register(key, element), [register, key]);
     /** How the last press on the bar came: a tap opens its details, as a tooltip does not open on touch. */
     const pointer = useRef<string | null>(null);
@@ -579,7 +615,7 @@ const Bar = memo(function TimelineBar({
                     ref={ref}
                     role="gridcell"
                     data-key={key}
-                    data-bar-id={bar.id}
+                    data-bar-id={id}
                     data-status={bar.status}
                     data-live={span.live || undefined}
                     data-lane={lane}
@@ -619,16 +655,17 @@ const Bar = memo(function TimelineBar({
                         </span>
                     ) : null}
                     {span.live ? (
-                        <span
-                            aria-hidden="true"
-                            data-part="live-edge"
-                            className="absolute inset-y-0 right-0 w-1 bg-background/50 motion-safe:animate-pulse"
-                        />
+                        /*
+                         | The growing end, in the foreground colour: 3:1 or more against
+                         | each live fill and the page, in both themes. It does not
+                         | pulse; the bar growing into the now line shows it is live.
+                         */
+                        <span aria-hidden="true" data-part="live-edge" className="absolute inset-y-0 right-0 w-1 bg-foreground" />
                     ) : null}
                 </div>
             </TooltipTrigger>
             <TooltipContent side="top">
-                <BarDetails drawn={drawn} moment={moment} hasNow={hasNow} />
+                <BarDetails drawn={drawn} moment={moment} hasNow={hasNow} reasonCharacters={TOOLTIP_REASON_CHARACTERS} />
             </TooltipContent>
         </Tooltip>
     );
@@ -704,7 +741,7 @@ const RowView = memo(function TimelineRowView({
 
         return { drawn, left, width };
     });
-    const tapped = tappedId === null ? undefined : placed.find(({ drawn }) => drawn.bar.id === tappedId);
+    const tapped = tappedId === null ? undefined : placed.find(({ drawn }) => drawn.id === tappedId);
 
     return (
         <div
@@ -770,13 +807,13 @@ const RowView = memo(function TimelineRowView({
             >
                 {placed.map(({ drawn, left, width }) => (
                     <Bar
-                        key={drawn.bar.id}
+                        key={drawn.id}
                         drawn={drawn}
                         row={entry.row}
                         left={left}
                         width={width}
-                        tabbable={tabKey === barKey(drawn.bar.id)}
-                        selected={selectable ? selectedId === drawn.bar.id : undefined}
+                        tabbable={tabKey === barKey(drawn.id)}
+                        selected={selectable ? selectedId === drawn.id : undefined}
                         descriptionId={`${idBase}-reason-${drawn.serial}`}
                         moment={moment}
                         hasNow={hasNow}
@@ -804,7 +841,8 @@ const RowView = memo(function TimelineRowView({
                             side="top"
                             data-part="bar-details"
                             aria-label={plainText(barTitle(tapped.drawn.bar))}
-                            className="w-auto max-w-xs px-3 py-1.5 text-xs"
+                            /* Within the screen, however long the reason: it scrolls, and wraps anywhere. */
+                            className="max-h-[min(20rem,var(--radix-popover-content-available-height))] w-auto max-w-xs overflow-y-auto px-3 py-1.5 text-xs [overflow-wrap:anywhere]"
                             onOpenAutoFocus={(event) => event.preventDefault()}
                         >
                             <BarDetails drawn={tapped.drawn} moment={moment} hasNow={hasNow} />
@@ -857,7 +895,9 @@ export function Timeline({
             : null;
     const length = range === null ? MIN_WINDOW_MS : range.end - range.start || 1;
 
-    const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(defaultCollapsed));
+    const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
+        () => new Set((defaultCollapsed ?? []).map(idOf).filter((id): id is string => id !== null)),
+    );
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const [activeKey, setActiveKey] = useState<string | null>(null);
     /** The bar whose details a tap opened. */
@@ -866,9 +906,28 @@ export function Timeline({
      * How far in the axis is zoomed: a multiple of its fitted width, set
      * when the window was `length` long. Zoomed in, a live run's window may
      * grow; the axis then keeps its scale and grows wider, so what is in
-     * view stays where it is.
+     * view stays where it is, and never narrower than it fits.
      */
     const [zoom, setZoom] = useState({ factor: 1, length: 0 });
+    /** How many of the rows shown are drawn: `ROW_BUDGET` at first, and as many more at each press of "Show more". */
+    const [budget, setBudget] = useState(ROW_BUDGET);
+    /** What the last press of "Show more" did, for a screen reader. */
+    const [announcement, setAnnouncement] = useState('');
+    /**
+     * Which run is drawn: its first row and its first start, which a live
+     * run's growth leaves as they are. Rows of another run start at Fit,
+     * with the first `ROW_BUDGET` rows drawn.
+     */
+    const run = `${index.roots[0] ?? ''} ${index.first}`;
+    const [drawnRun, setDrawnRun] = useState(run);
+
+    if (drawnRun !== run) {
+        setDrawnRun(run);
+        setZoom({ factor: 1, length: 0 });
+        setBudget(ROW_BUDGET);
+        setAnnouncement('');
+    }
+
     /** The time axis's width and the row panel's, as the box last measured. */
     const [box, setBox] = useState({ track: TRACK_FALLBACK_PX, panel: ROW_PANEL_PX });
     /** Which view's width of the axis is scrolled to: ticks are drawn only for it and its neighbours. */
@@ -879,9 +938,16 @@ export function Timeline({
     /** The window's start and the axis's scale as last drawn, to keep the moment at the view's left edge there. */
     const drawnAt = useRef<{ start: number; pxPerMs: number } | null>(null);
     const items = useRef(new Map<string, HTMLElement>());
-    /** The shown bars' stretches on the axis, and those whose label is moved to the row panel's edge. */
-    const barExtents = useRef<{ key: string; left: number; right: number }[]>([]);
+    /** The rows drawn and where their bars are, as last drawn, for moving labels as the axis scrolls; and the labels moved. */
+    const drawnView = useRef<{ rows: readonly string[]; bars: ReadonlyMap<string, RowBars>; start: number; pxPerMs: number }>({
+        rows: [],
+        bars: new Map(),
+        start: 0,
+        pxPerMs: 1,
+    });
     const movedLabels = useRef(new Set<string>());
+    /** The row to focus once drawn: the first a press of "Show more" added, when the button goes with it. */
+    const pendingFocus = useRef<string | null>(null);
     const warned = useRef('');
     const latestSelect = useRef(onSelect);
 
@@ -949,7 +1015,7 @@ export function Timeline({
 
     const trackWidth = box.track;
     const panelWidth = box.panel;
-    const zoomFactor = zoom.factor === 1 ? 1 : zoom.factor * (length / zoom.length);
+    const zoomFactor = zoom.factor === 1 ? 1 : Math.max(1, zoom.factor * (length / zoom.length));
     const contentWidth = Math.min(zoomFactor * trackWidth, Math.max(trackWidth, MAX_CONTENT_PX));
     const pxPerMs = contentWidth / length;
     const zoomed = contentWidth > trackWidth;
@@ -958,6 +1024,8 @@ export function Timeline({
     const packed = useMemo(() => packRows(index, minLength), [index, minLength]);
     const drawn = useMemo(() => barsAsOf(index, packed, now), [index, packed, now]);
     const shown = useMemo(() => shownRows(index, collapsed), [index, collapsed]);
+    /** The rows drawn: the first `budget` of those shown, in reading order. */
+    const visible = useMemo(() => (shown.length > budget ? shown.slice(0, budget) : shown), [shown, budget]);
     const rangeStart = range?.start ?? 0;
     const rangeEnd = range?.end ?? 0;
     const step = chooseTickStep(pxPerMs);
@@ -1014,13 +1082,19 @@ export function Timeline({
         [],
     );
     const select = useCallback((bar: RunPart, row: TimelineRow) => {
-        setOwnSelectedId(bar.id);
+        setOwnSelectedId(idOf(bar.id));
         latestSelect.current?.(bar, row);
     }, []);
     const onTap = useCallback((key: string) => setTappedKey(key), []);
     const closeTap = useCallback(() => setTappedKey(null), []);
 
-    /** Moves the label of each bar that starts under the row panel, and runs on past it, to the panel's edge. */
+    /**
+     * Moves the label of each bar in view that starts under the row panel,
+     * and runs on past it, to the panel's edge. Only the rows in the box's
+     * height are looked at, found by halving: a scroll or a tick touches the
+     * labels in view, however many rows are drawn. Where nothing is laid out
+     * (the box has no height), every row is looked at.
+     */
     const moveLabels = useCallback(() => {
         const element = scroller.current;
 
@@ -1028,16 +1102,48 @@ export function Timeline({
             return;
         }
 
+        const { rows: drawnRows, bars, start, pxPerMs: scale } = drawnView.current;
         const edge = element.scrollLeft;
         const moved = new Set<string>();
         const labelOf = (key: string) => items.current.get(key)?.querySelector<HTMLElement>(':scope > [data-part="label"]');
+        let first = 0;
+        let last = drawnRows.length;
 
-        for (const { key, left, right } of barExtents.current) {
-            const label = left < edge && right > edge ? labelOf(key) : undefined;
+        if (element.clientHeight > 0 && drawnRows.length > 0) {
+            const box = element.getBoundingClientRect();
+            const place = (i: number) => items.current.get(rowKey(drawnRows[i]))?.getBoundingClientRect();
+            let low = 0;
+            let high = drawnRows.length;
 
-            if (label) {
-                label.style.transform = `translateX(${edge - left}px)`;
-                moved.add(key);
+            /* The first row whose bottom is below the box's top. */
+            while (low < high) {
+                const middle = (low + high) >> 1;
+
+                if ((place(middle)?.bottom ?? box.top) <= box.top) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+
+            first = low;
+            last = first;
+
+            while (last < drawnRows.length && (place(last)?.top ?? box.bottom) < box.bottom) {
+                last += 1;
+            }
+        }
+
+        for (let i = first; i < last; i += 1) {
+            for (const { id, span } of bars.get(drawnRows[i])?.bars ?? []) {
+                const left = (span.start - start) * scale;
+                const right = span.end === null ? left + MIN_BAR_PX : Math.max(left + MIN_BAR_PX, (span.end - start) * scale);
+                const label = left < edge && right > edge ? labelOf(barKey(id)) : undefined;
+
+                if (label) {
+                    label.style.transform = `translateX(${edge - left}px)`;
+                    moved.add(barKey(id));
+                }
             }
         }
 
@@ -1087,11 +1193,14 @@ export function Timeline({
         }
     }, [zoom, contentWidth, trackWidth]);
 
-    const extents: { key: string; left: number; right: number }[] = [];
-
     useLayoutEffect(() => {
-        barExtents.current = extents;
+        drawnView.current = { rows: visible, bars: drawn, start: rangeStart, pxPerMs };
         moveLabels();
+
+        if (pendingFocus.current !== null) {
+            focusItem(pendingFocus.current);
+            pendingFocus.current = null;
+        }
     });
 
     if (range === null) {
@@ -1125,13 +1234,31 @@ export function Timeline({
         setZoom(next <= 1 ? { factor: 1, length } : { factor: next, length });
     };
 
-    const shownIds = new Set(shown);
+    /** Draws the next `ROW_BUDGET` rows shown, and says how many it drew; the focus goes to the first of them when no more are left. */
+    const showMore = () => {
+        const added = Math.min(ROW_BUDGET, shown.length - visible.length);
+        const total = visible.length + added;
+
+        setBudget(total);
+        setAnnouncement(
+            `${countText(added)} more ${added === 1 ? 'row' : 'rows'} shown, ${
+                total < shown.length ? `${countText(total)} of ${countText(shown.length)}` : `all ${countText(shown.length)}`
+            }.`,
+        );
+
+        if (total >= shown.length) {
+            pendingFocus.current = rowKey(shown[visible.length]);
+        }
+    };
+    const hiddenRows = shown.length - visible.length;
+
+    const shownIds = new Set(visible);
     /** The row an item belongs to: a row itself, or a bar's row. */
     const rowOf = (key: string) => (key.startsWith('row:') ? key.slice(4) : index.barRows.get(key.slice(4)));
     const isShownKey = (key: string) => {
         const id = rowOf(key);
 
-        return id !== undefined && shownIds.has(id) && (key.startsWith('row:') || drawn.get(id)!.bars.some(({ bar }) => barKey(bar.id) === key));
+        return id !== undefined && shownIds.has(id) && (key.startsWith('row:') || drawn.get(id)!.bars.some((drawnBar) => barKey(drawnBar.id) === key));
     };
     /**
      * The one tab stop: the item last focused while it is shown, else the
@@ -1155,7 +1282,7 @@ export function Timeline({
             }
         }
 
-        return rowKey(shown[0]);
+        return rowKey(visible[0]);
     })();
     const selectable = onSelect !== undefined || selectedId !== undefined;
     const currentSelectedId = selectedId !== undefined ? selectedId : ownSelectedId;
@@ -1192,13 +1319,13 @@ export function Timeline({
         }
 
         const rowId = rowOf(key);
-        const place = shown.findIndex((id) => id === rowId);
+        const place = visible.findIndex((id) => id === rowId);
 
         if (place === -1) {
             return;
         }
 
-        const entry = index.rows.get(shown[place])!;
+        const entry = index.rows.get(visible[place])!;
         const { bars } = drawn.get(entry.id)!;
         const hasChildren = entry.children.length > 0;
         const open = hasChildren && !collapsed.has(entry.id);
@@ -1207,22 +1334,22 @@ export function Timeline({
             switch (event.key) {
                 case 'ArrowDown':
                 case 'ArrowUp': {
-                    const next = shown[place + (event.key === 'ArrowDown' ? 1 : -1)];
+                    const next = visible[place + (event.key === 'ArrowDown' ? 1 : -1)];
 
                     focusItem(next !== undefined ? rowKey(next) : undefined);
                     break;
                 }
                 case 'Home':
-                    focusItem(rowKey(shown[0]));
+                    focusItem(rowKey(visible[0]));
                     break;
                 case 'End':
-                    focusItem(rowKey(shown[shown.length - 1]));
+                    focusItem(rowKey(visible[visible.length - 1]));
                     break;
                 case 'ArrowRight':
                     if (hasChildren && !open) {
                         toggle(entry.id);
                     } else {
-                        focusItem(bars[0] ? barKey(bars[0].bar.id) : undefined);
+                        focusItem(bars[0] ? barKey(bars[0].id) : undefined);
                     }
                     break;
                 case 'ArrowLeft':
@@ -1243,7 +1370,7 @@ export function Timeline({
                     return;
             }
         } else {
-            const at = bars.findIndex(({ bar }) => barKey(bar.id) === key);
+            const at = bars.findIndex((drawnBar) => barKey(drawnBar.id) === key);
 
             if (at === -1) {
                 return;
@@ -1253,25 +1380,25 @@ export function Timeline({
 
             switch (event.key) {
                 case 'ArrowRight':
-                    focusItem(bars[at + 1] ? barKey(bars[at + 1].bar.id) : undefined);
+                    focusItem(bars[at + 1] ? barKey(bars[at + 1].id) : undefined);
                     break;
                 case 'ArrowLeft':
-                    focusItem(at > 0 ? barKey(bars[at - 1].bar.id) : rowKey(entry.id));
+                    focusItem(at > 0 ? barKey(bars[at - 1].id) : rowKey(entry.id));
                     break;
                 case 'Home':
-                    focusItem(barKey(bars[0].bar.id));
+                    focusItem(barKey(bars[0].id));
                     break;
                 case 'End':
-                    focusItem(barKey(bars[bars.length - 1].bar.id));
+                    focusItem(barKey(bars[bars.length - 1].id));
                     break;
                 case 'ArrowDown':
                 case 'ArrowUp': {
-                    const next = shown[place + (event.key === 'ArrowDown' ? 1 : -1)];
+                    const next = visible[place + (event.key === 'ArrowDown' ? 1 : -1)];
 
                     if (next !== undefined) {
                         const nextBars = drawn.get(next)!.bars;
 
-                        focusItem(nextBars.length > 0 ? barKey(nearest(nextBars, current).bar.id) : rowKey(next));
+                        focusItem(nextBars.length > 0 ? barKey(nearest(nextBars, current).id) : rowKey(next));
                     }
                     break;
                 }
@@ -1290,18 +1417,6 @@ export function Timeline({
         event.preventDefault();
     };
 
-    for (const id of shown) {
-        for (const { bar, span } of drawn.get(id)!.bars) {
-            const left = x(span.start);
-
-            extents.push({
-                key: barKey(bar.id),
-                left,
-                right: span.end === null ? left + MIN_BAR_PX : Math.max(left + MIN_BAR_PX, x(span.end)),
-            });
-        }
-    }
-
     const nowLeft = growing ? x(now) : 0;
 
     return (
@@ -1315,7 +1430,7 @@ export function Timeline({
                         className="size-8"
                         aria-label="Zoom out"
                         title="Zoom out"
-                        disabled={zoom.factor === 1}
+                        disabled={zoomFactor <= 1}
                         onClick={() => zoomTo(zoomFactor / 2)}
                     >
                         <ZoomOutIcon aria-hidden="true" />
@@ -1338,7 +1453,7 @@ export function Timeline({
                         size="sm"
                         aria-label="Fit the whole run"
                         title="Fit the whole run"
-                        disabled={zoom.factor === 1}
+                        disabled={zoomFactor <= 1}
                         onClick={() => zoomTo(1)}
                     >
                         Fit
@@ -1416,7 +1531,7 @@ export function Timeline({
                                 />
                             ) : null}
                             <div role="treegrid" aria-label={label} onKeyDown={onKeyDown} onFocus={onFocus}>
-                                {shown.map((id) => {
+                                {visible.map((id) => {
                                     const entry = index.rows.get(id)!;
 
                                     return (
@@ -1447,8 +1562,26 @@ export function Timeline({
                                 })}
                             </div>
                         </div>
+                        {hiddenRows > 0 ? (
+                            /* Kept in view as the axis scrolls sideways. A Tab stop of its own, after the grid. */
+                            <div
+                                data-part="more-rows"
+                                className="sticky left-0 flex items-center gap-3 border-t px-2 py-1.5"
+                                style={{ width: panelWidth + trackWidth }}
+                            >
+                                <Button type="button" variant="outline" size="sm" onClick={showMore}>
+                                    Show {countText(Math.min(ROW_BUDGET, hiddenRows))} more {Math.min(ROW_BUDGET, hiddenRows) === 1 ? 'row' : 'rows'}
+                                </Button>
+                                <span className="text-xs text-muted-foreground">
+                                    {countText(visible.length)} of {countText(shown.length)} rows drawn
+                                </span>
+                            </div>
+                        ) : null}
                     </div>
                 </div>
+                <p data-part="rows-announcer" role="status" aria-live="polite" className="sr-only">
+                    {announcement}
+                </p>
             </div>
         </TooltipProvider>
     );

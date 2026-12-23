@@ -155,6 +155,38 @@ describe.each(['light', 'dark'] as const)('Timeline’s colours in %s', (mode) =
         expect(low).toEqual([]);
     });
 
+    /*
+     | A live bar's growing end marks it as live, with no pulse: 3:1 or more
+     | against the bar's own fill on one side and the page beyond the bar.
+     */
+    it('draws a live bar’s growing end at 3:1 or more against its fill and the page', () => {
+        render(<Timeline rows={everyStatus} now={T0} />);
+
+        const page = srgb(MODES[mode].get('background')!);
+        const low = (['running', 'needs-person', 'waiting'] as const).flatMap((status) => {
+            const cell = document.querySelector<HTMLElement>(`[data-bar-id="${status}/1"]`)!;
+            const edge = cell.querySelector<HTMLElement>('[data-part="live-edge"]');
+            const fill = utilityColour(cell.classList, 'bg');
+            const mark = edge === null ? null : utilityColour(edge.classList, 'bg');
+
+            if (fill === null || mark === null) {
+                return [`${status}: no ${fill === null ? 'fill' : 'live edge colour'}`];
+            }
+
+            const under = colour(mode, fill);
+            const drawn = colour(mode, mark, under);
+            const onFill = contrast(drawn, under);
+            const onThePage = contrast(drawn, page);
+
+            return [
+                onFill < 3 ? `${status} on its fill: ${onFill.toFixed(2)}:1` : null,
+                onThePage < 3 ? `${status} on the page: ${onThePage.toFixed(2)}:1` : null,
+            ].filter((fault): fault is string => fault !== null);
+        });
+
+        expect(low).toEqual([]);
+    });
+
     it('draws the now line at 3:1 or more against the page', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 

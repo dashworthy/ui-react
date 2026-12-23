@@ -7,6 +7,7 @@ import {
     checksTimeline,
     fanOutTimeline,
     finishedTimeline,
+    nightlyTimeline,
     notStartedTimeline,
     releaseDaysTimeline,
     releaseTimeline,
@@ -1075,30 +1076,28 @@ describe('Timeline with rows of any shape', () => {
     });
 
     /*
-     | A tick draws again only what moved: its cost grows with the rows
-     | shown, not with how deep they nest. Four times the rows may cost about
-     | four times as much, not sixty-four.
+     | A tick draws again only what moved: its work grows with the rows
+     | shown, not with how deep they nest. Counted in the Map reads a tick
+     | makes rather than timed, so a busy machine cannot pass or fail it:
+     | four times the rows may take about four times the reads, not sixteen.
      */
-    it('ticks a chain 2,000 deep in a small multiple of the time a chain 500 deep takes', () => {
-        const tick = (depth: number) => {
+    it('ticks a chain 2,000 deep in about four times the reads of a chain 500 deep', () => {
+        const reads = (depth: number) => {
             const rows = chain(depth, true);
             const { rerender, unmount } = render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
-            const runs = [1, 2, 3, 4, 5].map((second) => {
-                const started = performance.now();
+            const get = vi.spyOn(Map.prototype, 'get');
 
-                rerender(<Timeline rows={rows} now={T0 + second * 1_000} timeZone="UTC" />);
+            rerender(<Timeline rows={rows} now={T0 + 1_000} timeZone="UTC" />);
 
-                return performance.now() - started;
-            });
+            const count = get.mock.calls.length;
 
+            get.mockRestore();
             unmount();
 
-            return runs.sort((a, b) => a - b)[2];
+            return count;
         };
 
-        tick(100);
-
-        expect(tick(2_000) / tick(500)).toBeLessThan(10);
+        expect(reads(2_000) / reads(500)).toBeLessThan(8);
     });
 });
 
@@ -1155,19 +1154,20 @@ describe('Timeline at the ends of what a Date holds', () => {
 
 describe('Timeline as the clock ticks', () => {
     /* Most ticks move only the live bars: the window grows in steps, ahead of now. */
+    /* Write starts well into the run: a window that grew each tick would move it, as it would not the first bar. */
     it('keeps a finished bar where it is as a live bar ticks', () => {
         vi.useFakeTimers({ now: T0 });
         render(<Timeline rows={releaseTimeline(T0)} timeZone="UTC" />);
 
-        const left = style(bar('Collect'), 'left');
-        const width = style(bar('Collect'), 'width');
+        const left = style(bar('Write'), 'left');
+        const width = style(bar('Write'), 'width');
 
         act(() => {
             vi.advanceTimersByTime(1_000);
         });
 
-        expect(style(bar('Collect'), 'left')).toBe(left);
-        expect(style(bar('Collect'), 'width')).toBe(width);
+        expect(style(bar('Write'), 'left')).toBe(left);
+        expect(style(bar('Write'), 'width')).toBe(width);
         expect(bar('Sign-off')).toHaveAccessibleName(/still going, 21s$/);
     });
 
@@ -1347,5 +1347,212 @@ describe('Timeline’s ids and text from the data', () => {
 
         expect(isolated).toContain('Approve\u202E');
         expect(tooltip.textContent).toContain('Approve\u202E (gate), visit 2');
+    });
+
+    /* A JSON API may number its rows: a finite number is an id too, held as its text. */
+    it('draws and selects a row and a bar whose ids are numbers, giving the host its own objects', () => {
+        const onSelect = vi.fn();
+        const rows = [
+            { id: 1, name: 'One', bars: [{ id: 2, name: 'Two', status: 'done', start: at(0), end: at(5) }] },
+        ] as unknown as TimelineRow[];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" onSelect={onSelect} />);
+
+        const cell = screen.getByRole('gridcell', { name: /^Two/ });
+
+        expect(row('One')).toBeInTheDocument();
+
+        fireEvent.click(cell);
+
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(onSelect.mock.calls[0][0]).toBe(rows[0].bars[0]);
+        expect(onSelect.mock.calls[0][1]).toBe(rows[0]);
+        expect(cell).toHaveAttribute('aria-selected', 'true');
+
+        act(() => cell.focus());
+        fireEvent.keyDown(cell, { key: 'Enter' });
+
+        expect(onSelect).toHaveBeenCalledTimes(2);
+
+        fireEvent.keyDown(cell, { key: 'ArrowLeft' });
+
+        expect(row('One')).toHaveFocus();
+    });
+});
+
+/*
+ | Zoomed in, a live run's growing window keeps the axis's scale. Rows of
+ | another run (another first row, or another first start) are not that:
+ | they start at Fit.
+ */
+describe('Timeline with another run', () => {
+    const contentWidth = () =>
+        parseFloat(document.querySelector<HTMLElement>('[data-slot="timeline-content"]')!.style.width) - ROW_PANEL_PX;
+
+    it('starts another run at no less than its fitted width', () => {
+        const { rerender } = render(<Timeline rows={finishedTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        rerender(<Timeline rows={checksTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        expect(contentWidth()).toBeGreaterThanOrEqual(TRACK_FALLBACK_PX);
+    });
+
+    it('starts another run at Fit, a longer one as well', () => {
+        const { rerender } = render(<Timeline rows={finishedTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+
+        expect(contentWidth()).toBe(2 * TRACK_FALLBACK_PX);
+
+        rerender(<Timeline rows={nightlyTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        expect(contentWidth()).toBe(TRACK_FALLBACK_PX);
+        expect(screen.getByRole('button', { name: 'Fit the whole run' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+    });
+});
+
+/* Live bars grow into the now line; nothing about them loops for as long as the run is live. */
+describe('Timeline’s live bars', () => {
+    it('draws no looping pulse on the live bars of a run of 100 live rows', () => {
+        const rows: TimelineRow[] = Array.from({ length: 100 }, (_, i) => ({
+            id: `r${i}`,
+            name: `Row ${i}`,
+            bars: [{ id: `b${i}`, name: `b${i}`, status: 'running', start: at(-200) }],
+        }));
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+
+        expect(document.querySelectorAll('[data-part="live-edge"]')).toHaveLength(100);
+        expect(document.querySelectorAll('[class*="animate-"]')).toHaveLength(0);
+    });
+});
+
+/*
+ | A reason is whatever a command wrote, as long as it is: the popover a
+ | tap opens holds all of it, scrolling within the screen; the tooltip
+ | holds the start of it; the bar's description, all of it.
+ */
+describe('Timeline with a long reason', () => {
+    const reason = Array.from({ length: 3_000 }, (_, i) => `word${i}`).join(' ');
+    const rows: TimelineRow[] = [
+        { id: 'r', name: 'R', bars: [{ id: 'b', name: 'check', status: 'failed', start: at(0), end: at(60), reason }] },
+    ];
+
+    it('keeps a long reason in a popover that scrolls and wraps, all of it', async () => {
+        const user = userEvent.setup();
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+        await user.pointer({ keys: '[TouchA]', target: screen.getByRole('gridcell') });
+
+        const dialog = await screen.findByRole('dialog');
+
+        expect(dialog.className).toMatch(/\boverflow-y-auto\b/);
+        expect(dialog.className).toMatch(/\bmax-h-\[min\(20rem,var\(--radix-popover-content-available-height\)\)\]/);
+        expect(dialog.className).toContain('[overflow-wrap:anywhere]');
+        expect(dialog).toHaveTextContent('word2999');
+    });
+
+    /* While the tooltip is open, Radix adds its text to the bar's description, after the reason's own. */
+    it('cuts a long reason in the tooltip, and keeps all of it in the bar’s description', async () => {
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+
+        expect(screen.getByRole('gridcell')).toHaveAccessibleDescription(reason);
+
+        act(() => screen.getByRole('gridcell').focus());
+
+        const tooltip = await screen.findByRole('tooltip');
+
+        expect(tooltip.textContent!.length).toBeLessThan(1_000);
+        expect(tooltip).toHaveTextContent('word0 word1 word2');
+        expect(tooltip.textContent).toContain('…');
+    });
+});
+
+/*
+ | A run of thousands of rows draws 2,000 of them, in reading order (rows
+ | in a collapsed row do not count), and a button for the next 2,000.
+ */
+describe('Timeline with many rows', () => {
+    const many = (count: number, prefix = 'r'): TimelineRow[] =>
+        Array.from({ length: count }, (_, i) => ({
+            id: `${prefix}${i}`,
+            name: `Row ${prefix}${i}`,
+            bars: [{ id: `${prefix}b${i}`, name: `b${i}`, status: 'running', start: at(-200) }],
+        }));
+    const drawnRows = () => document.querySelectorAll('[role="row"]').length;
+    const more = () => document.querySelector<HTMLButtonElement>('[data-part="more-rows"] button');
+    const announced = () => document.querySelector('[data-part="rows-announcer"]')!.textContent;
+
+    it('draws at most 2,000 rows of a live run of 5,000, and a button for more', () => {
+        render(<Timeline rows={many(5_000)} now={T0} timeZone="UTC" className="h-96" />);
+
+        expect(drawnRows()).toBe(2_000);
+        expect(more()).toHaveTextContent('Show 2,000 more rows');
+        expect(document.querySelector('[data-row-id="r1999"]')).not.toBeNull();
+        expect(document.querySelector('[data-row-id="r2000"]')).toBeNull();
+    });
+
+    it('adds the next 2,000 rows at a press of the button, and says how many it added', () => {
+        render(<Timeline rows={many(5_000)} now={T0} timeZone="UTC" className="h-96" />);
+
+        expect(announced()).toBe('');
+
+        fireEvent.click(more()!);
+
+        expect(drawnRows()).toBe(4_000);
+        expect(announced()).toBe('2,000 more rows shown, 4,000 of 5,000.');
+        expect(more()).toHaveTextContent('Show 1,000 more rows');
+
+        fireEvent.click(more()!);
+
+        expect(drawnRows()).toBe(5_000);
+        expect(announced()).toBe('1,000 more rows shown, all 5,000.');
+        expect(more()).toBeNull();
+        expect(document.querySelector('[data-row-id="r4000"]')).toHaveFocus();
+    });
+
+    it('counts only the rows shown toward the 2,000', () => {
+        const rows: TimelineRow[] = [{ id: 'g', name: 'G', bars: [], children: many(3_000, 'c') }, ...many(1_500)];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" className="h-96" defaultCollapsed={['g']} />);
+
+        expect(drawnRows()).toBe(1_501);
+        expect(more()).toBeNull();
+    });
+
+    /* jsdom lays nothing out: the box is given a height, and each row a place 33px under the one before it. */
+    it('moves the labels of the rows in view only, as the axis scrolls', () => {
+        const ROW = 33;
+        const rows: TimelineRow[] = Array.from({ length: 300 }, (_, i) => ({
+            id: `r${i}`,
+            name: `Row ${i}`,
+            bars: [done(`b${i}`, 0, 600)],
+        }));
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" className="h-96" />);
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+
+        Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 200 });
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const id = this.getAttribute('data-row-id');
+            const top = id === null ? 0 : 49 + Number(id.slice(1)) * ROW - scroller.scrollTop;
+            const height = id === null ? 200 : ROW;
+
+            return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        scroller.scrollTop = 100 * ROW;
+        scroller.scrollLeft = 300;
+        fireEvent.scroll(scroller);
+
+        const moved = [...document.querySelectorAll<HTMLElement>('[role="gridcell"] [data-part="label"]')].filter(
+            (label) => label.style.transform !== '',
+        );
+
+        expect(moved.length).toBeGreaterThan(0);
+        expect(moved.length).toBeLessThanOrEqual(10);
     });
 });
