@@ -113,7 +113,9 @@ export type RunTimelineProps = {
     loading?: boolean;
     /**
      * Why the run could not be loaded. It shows in an alert, in place of the
-     * steps when there is no run, and over them when there is one.
+     * steps when there is no run, and over them when there is one. A value
+     * that is not text, such as an `Error`, still shows the alert, with no
+     * message of its own.
      */
     error?: string | null;
     /** Loads the run again: a Try again button shows in the alert when this is given. */
@@ -531,6 +533,8 @@ export function RunTimeline({
      | `SteerButtons`): the latch only says which step a message on it is for.
      */
     const answerSaid = dataText(answerError) || null;
+    /* The load error's text: an `Error` or another object is none, as with answerError. */
+    const errorText = dataText(error);
     const steerSaid = dataText(steerError) || null;
     const answers = useActionLatch<RunAnswer>(answerSaid, runId);
     const steers = useActionLatch<RunSteer['type']>(steerSaid, runId);
@@ -792,11 +796,20 @@ export function RunTimeline({
                 >
                     {index !== null ? <Summary index={index} /> : null}
                     {error ? (
-                        <Alert variant="destructive">
+                        /*
+                         | A border style, and the icon's nudge down, of its own: the shared
+                         | Alert's `border` and `translate-y-0.5` read Tailwind variables a
+                         | shadow root never sets, as in #26's NotTaken.
+                         */
+                        <Alert variant="destructive" className="border-solid [&>svg]:[translate:0_calc(var(--spacing)*0.5)]">
                             <CircleAlertIcon aria-hidden="true" />
                             <AlertTitle>The run could not be loaded</AlertTitle>
                             <div className="col-start-2 flex flex-col items-start gap-2 text-foreground [overflow-wrap:anywhere]">
-                                <p>{error}</p>
+                                {errorText ? (
+                                    <p>
+                                        <Isolated>{errorText}</Isolated>
+                                    </p>
+                                ) : null}
                                 {onReload ? (
                                     <Button variant="outline" size="sm" onClick={onReload}>
                                         Try again

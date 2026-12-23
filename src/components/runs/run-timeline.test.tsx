@@ -1089,6 +1089,24 @@ describe('RunTimeline with values the model does not expect', () => {
     });
 });
 
+describe('RunTimeline’s load error', () => {
+    /* As answerError's and steerError's: a message is text, and an Error passed as one is no message. */
+    it('takes an Error passed as error without throwing, and says the run could not be loaded', () => {
+        expect(() => render(<RunTimeline run={null} error={new Error('502') as unknown as string} />)).not.toThrow();
+
+        const alert = screen.getByRole('alert');
+
+        expect(alert).toHaveTextContent('The run could not be loaded');
+        expect(alert).not.toHaveTextContent('[object');
+    });
+
+    it('sets the message of the error apart', () => {
+        render(<RunTimeline run={null} error="The server answered 502." />);
+
+        expect(within(screen.getByRole('alert')).getByText('The server answered 502.')).toHaveAttribute('dir', 'auto');
+    });
+});
+
 describe('RunTimeline with text that is not a string', () => {
     /*
      | A host's adapter may pass an object, a number or null where text goes:

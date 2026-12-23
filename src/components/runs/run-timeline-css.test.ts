@@ -1,11 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { compile, optimize } from '@tailwindcss/node';
+import { render } from '@testing-library/react';
+import { createElement } from 'react';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { cn } from '../../lib/utils';
+import { buildTailwind as build, cssRules as rules, rulesOf, variantOf } from '../../test-tailwind';
+import type { CssRule as Rule } from '../../test-tailwind';
 import { badgeVariants } from '../badge';
 import { buttonVariants } from '../button';
+import { RunTimeline } from './run-timeline';
 
 /*
  | The run timeline's classes, compiled as an app compiles them, after
@@ -22,42 +26,6 @@ const SRC = resolve(__dirname, '../..');
 
 /** The timeline's own sources: the view, its step, and its stories, which draw it in Storybook. */
 const SOURCES = ['components/runs/run-timeline.tsx', 'components/runs/run-timeline-step.tsx', 'components/runs/run-timeline.stories.tsx'];
-
-async function build(candidates: string[]): Promise<string> {
-    const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n", { base: SRC, onDependency: () => {} });
-
-    return optimize(compiler.build(candidates)).code;
-}
-
-type Rule = { selector: string; body: string };
-
-/** The style rules of compiled CSS, flattened out of their at-rules. */
-function rules(css: string): Rule[] {
-    const found: Rule[] = [];
-    const open: string[] = [];
-    let text = '';
-
-    for (const char of css.replace(/\/\*[\s\S]*?\*\//g, '')) {
-        if (char === '{') {
-            open.push(text.trim());
-            text = '';
-        } else if (char === '}') {
-            const prelude = open.pop() ?? '';
-
-            if (!prelude.startsWith('@')) {
-                found.push({ selector: prelude.replace(/\s+/g, ' '), body: text.trim() });
-            }
-
-            text = '';
-        } else if (char === ';' && (open.length === 0 || open[open.length - 1].startsWith('@'))) {
-            text = '';
-        } else {
-            text += char;
-        }
-    }
-
-    return found;
-}
 
 /**
  * The class lists of the timeline's sources, each the words of the string
@@ -108,23 +76,16 @@ function classLists(): string[][] {
     return lists;
 }
 
-/** A class's rules in compiled CSS: those whose selector holds the class as a whole. */
-function rulesOf(all: Rule[], name: string): Rule[] {
-    const escaped = CSS.escape(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const holds = new RegExp(`(^|[^\\w\\\\-])\\.${escaped}(?![\\w\\\\-])`);
-
-    return all.filter((rule) => holds.test(rule.selector));
-}
-
-/** The variants a class is drawn under, such as `focus-visible:` for `focus-visible:outline-2`. */
-const variantOf = (name: string) => name.slice(0, name.lastIndexOf(':') + 1);
-
 /**
  * Each class in a list whose rule reads a variable only an @property rule
  * gives a value, with no fallback, unless the rule or another class of the
  * list under the same variants sets it, as `class { property }`: `border`
  * passes beside `border-solid`, and `focus-visible:outline-2` beside
- * `focus-visible:outline-solid`, as those set the style themselves.
+ * `focus-visible:outline-solid`, as those set the style themselves. A
+ * declaration that another class of the list, under the same variants,
+ * sets again later in the CSS, from values of its own, is overridden
+ * there, and passes: the Alert's `[&>svg]:translate-y-0.5` beside
+ * `[&>svg]:[translate:…]`.
  */
 function shadowFaults(css: string, lists: string[][]): string[] {
     const registered = new Set([...css.matchAll(/@property\s+(--[\w-]+)/g)].map((match) => match[1]));
@@ -137,18 +98,28 @@ function shadowFaults(css: string, lists: string[][]): string[] {
     const setBy = (rule: Rule) => declarationsOf(rule).filter((declaration) => declaration.startsWith('--')).map((declaration) => declaration.split(':')[0].trim());
     const faults = new Set<string>();
 
+    const propertyOf = (declaration: string) => declaration.split(':')[0].trim();
+    const unset = (declaration: string, set: ReadonlySet<string>) =>
+        [...declaration.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].some((match) => registered.has(match[1]) && !set.has(match[1]));
+
     for (const list of lists) {
         for (const name of list) {
-            const set = new Set(
-                list.filter((other) => variantOf(other) === variantOf(name)).flatMap((other) => rulesOf(all, other).flatMap(setBy)),
-            );
+            const beside = list.filter((other) => variantOf(other) === variantOf(name));
+            const set = new Set(beside.flatMap((other) => rulesOf(all, other).flatMap(setBy)));
+            /* Where a class beside it sets a property later in the CSS, from no unset variable. */
+            const overrides = (property: string, after: number) =>
+                beside.some((other) =>
+                    rulesOf(all, other).some(
+                        (rule) =>
+                            all.indexOf(rule) > after &&
+                            declarationsOf(rule).some((one) => propertyOf(one) === property && !unset(one, set)),
+                    ),
+                );
 
             for (const rule of rulesOf(all, name)) {
                 for (const declaration of declarationsOf(rule).filter((one) => !one.startsWith('--'))) {
-                    const reads = [...declaration.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((match) => match[1]);
-
-                    if (reads.some((variable) => registered.has(variable) && !set.has(variable))) {
-                        faults.add(`${name} { ${declaration.split(':')[0].trim()} }`);
+                    if (unset(declaration, set) && !overrides(propertyOf(declaration), all.indexOf(rule))) {
+                        faults.add(`${name} { ${propertyOf(declaration)} }`);
                     }
                 }
             }
@@ -170,6 +141,10 @@ describe('RunTimeline in a shadow root', () => {
             ['border', 'border-solid'],
             ['focus-visible:outline-2', 'focus-visible:outline-solid'],
             ['[box-shadow:0_0_0_1px_currentColor]', 'border-dashed', '[border-width:1.5px]'],
+            // An arbitrary property's own colon is no variant: it sets the style beside `border-l-2`.
+            ['border-l-2', '[--tw-border-style:solid]'],
+            // A translate written out, later in the CSS, overrides the one-axis utility beside it.
+            ['[&>svg]:translate-y-0.5', '[&>svg]:[translate:0_calc(var(--spacing)*0.5)]'],
         ];
 
         expect(shadowFaults(await build(lists.flat()), lists)).toEqual([
@@ -181,6 +156,23 @@ describe('RunTimeline in a shadow root', () => {
             '-translate-y-1/2 { translate }',
             'focus-visible:outline-2 { outline-style }',
         ]);
+    });
+
+    /*
+     | The alerts' classes are the shared Alert's as well as the timeline's,
+     | so they are checked as drawn: the load error, and a message not taken
+     | over the timeline (#26's NotTaken). The Alert draws its border with no
+     | style, and nudges its icon down with a translate along one axis.
+     */
+    it.each([
+        ['the load error', { run: null, error: 'The server answered 502.' }],
+        ['a message not taken', { run: null, answerError: 'The server did not take the answer.' }],
+    ])('draws %s’s alert from no variable a shadow root leaves unset', async (_what, props) => {
+        const { container } = render(createElement(RunTimeline, props));
+        const list = container.querySelector('[role="alert"]')!.className.split(/\s+/).filter(Boolean);
+
+        expect(list).toContain('border-solid');
+        expect(shadowFaults(await build(list), [list])).toEqual([]);
     });
 
     it('draws every class of the timeline from no Tailwind variable that only an @property rule sets, unless it or a class beside it sets it', async () => {
