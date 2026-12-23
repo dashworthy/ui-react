@@ -232,11 +232,12 @@ describe('countProblems and problemsSummary', () => {
         expect(problemsSummary(countProblems(problems))).toBe('5 problems: 4 errors, 1 warning');
     });
 
-    it('says how many problems there are, and of which kinds when both', () => {
+    it('says how many problems there are, by their kind when there is one kind, and of which kinds when both', () => {
         expect(problemsSummary({ total: 0, errors: 0, warnings: 0 })).toBe('No problems');
-        expect(problemsSummary({ total: 1, errors: 1, warnings: 0 })).toBe('1 problem');
-        expect(problemsSummary({ total: 3, errors: 3, warnings: 0 })).toBe('3 problems');
-        expect(problemsSummary({ total: 2, errors: 0, warnings: 2 })).toBe('2 problems');
+        expect(problemsSummary({ total: 1, errors: 1, warnings: 0 })).toBe('1 error');
+        expect(problemsSummary({ total: 3, errors: 3, warnings: 0 })).toBe('3 errors');
+        expect(problemsSummary({ total: 1, errors: 0, warnings: 1 })).toBe('1 warning');
+        expect(problemsSummary({ total: 2, errors: 0, warnings: 2 })).toBe('2 warnings');
         expect(problemsSummary({ total: 3, errors: 2, warnings: 1 })).toBe('3 problems: 2 errors, 1 warning');
         expect(problemsSummary({ total: 3, errors: 1, warnings: 2 })).toBe('3 problems: 1 error, 2 warnings');
     });

@@ -133,13 +133,16 @@ export function countProblems(problems: readonly Problem[]): ProblemCounts {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-/** `No problems`, `3 problems`, or `3 problems: 2 errors, 1 warning` when there are both. */
+/**
+ * `No problems`; `2 errors` or `1 warning` when there is one kind, as warnings alone do not stop a
+ * save; or `3 problems: 2 errors, 1 warning` when there are both.
+ */
 export function problemsSummary({ total, errors, warnings }: ProblemCounts): string {
     if (total === 0) return 'No problems';
+    if (warnings === 0) return plural(total, 'error');
+    if (errors === 0) return plural(total, 'warning');
 
-    const head = plural(total, 'problem');
-
-    return errors > 0 && warnings > 0 ? `${head}: ${plural(errors, 'error')}, ${plural(warnings, 'warning')}` : head;
+    return `${plural(total, 'problem')}: ${plural(errors, 'error')}, ${plural(warnings, 'warning')}`;
 }
 
 /**

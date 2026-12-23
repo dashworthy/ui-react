@@ -37,7 +37,18 @@ describe('ProblemsList', () => {
     it('takes the heading level the host gives', () => {
         render(<ProblemsList problems={problems.slice(0, 1)} headingLevel={3} />);
 
-        expect(screen.getByRole('heading', { level: 3, name: '1 problem' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 3, name: '1 error' })).toBeInTheDocument();
+    });
+
+    it('heads warnings alone as warnings, and errors alone as errors, as warnings do not stop a save', () => {
+        const { rerender } = render(<ProblemsList problems={[problems[1], { ...problems[1], id: 'b2' }]} />);
+
+        expect(screen.getByRole('heading', { name: '2 warnings' })).toBeInTheDocument();
+
+        rerender(<ProblemsList problems={[problems[0], problems[2]]} />);
+
+        expect(screen.getByRole('heading', { name: '2 errors' })).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('2 errors');
     });
 
     it('lists the problems by the element each is about, in the order each first appears', () => {

@@ -237,7 +237,8 @@ operator reference.
 
 `ProblemsList` (from `@dashworthy/ui-react/problems`) shows why something cannot be saved: each
 problem with its severity in words, grouped by the element it is about, under a heading that counts
-them.
+them: `2 errors`, `1 warning` (warnings alone do not stop a save), or `3 problems: 2 errors, 1
+warning`.
 
 ```tsx
 import { ProblemsList, problemsFromErrors } from '@dashworthy/ui-react/problems';
