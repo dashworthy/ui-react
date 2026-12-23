@@ -44,6 +44,14 @@
       "types": "./dist/problems.d.ts",
       "import": "./dist/problems.js"
     },
+    "./code": {
+      "types": "./dist/code.d.ts",
+      "import": "./dist/code.js"
+    },
+    "./diff": {
+      "types": "./dist/diff.d.ts",
+      "import": "./dist/diff.js"
+    },
     "./theme.css": "./src/theme.css",
     "./docs.css": "./src/docs.css"
   },
