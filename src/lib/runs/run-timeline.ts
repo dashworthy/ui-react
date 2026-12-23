@@ -170,6 +170,10 @@ export type StepState = {
     status: RunStatus;
     attempt: number;
     maxAttempts: number | null;
+    /** Its visit, from 1. */
+    visit: number;
+    /** What its gate asks while it waits (empty for no question); null when no gate waits. */
+    asks: string | null;
     /** Its gate's answer as given, null for none. */
     answer: string | null;
     answeredBy: string | null;
@@ -177,12 +181,15 @@ export type StepState = {
 
 function stateOf(step: RunTimelineStep): StepState {
     const gate = typeof step.gate === 'object' && step.gate !== null ? step.gate : null;
+    const shown = gateOf(step);
 
     return {
         name: step.name,
         status: step.status,
         attempt: attemptNumber(step),
         maxAttempts: step.maxAttempts ?? null,
+        visit: typeof step.visit === 'number' && Number.isFinite(step.visit) ? step.visit : 1,
+        asks: shown !== null && shown.waiting ? (shown.question ?? '') : null,
         answer: givenAnswer(gate?.answer),
         answeredBy: gate?.by ?? null,
     };
@@ -204,31 +211,72 @@ function answerText(state: StepState): string {
 const ANNOUNCED = 3;
 const ANNOUNCED_LENGTH = 200;
 
+/** What a step's change says, or null when it says nothing. */
+function sentenceOf(state: StepState, was: StepState | undefined): string | null {
+    if (state.answer !== null && was?.answer !== state.answer) {
+        return `${state.name}: ${answerText(state)}.`;
+    }
+
+    if (was !== undefined && state.asks !== null && (state.visit !== was.visit || state.attempt !== was.attempt)) {
+        const moved = [
+            state.attempt !== was.attempt ? `attempt ${state.attempt}` : null,
+            state.visit !== was.visit ? `visit ${state.visit}` : null,
+        ].filter((part) => part !== null);
+        const question = state.asks === '' ? '.' : `: ${state.asks}${/[.?!…]$/.test(state.asks) ? '' : '.'}`;
+
+        return `${state.name} asks again (${moved.join(', ')})${question}`;
+    }
+
+    if (was === undefined ? state.status !== 'not-started' : was.status !== state.status) {
+        const attempt =
+            was !== undefined && state.attempt > was.attempt
+                ? `, attempt ${state.attempt}${state.maxAttempts !== null ? ` of ${state.maxAttempts}` : ''}`
+                : '';
+
+        return `${state.name}: ${statusLabel(state.status)}${attempt}.`;
+    }
+
+    return null;
+}
+
+/** The ids of the steps whose change between two of a run's states says something (see `describeChanges`). */
+export function changedSteps(before: ReadonlyMap<string, StepState>, after: ReadonlyMap<string, StepState>): string[] {
+    const changed: string[] = [];
+
+    after.forEach((state, id) => {
+        if (sentenceOf(state, before.get(id)) !== null) {
+            changed.push(id);
+        }
+    });
+
+    return changed;
+}
+
 /**
  * What changed between two of a run's states, in words, for a polite live
  * region: each step whose status changed, with its new status; a gate just
- * answered, with the answer and who gave it; a step tried again, with its
- * attempt; and a step that arrived already under way. A step that arrives
- * only queued, and a clock's tick, say nothing. Empty when nothing changed.
- * It reads out the first three changes, each cut to 200 characters and
- * without bidirectional controls, then how many more, so one update cannot
- * flood a screen reader.
+ * answered, with the answer and who gave it; a waiting gate that asks again
+ * on its next visit or attempt, with its question; a step tried again, with
+ * its attempt; and a step that arrived already under way. A step that
+ * arrives only queued, and a clock's tick, say nothing. Empty when nothing
+ * changed. `also` names steps that changed and came back between the two
+ * (a view that gathers a second of changes into one): each says its status
+ * as it now is. It reads out the first three changes, each cut to 200
+ * characters and without bidirectional controls, then how many more, so
+ * one update cannot flood a screen reader.
  */
-export function describeChanges(before: ReadonlyMap<string, StepState>, after: ReadonlyMap<string, StepState>): string {
+export function describeChanges(
+    before: ReadonlyMap<string, StepState>,
+    after: ReadonlyMap<string, StepState>,
+    also: ReadonlySet<string> = new Set(),
+): string {
     const sentences: string[] = [];
 
     after.forEach((state, id) => {
-        const was = before.get(id);
+        const sentence = sentenceOf(state, before.get(id)) ?? (also.has(id) ? `${state.name}: ${statusLabel(state.status)}.` : null);
 
-        if (state.answer !== null && was?.answer !== state.answer) {
-            sentences.push(`${state.name}: ${answerText(state)}.`);
-        } else if (was === undefined ? state.status !== 'not-started' : was.status !== state.status) {
-            const attempt =
-                was !== undefined && state.attempt > was.attempt
-                    ? `, attempt ${state.attempt}${state.maxAttempts !== null ? ` of ${state.maxAttempts}` : ''}`
-                    : '';
-
-            sentences.push(`${state.name}: ${statusLabel(state.status)}${attempt}.`);
+        if (sentence !== null) {
+            sentences.push(sentence);
         }
     });
 
@@ -251,9 +299,11 @@ export const AUTO_OPEN_DEPTH = 8;
 export type TimelineEntry = {
     readonly step: RunTimelineStep;
     /**
-     * What the view opens it by: its id among the run's own steps; under an
-     * earlier attempt, its id with that attempt's, as an attempt's steps
-     * often keep the ids of the live attempt's.
+     * What the view opens and selects it by, never a bare id: JSON of its id
+     * among the run's own steps (`["build"]`), or under an earlier attempt,
+     * of that attempt's id and its own (`["test#1","test/build"]`), as an
+     * attempt's steps often keep the ids of the live attempt's. Ids are
+     * unique within each, and an attempt's id among attempts.
      */
     readonly key: string;
     /** How far under the run it sits: 1 for the run's own steps; an earlier attempt sits one under its step. */
@@ -299,8 +349,8 @@ export type TimelineIndex = {
     readonly alerts: ReadonlyMap<string, RunStatus>;
     /** Each step's name by id, the first of any that share one, for the step that gave a handoff. */
     readonly names: ReadonlyMap<string, string>;
-    /** By step id, the first of any that share one: the key of the run's own step it is under. */
-    readonly tops: ReadonlyMap<string, string>;
+    /** By step id, the key of its first step: the run's own first, then the earlier attempts'. */
+    readonly keys: ReadonlyMap<string, string>;
     /** The state of the run and of each of its own steps, for the announcer (see `describeChanges`). */
     readonly states: ReadonlyMap<string, StepState>;
     /** True while the run's time runs to now. */
@@ -328,7 +378,7 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
     const main = indexRun(run);
     const entries = new Map<string, MutableEntry>();
     const names = new Map<string, string>();
-    const tops = new Map<string, string>();
+    const keys = new Map<string, string>();
     const states = new Map<string, StepState>();
     const autoOpen: string[] = [];
     const alerts = new Map<string, RunStatus>();
@@ -347,7 +397,7 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
         for (const [id, indexed] of index.nodes) {
             const step = indexed.node as RunTimelineStep;
             const parent = indexed.parent === null ? null : made.get(indexed.parent)!;
-            const key = scope === null ? id : JSON.stringify([scope, id]);
+            const key = JSON.stringify(scope === null ? [id] : [scope, id]);
             const depth = (owner === null ? 0 : owner.depth + 1) + indexed.depth;
             const history = owner !== null;
             const opens = indexed.children.length > 0 && (isOpening(step.status) || isOpening(indexed.urgent));
@@ -386,8 +436,8 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
                 names.set(id, step.name);
             }
 
-            if (top !== null && !tops.has(id)) {
-                tops.set(id, top);
+            if (!keys.has(id)) {
+                keys.set(id, key);
             }
 
             if (indexed.children.length > 1) {
@@ -446,7 +496,7 @@ export function indexTimeline(run: RunTimelineStep): TimelineIndex {
         autoOpen,
         alerts,
         names,
-        tops,
+        keys,
         states,
         live: rootSpan.start !== null && rootSpan.live,
     };

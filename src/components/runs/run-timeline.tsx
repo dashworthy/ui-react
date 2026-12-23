@@ -2,8 +2,11 @@ import { CircleAlertIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Isolated } from '../../lib/runs/isolated';
-import { describeChanges, indexTimeline, passedSteps } from '../../lib/runs/run-timeline';
-import type { TimelineIndex } from '../../lib/runs/run-timeline';
+import { changedSteps, describeChanges, indexTimeline, passedSteps } from '../../lib/runs/run-timeline';
+import type { StepState, TimelineIndex } from '../../lib/runs/run-timeline';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import { SettleLayoutContext } from '../../lib/runs/settled-click';
+import type { SettleLayout } from '../../lib/runs/settled-click';
 import { isEnded, RunStatusBadge, statusLabel } from '../../lib/runs/status';
 import { plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
@@ -14,7 +17,7 @@ import { cn } from '../../lib/utils';
 import { Alert, AlertTitle } from '../alert';
 import { Button } from '../button';
 import { Skeleton } from '../skeleton';
-import { Duration, Facts, Marker, Moment, NOTHING_OPEN, Started, StepItem, TimelineContext } from './run-timeline-step';
+import { Duration, Facts, Marker, Moment, NOTHING_OPEN, NotTaken, Started, StepItem, TimelineContext } from './run-timeline-step';
 import type { OpenKind, OpenSets, TimelineClock, TimelineContextValue } from './run-timeline-step';
 
 export type RunTimelineProps = {
@@ -33,7 +36,9 @@ export type RunTimelineProps = {
     onSelect?: (step: RunTimelineStep) => void;
     /**
      * The selected step's id, for an app that holds the selection (null for
-     * none), marked with or without `onSelect`. Without it, the timeline
+     * none), marked with or without `onSelect`. It marks one step: the one
+     * the person selected when it has this id, else the run's own step with
+     * it, else the first earlier attempt's. Without it, the timeline
      * remembers the last step selected.
      */
     selectedId?: string | null;
@@ -49,15 +54,31 @@ export type RunTimelineProps = {
     /**
      * Answers a gate that waits. Approve and Reject show on it only when this
      * is given. A gate takes one answer: after a press its buttons say what is
-     * being sent, and take another only once the app passes the gate still
-     * waiting after an `error` or a reload.
+     * being sent, and take no other until the app passes a new `answerError`,
+     * or the gate moves on to another visit or attempt, or another run comes.
+     * A new run object for the same gate does not count, nor does a change to
+     * `error`, to the step's reason or to the question.
      */
     onAnswer?: (step: RunTimelineStep, answer: RunAnswer) => void;
     /**
+     * Why the last answer sent was not taken: the host's message. It shows in
+     * an alert of its own beside the gate whose answer it was, and a value
+     * set or changed after a press lets that gate take an answer again.
+     */
+    answerError?: string | null;
+    /**
      * Steers a step: Stop on a live step, Retry on a failed or stopped one.
-     * The buttons show only when this is given.
+     * The buttons show only when this is given. After a press, Retry says
+     * "Retrying…" and takes no other until the step's status or attempt
+     * changes, or the app passes a new `steerError`.
      */
     onSteer?: (step: RunTimelineStep, steer: RunSteer) => void;
+    /**
+     * Why the last Stop or Retry was not taken: the host's message. It shows
+     * in an alert of its own beside the step it was for, and a value set or
+     * changed after a press lets Retry take a press again.
+     */
+    steerError?: string | null;
     /**
      * The ids of the steps whose sub-steps show at first, as well as those
      * of any step with something running, waiting or failed under it.
@@ -146,21 +167,30 @@ type TimelineView = {
     attempts: ReadonlySet<string>;
     /** The steps that opened by themselves already, which a reader may since have closed. */
     opened: ReadonlySet<string>;
-    /** What a screen reader was told of the last change. */
+    /** What a screen reader was told of the last changes. */
     heard: string;
-    /** The step last selected, when the app does not hold the selection. */
-    ownSelectedId: string | null;
+    /**
+     * The changes not yet told: the states as of the last telling, and the
+     * steps that changed since. The first change starts a second, and what
+     * changed in it is told at its end, each step once, as it then is.
+     */
+    unheard: { since: ReadonlyMap<string, StepState>; changed: ReadonlySet<string> } | null;
+    /** The key of the step last selected here. */
+    ownSelectedKey: string | null;
 };
+
+/** How long the timeline gathers changes before it tells a screen reader of them. */
+export const TELL_MS = 1_000;
 
 /** The view of a run as it first comes: the app's `defaultExpanded` (above `FOLD_DEPTH`) and what opens by itself. */
 function freshView(index: TimelineIndex | null, defaultExpanded: readonly string[] | undefined): TimelineView {
     const steps = new Set<string>();
 
     for (const id of defaultExpanded ?? []) {
-        const entry = index?.entries.get(id);
+        const entry = index?.entries.get(JSON.stringify([id]));
 
-        if (entry === undefined ? index === null : !entry.history && entry.depth < FOLD_DEPTH) {
-            steps.add(id);
+        if (entry !== undefined && entry.depth < FOLD_DEPTH) {
+            steps.add(entry.key);
         }
     }
 
@@ -173,15 +203,16 @@ function freshView(index: TimelineIndex | null, defaultExpanded: readonly string
         attempts: new Set(),
         opened: new Set(index?.autoOpen),
         heard: '',
-        ownSelectedId: null,
+        unheard: null,
+        ownSelectedKey: null,
     };
 }
 
 /**
  * The view as the same run moves on: a branch that starts to run, wait or
  * fail opens once, and one with a step under it that newly needs a person
- * or fails opens once more, each down to `AUTO_OPEN_DEPTH`; a screen
- * reader is told what changed.
+ * or fails opens once more, each down to `AUTO_OPEN_DEPTH`; what changed is
+ * gathered for a screen reader (see `tell`).
  */
 function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
     const before = view.index!;
@@ -195,14 +226,31 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
     });
 
     const changed = newlyOpening.length > 0 || reopening.length > 0;
+    const said = changedSteps(before.states, index.states);
+    const unheard =
+        said.length === 0
+            ? view.unheard
+            : {
+                  since: view.unheard?.since ?? before.states,
+                  changed: new Set([...(view.unheard?.changed ?? []), ...said]),
+              };
 
     return {
         ...view,
         index,
         steps: changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps,
         opened: newlyOpening.length > 0 ? new Set([...view.opened, ...newlyOpening]) : view.opened,
-        heard: describeChanges(before.states, index.states),
+        unheard,
     };
+}
+
+/** Tells a screen reader what changed in the second just gone: each step once, as it now is. */
+function tell(view: TimelineView): TimelineView {
+    if (view.unheard === null || view.index === null) {
+        return view;
+    }
+
+    return { ...view, heard: describeChanges(view.unheard.since, view.index.states, view.unheard.changed), unheard: null };
 }
 
 /** The bar over the steps: the run's status, how many steps it has, when it started and how long it has taken. */
@@ -272,8 +320,16 @@ function Loading() {
 
 const subscribeToNothing = () => () => undefined;
 
-/** Errors and reloads so far, and the run the timeline held at the last of them. */
-type Failures = { count: number; error: string | null; run: RunTimelineStep | null };
+/** A message the host passes, and how many times one has come: set, or changed to another. */
+type Told = { text: string | null; count: number };
+
+
+/** Counts a message each time it is set or changes, not when it clears. */
+function told(last: Told, text: string | null | undefined): Told {
+    const next = text || null;
+
+    return next === last.text ? last : { text: next, count: next === null ? last.count : last.count + 1 };
+}
 
 /**
  * A run told in order, step by step: an ordered list of its steps in the
@@ -301,7 +357,9 @@ export function RunTimeline({
     label,
     now: appClock,
     onAnswer,
+    answerError,
     onSteer,
+    steerError,
     defaultExpanded,
     timeZone,
     loading = false,
@@ -324,38 +382,91 @@ export function RunTimeline({
         setView(view);
     }
 
-    /* An answer sent may be sent again once the app passes the run after an error or a reload. */
-    const [failures, setFailures] = useState<Failures>({ count: 0, error: null, run: null });
-    let failed = failures;
+    const runId = view.runId;
 
-    if ((error || null) !== failures.error) {
-        failed = error ? { count: failures.count + 1, error, run } : { ...failures, error: null };
-        setFailures(failed);
+    /* Gather what changed for a second, then tell it. */
+    const telling = view.unheard !== null;
+
+    useEffect(() => {
+        if (!telling) {
+            return;
+        }
+
+        const timer = setTimeout(() => setView(tell), TELL_MS);
+
+        return () => clearTimeout(timer);
+    }, [telling]);
+
+    /*
+     | The answers sent, by gate (the run, the step, its attempt and visit),
+     | held here, not in a gate's buttons, so a gate drawn again (its question
+     | or its step's name changed) still waits on what was sent, until the
+     | host passes a new `answerError`.
+     */
+    const answers = useActionLatch<RunAnswer>(answerError, runId);
+
+    /* The host's message when a steer was not taken, counted as it comes, and the step last steered in this run. */
+    const [steerTold, setSteerTold] = useState<Told>({ text: null, count: 0 });
+    const steerNow = told(steerTold, steerError);
+
+    if (steerNow !== steerTold) {
+        setSteerTold(steerNow);
     }
 
-    const round = Math.max(0, failed.run === run ? failed.count - 1 : failed.count);
-    const answerRound = `${view.runId ?? ''}|${round}`;
+    const [lastSteered, setLastSteered] = useState<{ run: string | null; step: string } | null>(null);
+    const steeredHere = lastSteered !== null && lastSteered.run === runId ? lastSteered.step : null;
 
     const [settled, setSettled] = useState(false);
-    const latest = useRef({ onSelect, onAnswer, onSteer, onReload, run });
+    const latest = useRef({ onSelect, onAnswer, onSteer, runId });
 
     useLayoutEffect(() => {
-        latest.current = { onSelect, onAnswer, onSteer, onReload, run };
+        latest.current = { onSelect, onAnswer, onSteer, runId };
     });
 
     useEffect(() => setSettled(true), []);
 
-    const select = useCallback((step: RunTimelineStep) => {
-        setView((current) => ({ ...current, ownSelectedId: step.id }));
+    /*
+     | Where the guards of the buttons that answer or steer measure from, and
+     | what tells them the layout may have moved: each commit here, and each
+     | change of size of the timeline or its list (a failure opened in full,
+     | a time that wraps).
+     */
+    const root = useRef<HTMLDivElement>(null);
+    const list = useRef<HTMLOListElement>(null);
+    const [layout] = useState(() => {
+        const checks = new Set<() => void>();
+        const value: SettleLayout = {
+            watch: (check) => {
+                checks.add(check);
+
+                return () => {
+                    checks.delete(check);
+                };
+            },
+            origin: () => list.current,
+        };
+
+        return { value, run: () => checks.forEach((check) => check()) };
+    });
+
+    useLayoutEffect(() => layout.run());
+
+    const select = useCallback((step: RunTimelineStep, key: string) => {
+        setView((current) => ({ ...current, ownSelectedKey: key }));
         latest.current.onSelect?.(step);
     }, []);
-    const answer = useCallback((step: RunTimelineStep, given: RunAnswer) => latest.current.onAnswer?.(step, given), []);
-    const steer = useCallback((step: RunTimelineStep, given: RunSteer) => latest.current.onSteer?.(step, given), []);
-    const nameOf = useCallback((id: string) => index?.names.get(id) ?? null, [index]);
-    const reload = useCallback(() => {
-        setFailures((current) => ({ ...current, count: current.count + 1, run: latest.current.run }));
-        latest.current.onReload?.();
+    const sendAnswer = answers.send;
+    const answer = useCallback(
+        (gate: string, step: RunTimelineStep, given: RunAnswer) => {
+            sendAnswer(gate, given, () => latest.current.onAnswer?.(step, given));
+        },
+        [sendAnswer],
+    );
+    const steer = useCallback((key: string, step: RunTimelineStep, given: RunSteer) => {
+        setLastSteered({ run: latest.current.runId, step: key });
+        latest.current.onSteer?.(step, given);
     }, []);
+    const nameOf = useCallback((id: string) => index?.names.get(id) ?? null, [index]);
     const toggle = useCallback(
         (kind: OpenKind, key: string) =>
             setView((current) => {
@@ -370,22 +481,45 @@ export function RunTimeline({
         [],
     );
     const selectable = onSelect !== undefined;
-    const answers = onAnswer !== undefined;
+    const answering = onAnswer !== undefined;
     const steers = onSteer !== undefined;
     const context = useMemo<TimelineContextValue>(
         () => ({
             clock,
             timeZone,
             hydrated,
+            runId: runId ?? '',
             select: selectable ? select : undefined,
             toggle,
-            answer: answers ? answer : undefined,
+            answer: answering ? answer : undefined,
+            sentAnswer: answers.pending,
+            answerError: answers.failure,
             steer: steers ? steer : undefined,
+            steerCount: steerNow.count,
+            steerError: steerNow.text !== null && steeredHere !== null ? { step: steeredHere, text: steerNow.text } : null,
             nameOf,
             settled,
-            answerRound,
         }),
-        [clock, timeZone, hydrated, selectable, select, toggle, answers, answer, steers, steer, nameOf, settled, answerRound],
+        [
+            clock,
+            timeZone,
+            hydrated,
+            runId,
+            selectable,
+            select,
+            toggle,
+            answering,
+            answer,
+            answers.pending,
+            answers.failure,
+            steers,
+            steer,
+            steerNow.count,
+            steerNow.text,
+            steeredHere,
+            nameOf,
+            settled,
+        ],
     );
 
     const tops = index?.root.children ?? [];
@@ -404,8 +538,17 @@ export function RunTimeline({
 
         return found;
     }, [index, open]);
-    const currentSelectedId = selectedId !== undefined ? selectedId : view.ownSelectedId;
-    const selectedTop = currentSelectedId !== null ? index?.tops.get(currentSelectedId) : undefined;
+    /* The selected step's key: the one selected here when it has the app's id, else the first with that id. */
+    const own = view.ownSelectedKey !== null ? index?.entries.get(view.ownSelectedKey) : undefined;
+    const selectedKey =
+        selectedId === undefined
+            ? (own?.key ?? null)
+            : selectedId === null
+              ? null
+              : own !== undefined && own.step.id === selectedId
+                ? own.key
+                : (index?.keys.get(selectedId) ?? null);
+    const selectedTop = selectedKey !== null ? index?.entries.get(selectedKey)?.top : undefined;
 
     /** The arrow keys move between the steps' names, in reading order; Home and End go to the first and last. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
@@ -430,54 +573,82 @@ export function RunTimeline({
     const showsLoading = loading && run === null;
     const hasSteps = tops.length > 0;
 
+    useEffect(() => {
+        if (typeof ResizeObserver === 'undefined') {
+            return;
+        }
+
+        const observer = new ResizeObserver(() => layout.run());
+
+        for (const part of [root.current, list.current]) {
+            if (part !== null) {
+                observer.observe(part);
+            }
+        }
+
+        return () => observer.disconnect();
+    }, [layout, runId, hasSteps]);
+
     return (
         <TimelineContext.Provider value={context}>
-            <div
-                data-slot="run-timeline"
-                aria-busy={showsLoading || undefined}
-                className={cn('flex min-h-0 min-w-0 flex-col gap-3 text-sm', className)}
-            >
-                {index !== null ? <Summary index={index} /> : null}
-                {error ? (
-                    <Alert variant="destructive">
-                        <CircleAlertIcon aria-hidden="true" />
-                        <AlertTitle>The run could not be loaded</AlertTitle>
-                        <div className="col-start-2 flex flex-col items-start gap-2 text-foreground [overflow-wrap:anywhere]">
-                            <p>{error}</p>
-                            {onReload ? (
-                                <Button variant="outline" size="sm" onClick={reload}>
-                                    Try again
-                                </Button>
-                            ) : null}
+            <SettleLayoutContext.Provider value={layout.value}>
+                <div
+                    ref={root}
+                    data-slot="run-timeline"
+                    aria-busy={showsLoading || undefined}
+                    className={cn('flex min-h-0 min-w-0 flex-col gap-3 text-sm', className)}
+                >
+                    {index !== null ? <Summary index={index} /> : null}
+                    {error ? (
+                        <Alert variant="destructive">
+                            <CircleAlertIcon aria-hidden="true" />
+                            <AlertTitle>The run could not be loaded</AlertTitle>
+                            <div className="col-start-2 flex flex-col items-start gap-2 text-foreground [overflow-wrap:anywhere]">
+                                <p>{error}</p>
+                                {onReload ? (
+                                    <Button variant="outline" size="sm" onClick={onReload}>
+                                        Try again
+                                    </Button>
+                                ) : null}
+                            </div>
+                        </Alert>
+                    ) : null}
+                    {answerError && answers.failure === null ? <NotTaken title="The answer was not taken" text={answerError} /> : null}
+                    {steerNow.text !== null && steeredHere === null ? <NotTaken title="The step was not steered" text={steerNow.text} /> : null}
+                    {showsLoading ? <Loading /> : null}
+                    {run !== null && hasSteps ? (
+                        <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
+                            <ol
+                                key={runId ?? ''}
+                                ref={list}
+                                role="list"
+                                aria-label={plainText(label ?? run.name)}
+                                onKeyDown={onKeyDown}
+                                className="flex flex-col"
+                            >
+                                {tops.map((top, position) => (
+                                    <StepItem
+                                        key={top.key}
+                                        entry={top}
+                                        passed={position < tops.length - 1 || ended ? passed[position] : null}
+                                        open={openTops.has(top.key) ? open : NOTHING_OPEN}
+                                        selectedKey={selectedTop === top.key ? selectedKey : null}
+                                        place={JSON.stringify([runId, position])}
+                                    />
+                                ))}
+                            </ol>
+                            {ended ? <End index={index!} /> : null}
                         </div>
-                    </Alert>
-                ) : null}
-                {showsLoading ? <Loading /> : null}
-                {run !== null && hasSteps ? (
-                    <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
-                        <ol role="list" aria-label={plainText(label ?? run.name)} onKeyDown={onKeyDown} className="flex flex-col">
-                            {tops.map((top, position) => (
-                                <StepItem
-                                    key={top.key}
-                                    entry={top}
-                                    passed={position < tops.length - 1 || ended ? passed[position] : null}
-                                    open={openTops.has(top.key) ? open : NOTHING_OPEN}
-                                    selectedId={selectedTop === top.key ? currentSelectedId : null}
-                                    place={String(position)}
-                                />
-                            ))}
-                        </ol>
-                        {ended ? <End index={index!} /> : null}
-                    </div>
-                ) : null}
-                {index !== null && !hasSteps && ended ? <End index={index} /> : null}
-                {!showsLoading && !(error && run === null) && !hasSteps && !ended ? (
-                    <p className="text-sm text-muted-foreground">No steps yet.</p>
-                ) : null}
-                <p data-slot="run-timeline-announcer" aria-live="polite" className="sr-only">
-                    {view.runId === index?.root.step.id ? view.heard : ''}
-                </p>
-            </div>
+                    ) : null}
+                    {index !== null && !hasSteps && ended ? <End index={index} /> : null}
+                    {!showsLoading && !(error && run === null) && !hasSteps && !ended ? (
+                        <p className="text-sm text-muted-foreground">No steps yet.</p>
+                    ) : null}
+                    <p data-slot="run-timeline-announcer" aria-live="polite" className="sr-only">
+                        {view.runId === index?.root.step.id ? view.heard : ''}
+                    </p>
+                </div>
+            </SettleLayoutContext.Provider>
         </TimelineContext.Provider>
     );
 }

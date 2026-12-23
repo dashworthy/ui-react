@@ -1,6 +1,7 @@
 import {
     BotIcon,
     ChevronRightIcon,
+    CircleAlertIcon,
     CircleCheckIcon,
     CircleXIcon,
     CornerDownRightIcon,
@@ -36,6 +37,7 @@ import { isMomentMs, spanMs } from '../../lib/runs/time';
 import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
 import type { RunActor, RunAnswer, RunStatus, RunSteer, RunTimelineStep, SequenceParticipantKind } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
+import { Alert, AlertTitle } from '../alert';
 import { Badge } from '../badge';
 import { Button } from '../button';
 import { SteerButtons, useHandBackFocus } from './run-tree-reason';
@@ -71,22 +73,28 @@ export type TimelineContextValue = {
      * is not the viewer's. Once hydrated, the viewer's zone without one.
      */
     hydrated: boolean;
-    /** Selects a step; undefined when the app passes no onSelect. */
-    select?: (step: RunTimelineStep) => void;
+    /** The id of the run drawn: a gate's and a guard's identity hold it, so another run's buttons are their own. */
+    runId: string;
+    /** Selects a step, by its entry's key; undefined when the app passes no onSelect. */
+    select?: (step: RunTimelineStep, key: string) => void;
     /** Opens or closes a step's sub-steps or its earlier attempts, by its entry's key. */
     toggle: (kind: OpenKind, key: string) => void;
-    answer?: (step: RunTimelineStep, answer: RunAnswer) => void;
-    steer?: (step: RunTimelineStep, steer: RunSteer) => void;
+    /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`). */
+    answer?: (gate: string, step: RunTimelineStep, answer: RunAnswer) => void;
+    /** The answer sent to a gate that still waits on the host, or null (see `useActionLatch`). */
+    sentAnswer: (gate: string) => RunAnswer | null;
+    /** The host's message on the last answer sent, and the gate it was for; null for none. */
+    answerError: { target: string; text: string } | null;
+    /** Steers a step, by its entry's key. */
+    steer?: (key: string, step: RunTimelineStep, steer: RunSteer) => void;
+    /** How many `steerError`s have come: one set, or changed, after a press on Retry lets it take one again. */
+    steerCount: number;
+    /** The host's message on the last steer, and the key of the step it was for; null for none. */
+    steerError: { step: string; text: string } | null;
     /** The name of a step anywhere in the run, by id, for the step that gave a handoff. */
     nameOf: (id: string) => string | null;
     /** True once the timeline has first drawn: a step drawn after that fades in, where motion is welcome. */
     settled: boolean;
-    /**
-     * Changes when an answer sent may be sent again: on another run, and
-     * once the app passes the run again after an error or a reload. A gate's
-     * buttons stay disabled after a press until it changes.
-     */
-    answerRound: string;
 };
 
 export const TimelineContext = createContext<TimelineContextValue | null>(null);
@@ -426,6 +434,19 @@ function Handoff({ step }: { step: RunTimelineStep }) {
     );
 }
 
+/** Why an answer, or a steer, was not taken: the host's message, beside the gate or the step it was for. */
+export function NotTaken({ title, text }: { title: string; text: string }) {
+    return (
+        <Alert variant="destructive" data-part="not-taken" className="mt-2">
+            <CircleAlertIcon aria-hidden="true" />
+            <AlertTitle>{title}</AlertTitle>
+            <div className="col-start-2 text-foreground [overflow-wrap:anywhere]">
+                <Isolated>{text}</Isolated>
+            </div>
+        </Alert>
+    );
+}
+
 /** The words on an answer's button, as it waits to be pressed and once it is being sent. */
 const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
     approve: { text: 'Approve', sending: 'Approving…' },
@@ -435,56 +456,58 @@ const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
 /**
  * Approve and Reject on a waiting gate. The first press sends its answer,
  * and both buttons then say what is being sent and take no other, until
- * the gate moves on, the run changes, or the app passes the gate still
- * waiting after an error or a reload. Its step keys it by the gate's
- * identity, so the next gate has buttons of its own. A pointer's click
- * counts only once the buttons have stood half a second where they are
- * (see `useSettledClick`). Once the gate moves on, focus goes back to its
- * step.
+ * the app passes a new `answerError` or the gate moves on (another visit,
+ * attempt or run: `gate`, its identity, changes). The timeline holds what
+ * was sent, so these buttons drawn again for the same gate (its question or
+ * its step's name changed) still wait. Its step keys it by all of these and
+ * the run, so a new gate, another run's, or a renamed step's has buttons of
+ * its own, and focus does not stay on them. A pointer's click counts only
+ * once the buttons have stood half a second where they are (see
+ * `useSettledClick`). Once the gate moves on, focus goes back to its step.
  */
-function GateAnswers({ step, place, handBack }: { step: RunTimelineStep; place: string; handBack: () => void }) {
-    const { answer, answerRound } = useTimeline();
+function GateAnswers({ step, gate, place, handBack }: { step: RunTimelineStep; gate: string; place: string; handBack: () => void }) {
+    const { answer, sentAnswer, answerError } = useTimeline();
     const buttons = useRef<HTMLDivElement>(null);
-    const settled = useSettledClick(place);
-    const pressed = useRef<{ answer: RunAnswer; round: string } | null>(null);
-    const [sent, setSent] = useState<{ answer: RunAnswer; round: string } | null>(null);
-    const sending = sent !== null && sent.round === answerRound ? sent.answer : null;
-    const name = plainText(step.name);
+    const settled = useSettledClick(place, buttons);
+    const sending = sentAnswer(gate);
+    const attempt = attemptNumber(step);
+    const name = attempt > 1 ? `${plainText(step.name)}, attempt ${attempt}` : plainText(step.name);
 
     useHandBackFocus([buttons], handBack);
 
     const press = (given: RunAnswer) => (event: MouseEvent<HTMLButtonElement>) => {
-        if (pressed.current?.round === answerRound || !settled.counts(event)) {
-            return;
+        if (settled.counts(event)) {
+            answer?.(gate, step, given);
         }
-
-        pressed.current = { answer: given, round: answerRound };
-        setSent(pressed.current);
-        answer?.(step, given);
     };
 
     return (
-        <div ref={buttons} data-part="answers" className="mt-2 flex gap-2">
-            {(['approve', 'reject'] as const).map((given) => {
-                const words = ANSWER_BUTTONS[given];
-                const isSending = sending === given;
+        <>
+            <div ref={buttons} data-part="answers" className="mt-2 flex gap-2">
+                {(['approve', 'reject'] as const).map((given) => {
+                    const words = ANSWER_BUTTONS[given];
+                    const isSending = sending === given;
 
-                return (
-                    <Button
-                        key={given}
-                        size="sm"
-                        variant={given === 'approve' ? 'default' : 'outline'}
-                        className="h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
-                        aria-label={isSending ? `${words.sending.slice(0, -1)} ${name}…` : `${words.text} ${name}`}
-                        aria-disabled={sending !== null || undefined}
-                        onPointerDown={settled.onPointerDown}
-                        onClick={press(given)}
-                    >
-                        {isSending ? words.sending : words.text}
-                    </Button>
-                );
-            })}
-        </div>
+                    return (
+                        <Button
+                            key={given}
+                            size="sm"
+                            variant={given === 'approve' ? 'default' : 'outline'}
+                            className="h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
+                            aria-label={isSending ? `${words.sending.slice(0, -1)} ${name}…` : `${words.text} ${name}`}
+                            aria-disabled={sending !== null || undefined}
+                            onPointerDown={settled.onPointerDown}
+                            onClick={press(given)}
+                        >
+                            {isSending ? words.sending : words.text}
+                        </Button>
+                    );
+                })}
+            </div>
+            {answerError !== null && answerError.target === gate ? (
+                <NotTaken title="The answer was not taken" text={answerError.text} />
+            ) : null}
+        </>
     );
 }
 
@@ -526,8 +549,20 @@ function AnswerBadge({ gate }: { gate: ShownGate }) {
  * question, and why. Not reached yet, it says what it will ask. Under an
  * earlier attempt it is history: its question and answer, as text.
  */
-function Gate({ step, gate, place, handBack }: { step: RunTimelineStep; gate: ShownGate; place: string; handBack: () => void }) {
-    const { answer } = useTimeline();
+function Gate({
+    step,
+    entryKey,
+    gate,
+    place,
+    handBack,
+}: {
+    step: RunTimelineStep;
+    entryKey: string;
+    gate: ShownGate;
+    place: string;
+    handBack: () => void;
+}) {
+    const { answer, runId } = useTimeline();
     const history = useContext(HistoryContext);
     const question = gate.question ? (
         <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -554,8 +589,9 @@ function Gate({ step, gate, place, handBack }: { step: RunTimelineStep; gate: Sh
                 {question}
                 {answer ? (
                     <GateAnswers
-                        key={`${step.id}|${attemptNumber(step)}|${step.visit ?? 1}|${gate.question}`}
+                        key={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, gate.question, plainText(step.name)])}
                         step={step}
+                        gate={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1])}
                         place={place}
                         handBack={handBack}
                     />
@@ -649,8 +685,8 @@ export type StepItemProps = {
     passed: boolean | null;
     /** The keys opened in its branch; `NOTHING_OPEN` when none are. */
     open: OpenSets;
-    /** The selected id, when it is in this step's branch; else null, so a selection elsewhere leaves it be. */
-    selectedId: string | null;
+    /** The selected step's key, when it is in this step's branch; else null, so a selection elsewhere leaves it be. */
+    selectedKey: string | null;
     /**
      * Where it stands: its place in its list, after its list's own. A step
      * that arrives with an earlier start moves the steps after it; their
@@ -673,7 +709,7 @@ const labelOf = (name: ReactNode) => plainText(String(name));
  * Past `FOLD_DEPTH`, its sub-steps start folded, behind a stub that counts
  * what is nested and opens one level at a time.
  */
-export const StepItem = memo(function StepItem({ entry, passed, open, selectedId, place }: StepItemProps) {
+export const StepItem = memo(function StepItem({ entry, passed, open, selectedKey, place }: StepItemProps) {
     const timeline = useTimeline();
     const history = useContext(HistoryContext);
     const idBase = useId();
@@ -692,17 +728,18 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
     const titleText = labelOf(title);
     const name = labelOf(step.name);
     const attemptBadge = attempt === null ? attemptText(step) : null;
-    const selected = selectedId !== null && selectedId === step.id;
+    const selected = selectedKey === key;
     /* What the run has yet to reach reads quieter than what happened, in a muted colour still 4.5:1 or more. */
     const ahead = step.status === 'not-started';
-    const { select, toggle, steer } = timeline;
+    const { select, toggle, steer, steerCount, steerError } = timeline;
+    const steerHere = useCallback((node: RunTimelineStep, given: RunSteer) => steer?.(key, node, given), [steer, key]);
     /** A click on the step selects it; one on its buttons, or on a step under it, does not. */
     const onClick = select
         ? (event: MouseEvent<HTMLDivElement>) => {
               const target = event.target as Element;
 
               if (target.closest('[data-step-id]') === item.current && !target.closest('button, a, input, textarea, select')) {
-                  select(step);
+                  select(step, key);
               }
           }
         : undefined;
@@ -746,7 +783,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
                                 data-timeline-focus=""
                                 aria-pressed={selected}
                                 title={titleText}
-                                onClick={() => select(step)}
+                                onClick={() => select(step, key)}
                                 className={cn(
                                     'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground',
                                     ahead && 'text-muted-foreground',
@@ -788,8 +825,13 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
 
                 <Outcome step={step} gate={gate} />
                 <Handoff step={step} />
-                {gate ? <Gate step={step} gate={gate} place={place} handBack={handBack} /> : null}
-                {steer && !history ? <SteerButtons node={step} onSteer={steer} handBackFocus={handBack} place={place} /> : null}
+                {gate ? <Gate step={step} entryKey={key} gate={gate} place={place} handBack={handBack} /> : null}
+                {steer && !history ? (
+                    <SteerButtons node={step} onSteer={steerHere} handBackFocus={handBack} place={place} failures={steerCount} />
+                ) : null}
+                {steerError !== null && steerError.step === key && !history ? (
+                    <NotTaken title="The step was not steered" text={steerError.text} />
+                ) : null}
 
                 {earlier.length > 0 || children.length > 0 ? (
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -829,7 +871,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
                                     entry={each}
                                     passed={index < earlier.length - 1 ? true : null}
                                     open={open}
-                                    selectedId={selectedId}
+                                    selectedKey={selectedKey}
                                     place={`${place}#${index}`}
                                 />
                             ))}
@@ -850,7 +892,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
                                 entry={child}
                                 passed={index < children.length - 1 ? childrenPassed[index] : null}
                                 open={open}
-                                selectedId={selectedId}
+                                selectedKey={selectedKey}
                                 place={`${place}/${index}`}
                             />
                         ))}

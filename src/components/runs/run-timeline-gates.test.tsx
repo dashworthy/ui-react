@@ -91,7 +91,11 @@ describe('RunTimeline gates answer once, and only the gate shown', () => {
         expect(reject).toHaveAttribute('aria-disabled', 'true');
     });
 
-    it('takes an answer again only once the app passes the gate still waiting after an error or a reload', async () => {
+    /*
+     | Neither an error nor a reload says an answer was not taken: only a new
+     | `answerError` does (see "RunTimeline answers that come back").
+     */
+    it('takes no answer again after an error or a reload, and the run passed again', async () => {
         const onAnswer = vi.fn();
         const onReload = vi.fn();
         const waiting = releaseTimeline(T0);
@@ -102,29 +106,15 @@ describe('RunTimeline gates answer once, and only the gate shown', () => {
 
         settle();
         await userEvent.click(screen.getByRole('button', { name: 'Approve Sign-off' }));
-        rerender(view({ run: { ...waiting } }));
-
-        expect(screen.getByRole('button', { name: /^Approv\w+ Sign-off/ })).toHaveAttribute('aria-disabled', 'true');
-
-        rerender(view({ run: { ...waiting }, error: 'The answer was not sent.' }));
-
-        expect(screen.getByRole('button', { name: /^Approv\w+ Sign-off/ })).toHaveAttribute('aria-disabled', 'true');
-
-        rerender(view({ run: { ...waiting }, error: 'The answer was not sent.' }));
-
-        const approve = screen.getByRole('button', { name: 'Approve Sign-off' });
-
-        expect(approve).not.toHaveAttribute('aria-disabled');
-
-        await userEvent.click(approve);
+        rerender(view({ run: { ...waiting }, error: 'Lost the connection.' }));
         await userEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }));
-        rerender(view({ run: { ...waiting }, error: 'The answer was not sent.' }));
+        rerender(view({ run: { ...waiting } }));
+        settle();
+        await userEvent.click(screen.getByRole('button', { name: /^Approv\w+ Sign-off/ }));
 
-        expect(screen.getByRole('button', { name: 'Approve Sign-off' })).not.toHaveAttribute('aria-disabled');
-        expect(answered(onAnswer)).toEqual([
-            ['Sign-off', 'approve'],
-            ['Sign-off', 'approve'],
-        ]);
+        expect(screen.getByRole('button', { name: /^Approv\w+ Sign-off/ })).toHaveAttribute('aria-disabled', 'true');
+        expect(onReload).toHaveBeenCalledTimes(1);
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
     });
 
     /*
@@ -335,5 +325,399 @@ describe('RunTimeline focus after an answer', () => {
         await userEvent.keyboard('{ArrowDown}');
 
         expect(within(step('next')).getByRole('button', { name: 'Next' })).toHaveFocus();
+    });
+});
+
+/*
+ | Round 2. Where a button stands, for a test of a move on the screen: jsdom
+ | lays nothing out, so each element reports the top `top` gives it.
+ */
+const placeOnScreen = (top: (element: Element) => number) =>
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const y = top(this);
+
+        return { x: 0, y, top: y, left: 0, right: 120, bottom: y + 28, width: 120, height: 28, toJSON: () => ({}) } as DOMRect;
+    });
+
+describe('RunTimeline buttons and a press with no pointer', () => {
+    /*
+     | The code review's M1: Firefox carries out a screen reader's press
+     | (NVDA or JAWS) as a click with detail 1 and no pointer events before
+     | it. With no pointerdown on the button, the click is a key press.
+     */
+    it('takes a screen reader’s press in Firefox on Approve, a click with no pointerdown, at once', () => {
+        const onAnswer = vi.fn();
+
+        render(<RunTimeline run={releaseTimeline(T0)} now={T0} onAnswer={onAnswer} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Approve Sign-off' }), { detail: 1 });
+
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    it('takes a screen reader’s press in Firefox on Retry, once the button has stood', () => {
+        const onSteer = vi.fn();
+
+        render(
+            <RunTimeline
+                run={run([node('build', 'failed', { start: at(0), end: at(5) })])}
+                now={T0 + 10_000}
+                onSteer={(steered, steer) => onSteer(steered.id, steer.type)}
+            />,
+        );
+        settle();
+        fireEvent.click(screen.getByRole('button', { name: 'Retry build' }), { detail: 1 });
+
+        expect(onSteer.mock.calls).toEqual([['build', 'retry']]);
+    });
+});
+
+describe('RunTimeline buttons that moved on the screen', () => {
+    const gates = (extra: RunTimelineStep[] = []) =>
+        run([
+            node('staging', 'needs-person', { name: 'Staging', start: at(10), gate: { question: 'Deploy 4.2 to staging?' } }),
+            node('prod', 'needs-person', { name: 'Production', start: at(20), gate: { question: 'Deploy 4.2 to production?' } }),
+            ...extra,
+        ]);
+    const late = node('late', 'needs-person', { name: 'Late', start: at(5), gate: { question: 'Run the late check?' } });
+
+    /* The code review's N1: a press that begins inside the wait, and ends after it, does not count. */
+    it('does not count a press that began inside the wait, down at 422 ms and up at 587 ms', () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
+
+        settle();
+        rerender(<RunTimeline run={gates([late])} now={T0} onAnswer={onAnswer} />);
+        clockMs += 422;
+        fireEvent.pointerDown(screen.getByRole('button', { name: 'Approve Staging' }));
+        clockMs += 165;
+        fireEvent.click(screen.getByRole('button', { name: 'Approve Staging' }), { detail: 1 });
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    /*
+     | The code review's L1: a failed step's long reason goes when the host
+     | retries it, and the gate under it moves up, keeping its place in the
+     | list.
+     */
+    it('waits again when a retried step above a gate shrinks, and the gate moves up', async () => {
+        const reason = Array.from({ length: 12 }, (_, line) => `Line ${line + 1} of what went wrong.`).join('\n');
+        const steps = (build: RunStatus) =>
+            run([
+                node('build', build, { name: 'Build', start: at(0), end: build === 'failed' ? at(5) : null, reason: build === 'failed' ? reason : undefined }),
+                node('ship', 'needs-person', { name: 'Ship', start: at(10), gate: { question: 'Ship 4.2?' } }),
+            ]);
+        const onAnswer = vi.fn();
+
+        placeOnScreen((element) =>
+            element.closest('[data-step-id="ship"]') === null ? 0 : step('build').dataset.status === 'failed' ? 300 : 120,
+        );
+
+        const { rerender } = render(<RunTimeline run={steps('failed')} now={T0 + 20_000} onAnswer={onAnswer} />);
+
+        settle();
+        rerender(<RunTimeline run={steps('running')} now={T0 + 20_000} onAnswer={onAnswer} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship' }));
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        settle();
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship' }));
+
+        expect(answered(onAnswer)).toEqual([['Ship', 'approve']]);
+    });
+
+    /*
+     | The security review's L1: sub-steps go in under a running step above
+     | two waiting gates, and move them 220 px down, so Staging's Approve
+     | comes to stand where Production's was.
+     */
+    it('waits again when sub-steps go in above two gates and move them down', async () => {
+        const steps = (subSteps: number) =>
+            run([
+                node('build', 'running', {
+                    name: 'Build',
+                    start: at(0),
+                    children: Array.from({ length: subSteps }, (_, index) =>
+                        node(`build/${index}`, 'running', { name: `part ${index}`, start: at(1 + index) }),
+                    ),
+                }),
+                node('staging', 'needs-person', { name: 'Staging', start: at(10), gate: { question: 'Deploy 4.2 to staging?' } }),
+                node('prod', 'needs-person', { name: 'Production', start: at(20), gate: { question: 'Deploy 4.2 to production?' } }),
+            ]);
+        const onAnswer = vi.fn();
+        const drawnParts = () => document.querySelectorAll('[data-step-id^="build/"]').length;
+
+        placeOnScreen((element) => {
+            const gate = element.closest('[data-step-id="staging"], [data-step-id="prod"]');
+
+            return gate === null ? 0 : (gate.getAttribute('data-step-id') === 'prod' ? 208 : 0) + 110 * drawnParts();
+        });
+
+        const { rerender } = render(<RunTimeline run={steps(1)} now={T0 + 30_000} onAnswer={onAnswer} />);
+
+        settle();
+        rerender(<RunTimeline run={steps(3)} now={T0 + 30_000} onAnswer={onAnswer} />);
+
+        expect(drawnParts()).toBe(3);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Production' }));
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    /* A move the timeline did not draw, such as Show all opening a failure above: its list's size changes. */
+    it('waits again when its list changes size and a gate moves without the run changing', async () => {
+        const resized: Array<() => void> = [];
+
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(callback: () => void) {
+                    resized.push(() => callback());
+                }
+
+                observe() {}
+
+                unobserve() {}
+
+                disconnect() {}
+            },
+        );
+
+        try {
+            let shift = 0;
+            const onAnswer = vi.fn();
+
+            placeOnScreen((element) => (element.closest('[data-step-id="staging"]') === null ? 0 : 100 + shift));
+            render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
+            settle();
+            shift = 180;
+            act(() => resized.forEach((resize) => resize()));
+            await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+
+            expect(onAnswer).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('RunTimeline across a switch of run', () => {
+    const gateRun = (id: string, name = 'Deploy') =>
+        node(id, 'running', {
+            start: at(0),
+            children: [node('deploy', 'needs-person', { name, caption: id, start: at(1), gate: { question: 'Deploy to production?' } })],
+        });
+
+    /* The security review's M1: runs 81 and 82 both wait at deploy, asking the same. */
+    it('draws the other run’s gate with buttons of its own, so Enter on the last run’s does not answer it', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunTimeline run={gateRun('Run 81')} now={T0} onAnswer={onAnswer} />);
+        const before = screen.getByRole('button', { name: 'Approve Deploy' });
+
+        act(() => before.focus());
+        rerender(<RunTimeline run={gateRun('Run 82')} now={T0} onAnswer={onAnswer} />);
+
+        expect(screen.getByRole('button', { name: 'Approve Deploy' })).not.toBe(before);
+
+        await userEvent.keyboard('{Enter}');
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        settle();
+        rerender(<RunTimeline run={gateRun('Run 83')} now={T0} onAnswer={onAnswer} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Deploy' }));
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it('never moves a focused Approve to another step that shares its id and its question', async () => {
+        const staging = node('g', 'needs-person', { name: 'Staging', start: at(10), gate: { question: 'Deploy 4.2?' } });
+        const production = node('g', 'needs-person', { name: 'Production', start: at(20), gate: { question: 'Deploy 4.2?' } });
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunTimeline run={run([staging, production])} now={T0} onAnswer={onAnswer} />);
+
+        act(() => screen.getByRole('button', { name: 'Approve Staging' }).focus());
+        rerender(<RunTimeline run={run([production, staging])} now={T0} onAnswer={onAnswer} />);
+        await userEvent.keyboard('{Enter}');
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it('draws a renamed step’s gate with buttons of its own', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunTimeline run={gateRun('Run 81')} now={T0} onAnswer={onAnswer} />);
+
+        act(() => screen.getByRole('button', { name: 'Approve Deploy' }).focus());
+        rerender(<RunTimeline run={gateRun('Run 81', 'Deploy production')} now={T0} onAnswer={onAnswer} />);
+        await userEvent.keyboard('{Enter}');
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+});
+
+describe('RunTimeline answers that come back', () => {
+    const waiting = (reason?: string) =>
+        run([
+            node('sign-off', 'needs-person', {
+                name: 'Sign-off',
+                start: at(0),
+                ...(reason === undefined ? { gate: { question: 'Publish the notes?' } } : { reason }),
+            }),
+        ]);
+    const approve = () => screen.getByRole('button', { name: /^Approv\w+ Sign-off/ });
+
+    /* The security review's L2, E1: an error shows as the person presses, and the next run comes with it still. */
+    it('stays pending when the next run comes while an error shows', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const { rerender } = render(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} error="Lost the connection." />);
+
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={{ ...shown }} now={T0} onAnswer={onAnswer} error="Lost the connection." />);
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+        expect(approve()).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    /* E2: an error came and went before the press. */
+    it('stays pending when the next run comes after an error that went before the press', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const { rerender } = render(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} error="Lost the connection." />);
+
+        rerender(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} />);
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={{ ...shown }} now={T0} onAnswer={onAnswer} />);
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    /* E3: the run stays, and the error's text counts down. */
+    it('stays pending when only the error’s text changes', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const { rerender } = render(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} error="Reconnecting in 5 s" />);
+
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} error="Reconnecting in 4 s" />);
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    /* O: a gate that asks its step's reason, which changes while the answer is sent. */
+    it('stays pending when the question of a gate that asks its step’s reason changes', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunTimeline run={waiting('Waiting for a person for 1m.')} now={T0} onAnswer={onAnswer} />);
+
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={waiting('Waiting for a person for 2m.')} now={T0} onAnswer={onAnswer} />);
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    it('takes an answer again once the app passes a new answerError, and shows it beside the gate', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const view = (answerError?: string) => (
+            <RunTimeline run={shown} now={T0} onAnswer={onAnswer} {...({ answerError } as object)} />
+        );
+        const { rerender } = render(view());
+
+        settle();
+        await userEvent.click(approve());
+        rerender(view('The server did not take the answer.'));
+
+        expect(approve()).not.toHaveAttribute('aria-disabled');
+        expect(within(step('sign-off')).getByRole('alert')).toHaveTextContent('The server did not take the answer.');
+
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([
+            ['Sign-off', 'approve'],
+            ['Sign-off', 'approve'],
+        ]);
+    });
+});
+
+describe('RunTimeline Retry while the host waits', () => {
+    /* The security review's L5: the host sends the retry to its server and passes the run on later. */
+    it('sends one retry for a double click, and stays pending until the host passes an error', async () => {
+        const onSteer = vi.fn();
+        const failed = run([node('build', 'failed', { start: at(0), end: at(5) })]);
+        const view = (steerError?: string) => (
+            <RunTimeline
+                run={failed}
+                now={T0 + 10_000}
+                onSteer={(steered, steer) => onSteer(steered.id, steer.type)}
+                {...({ steerError } as object)}
+            />
+        );
+        const { rerender } = render(view());
+
+        settle();
+        await userEvent.dblClick(screen.getByRole('button', { name: 'Retry build' }));
+
+        expect(onSteer.mock.calls).toEqual([['build', 'retry']]);
+
+        settle();
+        await userEvent.click(screen.getByRole('button', { name: /^Retr\w+ build/ }));
+
+        expect(onSteer.mock.calls).toEqual([['build', 'retry']]);
+
+        rerender(view('The server did not take the retry.'));
+        settle();
+        await userEvent.click(screen.getByRole('button', { name: 'Retry build' }));
+
+        expect(onSteer.mock.calls).toEqual([
+            ['build', 'retry'],
+            ['build', 'retry'],
+        ]);
+        expect(within(step('build')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
+    });
+});
+
+describe('RunTimeline a gate that moves on', () => {
+    const deploy = (extra: Partial<RunTimelineStep>) =>
+        run([node('deploy', 'needs-person', { name: 'Deploy', start: at(1), gate: { question: 'Deploy 4.2 to staging?' }, ...extra })]);
+
+    it('names Approve and Reject with the attempt, from the second', () => {
+        render(<RunTimeline run={deploy({ attempt: 2, maxAttempts: 3 })} now={T0} onAnswer={vi.fn()} />);
+
+        expect(screen.getByRole('button', { name: 'Approve Deploy, attempt 2' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Reject Deploy, attempt 2' })).toBeInTheDocument();
+    });
+
+    it.each([
+        ['visit', { visit: 2, gate: { question: 'Deploy 4.2 to PRODUCTION?' } }, 'Deploy asks again (visit 2): Deploy 4.2 to PRODUCTION?'],
+        ['attempt', { attempt: 2 }, 'Deploy asks again (attempt 2): Deploy 4.2 to staging?'],
+    ] as const)('says so when a waiting gate moves on to its next %s', (_kind, extra, said) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+
+        try {
+            const { rerender } = render(<RunTimeline run={deploy({})} now={T0} onAnswer={vi.fn()} />);
+
+            rerender(<RunTimeline run={deploy(extra as Partial<RunTimelineStep>)} now={T0} onAnswer={vi.fn()} />);
+            act(() => vi.advanceTimersByTime(1_000));
+
+            expect(document.querySelector('[data-slot="run-timeline-announcer"]')).toHaveTextContent(said);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

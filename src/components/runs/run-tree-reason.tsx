@@ -156,7 +156,11 @@ export function ReasonStatus({
  * press of the same key does not retry what was just stopped. A pointer's
  * click counts only once the button has stood half a second where it is
  * (see `useSettledClick`), so the second click of a double click on Retry
- * does not stop what the first retried.
+ * does not stop what the first retried, and the second click of a double
+ * click (`detail` 2 or more) never counts. After a press, Retry says
+ * "Retrying…" and takes no other until its card's status or attempt
+ * changes (its key does) or `failures` moves on: the host said a steer was
+ * not taken.
  */
 function SteerButton({
     node,
@@ -165,6 +169,7 @@ function SteerButton({
     handBackFocus,
     tabIndex,
     place,
+    failures = 0,
 }: {
     node: RunNode;
     steer: 'stop' | 'retry';
@@ -172,11 +177,16 @@ function SteerButton({
     handBackFocus?: () => void;
     tabIndex?: number;
     place?: unknown;
+    failures?: number;
 }) {
     const button = useRef<HTMLButtonElement>(null);
-    const settled = useSettledClick(place);
+    const settled = useSettledClick(place, button);
+    const sent = useRef<number | null>(null);
+    const [sentAt, setSentAt] = useState<number | null>(null);
     const Icon = steer === 'stop' ? SquareIcon : RotateCcwIcon;
     const text = steer === 'stop' ? 'Stop' : 'Retry';
+    const name = plainText(node.name);
+    const sending = steer === 'retry' && sentAt !== null && sentAt === failures;
 
     useHandBackFocus([button], handBackFocus);
 
@@ -186,17 +196,25 @@ function SteerButton({
             tabIndex={tabIndex}
             size="sm"
             variant="outline"
-            aria-label={`${text} ${plainText(node.name)}`}
-            className="h-7 gap-1 px-2 text-xs"
+            aria-label={sending ? `Retrying ${name}…` : `${text} ${name}`}
+            aria-disabled={sending || undefined}
+            className="h-7 gap-1 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
             onPointerDown={settled.onPointerDown}
             onClick={(event) => {
-                if (settled.counts(event)) {
-                    onSteer(node, { type: steer });
+                if (event.detail > 1 || (steer === 'retry' && sent.current === failures) || !settled.counts(event)) {
+                    return;
                 }
+
+                if (steer === 'retry') {
+                    sent.current = failures;
+                    setSentAt(failures);
+                }
+
+                onSteer(node, { type: steer });
             }}
         >
             <Icon aria-hidden="true" className="size-3" />
-            {text}
+            {sending ? 'Retrying…' : text}
         </Button>
     );
 }
@@ -206,7 +224,9 @@ function SteerButton({
  * Retry once it has failed or stopped. A card done or not started has none.
  * `place` says where the card stands in its list, for a view whose steps
  * move (the run timeline orders them by start): a move makes a pointer's
- * click wait half a second again.
+ * click wait half a second again. `failures` counts the times the host said
+ * a steer was not taken: a pending Retry takes a press again when it moves
+ * on.
  */
 export function SteerButtons({
     node,
@@ -214,12 +234,14 @@ export function SteerButtons({
     handBackFocus,
     tabIndex,
     place,
+    failures,
 }: {
     node: RunNode;
     onSteer?: RunCallbacks['onSteer'];
     handBackFocus?: () => void;
     tabIndex?: number;
     place?: unknown;
+    failures?: number;
 }) {
     if (!onSteer) {
         return null;
@@ -246,13 +268,14 @@ export function SteerButtons({
                 />
             ) : (
                 <SteerButton
-                    key="retry"
+                    key={JSON.stringify(['retry', node.status, typeof node.attempt === 'number' ? node.attempt : 1])}
                     node={node}
                     steer="retry"
                     onSteer={onSteer}
                     handBackFocus={handBackFocus}
                     tabIndex={tabIndex}
                     place={place}
+                    failures={failures}
                 />
             )}
         </div>

@@ -831,6 +831,36 @@ describe('RunTree focus after answering or steering', () => {
         expect(onSteer.mock.calls).toEqual([['retry']]);
     });
 
+    /*
+     | Firefox carries out a screen reader's press (NVDA or JAWS) as a click
+     | with detail 1 and no pointer events before it: a key press.
+     */
+    it('takes a screen reader’s press in Firefox on Retry, a click with no pointerdown', () => {
+        const onSteer = vi.fn();
+
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        fireEvent.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }), { detail: 1 });
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /* The security review's round-2 L5: a host that sends the retry to its server and passes the run on later. */
+    it('sends one retry for a double click while the host waits', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(
+            <RunTree
+                run={node('run', 'running', { start: at(0), children: [node('gate', 'failed', { start: at(0), end: at(5) })] })}
+                now={T0}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
     it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
         const user = userEvent.setup();
         const onSteer = vi.fn();

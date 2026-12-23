@@ -58,6 +58,14 @@ const partOf = (id: string, part: string) => {
 
 const announcer = () => document.querySelector<HTMLElement>('[data-slot="run-timeline-announcer"]')!;
 
+/*
+ | The timeline gathers a second of changes before it tells a screen
+ | reader. A test of what it says takes over the timers before the change,
+ | and lets the second go by.
+ */
+const takeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+const aSecondGoes = () => act(() => vi.advanceTimersByTime(1_000));
+
 afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -548,7 +556,9 @@ describe('RunTimeline live updates', () => {
             ],
         };
 
+        takeTimers();
         rerender(<RunTimeline run={after} now={T0 + 10_000} />);
+        aSecondGoes();
 
         expect(idsIn(screen.getByRole('list', { name: 'Release notes for 4.2' })).at(-1)).toBe('publish');
         expect(step('outline')).toBeInTheDocument();
@@ -556,13 +566,19 @@ describe('RunTimeline live updates', () => {
         expect(announcer()).toHaveTextContent('Sign-off: Approved by Release lead. Publish: Running.');
     });
 
-    it('announces a step’s change of status politely', () => {
+    it('announces a step’s change of status politely, a second after it', () => {
+        takeTimers();
+
         const { rerender } = render(<RunTimeline run={run([node('test', 'running', { start: at(0) })])} now={T0} />);
 
         expect(announcer()).toHaveAttribute('aria-live', 'polite');
         expect(announcer()).toHaveTextContent('');
 
         rerender(<RunTimeline run={run([node('test', 'failed', { start: at(0), end: at(3) })])} now={T0} />);
+
+        expect(announcer()).toHaveTextContent('');
+
+        aSecondGoes();
 
         expect(announcer()).toHaveTextContent('test: Failed.');
     });
@@ -855,7 +871,9 @@ describe('RunTimeline announcements at length', () => {
         };
         const { rerender } = render(<RunTimeline run={fan('not-started')} now={T0 + 5_000} />);
 
+        takeTimers();
         rerender(<RunTimeline run={fan('running')} now={T0 + 6_000} />);
+        aSecondGoes();
 
         const sentences = announcer().textContent!.split(/(?<=\.)\s+/);
 
@@ -1063,7 +1081,9 @@ describe('RunTimeline with values the model does not expect', () => {
             run([node('sign-off', 'needs-person', { name: 'Sign-off', start: at(0), gate: { question: 'Ship it?', answer: answer as RunAnswer, by: 'ops' } })]);
         const { rerender } = render(<RunTimeline run={signOff(null)} now={T0 + 10_000} />);
 
+        takeTimers();
         rerender(<RunTimeline run={signOff('approved')} now={T0 + 11_000} />);
+        aSecondGoes();
 
         expect(announcer()).toHaveTextContent('Sign-off: Answered by ops.');
     });
@@ -1125,5 +1145,115 @@ describe('RunTimeline opens sub-steps and attempts apart', () => {
         expect(queryStep('inner')).not.toBeNull();
         expect(screen.getByRole('button', { name: '1 earlier attempt of x' })).toHaveAttribute('aria-expanded', 'false');
         expect(queryStep('x#1')).toBeNull();
+    });
+});
+
+describe('RunTimeline keys each step by its path', () => {
+    /* The live attempt and its earlier attempt each have a test/build. */
+    const testRun = () =>
+        run([
+            node('test', 'done', {
+                name: 'Test',
+                start: at(60),
+                end: at(90),
+                attempt: 2,
+                children: [node('test/build', 'done', { name: 'build', start: at(61), end: at(70) })],
+                earlierAttempts: [
+                    node('test#1', 'failed', {
+                        name: 'Test',
+                        start: at(0),
+                        end: at(50),
+                        attempt: 1,
+                        children: [node('test/build', 'failed', { name: 'build', start: at(1), end: at(40) })],
+                    }),
+                ],
+            }),
+        ]);
+
+    /* The code review's N2. */
+    it('marks only the live step for a selected id an earlier attempt’s step shares', async () => {
+        render(<RunTimeline run={testRun()} now={T0 + 100_000} selectedId="test/build" onSelect={() => {}} />);
+
+        await userEvent.click(screen.getByRole('button', { name: '1 sub-step of Test' }));
+        await userEvent.click(screen.getByRole('button', { name: '1 earlier attempt of Test' }));
+        await userEvent.click(within(step('test#1')).getByRole('button', { name: /^1 sub-step of Test/ }));
+
+        const marked = document.querySelectorAll<HTMLElement>('[aria-current="true"]');
+
+        expect(marked).toHaveLength(1);
+        expect(marked[0].closest('[aria-label="Earlier attempts of Test"]')).toBeNull();
+    });
+
+    it('marks the earlier attempt’s step the person selected, and not the live one', async () => {
+        render(<RunTimeline run={testRun()} now={T0 + 100_000} onSelect={() => {}} />);
+
+        await userEvent.click(screen.getByRole('button', { name: '1 sub-step of Test' }));
+        await userEvent.click(screen.getByRole('button', { name: '1 earlier attempt of Test' }));
+        await userEvent.click(within(step('test#1')).getByRole('button', { name: /^1 sub-step of Test/ }));
+        await userEvent.click(within(screen.getByRole('list', { name: 'Earlier attempts of Test' })).getByRole('button', { name: 'build' }));
+
+        const marked = document.querySelectorAll<HTMLElement>('[aria-current="true"]');
+
+        expect(marked).toHaveLength(1);
+        expect(marked[0].closest('[aria-label="Earlier attempts of Test"]')).not.toBeNull();
+    });
+
+    /* The security review's N2: a top-level id spelled as an earlier attempt's step's key. */
+    it('opens an earlier attempt’s step without opening a step whose id is spelled like its key', async () => {
+        render(
+            <RunTimeline
+                run={run([
+                    node('["a#1","c"]', 'done', { name: 'Spelled', start: at(0), end: at(5), children: [node('spelled/inner', 'done', { start: at(1), end: at(2) })] }),
+                    node('a', 'done', {
+                        name: 'A',
+                        start: at(6),
+                        end: at(9),
+                        attempt: 2,
+                        earlierAttempts: [
+                            node('a#1', 'failed', {
+                                name: 'A',
+                                start: at(3),
+                                end: at(5),
+                                attempt: 1,
+                                children: [node('c', 'failed', { name: 'C', start: at(3), end: at(4), children: [node('c/inner', 'failed', { start: at(3), end: at(4) })] })],
+                            }),
+                        ],
+                    }),
+                ])}
+                now={T0 + 10_000}
+            />,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: '1 earlier attempt of A' }));
+        await userEvent.click(within(step('a#1')).getByRole('button', { name: /^1 sub-step of A/ }));
+        await userEvent.click(within(step('c')).getByRole('button', { name: /^1 sub-step of C/ }));
+
+        expect(queryStep('c/inner')).not.toBeNull();
+        expect(screen.getByRole('button', { name: /^1 sub-step of Spelled/ })).toHaveAttribute('aria-expanded', 'false');
+        expect(queryStep('spelled/inner')).toBeNull();
+    });
+});
+
+describe('RunTimeline paces what it says', () => {
+    /* The security review's N3: a step that flips between waiting and running ten times in a second. */
+    it('says ten changes within a second once, with the latest status', () => {
+        takeTimers();
+
+        const flip = (status: RunStatus) => run([node('x', status, { start: at(1) })]);
+        const { rerender } = render(<RunTimeline run={flip('waiting')} now={T0} />);
+        const heard: string[] = [];
+
+        for (let round = 1; round <= 10; round += 1) {
+            rerender(<RunTimeline run={flip(round % 2 === 1 ? 'running' : 'waiting')} now={T0} />);
+            heard.push(announcer().textContent ?? '');
+            act(() => vi.advanceTimersByTime(90));
+        }
+
+        act(() => vi.advanceTimersByTime(1_000));
+        heard.push(announcer().textContent ?? '');
+
+        const said = heard.filter((text, position) => text !== '' && text !== heard[position - 1]);
+
+        expect(said).toEqual(['x: Waiting.']);
     });
 });

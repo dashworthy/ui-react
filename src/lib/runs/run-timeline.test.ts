@@ -388,3 +388,30 @@ describe('a run of 500 steps', () => {
         expect(describeChanges(stepStates(run(steps)), stepStates(after))).toBe('step-500: Done. step-501: Running.');
     });
 });
+
+describe('describeChanges for a gate that moves on', () => {
+    const run = (deploy: Partial<RunTimelineStep>) =>
+        step('Run 81', 'running', {
+            start: at(0),
+            children: [step('deploy', 'needs-person', { name: 'Deploy', start: at(1), gate: { question: 'Deploy 4.2 to staging?' }, ...deploy })],
+        });
+
+    it('says a waiting gate asks again on its next visit, with its question', () => {
+        expect(describeChanges(stepStates(run({})), stepStates(run({ visit: 2, gate: { question: 'Deploy 4.2 to PRODUCTION?' } })))).toBe(
+            'Deploy asks again (visit 2): Deploy 4.2 to PRODUCTION?',
+        );
+    });
+
+    it('says a waiting gate asks again on its next attempt', () => {
+        expect(describeChanges(stepStates(run({})), stepStates(run({ attempt: 2 })))).toBe(
+            'Deploy asks again (attempt 2): Deploy 4.2 to staging?',
+        );
+    });
+
+    it('cuts what it says of a gate that asks again to 200 characters', () => {
+        const said = describeChanges(stepStates(run({})), stepStates(run({ visit: 2, gate: { question: 'q'.repeat(400) } })));
+
+        expect(Array.from(said)).toHaveLength(200);
+        expect(said.startsWith('Deploy asks again (visit 2): qqq')).toBe(true);
+    });
+});
