@@ -120,11 +120,15 @@ const ITEM =
  * Opens from its button, or with ⌘K or Ctrl+K; a page can hold several
  * copies, and one ⌘K opens one. Going to a result goes through the host's
  * router, which follows only web pages. Drawn light, in the docs colours.
+ * In a shadow root, the dialog opens inside it, where the docs CSS is.
  */
 export function DocsSearch({ pages, version, listen = true, className }: DocsSearchProps) {
     const [open, setOpen] = useState(false);
     const { navigate } = useDocsRouter();
     const button = useRef<HTMLButtonElement>(null);
+    // The shadow root the search is in, if it is in one: the dialog opens there, where the docs CSS and the host's
+    // --docs-* colours are, not in document.body.
+    const [container, setContainer] = useState<ShadowRoot | null>(null);
     const opened = useRef(open);
     // The server cannot know the reader's keys: it renders ⌘K, and the reader's own follow on hydration.
     const apple = useSyncExternalStore(unchanging, onApple, () => true);
@@ -132,6 +136,12 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
     useEffect(() => {
         opened.current = open;
     }, [open]);
+
+    useEffect(() => {
+        const root = button.current?.getRootNode();
+
+        setContainer(root instanceof ShadowRoot ? root : null);
+    }, []);
 
     useEffect(() => {
         if (!listen) {
@@ -154,7 +164,7 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                     type="button"
                     aria-keyshortcuts="Meta+K Control+K"
                     className={cn(
-                        'not-prose flex h-10 items-center gap-2.5 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm text-docs-body transition-colors hover:border-docs-ink/40',
+                        'not-prose flex h-10 items-center gap-2.5 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm text-docs-body transition-[color,background-color,border-color] hover:border-docs-ink/40',
                         FOCUS.ring,
                         className,
                     )}
@@ -166,9 +176,9 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                     </kbd>
                 </button>
             </DialogPrimitive.Trigger>
-            <DialogPrimitive.Portal>
+            <DialogPrimitive.Portal container={container ?? undefined}>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_10px_15px_-3px_rgb(0_0_0/0.1),0_4px_6px_-4px_rgb(0_0_0/0.1)] duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
+                <DialogPrimitive.Content className="not-prose fixed top-[15vh] left-1/2 z-50 w-full max-w-[calc(100%-2rem)] [translate:-50%_0] overflow-hidden rounded-[6px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_10px_15px_-3px_rgb(0_0_0/0.1),0_4px_6px_-4px_rgb(0_0_0/0.1)] duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-xl">
                     <DialogPrimitive.Title className="sr-only">Search the docs</DialogPrimitive.Title>
                     <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}

@@ -848,7 +848,8 @@ one copy's dialog: the copy whose button is on screen, as a copy hidden with `di
 none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
 result goes there through the router's `navigate`, which follows only web pages, so a result
 whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
-other docs components.
+other docs components. In a shadow root, the dialog opens inside that root, where the docs CSS and
+the host's `--docs-*` colours are.
 
 ## Develop
 
