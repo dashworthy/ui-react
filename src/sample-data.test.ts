@@ -195,6 +195,13 @@ const LABELS = [
     'Stop Sign', // run-tree.test.tsx: the Stop button of a stage named Sign-off
     'From Dec', // run-tree.test.tsx: a time's title, from a date in December
     'North America', // run-fixtures.ts: a region in a sample gate's question
+    // The handoff relay's labels, each the relay's own word and a sample step's name
+    'Retry Collect', // handoff-relay.test.tsx: the Retry button of a step named Collect
+    'Retry Publish', // handoff-relay.test.tsx: the Retry button of a step named Publish
+    'Retry Draft', // handoff-relay.test.tsx: the Retry button of a step named Draft
+    'Retry Agent', // handoff-relay.test.tsx: the Retry button of a step named Agent
+    'Retry Build', // handoff-relay.test.tsx: the Retry button of a step named Build
+    'Retrying Build', // handoff-relay.test.tsx: that button while its retry waits
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family

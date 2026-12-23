@@ -77,7 +77,7 @@ export function releaseRelay(now: number): RunRelay {
                 at: at(72),
                 items: [
                     { label: 'changes.json', kind: 'file' },
-                    { label: 'github.com/acme/app/pulls?q=milestone:4.2', kind: 'source' },
+                    { label: 'code.example.com/acme/app/pulls?q=milestone:4.2', kind: 'source' },
                     { label: '23 merged changes', kind: 'fact' },
                     { label: '4 areas: API, billing, exports, UI', kind: 'fact' },
                 ],
@@ -174,7 +174,7 @@ export function everyKindRelay(now: number): RunRelay {
             ...['changes.json', 'areas.md', 'authors.csv', 'labels.yml', 'milestone.json', 'diffstat.txt', 'issues.json'].map(
                 (label) => ({ label, kind: 'file' as const }),
             ),
-            { label: 'github.com/acme/app/milestone/42', kind: 'source' },
+            { label: 'code.example.com/acme/app/milestone/42', kind: 'source' },
             { label: 'The style guide, 2026 edition', kind: 'source' },
             { label: '23 merged changes', kind: 'fact' },
             { label: 'Group the changes by area, not by author', kind: 'decision' },
@@ -225,7 +225,7 @@ export function longTextRelay(now: number): RunRelay {
                     'Twenty-three changes, grouped by area. The billing changes need a second look, because two of them ' +
                     'change how proration is shown on invoices.\nThe export fix should lead.',
                 items: [
-                    { label: 'https://github.com/acme/app/pulls?q=is%3Apr+is%3Amerged+milestone%3A4.2+sort%3Aupdated-desc', kind: 'source' },
+                    { label: 'https://code.example.com/acme/app/pulls?q=is%3Apr+is%3Amerged+milestone%3A4.2+sort%3Aupdated-desc', kind: 'source' },
                     { label: 'reports/2026/december/release-4.2/merged-changes-grouped-by-area-and-author.json', kind: 'file' },
                 ],
             },
