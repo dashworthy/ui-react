@@ -266,7 +266,7 @@ function ProblemGroupItem({
                             <button
                                 type="button"
                                 onClick={() => onSelect(target, problem)}
-                                className={cn('w-full rounded-md px-1.5 py-1 text-start hover:bg-accent', FOCUS)}
+                                className={cn('group w-full rounded-md px-1.5 py-1 text-start hover:bg-accent', FOCUS)}
                             >
                                 <ProblemText problem={problem} where={targetName(target)} />
                             </button>
@@ -305,7 +305,10 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
                 )}
                 {message !== undefined && <Data>{message}</Data>}
             </span>
-            {problem.line !== undefined && <span className="col-start-2 text-xs text-muted-foreground">line {problem.line}</span>}
+            {problem.line !== undefined && (
+                // The muted colour is 4.34:1 on the hover's accent in light, so a hovered problem's line takes the accent's own foreground.
+                <span className="col-start-2 text-xs text-muted-foreground group-hover:text-accent-foreground">line {problem.line}</span>
+            )}
         </span>
     );
 }

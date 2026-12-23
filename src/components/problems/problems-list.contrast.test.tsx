@@ -124,4 +124,66 @@ describe('ProblemsList contrast', () => {
             }
         });
     });
+
+    describe('text', () => {
+        /** The element and its ancestors, nearest first. */
+        const ancestry = (element: Element) => {
+            const chain: Element[] = [];
+
+            for (let node: Element | null = element; node; node = node.parentElement) chain.push(node);
+
+            return chain;
+        };
+
+        /** The token an element's text is drawn in: at rest, or with `button` hovered (its `hover:` and its group's `group-hover:` classes). */
+        function textToken(element: Element, button?: Element): string | undefined {
+            for (const node of ancestry(element)) {
+                const inButton = button !== undefined && button.contains(node);
+                const hovered =
+                    (inButton && button.classList.contains('group') ? classToken(node, 'group-hover:text-') : undefined) ??
+                    (node === button ? classToken(node, 'hover:text-') : undefined);
+
+                if (hovered) return hovered;
+
+                const rest = classToken(node, 'text-');
+
+                if (rest) return rest;
+            }
+
+            return undefined;
+        }
+
+        const restingBackground = (element: Element) => ancestry(element).map((node) => classToken(node, 'bg-')).find(Boolean);
+
+        it.each(['light', 'dark'] as const)('draws each text at 4.5:1 or more on its background, at rest and on a hovered button, %s', (theme) => {
+            const filler: Problem[] = Array.from({ length: 499 }, (_, index) => ({ severity: 'error', message: `Filler ${index}.`, target: route }));
+            const { container } = render(<ProblemsList problems={[...problems, ...filler]} onSelect={vi.fn()} />);
+            const texts = [...container.querySelectorAll('*')].filter(
+                (element) =>
+                    [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== '') &&
+                    !element.closest('.sr-only, [data-slot="badge"]'),
+            );
+            const checked = new Set<string>();
+
+            expect(screen.getByText('line 3')).toBeInTheDocument();
+
+            for (const element of texts) {
+                const button = element.closest('button') ?? undefined;
+                const states = [{ state: 'at rest', fore: textToken(element), back: restingBackground(element) }];
+
+                if (button) states.push({ state: 'hovered', fore: textToken(element, button), back: classToken(button, 'hover:bg-') ?? restingBackground(element) });
+
+                for (const { state, fore, back } of states) {
+                    const what = `${theme}: "${element.textContent}" ${state}, ${fore} on ${back}`;
+
+                    expect(fore, `${what}: no text colour`).toBeDefined();
+                    expect(back, `${what}: no background`).toBeDefined();
+                    expect(contrast(colour(theme, fore!), colour(theme, back!)), what).toBeGreaterThanOrEqual(4.5);
+                    checked.add(`${fore} on ${back}`);
+                }
+            }
+
+            expect([...checked]).toEqual(expect.arrayContaining(['muted-foreground on card', 'card-foreground on accent']));
+        });
+    });
 });
