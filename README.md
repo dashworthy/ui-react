@@ -285,10 +285,12 @@ Both views draw each character that is invisible or that controls the text as a 
 marker, such as ⟨U+202E⟩, instead of the character itself. That is every Unicode default-ignorable
 code point (zero-width characters, bidirectional controls such as U+202E, which shows the text after
 it backwards, variation selectors and tag characters), every control character (such as NUL), the
-line and paragraph separators, and the interlinear annotation characters. Tab, LF and CRLF are not
-marked. Such a character can make a changed
-line read as something else. A warning above the view says the text has them, and Copy still copies
-the real text.
+line and paragraph separators, and the interlinear annotation characters. So is every space other
+than the plain space (U+0020), such as the no-break space (U+00A0) or the ideographic space
+(U+3000), and the Braille pattern blank (U+2800): each looks like a space, but YAML and a shell do
+not read it as one, so a `#` after it does not start a comment. Tab, LF and CRLF are not marked.
+Such a character can make a changed line read as something else. A warning above the view says the
+text has them, and Copy still copies the real text.
 
 - Each marker names its character in a title and to screen readers. A character with no name is
   named by its code point.

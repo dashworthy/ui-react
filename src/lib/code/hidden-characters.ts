@@ -3,14 +3,16 @@
  * can reorder what follows them (so a changed `run:` line can look like another); zero-width,
  * default-ignorable and control characters, which draw as nothing (tag characters can spell a
  * whole instruction that no one sees); a lone carriage return, which YAML reads as a line break;
- * and the line and paragraph separators and NEL, where some YAML parsers break a line too. The code
- * and diff views draw each as a labelled marker instead.
+ * the line and paragraph separators and NEL, where some YAML parsers break a line too; and spaces
+ * other than the plain one, which look like it but are not one to YAML or a shell (so a `#` after
+ * one does not start a comment). The code and diff views draw each as a labelled marker instead.
  *
  * The set comes from Unicode properties, not a list: every default-ignorable code point, control
- * character (except tab and line feed), line or paragraph separator, and interlinear annotation
- * character. A carriage return counts only when no line feed follows it.
+ * character (except tab and line feed), line or paragraph separator, space separator other than
+ * U+0020, and interlinear annotation character, and the Braille pattern blank, which draws as a
+ * space. A carriage return counts only when no line feed follows it.
  */
-const CANDIDATES = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Zl}\p{Zp}\u{FFF9}-\u{FFFB}]/gu;
+const CANDIDATES = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Zl}\p{Zp}\u{FFF9}-\u{FFFB}\u{2800}]|(?! )\p{Zs}/gu;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
 const LETTER = /[\p{L}\p{M}]/u;
@@ -56,11 +58,13 @@ const NAMES = new Map<number, string>([
     [0x0000, 'null'],
     [0x000d, 'carriage return'],
     [0x0085, 'next line'],
+    [0x00a0, 'no-break space'],
     [0x00ad, 'soft hyphen'],
     [0x034f, 'combining grapheme joiner'],
     [0x061c, 'Arabic letter mark'],
     [0x115f, 'Hangul choseong filler'],
     [0x1160, 'Hangul jungseong filler'],
+    [0x1680, 'Ogham space mark'],
     [0x17b4, 'Khmer vowel inherent aq'],
     [0x17b5, 'Khmer vowel inherent aa'],
     [0x180b, 'Mongolian free variation selector one'],
@@ -68,6 +72,17 @@ const NAMES = new Map<number, string>([
     [0x180d, 'Mongolian free variation selector three'],
     [0x180e, 'Mongolian vowel separator'],
     [0x180f, 'Mongolian free variation selector four'],
+    [0x2000, 'en quad'],
+    [0x2001, 'em quad'],
+    [0x2002, 'en space'],
+    [0x2003, 'em space'],
+    [0x2004, 'three-per-em space'],
+    [0x2005, 'four-per-em space'],
+    [0x2006, 'six-per-em space'],
+    [0x2007, 'figure space'],
+    [0x2008, 'punctuation space'],
+    [0x2009, 'thin space'],
+    [0x200a, 'hair space'],
     [0x200b, 'zero width space'],
     [0x200c, 'zero width non-joiner'],
     [0x200d, 'zero width joiner'],
@@ -80,6 +95,8 @@ const NAMES = new Map<number, string>([
     [0x202c, 'pop directional formatting'],
     [0x202d, 'left-to-right override'],
     [0x202e, 'right-to-left override'],
+    [0x202f, 'narrow no-break space'],
+    [0x205f, 'medium mathematical space'],
     [0x2060, 'word joiner'],
     [0x2061, 'function application'],
     [0x2062, 'invisible times'],
@@ -95,6 +112,8 @@ const NAMES = new Map<number, string>([
     [0x206d, 'activate Arabic form shaping'],
     [0x206e, 'national digit shapes'],
     [0x206f, 'nominal digit shapes'],
+    [0x2800, 'Braille pattern blank'],
+    [0x3000, 'ideographic space'],
     [0x3164, 'Hangul filler'],
     [0xfeff, 'zero width no-break space'],
     [0xffa0, 'halfwidth Hangul filler'],

