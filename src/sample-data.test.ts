@@ -613,9 +613,9 @@ describe('the checks', () => {
     });
 
     it.each([
-        ['protocol-relative', '<img src="//avatars.imaginary-host.notatld/u/4242" />'],
-        ['upper-case', '<img src="HTTPS://avatars.imaginary-host.notatld/u/4242" />'],
-    ])('flags a %s avatar URL', (_form, source) => {
+        ['a protocol-relative', '<img src="//avatars.imaginary-host.notatld/u/4242" />'],
+        ['an upper-case', '<img src="HTTPS://avatars.imaginary-host.notatld/u/4242" />'],
+    ])('flags %s avatar URL', (_form, source) => {
         expect(findingsOf('url', avatarStory, source)).toHaveLength(1);
     });
 
