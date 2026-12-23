@@ -3,14 +3,16 @@
 // that has the tag v and package.json's version, and chooses the dist-tag it goes out under: next
 // for a pre-release, latest for a version above the registry's latest, and the line's own tag
 // (release-0.<minor> while the major is 0, release-<major> from 1.0 on) for any other version. So
-// latest never moves backwards, and a line's tag only moves forward.
+// latest never moves backwards, and next and a line's tag only move forward. A version that goes
+// out under latest also moves its line's tag forward, so release-0.2 names 0.2.0 from its release.
 //
 // package.json keeps "private": true, so a plain npm publish refuses. A release goes out as a
 // tarball from npm pack, checked and rebuilt by release-tarball.mjs with "private" lifted. npm
 // gets it as an absolute path: npm reads a relative path such as release/x.tgz as a GitHub
 // repository, which it would clone, build and publish. Every npm command that holds a token runs
-// with a fresh user config of two lines, an empty global config, no npm_config_ variables and no
-// project folder, and the publish with --ignore-scripts.
+// in a fresh folder that is also its --prefix, so npm loads no project .npmrc from a folder above
+// it, with a fresh user config of two lines, an empty global config, no npm_config_ variables and
+// a PATH without node_modules/.bin, and the publish with --ignore-scripts.
 //
 //   node scripts/release-guard.mjs prepublish        prepublishOnly: refuses a plain npm publish
 //   node scripts/release-guard.mjs registry          the build job, with a read-only token in
@@ -20,23 +22,27 @@
 //   node scripts/release-guard.mjs clean             the build job, after npm test: checks that
 //                                                    the working tree is still clean
 //   node scripts/release-guard.mjs publish <dir>     the publish job, in its own checkout, with
-//                                                    NODE_AUTH_TOKEN: checks and publishes the
-//                                                    tarball in <dir>
+//                                                    NODE_AUTH_TOKEN: reads the release's
+//                                                    pre-release flag from GitHub, then checks and
+//                                                    publishes the tarball in <dir>
+//   node scripts/release-guard.mjs check-latest      the check-latest job, with a read-only token
+//                                                    in PACKAGES_READ_TOKEN: prints move=true when
+//                                                    latest must move to a release that was a
+//                                                    pre-release
 //   node scripts/release-guard.mjs move-latest       the move-latest job, in its own checkout, with
-//                                                    NODE_AUTH_TOKEN: moves latest to a pre-release
-//                                                    that became a release
+//                                                    NODE_AUTH_TOKEN: moves latest
 //
-// npm run release (release.mjs) publishes from a machine with the same checks.
+// node scripts/release.mjs publishes from a machine with the same checks.
 // The checks take their git, environment and npm as arguments, so the tests need no real
 // repository or registry. This file and release-tarball.mjs import only Node's own modules, so
 // they run before npm ci, and in the jobs that hold the write token, which run no npm ci.
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve, win32 } from 'node:path';
+import { delimiter, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalRelease, ReleaseRefusal } from './release-tarball.mjs';
+import { canonicalRelease, RELEASE_FILES, ReleaseRefusal } from './release-tarball.mjs';
 
 export { ReleaseRefusal };
 
@@ -63,6 +69,8 @@ const TOKEN_VARIABLES = ['NODE_AUTH_TOKEN', 'PACKAGES_READ_TOKEN', 'GITHUB_TOKEN
 /** @typedef {(args: string[], env: Env, cwd?: string) => CommandResult} NpmRunner */
 /** @typedef {'NODE_AUTH_TOKEN' | 'PACKAGES_READ_TOKEN'} TokenVariable */
 /** @typedef {{ distTags: Record<string, string>, versions: string[] }} Registry */
+/** @typedef {(text: string) => void} Writer where npm's own output goes */
+/** @typedef {(url: string, init: RequestInit) => Promise<Response>} Fetch */
 
 const SEMVER =
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -145,8 +153,22 @@ function lineTag(version) {
 }
 
 /**
- * The dist-tag a release goes out under. Refuses a version the registry has, and one below its
- * line's dist-tag, which only moves forward.
+ * Refuses a version at or below the one a dist-tag names, as next and a line's tag only move forward.
+ * @param {string} version
+ * @param {string} tag
+ * @param {Registry} registry
+ */
+function requireForward(version, tag, registry) {
+    const current = registry.distTags[tag];
+
+    if (current && compareVersions(version, current) <= 0) {
+        throw new ReleaseRefusal(`Release a version above ${current}, which ${tag} names, as ${tag === 'next' ? 'next' : "a line's dist-tag"} only moves forward.`);
+    }
+}
+
+/**
+ * The dist-tag a release goes out under. Refuses a version the registry has, and one at or below
+ * the version that next or its line's dist-tag names, which only move forward.
  * @param {{ version: string, prerelease: boolean, registry: Registry }} release
  * @returns {string}
  */
@@ -156,6 +178,8 @@ export function chooseDistTag({ version, prerelease, registry }) {
     }
 
     if (prerelease || isPrerelease(version)) {
+        requireForward(version, 'next', registry);
+
         return 'next';
     }
 
@@ -166,11 +190,8 @@ export function chooseDistTag({ version, prerelease, registry }) {
     }
 
     const line = lineTag(version);
-    const current = registry.distTags[line];
 
-    if (current && compareVersions(version, current) <= 0) {
-        throw new ReleaseRefusal(`Release a version above ${current}, which ${line} names, as a line's dist-tag only moves forward.`);
-    }
+    requireForward(version, line, registry);
 
     return line;
 }
@@ -179,6 +200,16 @@ export function chooseDistTag({ version, prerelease, registry }) {
 function requireVersion(version) {
     if (!parseVersion(version)) {
         throw new ReleaseRefusal(`Set package.json's version to a semantic version such as 0.2.0, not ${version}.`);
+    }
+}
+
+/**
+ * Every mode releases this one package, whose name the fresh npm config's scope line is made from.
+ * @param {string} name
+ */
+export function requirePackageName(name) {
+    if (name !== PACKAGE_NAME) {
+        throw new ReleaseRefusal(`Release only ${PACKAGE_NAME}, not ${name}.`);
     }
 }
 
@@ -229,24 +260,24 @@ function checkCommit({ version, git, fetch, clean }) {
 
 /** @returns {never} */
 export function refusePlainPublish() {
-    throw new ReleaseRefusal('Publish with npm run release, which checks, builds and packs the release, and keep "private": true in package.json.');
+    throw new ReleaseRefusal(
+        'Publish with node scripts/release.mjs in a fresh clone, which checks, builds and packs the release, and keep "private": true in package.json.',
+    );
 }
 
 /**
  * Checks a publish from a machine and answers its dist-tag: the one the guard chooses, which
- * npm run release --tag must name unless it is latest. --tag next marks a pre-release. npm's --tag
- * reaches the script as npm_config_tag, unset for the default, latest.
- * @param {{ version: string, git: GitReader, env: Env, registry: Registry }} options
+ * node scripts/release.mjs --tag must name unless it is latest. --tag next marks a pre-release.
+ * @param {{ version: string, git: GitReader, tag: string, registry: Registry }} options
  * @returns {string}
  */
-export function guardPublish({ version, git, env, registry }) {
+export function guardPublish({ version, git, tag, registry }) {
     requireVersion(version);
     checkCommit({ version, git, fetch: true, clean: true });
 
-    const requested = env.npm_config_tag || 'latest';
-    const chosen = chooseDistTag({ version, prerelease: requested === 'next', registry });
+    const chosen = chooseDistTag({ version, prerelease: tag === 'next', registry });
 
-    if (requested === chosen) {
+    if (tag === chosen) {
         return chosen;
     }
 
@@ -255,7 +286,7 @@ export function guardPublish({ version, git, env, registry }) {
     }
 
     throw new ReleaseRefusal(
-        `Publish ${version} with --tag ${chosen}, not ${requested}, as the registry's latest is ${registry.distTags.latest ?? 'none'}${chosen === 'latest' ? '' : ' and latest never moves back'}.`,
+        `Publish ${version} with --tag ${chosen}, not ${tag}, as the registry's latest is ${registry.distTags.latest ?? 'none'}${chosen === 'latest' ? '' : ' and latest never moves back'}.`,
     );
 }
 
@@ -304,13 +335,67 @@ export function withoutTokens(env) {
 }
 
 /**
+ * PATH without any folder inside a node_modules folder, and without a relative folder. npm run
+ * puts node_modules/.bin first, where a dependency's bin named git, docker, npm or node would run
+ * in place of the real one.
+ * @param {string | undefined} path
+ */
+export function safePath(path) {
+    return (path ?? '')
+        .split(delimiter)
+        .filter((folder) => folder !== '' && (isAbsolute(folder) || win32.isAbsolute(folder)) && !/(^|[\\/])node_modules([\\/]|$)/i.test(folder))
+        .join(delimiter);
+}
+
+/**
+ * The environment with PATH, whatever its case on Windows, made safe.
+ * @param {Env} env
+ * @returns {Env}
+ */
+function withSafePath(env) {
+    return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, key.toUpperCase() === 'PATH' ? safePath(value) : value]));
+}
+
+/**
+ * The absolute path of a program from the first folder of a safe PATH that has it.
+ * @param {string} name
+ * @param {string | undefined} path
+ * @param {string} [platform]
+ */
+export function findExecutable(name, path, platform = process.platform) {
+    const extensions = platform === 'win32' ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : [''];
+
+    for (const folder of safePath(path).split(delimiter).filter(Boolean)) {
+        for (const extension of extensions) {
+            const file = join(folder, `${name}${extension}`);
+
+            try {
+                accessSync(file, constants.X_OK);
+
+                if (lstatSync(file).isDirectory()) {
+                    continue;
+                }
+
+                return file;
+            } catch {
+                // Not here: the next folder.
+            }
+        }
+    }
+
+    throw new ReleaseRefusal(`Install ${name}, or put it on PATH outside any node_modules folder, as the release runs no ${name} from a dependency.`);
+}
+
+/**
  * Runs npm against GitHub Packages with one token, in a fresh folder that holds its only config:
- * a user config with the scope's registry and the auth line, and an empty global config. It hands
- * npm none of the caller's npm_config_ variables, which npm run sets from the user's own config,
- * and puts the scope's registry on the command line, which publishConfig cannot override.
+ * a user config with the scope's registry and the auth line, and an empty global config. The folder
+ * is also npm's --prefix, so npm takes no folder above it as the project, and loads no .npmrc
+ * there. It hands npm none of the caller's npm_config_ variables, which npm run sets from the
+ * user's own config, puts the scope's registry on the command line, which publishConfig cannot
+ * override, and gives npm a PATH without node_modules/.bin.
  * @param {{ args: string[], name: string, env: Env, run: NpmRunner, tokenVariable: TokenVariable }} options
  */
-function registryNpm({ args, name, env, run, tokenVariable }) {
+export function registryNpm({ args, name, env, run, tokenVariable }) {
     const token = env[tokenVariable];
 
     if (!token) {
@@ -327,9 +412,13 @@ function registryNpm({ args, name, env, run, tokenVariable }) {
         writeFileSync(userconfig, `${scope}:registry=${REGISTRY}\n//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}\n`);
         writeFileSync(globalconfig, '');
 
-        const quiet = Object.fromEntries(Object.entries(withoutTokens(env)).filter(([key]) => !/^npm_/i.test(key)));
+        const quiet = Object.fromEntries(Object.entries(withSafePath(withoutTokens(env))).filter(([key]) => !/^npm_/i.test(key)));
 
-        return run([...args, '--userconfig', userconfig, '--globalconfig', globalconfig, `--${scope}:registry=${REGISTRY}`], { ...quiet, NODE_AUTH_TOKEN: token }, folder);
+        return run(
+            [...args, '--prefix', folder, '--userconfig', userconfig, '--globalconfig', globalconfig, `--${scope}:registry=${REGISTRY}`],
+            { ...quiet, NODE_AUTH_TOKEN: token },
+            folder,
+        );
     } finally {
         rmSync(folder, { recursive: true, force: true });
     }
@@ -349,6 +438,8 @@ function npmError(result) {
  * @returns {Registry | null}
  */
 export function readRegistry({ name, env, run, tokenVariable }) {
+    requirePackageName(name);
+
     const result = registryNpm({ args: ['view', name, 'dist-tags', 'versions', '--json'], name, env, run, tokenVariable });
 
     if (result.status !== 0) {
@@ -387,7 +478,7 @@ export function readRegistry({ name, env, run, tokenVariable }) {
 export function requireRegistry({ name, registry, firstPublish, tokenVariable }) {
     if (registry === null && !firstPublish) {
         throw new ReleaseRefusal(
-            `Set the repository variable RELEASE_FIRST_PUBLISH to true, or run npm run release -- --first-publish, only for the first publish of ${name}, as the registry answered 404 to the token in ${tokenVariable}, which a token without access also gets.`,
+            `Set the repository variable RELEASE_FIRST_PUBLISH to true, or run node scripts/release.mjs --first-publish, only for the first publish of ${name}, as the registry answered 404 to the token in ${tokenVariable}, which a token without access also gets.`,
         );
     }
 
@@ -412,25 +503,82 @@ export function requireAbsolutePath(path) {
 }
 
 /**
- * The one tarball in a folder, as an absolute path.
- * @param {string} directory
+ * Reads a regular file and nothing else: no link, which would read another file, and no pipe or
+ * device, which could hang. It opens the file without following a link and without waiting, then
+ * checks what it opened.
+ * @param {string} path
+ * @param {string} what the file, as a refusal names it
+ * @returns {Buffer}
  */
-export function tarballIn(directory) {
+function readRegularFile(path, what) {
+    if (!lstatSync(path).isFile()) {
+        throw new ReleaseRefusal(`Make ${what} a plain file, not a link, a folder or a pipe.`);
+    }
+
+    const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+
+    try {
+        if (!fstatSync(descriptor).isFile()) {
+            throw new ReleaseRefusal(`Make ${what} a plain file, not a link, a folder or a pipe.`);
+        }
+
+        return readFileSync(descriptor);
+    } finally {
+        closeSync(descriptor);
+    }
+}
+
+/**
+ * The one tarball in a folder: its absolute path and its bytes. The build that wrote the folder ran
+ * dependency code, so the tarball must be a plain file.
+ * @param {string} directory
+ * @returns {{ path: string, data: Buffer }}
+ */
+export function readTarball(directory) {
     const tarballs = readdirSync(directory).filter((file) => file.endsWith('.tgz'));
 
     if (tarballs.length !== 1) {
         throw new ReleaseRefusal(`Put one tarball in ${directory}, not ${tarballs.length}.`);
     }
 
-    return resolve(directory, tarballs[0]);
+    const path = resolve(directory, tarballs[0]);
+
+    return { path, data: readRegularFile(path, `the tarball ${tarballs[0]}`) };
+}
+
+/**
+ * The release's files from git, read from the root of a checkout where no npm has run:
+ * package.json, and each other one of RELEASE_FILES that git has.
+ * @param {string} root
+ * @returns {Record<string, Buffer>}
+ */
+export function readReleaseFiles(root) {
+    /** @type {Record<string, Buffer>} */
+    const files = {};
+
+    for (const path of RELEASE_FILES) {
+        try {
+            lstatSync(join(root, path));
+        } catch {
+            if (path === 'package.json') {
+                throw new ReleaseRefusal(`Run the release from a checkout with package.json, not ${root}.`);
+            }
+
+            continue;
+        }
+
+        files[path] = readRegularFile(join(root, path), path);
+    }
+
+    return files;
 }
 
 /**
  * Publishes a checked tarball: written to a fresh folder, and handed to npm as an absolute path with
  * --ignore-scripts, through registryNpm's config.
- * @param {{ name: string, version: string, tarball: Buffer, distTag: string, env: Env, run: NpmRunner, log: (message: string) => void }} options
+ * @param {{ name: string, version: string, tarball: Buffer, distTag: string, env: Env, run: NpmRunner, log: (message: string) => void, write: Writer }} options
  */
-export function publishTarball({ name, version, tarball, distTag, env, run, log }) {
+export function publishTarball({ name, version, tarball, distTag, env, run, log, write }) {
     const folder = mkdtempSync(join(tmpdir(), 'ui-react-publish-'));
 
     try {
@@ -441,8 +589,8 @@ export function publishTarball({ name, version, tarball, distTag, env, run, log 
 
         const result = registryNpm({ args: ['publish', file, '--ignore-scripts', '--tag', distTag], name, env, run, tokenVariable: 'NODE_AUTH_TOKEN' });
 
-        process.stdout.write(result.stdout);
-        process.stderr.write(result.stderr);
+        write(result.stdout);
+        write(result.stderr);
 
         if (result.status !== 0) {
             throw new ReleaseRefusal(`Read npm publish's error above, as it did not publish ${name}@${version} (${npmError(result)}).`);
@@ -453,27 +601,106 @@ export function publishTarball({ name, version, tarball, distTag, env, run, log 
 }
 
 /**
- * The publish job: in its own checkout of the release commit, where no npm has run, under the
- * publish lock. Checks the tag and the first-parent line again, reads the registry, chooses the
- * dist-tag now, checks and rebuilds the build's tarball against package.json from this checkout,
- * and publishes it. A release that went out while this one built changes the dist-tag it chooses,
- * not whether it publishes.
- * @param {{ directory: string, packageJson: string, env: Env, git: GitReader, run: NpmRunner, log: (message: string) => void }} options
- * @returns {string} the dist-tag
+ * After a version goes out under latest, or latest moves to it: its line's dist-tag moves to it
+ * too, unless it names a higher version, so npm install <name>@release-0.2 works from 0.2.0 on.
+ * @param {{ name: string, version: string, registry: Registry, env: Env, run: NpmRunner, log: (message: string) => void, write: Writer }} options
  */
-export function publishFromCheckout({ directory, packageJson, env, git, run, log }) {
-    const { name, version } = JSON.parse(packageJson);
+export function moveLineTag({ name, version, registry, env, run, log, write }) {
+    const line = lineTag(version);
+    const current = registry.distTags[line];
 
-    if (name !== PACKAGE_NAME) {
-        throw new ReleaseRefusal(`Publish only ${PACKAGE_NAME}, not ${name}.`);
+    if (current && compareVersions(version, current) <= 0) {
+        log(`${line} stays at ${current}, as it only moves forward.`);
+
+        return;
     }
 
+    const result = registryNpm({ args: ['dist-tag', 'add', `${name}@${version}`, line], name, env, run, tokenVariable: 'NODE_AUTH_TOKEN' });
+
+    write(result.stderr);
+
+    if (result.status !== 0) {
+        throw new ReleaseRefusal(`Run npm dist-tag add ${name}@${version} ${line} by hand, as latest names ${version} and npm could not move ${line} (${npmError(result)}).`);
+    }
+
+    log(`${line} moves from ${current ?? 'none'} to ${version}.`);
+}
+
+/**
+ * Whether GitHub marks the release as a pre-release now: the publish job asks under the lock, as
+ * a release unmarked while it built sends released at once, and move-latest finds it unpublished.
+ * It asks GitHub's API, from GITHUB_API_URL and GITHUB_REPOSITORY, which the runner sets, with the
+ * job's token, which can read the repository's contents, and follows no redirect.
+ * @param {{ env: Env, fetch: Fetch }} options
+ * @returns {Promise<boolean>}
+ */
+export async function readReleasePrerelease({ env, fetch }) {
+    const { RELEASE_TAG: tag, GITHUB_REPOSITORY: repository, NODE_AUTH_TOKEN: token } = env;
+    const api = env.GITHUB_API_URL ?? 'https://api.github.com';
+
+    if (!tag || !repository || !token) {
+        throw new ReleaseRefusal('Run the publish job with RELEASE_TAG, GITHUB_REPOSITORY and NODE_AUTH_TOKEN set, so it can read the release from GitHub.');
+    }
+
+    let url;
+
+    try {
+        url = new URL(`${api.replace(/\/+$/, '')}/repos/${repository}/releases/tags/${encodeURIComponent(tag)}`);
+    } catch {
+        throw new ReleaseRefusal(`Set GITHUB_API_URL to GitHub's API address, not ${api}.`);
+    }
+
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
+        throw new ReleaseRefusal(`Set GITHUB_API_URL to an https address, not ${api}, as the job's token goes with the request.`);
+    }
+
+    const response = await fetch(url.href, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'ui-react-release-guard' },
+    });
+
+    if (response.status !== 200) {
+        throw new ReleaseRefusal(`Check that the release ${tag} is still published on GitHub, as GitHub answered ${response.status} when the publish job read it.`);
+    }
+
+    const release = await response.json().catch(() => null);
+
+    if (!release || release.tag_name !== tag || typeof release.prerelease !== 'boolean') {
+        throw new ReleaseRefusal(`Re-run the publish job, as GitHub's answer for the release ${tag} had no pre-release flag for it.`);
+    }
+
+    return release.prerelease;
+}
+
+/**
+ * The publish job: in its own checkout of the release commit, where no npm has run, under the
+ * publish lock. Checks the tag and the first-parent line again, reads the registry, chooses the
+ * dist-tag now from the release's pre-release flag as GitHub has it now, checks and rebuilds the
+ * build's tarball against the release's files from this checkout, and publishes it. A release that
+ * went out while this one built changes the dist-tag it chooses, not whether it publishes.
+ * @param {{
+ *   directory: string,
+ *   files: Record<string, string | Buffer>,
+ *   env: Env,
+ *   prerelease: boolean,
+ *   git: GitReader,
+ *   run: NpmRunner,
+ *   log: (message: string) => void,
+ *   write: Writer,
+ * }} options
+ * @returns {string} the dist-tag
+ */
+export function publishFromCheckout({ directory, files, env, prerelease, git, run, log, write }) {
+    const { name, version } = JSON.parse(String(files['package.json']));
+
+    requirePackageName(name);
     requireVersion(version);
     requireReleaseTag({ version, env });
     // A sparse checkout: git status would fetch the blobs it lacks, with no credentials to fetch them.
     checkCommit({ version, git, fetch: false, clean: false });
 
-    const tarball = canonicalRelease(readFileSync(tarballIn(directory)), packageJson);
+    const tarball = canonicalRelease(readTarball(directory).data, files);
     const tokenVariable = 'NODE_AUTH_TOKEN';
     const registry = requireRegistry({
         name,
@@ -481,10 +708,19 @@ export function publishFromCheckout({ directory, packageJson, env, git, run, log
         firstPublish: env.RELEASE_FIRST_PUBLISH === 'true',
         tokenVariable,
     });
-    const distTag = chooseDistTag({ version, prerelease: env.RELEASE_PRERELEASE === 'true', registry });
+
+    if (String(prerelease) !== (env.RELEASE_PRERELEASE ?? 'false')) {
+        log(`The release was ${env.RELEASE_PRERELEASE === 'true' ? '' : 'not '}a pre-release when it was published, and GitHub now has it as ${prerelease ? 'one' : 'a release'}, which the dist-tag follows.`);
+    }
+
+    const distTag = chooseDistTag({ version, prerelease, registry });
 
     log(`${name}@${version} goes out under ${distTag}, with latest at ${registry.distTags.latest ?? 'none'}.`);
-    publishTarball({ name, version, tarball, distTag, env, run, log });
+    publishTarball({ name, version, tarball, distTag, env, run, log, write });
+
+    if (distTag === 'latest') {
+        moveLineTag({ name, version, registry, env, run, log, write });
+    }
 
     return distTag;
 }
@@ -509,7 +745,7 @@ export function planLatestMove({ version, registry }) {
         return {
             move: false,
             published,
-            reason: `Latest stays, as ${version} is not published: if this release's published run has finished, re-run its failed or cancelled jobs, as its publish job chooses the dist-tag.`,
+            reason: `Latest stays, as ${version} is not published yet: once it is, re-run all jobs in this run if latest is not at ${version} by then.`,
         };
     }
 
@@ -521,31 +757,74 @@ export function planLatestMove({ version, registry }) {
 }
 
 /**
- * The move-latest job: in its own checkout of the release commit, under the publish lock.
+ * The check-latest job, when a release stops being a pre-release: with no lock and the read-only
+ * token, whether the move-latest job, which takes the lock, must run. GitHub also sends released
+ * for every release published as a release, for which latest stays.
  * @param {{ packageJson: string, env: Env, git: GitReader, run: NpmRunner, log: (message: string) => void, warn: (message: string) => void }} options
  */
-export function moveLatest({ packageJson, env, git, run, log, warn }) {
+export function checkLatestMove({ packageJson, env, git, run, log, warn }) {
     const { name, version } = JSON.parse(packageJson);
 
+    requirePackageName(name);
     requireVersion(version);
     requireReleaseTag({ version, env });
     checkCommit({ version, git, fetch: false, clean: false });
 
-    const plan = planLatestMove({ version, registry: readRegistry({ name, env, run, tokenVariable: 'NODE_AUTH_TOKEN' }) });
+    const plan = planLatestMove({ version, registry: readRegistry({ name, env, run, tokenVariable: 'PACKAGES_READ_TOKEN' }) });
 
     (plan.published ? log : warn)(plan.reason);
 
-    if (plan.move) {
+    return plan;
+}
+
+/**
+ * The move-latest job: in its own checkout of the release commit, under the publish lock. It reads
+ * the registry again, as it may have changed since the check, and moves latest and the version's
+ * line tag.
+ * @param {{ packageJson: string, env: Env, git: GitReader, run: NpmRunner, log: (message: string) => void, write: Writer }} options
+ */
+export function moveLatest({ packageJson, env, git, run, log, write }) {
+    const { name, version } = JSON.parse(packageJson);
+
+    requirePackageName(name);
+    requireVersion(version);
+    requireReleaseTag({ version, env });
+    checkCommit({ version, git, fetch: false, clean: false });
+
+    const registry = readRegistry({ name, env, run, tokenVariable: 'NODE_AUTH_TOKEN' });
+    const plan = planLatestMove({ version, registry });
+
+    log(plan.reason);
+
+    if (plan.move && registry) {
         const result = registryNpm({ args: ['dist-tag', 'add', `${name}@${version}`, 'latest'], name, env, run, tokenVariable: 'NODE_AUTH_TOKEN' });
 
-        process.stderr.write(result.stderr);
+        write(result.stderr);
 
         if (result.status !== 0) {
             throw new ReleaseRefusal(`Move latest to ${version} by hand with npm dist-tag add, as npm failed (${npmError(result)}).`);
         }
+
+        moveLineTag({ name, version, registry, env, run, log, write });
     }
 
     return plan;
+}
+
+/**
+ * The build job's registry read: one line for $GITHUB_OUTPUT, registry=<json>. A 404 refuses
+ * unless RELEASE_FIRST_PUBLISH is true.
+ * @param {{ packageJson: string, env: Env, run: NpmRunner }} options
+ */
+export function registryOutput({ packageJson, env, run }) {
+    const { name } = JSON.parse(packageJson);
+    const tokenVariable = 'PACKAGES_READ_TOKEN';
+
+    requirePackageName(name);
+
+    const registry = requireRegistry({ name, registry: readRegistry({ name, env, run, tokenVariable }), firstPublish: env.RELEASE_FIRST_PUBLISH === 'true', tokenVariable });
+
+    return `registry=${JSON.stringify(registry)}`;
 }
 
 /**
@@ -586,19 +865,22 @@ export function createRepositoryGit(runGit) {
 }
 
 /**
- * git's arguments and environment: no token, and no fsmonitor or hook, which a git config could
- * name to run a program whenever git status or git fetch runs.
+ * git's arguments and environment: no token, no fsmonitor or hook, which a git config could name
+ * to run a program whenever git status or git fetch runs, and a PATH without node_modules/.bin.
+ * A git config can still name other programs: filter drivers, which git status and git archive
+ * run, and core.sshCommand and credential helpers, which git fetch runs. Those are why a release
+ * from a machine runs in a fresh clone.
  * @param {string[]} args
  * @param {Env} env
  */
 export function gitCommand(args, env) {
-    return { args: ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], env: withoutTokens(env) };
+    return { args: ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], env: withSafePath(withoutTokens(env)) };
 }
 
 /** @type {GitReader} */
 export const repositoryGit = createRepositoryGit((args) => {
     const command = gitCommand(args, process.env);
-    const result = spawnSync('git', command.args, { encoding: 'utf8', env: command.env, maxBuffer: 64 * 1024 * 1024 });
+    const result = spawnSync(findExecutable('git', command.env.PATH), command.args, { encoding: 'utf8', env: command.env, maxBuffer: 64 * 1024 * 1024 });
 
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
 });
@@ -627,54 +909,64 @@ export function npmCommand(args, env, platform = process.platform, execPath = pr
     return ['npm', args];
 }
 
-/** @type {NpmRunner} */
+/**
+ * Runs npm with the environment it is given, npm itself from the first folder of its safe PATH.
+ * @type {NpmRunner}
+ */
 export function runNpm(args, env, cwd) {
     const [command, commandArgs] = npmCommand(args, process.env);
-    const result = spawnSync(command, commandArgs, { encoding: 'utf8', env, cwd, maxBuffer: 64 * 1024 * 1024 });
+    const program = command === 'npm' ? findExecutable('npm', env.PATH) : command;
+    const result = spawnSync(program, commandArgs, { encoding: 'utf8', env, cwd, maxBuffer: 64 * 1024 * 1024 });
 
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
 }
 
+// The checkout's root, above scripts/.
+function checkoutRoot() {
+    return fileURLToPath(new URL('..', import.meta.url).href);
+}
+
 function readPackageJson() {
-    return readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    return readFileSync(join(checkoutRoot(), 'package.json'), 'utf8');
 }
 
 /**
  * @param {string | undefined} mode
  * @param {string | undefined} directory
  */
-function main(mode, directory) {
+async function main(mode, directory) {
     const env = process.env;
     const actions = env.GITHUB_ACTIONS === 'true';
     /** @param {string} message */
     const log = (message) => console.error(`release-guard: ${message}`);
     /** @param {string} message */
     const warn = (message) => console.error(actions ? `::warning::${message}` : `release-guard: ${message}`);
+    /** @param {string} text */
+    const write = (text) => void process.stderr.write(text);
     const { name, version } = JSON.parse(readPackageJson());
 
     if (mode === 'prepublish') {
         refusePlainPublish();
     } else if (mode === 'registry') {
-        const tokenVariable = 'PACKAGES_READ_TOKEN';
-        const registry = requireRegistry({
-            name,
-            registry: readRegistry({ name, env, run: runNpm, tokenVariable }),
-            firstPublish: env.RELEASE_FIRST_PUBLISH === 'true',
-            tokenVariable,
-        });
-
-        console.log(`registry=${JSON.stringify(registry)}`);
-        log(`the registry's latest ${name} is ${registry.distTags.latest ?? 'none'}.`);
+        console.log(registryOutput({ packageJson: readPackageJson(), env, run: runNpm }));
     } else if (mode === 'ci') {
         log(`${name}@${version} would go out under ${guardRelease({ version, git: repositoryGit, env })}; the publish job chooses again.`);
     } else if (mode === 'clean') {
         checkWorkingTree(repositoryGit);
     } else if (mode === 'publish' && directory) {
-        publishFromCheckout({ directory, packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log });
+        const files = readReleaseFiles(checkoutRoot());
+
+        requirePackageName(JSON.parse(String(files['package.json'])).name);
+
+        const prerelease = await readReleasePrerelease({ env, fetch: (url, init) => fetch(url, init) });
+
+        publishFromCheckout({ directory, files, env, prerelease, git: repositoryGit, run: runNpm, log, write });
+    } else if (mode === 'check-latest') {
+        console.log(`move=${checkLatestMove({ packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log, warn }).move}`);
     } else if (mode === 'move-latest') {
-        moveLatest({ packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log, warn });
+        moveLatest({ packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log, write });
     } else {
-        throw new Error(`Run the guard with prepublish, registry, ci, clean, publish <dir> or move-latest, not ${mode ?? 'nothing'}.`);
+        throw new Error(`Run the guard with prepublish, registry, ci, clean, publish <dir>, check-latest or move-latest, not ${mode ?? 'nothing'}.`);
     }
 }
 
@@ -683,20 +975,25 @@ function main(mode, directory) {
  * it, and prints a refusal as one line (a GitHub error in Actions). Node gives import.meta.url the
  * file's real path.
  * @param {string} metaUrl
- * @param {() => void} run
+ * @param {() => unknown} run
  */
 export function runAsCommand(metaUrl, run) {
     if (!process.argv[1] || realpathSync(process.argv[1]) !== fileURLToPath(metaUrl)) {
         return;
     }
 
-    try {
-        run();
-    } catch (error) {
+    /** @param {unknown} error */
+    const fail = (error) => {
         const message = error instanceof Error ? error.message : String(error);
 
         console.error(process.env.GITHUB_ACTIONS === 'true' ? `::error::${message}` : `release-guard: ${message}`);
         process.exitCode = 1;
+    };
+
+    try {
+        Promise.resolve(run()).catch(fail);
+    } catch (error) {
+        fail(error);
     }
 }
 

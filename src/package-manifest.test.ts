@@ -85,9 +85,10 @@ describe('publishing', () => {
         expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs prepublish');
     });
 
-    // The release script lifts "private" in the packed copy alone, and publishes that tarball.
-    it('publishes from a machine through npm run release', () => {
-        expect(manifest.scripts?.release).toBe('node scripts/release.mjs');
+    // npm run puts node_modules/.bin first on PATH, so a dependency's git, docker or node would run
+    // beside the write token. A release from a machine is node scripts/release.mjs in a fresh clone.
+    it('has no npm script that releases', () => {
+        expect(Object.entries(manifest.scripts ?? {}).filter(([name, command]) => /release/.test(name) || /scripts\/release\.mjs/.test(command))).toEqual([]);
     });
 
     // The scope's registry wins over the registry setting and --registry. The release scripts also pass it on npm's command line, which publishConfig cannot override.

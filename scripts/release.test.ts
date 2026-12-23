@@ -1,15 +1,32 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import npa from 'npm-package-arg';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Env, GitReader, NpmRunner, Registry } from './release-guard.mjs';
-import { ReleaseRefusal } from './release-guard.mjs';
+import { findExecutable, ReleaseRefusal } from './release-guard.mjs';
 import { BUILD_IMAGE, parseReleaseArguments, releaseFromMachine } from './release.mjs';
 import type { DockerCommand } from './release.mjs';
-import { manifestEntry, packedManifest, tarball } from './tarball-fixture';
+import { entry, manifestEntry, packedManifest, tarball } from './tarball-fixture';
 
 const manifest = { name: '@dashworthy/ui-react', version: '0.2.0', private: true, publishConfig: { registry: 'https://npm.pkg.github.com' } };
+
+const scratch: string[] = [];
+
+afterEach(() => {
+    for (const dir of scratch.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+function temporary(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'release-test-'));
+
+    scratch.push(dir);
+
+    return dir;
+}
 
 interface Call {
     tool: 'git' | 'docker' | 'npm';
@@ -20,17 +37,22 @@ interface Call {
 
 function setup({
     version = '0.2.0',
-    env = { NODE_AUTH_TOKEN: 'write', HOME: '/home/me', PATH: '/bin' },
+    name = manifest.name,
+    env = { NODE_AUTH_TOKEN: 'write', HOME: '/home/me', PATH: '/bin' } as Env,
+    tag = 'latest',
     firstPublish = false,
     status = () => '',
     states = [{ distTags: { latest: '0.1.0' }, versions: ['0.1.0'] }] as Array<Registry | 404>,
     dockerAvailable = true,
     buildExit = 0,
-    built = tarball(manifestEntry({ ...manifest, version })),
+    built = tarball(manifestEntry({ ...manifest, version }), entry('package/README.md', '# ui-react\n')),
     publishExit = 0,
+    root = temporary(),
 }: {
     version?: string;
+    name?: string;
     env?: Env;
+    tag?: string;
     firstPublish?: boolean;
     status?: () => string;
     states?: Array<Registry | 404>;
@@ -38,6 +60,7 @@ function setup({
     buildExit?: number;
     built?: Buffer;
     publishExit?: number;
+    root?: string;
 } = {}) {
     const calls: Call[] = [];
     const git: GitReader = {
@@ -80,22 +103,30 @@ function setup({
                 : { status: 0, stdout: JSON.stringify({ 'dist-tags': state.distTags, versions: state.versions }), stderr: '' };
         }
 
-        return { status: publishExit, stdout: '', stderr: publishExit === 0 ? '' : 'npm error code E409\n' };
+        if (args[0] === 'publish') {
+            return { status: publishExit, stdout: '', stderr: publishExit === 0 ? '' : 'npm error code E409\n' };
+        }
+
+        return { status: 0, stdout: '', stderr: '' };
     });
+    const write = vi.fn();
 
     const run = () =>
         releaseFromMachine({
-            packageJson: `${JSON.stringify({ ...manifest, version }, null, 2)}\n`,
+            files: { 'package.json': `${JSON.stringify({ ...manifest, name, version }, null, 2)}\n`, 'README.md': '# ui-react\n' },
+            root,
             env,
+            tag,
             firstPublish,
             git,
             docker,
             npm,
             user: '501:20',
             log: vi.fn(),
+            write,
         });
 
-    return { run, calls, docker, npm, git };
+    return { run, calls, docker, npm, git, write };
 }
 
 function refusalOf(run: () => unknown): ReleaseRefusal {
@@ -110,6 +141,12 @@ function refusalOf(run: () => unknown): ReleaseRefusal {
     throw new Error('The release went ahead.');
 }
 
+// Each refusal is one plain sentence: it starts with a capital and has one full stop, at its end.
+function expectOneSentence(message: string): void {
+    expect(message).toMatch(/^[A-Z][^]*\.$/);
+    expect(message.slice(0, -1)).not.toMatch(/\.(\s|$)/);
+}
+
 function containerRun(calls: Call[]): string[] {
     return calls.find((call) => call.tool === 'docker' && call.args[0] === 'run')!.args;
 }
@@ -118,12 +155,21 @@ function published(calls: Call[]): Call | undefined {
     return calls.find((call) => call.tool === 'npm' && call.args[0] === 'publish');
 }
 
-describe('releaseFromMachine, run by npm run release', () => {
-    it('reads the registry, archives HEAD, builds in a container, reads the registry again and publishes', () => {
+describe('releaseFromMachine, run by node scripts/release.mjs', () => {
+    it('reads the registry, archives HEAD, builds in a container, reads the registry again, publishes, and adds the line tag', () => {
         const { run, calls } = setup();
 
         expect(run()).toEqual({ distTag: 'latest' });
-        expect(calls.map((call) => `${call.tool} ${call.args[0]}`)).toEqual(['docker version', 'npm view', 'git archive', 'docker run', 'npm view', 'npm publish']);
+        expect(calls.map((call) => `${call.tool} ${call.args[0]}`)).toEqual([
+            'docker version',
+            'npm view',
+            'git archive',
+            'docker run',
+            'npm view',
+            'npm publish',
+            'npm dist-tag',
+        ]);
+        expect(calls.at(-1)!.args.slice(0, 4)).toEqual(['dist-tag', 'add', '@dashworthy/ui-react@0.2.0', 'release-0.2']);
     });
 
     it('runs npm ci, npm test and npm pack in a throwaway container from a node image pinned by its digest', () => {
@@ -162,6 +208,17 @@ describe('releaseFromMachine, run by npm run release', () => {
         }
     });
 
+    // docker runs its credential helpers, docker-credential-*, from PATH.
+    it('runs docker with a PATH without node_modules/.bin', () => {
+        const { run, calls } = setup({ env: { NODE_AUTH_TOKEN: 'write', PATH: ['/elsewhere/node_modules/.bin', '/usr/local/bin', '/bin'].join(delimiter) } });
+
+        run();
+
+        for (const call of calls.filter((item) => item.tool === 'docker')) {
+            expect(call.env.PATH).toBe(['/usr/local/bin', '/bin'].join(delimiter));
+        }
+    });
+
     it('archives HEAD into the folder it mounts as the source, before the container runs', () => {
         const { run, calls } = setup();
 
@@ -185,7 +242,7 @@ describe('releaseFromMachine, run by npm run release', () => {
         expect(isAbsolute(publish.args[1])).toBe(true);
         expect(npa(publish.args[1]).type).toBe('file');
         expect(packedManifest(publish.tarball!)).toEqual({ name: '@dashworthy/ui-react', version: '0.2.0', publishConfig: { registry: 'https://npm.pkg.github.com' } });
-        expect(publish.args).toEqual(expect.arrayContaining(['--ignore-scripts', '--tag', 'latest', '--userconfig', '--globalconfig']));
+        expect(publish.args).toEqual(expect.arrayContaining(['--ignore-scripts', '--tag', 'latest', '--userconfig', '--globalconfig', '--prefix']));
         expect(publish.env.NODE_AUTH_TOKEN).toBe('write');
     });
 
@@ -194,6 +251,13 @@ describe('releaseFromMachine, run by npm run release', () => {
 
         refusalOf(run);
 
+        expect(published(calls)).toBeUndefined();
+    });
+
+    it('refuses a tarball with a file that is not from git or dist/, and publishes nothing', () => {
+        const { run, calls } = setup({ built: tarball(manifestEntry(manifest), entry('package/README.md', '# ui-react\n'), entry('package/binding.gyp', '{}')) });
+
+        expect(refusalOf(run).message).toContain('binding.gyp');
         expect(published(calls)).toBeUndefined();
     });
 
@@ -208,6 +272,36 @@ describe('releaseFromMachine, run by npm run release', () => {
         const { run, calls } = setup({ env: { PACKAGES_READ_TOKEN: 'read' } });
 
         expect(refusalOf(run).message).toContain('NODE_AUTH_TOKEN');
+        expect(calls).toEqual([]);
+    });
+
+    // npm run puts node_modules/.bin first on PATH, so git, docker and node could be a dependency's.
+    it.each(['release', 'npx'])('refuses to run under npm, as npm_lifecycle_event=%s says, before it runs anything', (event) => {
+        const { run, calls } = setup({ env: { NODE_AUTH_TOKEN: 'write', PATH: '/bin', npm_lifecycle_event: event } });
+        const refusal = refusalOf(run);
+
+        expect(refusal.message).toContain('node scripts/release.mjs');
+        expectOneSentence(refusal.message);
+        expect(calls).toEqual([]);
+    });
+
+    it('refuses a clone with node_modules, before it runs anything', () => {
+        const root = temporary();
+
+        mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
+
+        const { run, calls } = setup({ root });
+        const refusal = refusalOf(run);
+
+        expect(refusal.message).toContain('fresh clone');
+        expectOneSentence(refusal.message);
+        expect(calls).toEqual([]);
+    });
+
+    it('refuses another package, before it runs anything', () => {
+        const { run, calls } = setup({ name: '@dashworthy/other' });
+
+        expect(refusalOf(run).message).toContain('@dashworthy/ui-react');
         expect(calls).toEqual([]);
     });
 
@@ -238,25 +332,132 @@ describe('releaseFromMachine, run by npm run release', () => {
         expect(setup({ states: [404], firstPublish: true }).run()).toEqual({ distTag: 'latest' });
     });
 
-    it('publishes a pre-release under next with npm run release --tag next', () => {
-        const { run, calls } = setup({ version: '0.2.0-next.1', env: { NODE_AUTH_TOKEN: 'write', npm_config_tag: 'next' } });
+    it('publishes a pre-release under next with --tag next, and adds no other dist-tag', () => {
+        const { run, calls } = setup({ version: '0.2.0-next.1', tag: 'next' });
 
         expect(run().distTag).toBe('next');
         expect(published(calls)!.args).toEqual(expect.arrayContaining(['--tag', 'next']));
+        expect(calls.some((call) => call.args[0] === 'dist-tag')).toBe(false);
     });
 
-    it('reports a publish that npm refused', () => {
-        expect(refusalOf(setup({ publishExit: 1 }).run).message).toContain('npm publish');
+    it('takes the dist-tag from its own --tag, never from npm_config_tag', () => {
+        const { run } = setup({ version: '0.2.0-next.1', env: { NODE_AUTH_TOKEN: 'write', PATH: '/bin', npm_config_tag: 'next' } });
+
+        expect(refusalOf(run).message).toContain('--tag next');
+    });
+
+    it('reports a publish that npm refused, through the writer it is given', () => {
+        const { run, write } = setup({ publishExit: 1 });
+
+        expect(refusalOf(run).message).toContain('npm publish');
+        expect(write).toHaveBeenCalledWith('npm error code E409\n');
     });
 });
 
 describe('parseReleaseArguments', () => {
-    it('reads --first-publish', () => {
-        expect(parseReleaseArguments([])).toEqual({ firstPublish: false });
-        expect(parseReleaseArguments(['--first-publish'])).toEqual({ firstPublish: true });
+    it('reads --first-publish and --tag', () => {
+        expect(parseReleaseArguments([])).toEqual({ firstPublish: false, tag: 'latest' });
+        expect(parseReleaseArguments(['--first-publish'])).toEqual({ firstPublish: true, tag: 'latest' });
+        expect(parseReleaseArguments(['--tag', 'next'])).toEqual({ firstPublish: false, tag: 'next' });
+        expect(parseReleaseArguments(['--tag=release-0.2', '--first-publish'])).toEqual({ firstPublish: true, tag: 'release-0.2' });
     });
 
-    it('refuses any other argument', () => {
-        expect(() => parseReleaseArguments(['--first'])).toThrow(ReleaseRefusal);
+    it.each([[['--first']], [['--tag']], [['--tag', '--first-publish']], [['--tag=']], [['--', 'next']]])('refuses %j', (argv) => {
+        expect(() => parseReleaseArguments(argv)).toThrow(ReleaseRefusal);
+    });
+});
+
+// The command a person runs, in a copy of the release scripts, with stubs for docker and npm that
+// write down that they ran. A stub in a node_modules/.bin folder stands for a dependency's bin.
+describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a command', () => {
+    const packageJson = `${JSON.stringify({ ...manifest, version: '0.1.0' }, null, 2)}\n`;
+
+    function stub(path: string, script: string): void {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, `#!/bin/sh\n${script}\n`);
+        chmodSync(path, 0o755);
+    }
+
+    function fixture({ nodeModulesInClone = false, dockerExit = 1 } = {}) {
+        const root = temporary();
+        const outside = temporary();
+        const ran = join(outside, 'ran.log');
+        const shadow = nodeModulesInClone ? join(root, 'node_modules', '.bin') : join(outside, 'node_modules', '.bin');
+        const bin = join(outside, 'bin');
+
+        mkdirSync(join(root, 'scripts'));
+
+        for (const file of ['release.mjs', 'release-guard.mjs', 'release-tarball.mjs']) {
+            copyFileSync(join(__dirname, file), join(root, 'scripts', file));
+        }
+
+        writeFileSync(join(root, 'package.json'), packageJson);
+
+        for (const tool of ['docker', 'git', 'npm']) {
+            stub(join(shadow, tool), `echo "node_modules ${tool} $*" >> '${ran}'`);
+        }
+
+        stub(join(bin, 'docker'), `echo "bin docker $*" >> '${ran}'\nexit ${dockerExit}`);
+        stub(join(bin, 'npm'), `echo "bin npm $1" >> '${ran}'\n[ "$1" = view ] && echo '{"dist-tags":{"latest":"0.0.1"},"versions":["0.0.1"]}'\nexit 0`);
+
+        const git = findExecutable('git', process.env.PATH);
+        const env: Env = {
+            PATH: [shadow, bin, dirname(git), '/usr/bin', '/bin'].join(delimiter),
+            HOME: outside,
+            NODE_AUTH_TOKEN: 'not-a-token',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_NOSYSTEM: '1',
+        };
+
+        return { root, ran, env, git };
+    }
+
+    function release(root: string, env: Env) {
+        return spawnSync(process.execPath, [join(root, 'scripts', 'release.mjs')], { cwd: root, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
+    }
+
+    function ran(file: string): string[] {
+        return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
+    }
+
+    it('refuses in a clone with node_modules, and runs nothing from it', () => {
+        const { root, ran: log, env } = fixture({ nodeModulesInClone: true });
+        const result = release(root, env);
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('fresh clone');
+        expect(ran(log)).toEqual([]);
+    });
+
+    it('refuses under npm, and runs nothing', () => {
+        const { root, ran: log, env } = fixture();
+        const result = release(root, { ...env, npm_lifecycle_event: 'release' });
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('node scripts/release.mjs');
+        expect(ran(log)).toEqual([]);
+    });
+
+    it('runs docker from outside node_modules/.bin, though PATH names node_modules/.bin first', () => {
+        const { root, ran: log, env } = fixture();
+        const result = release(root, env);
+
+        expect(result.stderr).toContain('Start Docker');
+        expect(ran(log)).toEqual(['bin docker version --format {{.Server.Version}}']);
+    });
+
+    it('runs npm and git from outside node_modules/.bin, though PATH names node_modules/.bin first', () => {
+        const { root, ran: log, env, git } = fixture({ dockerExit: 0 });
+        const gitEnv = { ...env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: '' } as NodeJS.ProcessEnv;
+
+        for (const args of [['init', '--quiet'], ['add', '-A'], ['-c', 'user.useConfigOnly=false', 'commit', '--quiet', '-m', 'Fixture.']]) {
+            expect(spawnSync(git, args, { cwd: root, env: gitEnv }).status).toBe(0);
+        }
+
+        const result = release(root, env);
+
+        // The real git ran: it found no tag v0.1.0 on HEAD.
+        expect(result.stderr).toContain('tagged v0.1.0');
+        expect(ran(log)).toEqual(['bin docker version --format {{.Server.Version}}', 'bin npm view']);
     });
 });

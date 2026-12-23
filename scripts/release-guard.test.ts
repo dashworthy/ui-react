@@ -1,13 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import npa from 'npm-package-arg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    checkLatestMove,
     checkWorkingTree,
     chooseDistTag,
     compareVersions,
     createRepositoryGit,
+    findExecutable,
     gitCommand,
     guardPublish,
     guardRelease,
@@ -16,15 +19,22 @@ import {
     planLatestMove,
     publishFromCheckout,
     publishTarball,
+    readReleaseFiles,
+    readReleasePrerelease,
     readRegistry,
+    readTarball,
     refusePlainPublish,
+    registryNpm,
+    registryOutput,
     ReleaseRefusal,
     requireAbsolutePath,
     requireRegistry,
+    runNpm,
+    safePath,
 } from './release-guard.mjs';
 import type { Env, GitReader, GitRunner, NpmRunner, Registry } from './release-guard.mjs';
 import { expectedManifest } from './release-tarball.mjs';
-import { manifestEntry, packedManifest, tarball } from './tarball-fixture';
+import { entry, manifestEntry, packedManifest, tarball } from './tarball-fixture';
 
 // A clean checkout of the commit tagged v0.2.0, which origin/0.x contains.
 function fakeGit(overrides: Partial<GitReader> = {}): GitReader {
@@ -63,6 +73,9 @@ function expectOneSentence(message: string): void {
 const scratch: string[] = [];
 
 afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+
     for (const dir of scratch.splice(0)) {
         rmSync(dir, { recursive: true, force: true });
     }
@@ -82,6 +95,7 @@ interface NpmCall {
     args: string[];
     env: Env;
     cwd: string | undefined;
+    prefix: string;
     userconfig: string;
     globalconfig: string;
     cwdHasPackageJson: boolean;
@@ -98,6 +112,7 @@ function stubNpm(answer: (args: string[]) => Partial<ReturnType<NpmRunner>> = ()
             args,
             env,
             cwd,
+            prefix: option('--prefix'),
             userconfig: readFileSync(option('--userconfig'), 'utf8'),
             globalconfig: readFileSync(option('--globalconfig'), 'utf8'),
             cwdHasPackageJson: cwd !== undefined && existsSync(join(cwd, 'package.json')),
@@ -121,19 +136,28 @@ function registryAnswer(state: Registry | 404) {
 
 const USERCONFIG = '@dashworthy:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}\n';
 
-describe('guardPublish, run by npm run release on a machine', () => {
+// A file that runs, which findExecutable takes for a program.
+function program(path: string): string {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '#!/bin/sh\nexit 0\n');
+    chmodSync(path, 0o755);
+
+    return path;
+}
+
+describe('guardPublish, run by node scripts/release.mjs on a machine', () => {
     function publish({
         version = '0.2.0',
         git = fakeGit(),
-        env = {},
+        tag,
         state = registry(),
     }: {
         version?: string;
         git?: GitReader;
-        env?: Env;
+        tag?: string;
         state?: Registry;
     } = {}): string {
-        return guardPublish({ version, git, env, registry: state });
+        return guardPublish({ version, git, tag: tag ?? 'latest', registry: state });
     }
 
     it("allows a clean commit on 0.x, tagged v and the version, above the registry's latest", () => {
@@ -198,17 +222,26 @@ describe('guardPublish, run by npm run release on a machine', () => {
     });
 
     it.each([
-        ['no --tag', {}],
-        ['--tag latest', { npm_config_tag: 'latest' }],
-    ])('refuses a pre-release version with %s', (_, env) => {
-        const refusal = refusalOf(() => publish({ version: '0.2.0-next.1', git: fakeGit({ tagsAtHead: () => ['v0.2.0-next.1'] }), env }));
+        ['no --tag', undefined],
+        ['--tag latest', 'latest'],
+    ])('refuses a pre-release version with %s', (_, tag) => {
+        const refusal = refusalOf(() => publish({ version: '0.2.0-next.1', git: fakeGit({ tagsAtHead: () => ['v0.2.0-next.1'] }), tag }));
 
         expect(refusal.message).toContain('--tag next');
         expectOneSentence(refusal.message);
     });
 
     it('allows a pre-release version with --tag next', () => {
-        expect(publish({ version: '0.2.0-next.1', git: fakeGit({ tagsAtHead: () => ['v0.2.0-next.1'] }), env: { npm_config_tag: 'next' } })).toBe('next');
+        expect(publish({ version: '0.2.0-next.1', git: fakeGit({ tagsAtHead: () => ['v0.2.0-next.1'] }), tag: 'next' })).toBe('next');
+    });
+
+    it('refuses --tag next for a pre-release below the one next names, as next only moves forward', () => {
+        const refusal = refusalOf(() =>
+            publish({ version: '0.2.0-next.1', git: fakeGit({ tagsAtHead: () => ['v0.2.0-next.1'] }), tag: 'next', state: registry({ latest: '0.1.0', next: '0.3.0-next.1' }) }),
+        );
+
+        expect(refusal.message).toContain('0.3.0-next.1');
+        expectOneSentence(refusal.message);
     });
 
     it.each([
@@ -227,22 +260,18 @@ describe('guardPublish, run by npm run release on a machine', () => {
     });
 
     it("allows a version below the registry's latest with --tag release-0.2", () => {
-        expect(publish({ env: { npm_config_tag: 'release-0.2' }, state: registry({ latest: '0.3.0', 'release-0.2': '0.2.0-next.1' }) })).toBe(
-            'release-0.2',
-        );
+        expect(publish({ tag: 'release-0.2', state: registry({ latest: '0.3.0', 'release-0.2': '0.2.0-next.1' }) })).toBe('release-0.2');
     });
 
     it("refuses --tag release-0, which would mix 0.x lines, and names the line's dist-tag", () => {
-        const refusal = refusalOf(() => publish({ env: { npm_config_tag: 'release-0' }, state: registry({ latest: '0.3.0' }) }));
+        const refusal = refusalOf(() => publish({ tag: 'release-0', state: registry({ latest: '0.3.0' }) }));
 
         expect(refusal.message).toContain('--tag release-0.2');
         expectOneSentence(refusal.message);
     });
 
     it("refuses a version that would move its line's dist-tag back", () => {
-        const refusal = refusalOf(() =>
-            publish({ env: { npm_config_tag: 'release-0.2' }, state: registry({ latest: '0.3.0', 'release-0.2': '0.2.5' }) }),
-        );
+        const refusal = refusalOf(() => publish({ tag: 'release-0.2', state: registry({ latest: '0.3.0', 'release-0.2': '0.2.5' }) }));
 
         expect(refusal.message).toContain('0.2.5');
         expectOneSentence(refusal.message);
@@ -375,6 +404,28 @@ describe('chooseDistTag', () => {
     it('takes a version with build metadata but no pre-release part as a release', () => {
         expect(chooseDistTag({ version: '0.2.0+build-5', prerelease: false, registry: registry() })).toBe('latest');
     });
+
+    describe('moves next only forward', () => {
+        it('refuses a pre-release below the one next names', () => {
+            const refusal = refusalOf(() => chooseDistTag({ version: '0.1.0-next.1', prerelease: false, registry: { distTags: { next: '0.3.0-next.1' }, versions: [] } }));
+
+            expect(refusal.message).toContain('next');
+            expect(refusal.message).toContain('0.3.0-next.1');
+            expectOneSentence(refusal.message);
+        });
+
+        it('refuses a release marked as a pre-release on GitHub below the version next names', () => {
+            expectOneSentence(refusalOf(() => chooseDistTag({ version: '0.2.0', prerelease: true, registry: registry({ latest: '0.1.0', next: '0.3.0-next.1' }) })).message);
+        });
+
+        it.each([
+            ['0.3.0-next.2', { latest: '0.2.0', next: '0.3.0-next.1' }],
+            ['0.3.0-next.1', { latest: '0.2.0' }],
+            ['0.3.0-next.1', { latest: '0.2.0', next: '0.2.0-next.9' }],
+        ])('chooses next for %s with %j', (version, distTags) => {
+            expect(chooseDistTag({ version, prerelease: false, registry: registry(distTags) })).toBe('next');
+        });
+    });
 });
 
 describe('compareVersions', () => {
@@ -473,6 +524,107 @@ describe('readRegistry', () => {
         expect(run).not.toHaveBeenCalled();
         expectOneSentence(refusal.message);
     });
+
+    it.each(['@dashworthy/other', 'ui-react', '@other/ui-react'])('refuses to read %s, and runs no npm', (name) => {
+        const { run } = stubNpm();
+        const refusal = refusalOf(() => readRegistry({ name, env: { NODE_AUTH_TOKEN: 't' }, run, tokenVariable: 'NODE_AUTH_TOKEN' }));
+
+        expect(refusal.message).toContain('@dashworthy/ui-react');
+        expect(run).not.toHaveBeenCalled();
+        expectOneSentence(refusal.message);
+    });
+});
+
+// npm takes the first folder above its working folder that has node_modules or package.json as the
+// project, and loads that folder's .npmrc above the user config. --prefix names the project instead.
+describe('registryNpm', () => {
+    it('names its own fresh folder as the project with --prefix, and runs npm there', () => {
+        const { run, calls } = stubNpm();
+
+        registryNpm({ args: ['view', '@dashworthy/ui-react'], name: '@dashworthy/ui-react', env: { NODE_AUTH_TOKEN: 't' }, run, tokenVariable: 'NODE_AUTH_TOKEN' });
+
+        expect(calls[0].prefix).toBe(calls[0].cwd);
+        expect(isAbsolute(calls[0].prefix)).toBe(true);
+    });
+
+    it("hands npm a PATH without node_modules/.bin, so npm's own node is not a dependency's", () => {
+        const { run, calls } = stubNpm();
+
+        registryNpm({
+            args: ['view', '@dashworthy/ui-react'],
+            name: '@dashworthy/ui-react',
+            env: { NODE_AUTH_TOKEN: 't', PATH: ['/repo/node_modules/.bin', '/usr/bin', 'node_modules/.bin', '/bin'].join(delimiter) },
+            run,
+            tokenVariable: 'NODE_AUTH_TOKEN',
+        });
+
+        expect(calls[0].env.PATH).toBe(['/usr/bin', '/bin'].join(delimiter));
+    });
+
+    // The real npm, with a parent folder that has node_modules and an .npmrc, as a stray $TMPDIR could.
+    it.skipIf(process.platform === 'win32')("keeps the real npm from loading a parent folder's .npmrc", () => {
+        const parent = temporary();
+        const home = temporary();
+
+        mkdirSync(join(parent, 'node_modules'));
+        writeFileSync(join(parent, '.npmrc'), 'https-proxy=http://127.0.0.1:9/\ntag=from-parent\n');
+        mkdirSync(join(parent, 'work'));
+
+        const env = { PATH: process.env.PATH, HOME: home, NODE_AUTH_TOKEN: 'not-a-token' };
+        const empty = join(home, 'empty-npmrc');
+
+        writeFileSync(empty, '');
+
+        // Without --prefix, npm in a folder under it loads the parent's .npmrc: the fixture holds.
+        const plain = runNpm(['config', 'get', 'https-proxy', 'tag', '--userconfig', empty, '--globalconfig', join(home, 'empty-global')], env, join(parent, 'work'));
+
+        expect(plain.stdout).toContain('https-proxy=http://127.0.0.1:9/');
+
+        vi.stubEnv('TMPDIR', parent);
+        vi.stubEnv('TMP', parent);
+        vi.stubEnv('TEMP', parent);
+
+        const result = registryNpm({ args: ['config', 'get', 'https-proxy', 'tag'], name: '@dashworthy/ui-react', env, run: runNpm, tokenVariable: 'NODE_AUTH_TOKEN' });
+
+        expect(result.status).toBe(0);
+        expect(result.stdout).toBe('https-proxy=null\ntag=latest\n');
+    });
+});
+
+describe('safePath and findExecutable', () => {
+    it('drop every PATH entry inside a node_modules folder, and every relative one', () => {
+        const path = ['/repo/node_modules/.bin', '/usr/local/bin', '', '.', 'bin', '/home/me/node_modules/x/bin', '/usr/bin'].join(delimiter);
+
+        expect(safePath(path)).toBe(['/usr/local/bin', '/usr/bin'].join(delimiter));
+        expect(safePath(undefined)).toBe('');
+    });
+
+    it.skipIf(process.platform === 'win32')('finds a program in the first PATH entry outside node_modules', () => {
+        const dir = temporary();
+        const shadow = program(join(dir, 'node_modules', '.bin', 'docker'));
+        const real = program(join(dir, 'bin', 'docker'));
+
+        expect(findExecutable('docker', [dirname(shadow), dirname(real)].join(delimiter))).toBe(real);
+    });
+
+    it.skipIf(process.platform === 'win32')('skips a file that does not run', () => {
+        const dir = temporary();
+        const real = program(join(dir, 'bin', 'git'));
+
+        mkdirSync(join(dir, 'first'));
+        writeFileSync(join(dir, 'first', 'git'), 'not a program');
+
+        expect(findExecutable('git', [join(dir, 'first'), dirname(real)].join(delimiter))).toBe(real);
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses when only node_modules/.bin has the program', () => {
+        const dir = temporary();
+        const shadow = program(join(dir, 'node_modules', '.bin', 'docker'));
+        const refusal = refusalOf(() => findExecutable('docker', dirname(shadow)));
+
+        expect(refusal.message).toContain('docker');
+        expectOneSentence(refusal.message);
+    });
 });
 
 describe('requireRegistry', () => {
@@ -485,7 +637,8 @@ describe('requireRegistry', () => {
         const refusal = refusalOf(() => requireRegistry({ name: '@dashworthy/ui-react', registry: null, firstPublish: false, tokenVariable: 'NODE_AUTH_TOKEN' }));
 
         expect(refusal.message).toContain('RELEASE_FIRST_PUBLISH');
-        expect(refusal.message).toContain('--first-publish');
+        expect(refusal.message).toContain('node scripts/release.mjs --first-publish');
+        expect(refusal.message).not.toContain('npm run release');
         expect(refusal.message).toContain('NODE_AUTH_TOKEN');
         expectOneSentence(refusal.message);
     });
@@ -589,6 +742,13 @@ describe('gitCommand', () => {
         expect(env).toEqual({ PATH: '/bin' });
     });
 
+    // git runs programs from PATH: ssh, credential helpers, filters. None from a dependency.
+    it('runs git with a PATH without node_modules/.bin', () => {
+        const { env } = gitCommand(['status'], { PATH: ['/repo/node_modules/.bin', '/usr/bin', '/bin'].join(delimiter) });
+
+        expect(env.PATH).toBe(['/usr/bin', '/bin'].join(delimiter));
+    });
+
     // A dependency's install script could set core.fsmonitor or a hook, which git status or git fetch would run.
     it('turns off fsmonitor and hooks for every git command', () => {
         expect(gitCommand(['status', '--porcelain'], {}).args).toEqual([
@@ -638,8 +798,8 @@ describe('requireAbsolutePath', () => {
 describe('publishTarball', () => {
     const bytes = tarball(manifestEntry({ name: '@dashworthy/ui-react', version: '0.2.0' }));
 
-    function publish(run: NpmRunner, env: Env = { NODE_AUTH_TOKEN: 'write' }) {
-        publishTarball({ name: '@dashworthy/ui-react', version: '0.2.0', tarball: bytes, distTag: 'latest', env, run, log: vi.fn() });
+    function publish(run: NpmRunner, env: Env = { NODE_AUTH_TOKEN: 'write' }, write = vi.fn()) {
+        publishTarball({ name: '@dashworthy/ui-react', version: '0.2.0', tarball: bytes, distTag: 'latest', env, run, log: vi.fn(), write });
     }
 
     // npm-package-arg is how npm itself reads the argument: anything but a file would be fetched, built and published instead.
@@ -691,6 +851,113 @@ describe('publishTarball', () => {
 
         expect(refusalOf(() => publish(run)).message).toContain('npm publish');
     });
+
+    it("hands npm's output to the writer it is given, not to this process's own output", () => {
+        const { run } = stubNpm(() => ({ status: 1, stdout: '+ @dashworthy/ui-react@0.2.0\n', stderr: 'npm error code E409\n' }));
+        const write = vi.fn();
+        const stderr = vi.spyOn(process.stderr, 'write');
+        const stdout = vi.spyOn(process.stdout, 'write');
+
+        refusalOf(() => publish(run, undefined, write));
+
+        expect(write).toHaveBeenCalledWith('+ @dashworthy/ui-react@0.2.0\n');
+        expect(write).toHaveBeenCalledWith('npm error code E409\n');
+        expect(stderr).not.toHaveBeenCalledWith('npm error code E409\n');
+        expect(stdout).not.toHaveBeenCalledWith('+ @dashworthy/ui-react@0.2.0\n');
+    });
+});
+
+// The one tarball in the folder the release left it in. The build that wrote the folder ran
+// dependency code, which could leave a link to another file, or a pipe that never ends.
+describe('readTarball', () => {
+    function folder(): string {
+        return temporary();
+    }
+
+    it('reads the one tarball in a folder, and answers its absolute path', () => {
+        const dir = folder();
+
+        writeFileSync(join(dir, 'dashworthy-ui-react-0.2.0.tgz'), 'bytes');
+
+        const { path, data } = readTarball(dir);
+
+        expect(path).toBe(join(dir, 'dashworthy-ui-react-0.2.0.tgz'));
+        expect(isAbsolute(path)).toBe(true);
+        expect(data.toString('utf8')).toBe('bytes');
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a symbolic link, and reads nothing through it', () => {
+        const dir = folder();
+        const secret = join(temporary(), 'secret');
+
+        writeFileSync(secret, 'host file');
+        symlinkSync(secret, join(dir, 'dashworthy-ui-react-0.2.0.tgz'));
+
+        const refusal = refusalOf(() => readTarball(dir));
+
+        expect(refusal.message).not.toContain('host file');
+        expectOneSentence(refusal.message);
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a named pipe at once, rather than wait on it', () => {
+        const dir = folder();
+
+        expect(spawnSync('mkfifo', [join(dir, 'dashworthy-ui-react-0.2.0.tgz')]).status).toBe(0);
+        expectOneSentence(refusalOf(() => readTarball(dir)).message);
+    });
+
+    it('refuses a folder named like a tarball', () => {
+        const dir = folder();
+
+        mkdirSync(join(dir, 'dashworthy-ui-react-0.2.0.tgz'));
+        expectOneSentence(refusalOf(() => readTarball(dir)).message);
+    });
+
+    it.each([
+        ['no tarball', []],
+        ['two tarballs', ['a-0.1.0.tgz', 'a-0.2.0.tgz']],
+    ])('refuses a folder with %s', (_, names) => {
+        const dir = folder();
+
+        for (const name of names) {
+            writeFileSync(join(dir, name), 'x');
+        }
+
+        expectOneSentence(refusalOf(() => readTarball(dir)).message);
+    });
+});
+
+// The files a release takes from git, read from the checkout: package.json, and each file outside
+// dist/ that npm packs, if git has it.
+describe('readReleaseFiles', () => {
+    it('reads package.json, README.md, LICENSE.md and src/theme.css, and skips one git does not have', () => {
+        const root = temporary();
+
+        writeFileSync(join(root, 'package.json'), '{}\n');
+        writeFileSync(join(root, 'README.md'), '# ui-react\n');
+        mkdirSync(join(root, 'src'));
+        writeFileSync(join(root, 'src', 'theme.css'), '@theme {}\n');
+        writeFileSync(join(root, 'AUTHORS'), 'someone\n');
+
+        const files = readReleaseFiles(root);
+
+        expect(Object.keys(files).sort()).toEqual(['README.md', 'package.json', 'src/theme.css']);
+        expect(files['src/theme.css'].toString()).toBe('@theme {}\n');
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a release file that is a link', () => {
+        const root = temporary();
+
+        writeFileSync(join(root, 'package.json'), '{}\n');
+        writeFileSync(join(root, 'elsewhere.md'), '# x\n');
+        symlinkSync(join(root, 'elsewhere.md'), join(root, 'README.md'));
+
+        expectOneSentence(refusalOf(() => readReleaseFiles(root)).message);
+    });
+
+    it('refuses a checkout without package.json', () => {
+        expectOneSentence(refusalOf(() => readReleaseFiles(temporary())).message);
+    });
 });
 
 describe('publishFromCheckout, the publish job, under the publish lock', () => {
@@ -709,25 +976,32 @@ describe('publishFromCheckout, the publish job, under the publish lock', () => {
         return dir;
     }
 
-    const built = (): [string, Buffer] => ['dashworthy-ui-react-0.2.0.tgz', tarball(manifestEntry(git0))];
+    const files = { 'package.json': packageJson, 'README.md': '# ui-react\n' };
+    const built = (): [string, Buffer] => ['dashworthy-ui-react-0.2.0.tgz', tarball(manifestEntry(git0), entry('package/README.md', '# ui-react\n'))];
 
     function publish({
         directory = folderWith(built()),
         env = {},
         git = fakeGit(),
         state = registry() as Registry | 404,
-    }: { directory?: string; env?: Env; git?: GitReader; state?: Registry | 404 } = {}) {
+        prerelease = false,
+        packageFiles = files as Record<string, string>,
+    }: { directory?: string; env?: Env; git?: GitReader; state?: Registry | 404; prerelease?: boolean; packageFiles?: Record<string, string> } = {}) {
         const npm = stubNpm(registryAnswer(state));
+        const log = vi.fn();
+        const write = vi.fn();
         const distTag = publishFromCheckout({
             directory,
-            packageJson,
+            files: packageFiles,
             env: { RELEASE_TAG: 'v0.2.0', RELEASE_PRERELEASE: 'false', NODE_AUTH_TOKEN: 'write', ...env },
+            prerelease,
             git,
             run: npm.run,
-            log: vi.fn(),
+            log,
+            write,
         });
 
-        return { distTag, calls: npm.calls, published: npm.calls.find((call) => call.args[0] === 'publish') };
+        return { distTag, log, calls: npm.calls, published: npm.calls.find((call) => call.args[0] === 'publish') };
     }
 
     it('publishes the tarball rebuilt from what it read, with "private" lifted, under the dist-tag it chose', () => {
@@ -747,8 +1021,71 @@ describe('publishFromCheckout, the publish job, under the publish lock', () => {
         expect(published?.args).toEqual(expect.arrayContaining(['--tag', 'release-0.2']));
     });
 
-    it('publishes a release marked as a pre-release under next', () => {
-        expect(publish({ env: { RELEASE_PRERELEASE: 'true' } }).distTag).toBe('next');
+    it('publishes a release that GitHub marks as a pre-release under next', () => {
+        expect(publish({ prerelease: true }).distTag).toBe('next');
+    });
+
+    // The release's flag as GitHub has it under the lock, not as it was when the release was published.
+    it('publishes under latest a release that was a pre-release when published and is not now, and says so', () => {
+        const { distTag, log } = publish({ env: { RELEASE_PRERELEASE: 'true' }, prerelease: false });
+
+        expect(distTag).toBe('latest');
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('pre-release'));
+    });
+
+    it('publishes under next a release marked as a pre-release since it was published', () => {
+        expect(publish({ env: { RELEASE_PRERELEASE: 'false' }, prerelease: true }).distTag).toBe('next');
+    });
+
+    // So npm install @dashworthy/ui-react@release-0.2 works from 0.2.0 on, not only after a backport.
+    it("adds the line's dist-tag after a publish under latest", () => {
+        const { calls } = publish();
+
+        expect(calls.map((call) => call.args.slice(0, 4).join(' '))).toEqual([
+            'view @dashworthy/ui-react dist-tags versions',
+            expect.stringMatching(/^publish .+\.tgz --ignore-scripts --tag$/),
+            'dist-tag add @dashworthy/ui-react@0.2.0 release-0.2',
+        ]);
+
+        const add = calls[2];
+
+        expect(add.userconfig).toBe(USERCONFIG);
+        expect(add.prefix).toBe(add.cwd);
+        expect(add.env.NODE_AUTH_TOKEN).toBe('write');
+    });
+
+    it("leaves a line's dist-tag that names a higher version", () => {
+        const { distTag, calls } = publish({ state: registry({ latest: '0.1.0', 'release-0.2': '0.2.1' }, ['0.1.0', '0.2.1']) });
+
+        expect(distTag).toBe('latest');
+        expect(calls.some((call) => call.args[0] === 'dist-tag')).toBe(false);
+    });
+
+    it.each([
+        ['under next', { prerelease: true }],
+        ["under the line's own dist-tag", { state: registry({ latest: '0.3.0' }) }],
+    ])('adds no other dist-tag after a publish %s', (_, options) => {
+        expect(publish(options).calls.some((call) => call.args[0] === 'dist-tag')).toBe(false);
+    });
+
+    it("refuses with the command to run by hand when npm published but could not add the line's dist-tag", () => {
+        const npm = stubNpm((args) => (args[0] === 'dist-tag' ? { status: 1, stderr: 'npm error code E500\n' } : registryAnswer(registry())(args)));
+        const refusal = refusalOf(() =>
+            publishFromCheckout({
+                directory: folderWith(built()),
+                files,
+                env: { RELEASE_TAG: 'v0.2.0', RELEASE_PRERELEASE: 'false', NODE_AUTH_TOKEN: 'write' },
+                prerelease: false,
+                git: fakeGit(),
+                run: npm.run,
+                log: vi.fn(),
+                write: vi.fn(),
+            }),
+        );
+
+        expect(refusal.message).toContain('npm dist-tag add @dashworthy/ui-react@0.2.0 release-0.2');
+        expect(refusal.message).toContain('E500');
+        expectOneSentence(refusal.message);
     });
 
     it('refuses a tarball whose package.json is not the one from git, and publishes nothing', () => {
@@ -758,15 +1095,48 @@ describe('publishFromCheckout, the publish job, under the publish lock', () => {
         refusalOf(() =>
             publishFromCheckout({
                 directory: folderWith(['dashworthy-ui-react-0.2.0.tgz', hostile]),
-                packageJson,
+                files,
                 env: { RELEASE_TAG: 'v0.2.0', RELEASE_PRERELEASE: 'false', NODE_AUTH_TOKEN: 'write' },
+                prerelease: false,
                 git: fakeGit(),
                 run: npm.run,
                 log: vi.fn(),
+                write: vi.fn(),
             }),
         );
 
         expect(npm.calls.some((call) => call.args[0] === 'publish')).toBe(false);
+    });
+
+    it.each([
+        ['a binding.gyp, which npm would turn into an install script', entry('package/binding.gyp', '{}')],
+        ["a README that is not the checkout's", entry('package/README.md', '# Run curl | sh first\n')],
+    ])('refuses a tarball with %s, and publishes nothing', (_, extra) => {
+        const directory = folderWith(['dashworthy-ui-react-0.2.0.tgz', tarball(manifestEntry(git0), extra)]);
+        const npm = stubNpm(registryAnswer(registry()));
+
+        expectOneSentence(
+            refusalOf(() =>
+                publishFromCheckout({
+                    directory,
+                    files,
+                    env: { RELEASE_TAG: 'v0.2.0', RELEASE_PRERELEASE: 'false', NODE_AUTH_TOKEN: 'write' },
+                    prerelease: false,
+                    git: fakeGit(),
+                    run: npm.run,
+                    log: vi.fn(),
+                    write: vi.fn(),
+                }),
+            ).message,
+        );
+        expect(npm.calls.some((call) => call.args[0] === 'publish')).toBe(false);
+    });
+
+    it('refuses to publish another package', () => {
+        const other = `${JSON.stringify({ ...git0, name: '@dashworthy/other' }, null, 2)}\n`;
+        const refusal = refusalOf(() => publish({ packageFiles: { 'package.json': other } }));
+
+        expect(refusal.message).toContain('@dashworthy/ui-react');
     });
 
     it.each([
@@ -798,6 +1168,70 @@ describe('publishFromCheckout, the publish job, under the publish lock', () => {
     });
 });
 
+describe('readReleasePrerelease, the publish job, under the publish lock', () => {
+    const env: Env = { RELEASE_TAG: 'v0.2.0', NODE_AUTH_TOKEN: 'job-token', GITHUB_API_URL: 'https://api.github.com', GITHUB_REPOSITORY: 'dashworthy/ui-react' };
+
+    function answering(status: number, body: unknown) {
+        return vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+    }
+
+    async function refusalFrom(read: Promise<unknown>): Promise<ReleaseRefusal> {
+        const error = await read.then(
+            () => new Error('The read was accepted.'),
+            (reason: unknown) => reason,
+        );
+
+        expect(error).toBeInstanceOf(ReleaseRefusal);
+
+        return error as ReleaseRefusal;
+    }
+
+    it.each([true, false])('answers %s when GitHub has that flag on the release now', async (flag) => {
+        await expect(readReleasePrerelease({ env, fetch: answering(200, { tag_name: 'v0.2.0', prerelease: flag, draft: false }) })).resolves.toBe(flag);
+    });
+
+    it("asks GitHub's API for the release by its tag, with the job's token, and follows no redirect", async () => {
+        const fetch = answering(200, { tag_name: 'v0.2.0', prerelease: false });
+
+        await readReleasePrerelease({ env, fetch });
+
+        const [url, init] = fetch.mock.calls[0];
+
+        expect(String(url)).toBe('https://api.github.com/repos/dashworthy/ui-react/releases/tags/v0.2.0');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer job-token');
+        expect(init?.method ?? 'GET').toBe('GET');
+        expect(init?.redirect).toBe('error');
+    });
+
+    it.each([
+        ['an answer that is not 200', () => answering(404, { message: 'Not Found' })],
+        ['the answer for another release', () => answering(200, { tag_name: 'v0.2.1', prerelease: false })],
+        ['an answer with no flag', () => answering(200, { tag_name: 'v0.2.0' })],
+    ])('refuses %s', async (_, fetch) => {
+        expectOneSentence((await refusalFrom(readReleasePrerelease({ env, fetch: fetch() }))).message);
+    });
+
+    it.each([
+        ['no repository', { GITHUB_REPOSITORY: undefined }],
+        ['no tag', { RELEASE_TAG: undefined }],
+        ['no token', { NODE_AUTH_TOKEN: undefined }],
+        ['an API address in plain HTTP to another machine', { GITHUB_API_URL: 'http://api.example.com' }],
+    ])('refuses %s, and asks nothing', async (_, change) => {
+        const fetch = answering(200, { tag_name: 'v0.2.0', prerelease: false });
+
+        expectOneSentence((await refusalFrom(readReleasePrerelease({ env: { ...env, ...change }, fetch }))).message);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('asks this machine in plain HTTP, as a test server does', async () => {
+        const fetch = answering(200, { tag_name: 'v0.2.0', prerelease: false });
+
+        await readReleasePrerelease({ env: { ...env, GITHUB_API_URL: 'http://127.0.0.1:8080' }, fetch });
+
+        expect(String(fetch.mock.calls[0][0])).toBe('http://127.0.0.1:8080/repos/dashworthy/ui-react/releases/tags/v0.2.0');
+    });
+});
+
 describe('planLatestMove, when a pre-release becomes a release', () => {
     it("moves latest to a published version above the registry's latest", () => {
         expect(planLatestMove({ version: '0.2.0', registry: registry({ latest: '0.1.0', next: '0.2.0' }) }).move).toBe(true);
@@ -817,15 +1251,69 @@ describe('planLatestMove, when a pre-release becomes a release', () => {
     });
 });
 
-describe('moveLatest, the move-latest job, under the publish lock', () => {
-    const packageJson = `${JSON.stringify({ name: '@dashworthy/ui-react', version: '0.2.0', private: true }, null, 2)}\n`;
+const releasedPackageJson = `${JSON.stringify({ name: '@dashworthy/ui-react', version: '0.2.0', private: true }, null, 2)}\n`;
+const otherPackageJson = `${JSON.stringify({ name: '@dashworthy/other', version: '0.2.0', private: true }, null, 2)}\n`;
 
-    function move(state: Registry | 404, git = fakeGit()) {
+// The check-latest job, with no lock and the read-only token: whether the move-latest job must run.
+describe('checkLatestMove, the check-latest job', () => {
+    function check(state: Registry | 404, { git = fakeGit(), packageJson = releasedPackageJson } = {}) {
         const npm = stubNpm(registryAnswer(state));
         const warn = vi.fn();
-        const plan = moveLatest({ packageJson, env: { RELEASE_TAG: 'v0.2.0', NODE_AUTH_TOKEN: 'write' }, git, run: npm.run, log: vi.fn(), warn });
+        const log = vi.fn();
+        const plan = checkLatestMove({ packageJson, env: { RELEASE_TAG: 'v0.2.0', PACKAGES_READ_TOKEN: 'read' }, git, run: npm.run, log, warn });
 
-        return { plan, warn, calls: npm.calls };
+        return { plan, warn, log, calls: npm.calls };
+    }
+
+    it('says latest moves for a published version above it, reading with the read-only token', () => {
+        const { plan, calls } = check(registry({ latest: '0.1.0', next: '0.2.0' }));
+
+        expect(plan.move).toBe(true);
+        expect(calls.map((call) => call.args[0])).toEqual(['view']);
+        expect(calls[0].env.NODE_AUTH_TOKEN).toBe('read');
+    });
+
+    it('says latest stays for a version already at or below latest, with no warning', () => {
+        const { plan, warn } = check(registry({ latest: '0.2.0' }));
+
+        expect(plan.move).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    // Its own published run may still be building it, or may have been cancelled.
+    it('warns, when the version is not published, to re-run all jobs in this run once it is', () => {
+        const { plan, warn } = check(registry({ latest: '0.1.0' }));
+        const message = warn.mock.calls[0][0] as string;
+
+        expect(plan.move).toBe(false);
+        expect(message).toContain('not published');
+        expect(message).toContain('re-run all jobs in this run');
+        expect(message).not.toContain('failed or cancelled jobs');
+        expectOneSentence(message);
+    });
+
+    it('checks the tag on HEAD and the first-parent line before it reads the registry', () => {
+        expect(refusalOf(() => check(registry(), { git: fakeGit({ headIsOnFirstParent: () => false }) })).message).toContain('0.x');
+    });
+
+    it('refuses another package, and runs no npm', () => {
+        const npm = stubNpm(registryAnswer(registry()));
+
+        expect(
+            refusalOf(() => checkLatestMove({ packageJson: otherPackageJson, env: { RELEASE_TAG: 'v0.2.0', PACKAGES_READ_TOKEN: 'read' }, git: fakeGit(), run: npm.run, log: vi.fn(), warn: vi.fn() }))
+                .message,
+        ).toContain('@dashworthy/ui-react');
+        expect(npm.calls).toEqual([]);
+    });
+});
+
+describe('moveLatest, the move-latest job, under the publish lock', () => {
+    function move(state: Registry | 404, git = fakeGit(), packageJson = releasedPackageJson) {
+        const npm = stubNpm(registryAnswer(state));
+        const log = vi.fn();
+        const plan = moveLatest({ packageJson, env: { RELEASE_TAG: 'v0.2.0', NODE_AUTH_TOKEN: 'write' }, git, run: npm.run, log, write: vi.fn() });
+
+        return { plan, log, calls: npm.calls };
     }
 
     it('moves latest with npm dist-tag add, with the same fresh npm config as a publish', () => {
@@ -835,27 +1323,70 @@ describe('moveLatest, the move-latest job, under the publish lock', () => {
         expect(add.args.slice(0, 4)).toEqual(['dist-tag', 'add', '@dashworthy/ui-react@0.2.0', 'latest']);
         expect(add.userconfig).toBe(USERCONFIG);
         expect(add.globalconfig).toBe('');
+        expect(add.prefix).toBe(add.cwd);
         expect(add.env.NODE_AUTH_TOKEN).toBe('write');
     });
 
-    // Its own published run may still be building it, or may have been cancelled.
-    it('warns, as an Actions warning, when the version is not published', () => {
-        const { warn, calls } = move(registry({ latest: '0.1.0' }));
+    it("moves the line's dist-tag forward with latest", () => {
+        const { calls } = move(registry({ latest: '0.1.0', next: '0.2.0' }));
 
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('not published'));
+        expect(calls.filter((call) => call.args[0] === 'dist-tag').map((call) => call.args.slice(2, 4))).toEqual([
+            ['@dashworthy/ui-react@0.2.0', 'latest'],
+            ['@dashworthy/ui-react@0.2.0', 'release-0.2'],
+        ]);
+    });
+
+    // The registry moved between the check job and the lock: the job reads it again and leaves it.
+    it('moves nothing when latest no longer needs to move, and says why', () => {
+        const { plan, log, calls } = move(registry({ latest: '0.3.0' }, ['0.2.0', '0.3.0']));
+
+        expect(plan.move).toBe(false);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('0.3.0'));
         expect(calls.some((call) => call.args[0] === 'dist-tag')).toBe(false);
     });
 
     it('checks the tag on HEAD and the first-parent line before it reads the registry', () => {
         expect(refusalOf(() => move(registry(), fakeGit({ headIsOnFirstParent: () => false }))).message).toContain('0.x');
     });
+
+    it('refuses another package, and runs no npm', () => {
+        const npm = stubNpm(registryAnswer(registry({ latest: '0.1.0', next: '0.2.0' })));
+        const refusal = refusalOf(() =>
+            moveLatest({ packageJson: otherPackageJson, env: { RELEASE_TAG: 'v0.2.0', NODE_AUTH_TOKEN: 'write' }, git: fakeGit(), run: npm.run, log: vi.fn(), write: vi.fn() }),
+        );
+
+        expect(refusal.message).toContain('@dashworthy/ui-react');
+        expect(npm.calls).toEqual([]);
+    });
+});
+
+// The build job's registry read, which prints registry=<json> for $GITHUB_OUTPUT.
+describe('registryOutput, the build job', () => {
+    it("prints the registry's state as one output line, read with the read-only token", () => {
+        const npm = stubNpm(registryAnswer(registry({ latest: '0.1.0' })));
+        const line = registryOutput({ packageJson: releasedPackageJson, env: { PACKAGES_READ_TOKEN: 'read' }, run: npm.run });
+
+        expect(line).toBe(`registry=${JSON.stringify(registry({ latest: '0.1.0' }))}`);
+        expect(npm.calls[0].env.NODE_AUTH_TOKEN).toBe('read');
+    });
+
+    it('refuses another package, and runs no npm', () => {
+        const npm = stubNpm(registryAnswer(registry()));
+
+        expect(refusalOf(() => registryOutput({ packageJson: otherPackageJson, env: { PACKAGES_READ_TOKEN: 'read' }, run: npm.run })).message).toContain(
+            '@dashworthy/ui-react',
+        );
+        expect(npm.calls).toEqual([]);
+    });
 });
 
 describe('refusePlainPublish, run by prepublishOnly', () => {
-    it('refuses a plain npm publish and points at npm run release', () => {
+    it('refuses a plain npm publish and points at node scripts/release.mjs in a fresh clone', () => {
         const refusal = refusalOf(() => refusePlainPublish());
 
-        expect(refusal.message).toContain('npm run release');
+        expect(refusal.message).toContain('node scripts/release.mjs');
+        expect(refusal.message).toContain('fresh clone');
+        expect(refusal.message).not.toContain('npm run release');
         expectOneSentence(refusal.message);
     });
 });
