@@ -3,15 +3,26 @@ import {
     CircleHelpIcon,
     EllipsisIcon,
     ExternalLinkIcon,
-    RotateCcwIcon,
-    SquareIcon,
     TerminalIcon,
     UserIcon,
     XIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties, KeyboardEvent, MouseEvent, RefObject } from 'react';
+import {
+    createContext,
+    memo,
+    useCallback,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore,
+} from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
 import {
@@ -26,12 +37,15 @@ import {
     unknownKindName,
 } from '../../lib/runs/sequence';
 import type { FramePiece as FramePieceData, FrameRow, SequenceColumn } from '../../lib/runs/sequence';
+import { SettleLayoutContext, useSettledClick } from '../../lib/runs/settled-click';
+import type { SettleLayout } from '../../lib/runs/settled-click';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
 import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import type {
     RunAnswer,
     RunMoment,
+    RunNode,
     RunSequence,
     RunStatus,
     RunSteer,
@@ -42,6 +56,7 @@ import type {
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
+import { NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
 
 export type SequenceDiagramProps = {
     /** The participants, a column each, and the messages between them, a row each. */
@@ -67,15 +82,40 @@ export type SequenceDiagramProps = {
      */
     now?: RunMoment | null;
     /**
+     * The run's id. Another id is another run: the buttons that answer or
+     * steer wait half a second again, and nothing sent is still waited on.
+     */
+    id?: string;
+    /**
      * Answers a message waiting on a person. Approve and Reject show on its
-     * row only when this is given.
+     * row only when this is given. A message takes one answer: after a
+     * press its buttons say what is being sent, and take no other until the
+     * app passes a new `answerError`, or the message moves on (its status
+     * changes), or another run comes.
      */
     onAnswer?: (message: SequenceMessage, answer: RunAnswer) => void;
     /**
+     * Why the last answer sent was not taken: the host's message. It shows
+     * in an alert on the message whose answer it was, or over the diagram
+     * when nothing was sent in this run or that message is not drawn, and a
+     * value set or changed after a press lets that message take an answer
+     * again.
+     */
+    answerError?: string | null;
+    /**
      * Steers a message: Stop on a live one, Retry on a failed or stopped one.
-     * The buttons show only when this is given.
+     * The buttons show only when this is given. Each takes one press: after
+     * it, Retry says "Retrying…", and neither sends again until the app
+     * passes a new `steerError`, or the message moves on, or another run
+     * comes.
      */
     onSteer?: (message: SequenceMessage, steer: RunSteer) => void;
+    /**
+     * Why the last Stop or Retry was not taken: the host's message. It shows
+     * as `answerError` does, and a value set or changed after a press lets
+     * Stop and Retry take a press again.
+     */
+    steerError?: string | null;
     /**
      * The IANA zone the time of day on a row's hover is shown in; the
      * viewer's own by default, which is UTC on a server and until the page
@@ -339,116 +379,218 @@ function FramePiece({ piece }: { piece: FramePieceData }) {
 }
 
 /** Which answer and steering buttons a row shows: each only when the app passes its callback. */
-function rowActions(status: RunStatus, onAnswer: unknown, onSteer: unknown) {
+function rowActions(status: RunStatus, canAnswer: boolean, canSteer: boolean) {
     return {
-        answer: onAnswer !== undefined && status === 'needs-person',
-        stop: onSteer !== undefined && isLive(status),
-        retry: onSteer !== undefined && isEnded(status) && status !== 'done',
+        answer: canAnswer && status === 'needs-person',
+        stop: canSteer && isLive(status),
+        retry: canSteer && isEnded(status) && status !== 'done',
     };
 }
 
 /**
- * Calls `handBack` when the buttons go while focus is in them: an answer
- * or a steer moves a message on, and the button pressed goes with the
- * status it belonged to, so focus goes back to the row rather than to the
- * page, as the run tree gives it back to the card.
+ * What a row's buttons read of what was sent and what the host said,
+ * apart from the rows' props, so a press or an error draws again only the
+ * buttons and alerts, not every row (as the run tree's actions do).
  */
-function useHandBackFocus(part: RefObject<HTMLElement | null>, handBack: () => void): void {
-    const latest = useRef(handBack);
+type SequenceActions = {
+    /** The run's id, for where a guard stands (see `useSettledClick`). */
+    run: string;
+    /** The answer sent to a message that still waits on the host, or null. */
+    sentAnswer: (message: SequenceMessage) => RunAnswer | null;
+    /** How many `steerError`s have come: Retry's `failures`. */
+    failures: number;
+    /** Sends an answer, or a steer, unless one sent to the message still waits. */
+    answer: (message: SequenceMessage, given: RunAnswer) => void;
+    steer: (message: SequenceMessage, given: RunSteer) => void;
+    /** The host's message on the last answer, or steer, sent, by the id of the message it went to; null for none. */
+    answerError: { id: string; text: string } | null;
+    steerError: { id: string; text: string } | null;
+};
 
-    latest.current = handBack;
+const SequenceActionsContext = createContext<SequenceActions | null>(null);
+
+/** A latch's target for what is sent to a message: its id, what was sent, and its turn (see `useTurns`). JSON of text and numbers only. */
+function targetOf(message: SequenceMessage, sent: string, turn: number): string {
+    return JSON.stringify([String(message.id), sent, turn]);
+}
+
+/** The host's message on the last value a latch sent, by the id of the message it went to. */
+function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: string; text: string } | null {
+    return latch.failure === null ? null : { id: (JSON.parse(latch.failure.target) as [string])[0], text: latch.failure.text };
+}
+
+type Turns = { scope: unknown; of: ReadonlyMap<string, { status: unknown; turn: number }> };
+
+/**
+ * How many times each message something was sent to has moved on (its
+ * status changed) since, by id, as the run tree counts a node's turns: a
+ * message that comes back where it was (failed, retried, failed again)
+ * takes a press again. Only messages sent to are followed, and another run
+ * starts with none.
+ */
+function useTurns(
+    statuses: ReadonlyMap<string, unknown>,
+    scope: unknown,
+): { turnOf: (id: string) => number; note: (message: SequenceMessage) => number } {
+    const [stored, setTurns] = useState<Turns>(() => ({ scope, of: new Map() }));
+    let turns = stored;
+
+    if (!Object.is(turns.scope, scope)) {
+        turns = { scope, of: new Map() };
+        setTurns(turns);
+    } else {
+        let of: Map<string, { status: unknown; turn: number }> | null = null;
+
+        for (const [id, was] of turns.of) {
+            const status = statuses.get(id);
+
+            if (status !== was.status) {
+                of ??= new Map(turns.of);
+                of.set(id, { status, turn: was.turn + 1 });
+            }
+        }
+
+        if (of !== null) {
+            turns = { scope, of };
+            setTurns(turns);
+        }
+    }
+
+    /* What a press reads: the latest turns, as a second press may come before the next draw. */
+    const latest = useRef(turns);
 
     useLayoutEffect(() => {
-        const element = part;
+        latest.current = turns;
+    });
 
-        return () => {
-            const active = document.activeElement;
+    const note = useCallback((message: SequenceMessage) => {
+        const id = String(message.id);
+        const was = latest.current.of.get(id);
 
-            if (active && element.current?.contains(active)) {
-                latest.current();
-            }
-        };
-    }, [part]);
+        if (was !== undefined) {
+            return was.turn;
+        }
+
+        const next = { ...latest.current, of: new Map(latest.current.of).set(id, { status: message.status ?? 'done', turn: 0 }) };
+
+        latest.current = next;
+        setTurns(next);
+
+        return 0;
+    }, []);
+    const of = turns.of;
+    const turnOf = useCallback((id: string) => of.get(id)?.turn ?? 0, [of]);
+
+    return { turnOf, note };
+}
+
+const ANSWER_WORDS: Record<RunAnswer, { text: string; sending: string }> = {
+    approve: { text: 'Approve', sending: 'Approving' },
+    reject: { text: 'Reject', sending: 'Rejecting' },
+};
+
+/** The outline a focused button in a row takes, as the run tree's Stop and Retry do: 3:1 or more in both themes. */
+const BUTTON_OUTLINE = 'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
+/**
+ * A message's Approve and Reject. A pointer's click counts only once they
+ * have stood half a second where they are (see `useSettledClick`), a key
+ * press at once. While an answer sent waits, both say so and take no
+ * press. Focus goes back to the row when they go while focused.
+ */
+function AnswerButtons({ message, label, place, handBack }: { message: SequenceMessage; label: string; place: string; handBack: () => void }) {
+    const actions = useContext(SequenceActionsContext)!;
+    const box = useRef<HTMLDivElement>(null);
+    const settled = useSettledClick(place, box);
+    const sent = actions.sentAnswer(message);
+
+    useHandBackFocus([box], handBack);
+
+    return (
+        <div ref={box} className="flex gap-1">
+            {(['approve', 'reject'] as const).map((given) => {
+                const words = ANSWER_WORDS[given];
+                const sending = sent === given;
+
+                return (
+                    <Button
+                        key={given}
+                        size="sm"
+                        variant={given === 'approve' ? 'default' : 'outline'}
+                        aria-label={sending ? `${words.sending}: ${label}…` : `${words.text}: ${label}`}
+                        aria-disabled={sent !== null || undefined}
+                        className={cn('h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60', BUTTON_OUTLINE)}
+                        onPointerDown={settled.onPointerDown}
+                        onClick={(event) => {
+                            if (sent === null && settled.counts(event)) {
+                                actions.answer(message, given);
+                            }
+                        }}
+                    >
+                        {sending ? `${words.sending}…` : words.text}
+                    </Button>
+                );
+            })}
+        </div>
+    );
 }
 
 /**
  * A row's answer and steering buttons, keyed by the row's status, so a Stop
- * that becomes a Retry is a new button and focus goes back to the row,
- * each named without the label's bidirectional controls.
+ * that becomes a Retry is a new button and focus goes back to the row, each
+ * named without the label's bidirectional controls. Stop and Retry are the
+ * run tree's (`SteerButtons`), with its guard; the sends go through the
+ * diagram's latches. Drawn again only when its message, its place or what
+ * was sent changes, not on a tick.
  */
-function RowButtons({
+const RowButtons = memo(function RowButtons({
     message,
-    actions,
-    onAnswer,
-    onSteer,
+    index,
+    answers,
+    steers,
     handBack,
     className,
 }: {
     message: SequenceMessage;
-    actions: ReturnType<typeof rowActions>;
-    onAnswer?: SequenceDiagramProps['onAnswer'];
-    onSteer?: SequenceDiagramProps['onSteer'];
-    handBack: () => void;
+    index: number;
+    answers: boolean;
+    steers: boolean;
+    handBack: (id: string) => void;
     className?: string;
 }) {
-    const box = useRef<HTMLDivElement>(null);
+    const actions = useContext(SequenceActionsContext)!;
+    const id = String(message.id);
     /* Named by the label, or by the id when it has none, as the run tree names a card with no name. */
-    const label = plainText(message.label) || plainText(String(message.id));
-
-    useHandBackFocus(box, handBack);
+    const label = plainText(message.label) || plainText(id);
+    /* Where the guards stand: the run, and the row's place, so a row that moves waits half a second again. */
+    const place = JSON.stringify([actions.run, index]);
+    const node = useMemo<RunNode>(() => ({ id, name: label, status: message.status ?? 'done' }), [id, label, message.status]);
+    const give = useCallback(() => handBack(id), [handBack, id]);
+    const steer = useCallback((_node: RunNode, given: RunSteer) => actions.steer(message, given), [actions, message]);
+    const status = message.status ?? 'done';
 
     return (
-        <div ref={box} data-part="actions" className={cn('flex max-w-full shrink-0 flex-wrap gap-1', className)}>
-            {actions.answer && onAnswer ? (
-                <>
-                    <Button
-                        key="approve"
-                        size="sm"
-                        aria-label={`Approve: ${label}`}
-                        className="h-6 px-2 text-xs"
-                        onClick={() => onAnswer(message, 'approve')}
-                    >
-                        Approve
-                    </Button>
-                    <Button
-                        key="reject"
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Reject: ${label}`}
-                        className="h-6 px-2 text-xs"
-                        onClick={() => onAnswer(message, 'reject')}
-                    >
-                        Reject
-                    </Button>
-                </>
-            ) : null}
-            {actions.stop && onSteer ? (
-                <Button
-                    key="stop"
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Stop ${label}`}
-                    className="h-6 gap-1 px-2 text-xs"
-                    onClick={() => onSteer(message, { type: 'stop' })}
-                >
-                    <SquareIcon aria-hidden="true" className="size-3" />
-                    Stop
-                </Button>
-            ) : null}
-            {actions.retry && onSteer ? (
-                <Button
-                    key="retry"
-                    size="sm"
-                    variant="outline"
-                    aria-label={`Retry ${label}`}
-                    className="h-6 gap-1 px-2 text-xs"
-                    onClick={() => onSteer(message, { type: 'retry' })}
-                >
-                    <RotateCcwIcon aria-hidden="true" className="size-3" />
-                    Retry
-                </Button>
+        <div data-part="actions" className={cn('flex max-w-full shrink-0 flex-wrap gap-1', className)}>
+            {answers && status === 'needs-person' ? <AnswerButtons message={message} label={label} place={place} handBack={give} /> : null}
+            {steers ? (
+                /* The run tree's steering sits under a card's text; here it sits in the row's line. */
+                <div className="contents [&>[data-part=steer]]:mt-0">
+                    <SteerButtons node={node} onSteer={steer} handBackFocus={give} place={place} failures={actions.failures} />
+                </div>
             ) : null}
         </div>
+    );
+});
+
+/** Why an answer, or a steer, sent to this message was not taken: the host's message, on the row. */
+function RowNotTaken({ id }: { id: string }) {
+    const actions = useContext(SequenceActionsContext)!;
+
+    return (
+        <>
+            {actions.answerError?.id === id ? <NotTaken title="The answer was not taken" text={actions.answerError.text} /> : null}
+            {actions.steerError?.id === id ? <NotTaken title="The message was not steered" text={actions.steerError.text} /> : null}
+        </>
     );
 }
 
@@ -475,8 +617,9 @@ type RowProps = {
     onFocusRow: (id: string) => void;
     select?: (message: SequenceMessage) => void;
     handBack: (id: string) => void;
-    onAnswer?: SequenceDiagramProps['onAnswer'];
-    onSteer?: SequenceDiagramProps['onSteer'];
+    /** Whether the app answers and steers: the sends go through the diagram's latches (see `SequenceActions`). */
+    canAnswer: boolean;
+    canSteer: boolean;
 };
 
 /**
@@ -506,8 +649,8 @@ const MessageRow = memo(function MessageRow({
     onFocusRow,
     select,
     handBack,
-    onAnswer,
-    onSteer,
+    canAnswer,
+    canSteer,
 }: RowProps) {
     const id = String(message.id);
     const status = message.status ?? 'done';
@@ -532,7 +675,7 @@ const MessageRow = memo(function MessageRow({
                   clock: formatClockTime(sent, zone),
                   iso: new Date(sent).toISOString(),
               };
-    const actions = rowActions(status, onAnswer, onSteer);
+    const actions = rowActions(status, canAnswer, canSteer);
     const acts = actions.answer || actions.stop || actions.retry;
     const label = dataText(message.label);
     const detail = dataText(message.detail);
@@ -605,10 +748,10 @@ const MessageRow = memo(function MessageRow({
                 <RowButtons
                     key={status}
                     message={message}
-                    actions={actions}
-                    onAnswer={onAnswer}
-                    onSteer={onSteer}
-                    handBack={() => handBack(id)}
+                    index={index}
+                    answers={actions.answer}
+                    steers={actions.stop || actions.retry}
+                    handBack={handBack}
                     className={self ? 'basis-full' : undefined}
                 />
             ) : null}
@@ -696,6 +839,7 @@ const MessageRow = memo(function MessageRow({
                     </div>
                 )}
                 {metaRow}
+                <RowNotTaken id={id} />
             </div>
             {selectable ? (
                 <button
@@ -764,8 +908,11 @@ export function SequenceDiagram({
     selectedId,
     label = 'Sequence',
     now: clock,
+    id,
     onAnswer,
+    answerError,
     onSteer,
+    steerError,
     timeZone,
     className,
 }: SequenceDiagramProps) {
@@ -864,6 +1011,107 @@ export function SequenceDiagram({
         }
     }, [revealed, rows, handBack]);
 
+    /*
+     | What was sent, held here by target (see `targetOf`), not in the
+     | buttons, so a button drawn again still waits on what it sent, until the
+     | host passes a new error, the message moves on, or another run comes.
+     */
+    const answers = useActionLatch<RunAnswer>(answerError, id);
+    const steers = useActionLatch<RunSteer['type']>(steerError, id);
+    const statuses = useMemo(() => new Map(ordered.map((row) => [String(row.id), row.status ?? 'done'])), [ordered]);
+    const { turnOf, note } = useTurns(statuses, id);
+    const latest = useRef({ onAnswer, onSteer });
+
+    useLayoutEffect(() => {
+        latest.current = { onAnswer, onSteer };
+    });
+
+    const sendAnswer = answers.send;
+    const sendSteer = steers.send;
+    const answer = useCallback(
+        (message: SequenceMessage, given: RunAnswer) => {
+            sendAnswer(targetOf(message, 'answer', note(message)), given, () => latest.current.onAnswer?.(message, given));
+        },
+        [sendAnswer, note],
+    );
+    const steer = useCallback(
+        (message: SequenceMessage, given: RunSteer) => {
+            sendSteer(targetOf(message, given.type, note(message)), given.type, () => latest.current.onSteer?.(message, given));
+        },
+        [sendSteer, note],
+    );
+    const actions = useMemo<SequenceActions>(
+        () => ({
+            run: id ?? '',
+            sentAnswer: (message) => answers.pending(targetOf(message, 'answer', turnOf(String(message.id)))),
+            failures: steers.count,
+            answer,
+            steer,
+            answerError: failureOf(answers),
+            steerError: failureOf(steers),
+        }),
+        [id, answers, steers, turnOf, answer, steer],
+    );
+    /* A message on nothing sent in this run, or on a message not drawn, has no row to stand beside: it stands over the diagram. */
+    const unplaced = (text: string | null | undefined, placed: { id: string } | null) =>
+        text && (placed === null || !shown.has(placed.id)) ? text : null;
+    const answerUnplaced = unplaced(answerError, actions.answerError);
+    const steerUnplaced = unplaced(steerError, actions.steerError);
+
+    /*
+     | Where the guards of the buttons that answer or steer measure from, and
+     | what tells them the layout may have moved, as the run tree's do: each
+     | commit here, a change of size of the diagram, and a scroll along it.
+     | They measure from the diagram's own box, so a row that comes in above
+     | a button, an alert over the diagram or a scroll sideways moves it,
+     | while a scroll of the page does not.
+     */
+    const frame = useRef<HTMLDivElement>(null);
+    const [layout] = useState(() => {
+        const checks = new Set<() => void>();
+        const value: SettleLayout = {
+            watch: (check) => {
+                checks.add(check);
+
+                return () => {
+                    checks.delete(check);
+                };
+            },
+            origin: () => frame.current,
+        };
+
+        return { value, run: () => checks.forEach((check) => check()) };
+    });
+
+    useLayoutEffect(() => layout.run());
+    useEffect(() => {
+        const along = scroller.current;
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
+        let pending = 0;
+        const onScroll = () => {
+            if (pending === 0) {
+                pending = requestAnimationFrame(() => {
+                    pending = 0;
+                    layout.run();
+                });
+            }
+        };
+
+        for (const part of [frame.current, along?.firstElementChild ?? null]) {
+            if (part !== null) {
+                observer?.observe(part);
+            }
+        }
+
+        along?.addEventListener('scroll', onScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            along?.removeEventListener('scroll', onScroll);
+            cancelAnimationFrame(pending);
+        };
+    }, [layout]);
+
     /** The rows' keys, on a select button only: a key pressed on a row's own button is that button's. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
         const target = event.target as HTMLElement;
@@ -891,97 +1139,103 @@ export function SequenceDiagram({
     const hidden = ordered.length - rows.length;
 
     return (
-        <div data-slot="sequence" className={cn('flex min-w-0 flex-col gap-3', className)}>
-            <div
-                ref={scroller}
-                data-slot="sequence-scroller"
-                role="region"
-                aria-label={label}
-                tabIndex={selectable && rows.length > 0 ? undefined : 0}
-                className={cn('relative overflow-x-auto rounded-md pb-2 focus-visible:outline-offset-2', FOCUS_OUTLINE)}
-            >
-                <div style={{ minWidth: `${GUTTER_REM + columns.length * COLUMN_REM}rem` }} className="w-full p-1">
-                    <ul
-                        aria-label="Participants"
-                        style={{ gridTemplateColumns: columnsTemplate(columns.length) }}
-                        className="grid"
+        <SequenceActionsContext.Provider value={actions}>
+            <SettleLayoutContext.Provider value={layout.value}>
+                <div ref={frame} data-slot="sequence" className={cn('flex min-w-0 flex-col gap-3', className)}>
+                    {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
+                    {steerUnplaced ? <NotTaken title="The message was not steered" text={steerUnplaced} /> : null}
+                    <div
+                        ref={scroller}
+                        data-slot="sequence-scroller"
+                        role="region"
+                        aria-label={label}
+                        tabIndex={selectable && rows.length > 0 ? undefined : 0}
+                        className={cn('relative overflow-x-auto rounded-md pb-2 focus-visible:outline-offset-2', FOCUS_OUTLINE)}
                     >
-                        {columns.map((column, index) => (
-                            <ParticipantHead key={column.role ?? `p:${String(column.participant.id)}`} column={column} index={index} />
-                        ))}
-                    </ul>
-                    {rows.length === 0 ? (
-                        <p className="mt-3 text-sm text-muted-foreground">No messages yet.</p>
-                    ) : (
-                        <div className="relative">
-                            {/* The lifelines: one layer behind the rows, a line a column, however many rows there are. */}
-                            <div
-                                aria-hidden="true"
-                                data-part="lifelines"
+                        <div style={{ minWidth: `${GUTTER_REM + columns.length * COLUMN_REM}rem` }} className="w-full p-1">
+                            <ul
+                                aria-label="Participants"
                                 style={{ gridTemplateColumns: columnsTemplate(columns.length) }}
-                                className="pointer-events-none absolute inset-0 grid"
+                                className="grid"
                             >
                                 {columns.map((column, index) => (
-                                    <span
-                                        key={column.role ?? `p:${String(column.participant.id)}`}
-                                        data-part="lifeline"
-                                        style={{ gridColumn: String(index + 2) }}
-                                        className="relative"
-                                    >
-                                        <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-border" />
-                                    </span>
+                                    <ParticipantHead key={column.role ?? `p:${String(column.participant.id)}`} column={column} index={index} />
                                 ))}
-                            </div>
-                            <ol aria-label="Messages" onKeyDown={selectable ? onKeyDown : undefined} className="relative">
-                                {rows.map((row, index) => {
-                                    const id = String(row.id);
-                                    const sent = sentAt.get(id) ?? null;
+                            </ul>
+                            {rows.length === 0 ? (
+                                <p className="mt-3 text-sm text-muted-foreground">No messages yet.</p>
+                            ) : (
+                                <div className="relative">
+                                    {/* The lifelines: one layer behind the rows, a line a column, however many rows there are. */}
+                                    <div
+                                        aria-hidden="true"
+                                        data-part="lifelines"
+                                        style={{ gridTemplateColumns: columnsTemplate(columns.length) }}
+                                        className="pointer-events-none absolute inset-0 grid"
+                                    >
+                                        {columns.map((column, index) => (
+                                            <span
+                                                key={column.role ?? `p:${String(column.participant.id)}`}
+                                                data-part="lifeline"
+                                                style={{ gridColumn: String(index + 2) }}
+                                                className="relative"
+                                            >
+                                                <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-border" />
+                                            </span>
+                                        ))}
+                                    </div>
+                                    <ol aria-label="Messages" onKeyDown={selectable ? onKeyDown : undefined} className="relative">
+                                        {rows.map((row, index) => {
+                                            const id = String(row.id);
+                                            const sent = sentAt.get(id) ?? null;
 
-                                    return (
-                                        <MessageRow
-                                            key={id}
-                                            message={row}
-                                            index={index}
-                                            columns={columns.length}
-                                            columnOf={columnOf}
-                                            frames={frames[index] ?? NO_FRAMES}
-                                            nameOf={nameOf}
-                                            start={start}
-                                            sent={sent}
-                                            replied={row.replyTo !== undefined ? (sentAt.get(String(row.replyTo)) ?? null) : null}
-                                            zone={zone}
-                                            now={sent !== null && isLive(row.status ?? 'done') ? now : null}
-                                            selectable={selectable}
-                                            selected={shownSelectedId === id}
-                                            tabStop={tabStopId === id}
-                                            register={register}
-                                            onFocusRow={setFocusedId}
-                                            select={selectable ? select : undefined}
-                                            handBack={handBack}
-                                            onAnswer={onAnswer}
-                                            onSteer={onSteer}
-                                        />
-                                    );
-                                })}
-                            </ol>
+                                            return (
+                                                <MessageRow
+                                                    key={id}
+                                                    message={row}
+                                                    index={index}
+                                                    columns={columns.length}
+                                                    columnOf={columnOf}
+                                                    frames={frames[index] ?? NO_FRAMES}
+                                                    nameOf={nameOf}
+                                                    start={start}
+                                                    sent={sent}
+                                                    replied={row.replyTo !== undefined ? (sentAt.get(String(row.replyTo)) ?? null) : null}
+                                                    zone={zone}
+                                                    now={sent !== null && isLive(row.status ?? 'done') ? now : null}
+                                                    selectable={selectable}
+                                                    selected={shownSelectedId === id}
+                                                    tabStop={tabStopId === id}
+                                                    register={register}
+                                                    onFocusRow={setFocusedId}
+                                                    select={selectable ? select : undefined}
+                                                    handBack={handBack}
+                                                    canAnswer={onAnswer !== undefined}
+                                                    canSteer={onSteer !== undefined}
+                                                />
+                                            );
+                                        })}
+                                    </ol>
+                                </div>
+                            )}
                         </div>
-                    )}
+                    </div>
+                    {hidden > 0 ? (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="self-start"
+                            onClick={() => {
+                                setRevealed(rows.length);
+                                setLimit((current) => current + ROW_BATCH);
+                            }}
+                        >
+                            Show {count(Math.min(ROW_BATCH, hidden))} more
+                        </Button>
+                    ) : null}
+                    {rows.length > 0 ? <Legend /> : null}
                 </div>
-            </div>
-            {hidden > 0 ? (
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="self-start"
-                    onClick={() => {
-                        setRevealed(rows.length);
-                        setLimit((current) => current + ROW_BATCH);
-                    }}
-                >
-                    Show {count(Math.min(ROW_BATCH, hidden))} more
-                </Button>
-            ) : null}
-            {rows.length > 0 ? <Legend /> : null}
-        </div>
+            </SettleLayoutContext.Provider>
+        </SequenceActionsContext.Provider>
     );
 }

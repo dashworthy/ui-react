@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock } from '../../lib/runs/settled-click';
 import type {
     RunSequence,
     RunStatus,
@@ -46,8 +47,21 @@ const part = (id: string, name: string) => row(id).querySelector<HTMLElement>(`[
 const rowIds = () =>
     [...document.querySelectorAll<HTMLElement>('[data-message-id]')].map((element) => element.dataset.messageId);
 
+/*
+ | A pointer's click on a row's buttons counts only half a second after the
+ | button appeared, as #26's run tree takes it. The guard's clock moves on a
+ | second each time it is read, so the clicks here count; the guard's own
+ | tests are in sequence-diagram-actions.test.tsx.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
+});
+
 afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
 });
 
 describe('SequenceDiagram columns', () => {
@@ -776,7 +790,8 @@ describe('SequenceDiagram selection', () => {
         act(() => screen.getByRole('button', { name: 'Retry a' }).focus());
         await user.keyboard('{ArrowDown}{Enter}');
 
-        expect(screen.getByRole('button', { name: 'Retry a' })).toHaveFocus();
+        /* The retry sent, the button says so while it waits on the host. */
+        expect(screen.getByRole('button', { name: 'Retrying a…' })).toHaveFocus();
         expect(onSteer).toHaveBeenCalledTimes(1);
         expect(onSelect).not.toHaveBeenCalled();
     });
@@ -793,11 +808,13 @@ describe('SequenceDiagram answers and steering', () => {
         const user = userEvent.setup();
         const onAnswer = vi.fn();
 
-        render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} />);
+        const { rerender } = render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} />);
 
         await user.click(screen.getByRole('button', { name: 'Approve: Approve the plan?' }));
         expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'approve');
 
+        /* A gate takes one answer until the host says it was not taken. */
+        rerender(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} onAnswer={onAnswer} answerError="Try again" />);
         await user.click(screen.getByRole('button', { name: 'Reject: Approve the plan?' }));
         expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'review-ask' }), 'reject');
 
