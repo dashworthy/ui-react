@@ -20,6 +20,11 @@ const manifest = JSON.parse(
     readFileSync(resolve(__dirname, '../package.json'), 'utf8'),
 ) as Manifest;
 
+const npmrc = readFileSync(resolve(__dirname, '../.npmrc'), 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+
 describe('package manifest', () => {
     it('maps the headless entry to its built files', () => {
         expect(manifest.exports['./headless']).toEqual({
@@ -72,5 +77,16 @@ describe('publishing', () => {
     // A publish from a machine checks the commit, the tag and the dist-tag before the tests run.
     it('runs the release guard first, before the tests, on npm publish', () => {
         expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs && npm test');
+    });
+
+    // The scope's registry wins over --registry and over a user's npm config, so the package can never go to npmjs.org.
+    it("maps the @dashworthy scope to GitHub Packages in the repository's .npmrc", () => {
+        expect(npmrc).toContain('@dashworthy:registry=https://npm.pkg.github.com');
+    });
+
+    it('sends a token to GitHub Packages and to no other registry', () => {
+        const tokens = npmrc.filter((line) => /_authToken|_auth\b|_password/.test(line));
+
+        expect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);
     });
 });
