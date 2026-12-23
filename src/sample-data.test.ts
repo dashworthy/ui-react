@@ -25,18 +25,20 @@ import { SAMPLE_LONG_NAME, SAMPLE_PEOPLE } from './sample-people';
  *   city in a time zone. Emails and image links in comments are still checked.
  */
 
-// Every file under src and .storybook, listed from disk, so that dotfiles and dot-folders count too; only node_modules is
-// skipped. This file skips itself, as its fixtures are invented and each would fail: the scan reads every story, and
-// every test file under src and .storybook except this one. Storybook loads every ../src/**/*.stories.@(ts|tsx)
-// (.storybook/main.ts). scripts/ and .github/ hold release tooling, and fall outside the scan.
+// Every file under src and .storybook, listed from disk, so that dotfiles and dot-folders count too; only .DS_Store
+// files and node_modules are skipped. This file skips itself, as its fixtures are invented and each would fail: the
+// scan reads every story, and every test file under src and .storybook except this one. Storybook loads every
+// ../src/**/*.stories.@(ts|tsx) (.storybook/main.ts). scripts/ and .github/ hold release tooling, and fall outside the
+// scan.
 // The path is taken from import.meta.url as a string: under jsdom, new URL('.', import.meta.url) resolves to an http URL.
 const SRC = dirname(fileURLToPath(import.meta.url));
 
-/** Every file under a folder, as a path from it with / between parts: dotfiles and dot-folders too, but nothing under node_modules. */
+/** Every file under a folder, as a path from it with / between parts: dotfiles and dot-folders too, but no .DS_Store and nothing under node_modules. */
 function filesUnder(root: string): string[] {
     return readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
         if (!entry.isDirectory()) {
-            return [entry.name];
+            // Finder writes a .DS_Store into any folder opened on a Mac; that folder metadata is never sample data.
+            return entry.name === '.DS_Store' ? [] : [entry.name];
         }
 
         return entry.name === 'node_modules' ? [] : filesUnder(join(root, entry.name)).map((path) => `${entry.name}/${path}`);
@@ -676,6 +678,19 @@ it('lists a dotfile and a file in a dot-folder, but nothing under node_modules',
         writeFileSync(join(root, 'rows.ts'), '');
 
         expect(filesUnder(root).sort()).toEqual(['.face.jpg', '.fixtures/rows.json', 'rows.ts']);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+it('does not list a .DS_Store, but lists a dotfile beside it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sample-data-'));
+
+    try {
+        writeFileSync(join(root, '.DS_Store'), '');
+        writeFileSync(join(root, '.hidden.json'), '{}');
+
+        expect(filesUnder(root)).toEqual(['.hidden.json']);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
