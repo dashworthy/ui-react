@@ -295,9 +295,13 @@ the real text.
 - A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A run of tag
   characters shows what it spells. A line shows at most 20 markers, then one that counts the rest.
 - A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
-- A zero width joiner or a variation selector inside an emoji, and a zero width joiner or
-  non-joiner between two letters, is left as it is and does not set off the warning: there it has a
-  visible job.
+- A variation selector inside an emoji, and a zero width joiner between two emoji (as in a family
+  emoji), is left as it is and does not set off the warning: there it has a visible job. So is a
+  zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
+  with them: Arabic, Syriac, N'Ko, Mongolian, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
+  Tamil, Telugu, Kannada, Malayalam, Sinhala, Myanmar or Khmer. Anywhere else, such as inside a
+  Latin, Greek or Cyrillic word or next to a digit or punctuation, it is marked, so a key with a
+  non-joiner inside it does not look like `requires_approval`.
 - The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too.
 
 ## Diff

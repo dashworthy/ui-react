@@ -16,6 +16,30 @@ const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
 const LETTER = /[\p{L}\p{M}]/u;
 const KEYCAP_BASE = /[0-9#*]/;
 
+/**
+ * The scripts whose words use a zero-width joiner or non-joiner to choose how letters join or form
+ * conjuncts. A joiner is left alone only between two letters (or marks) of one of these scripts,
+ * never next to Latin, Greek, Cyrillic or a common character such as a digit or punctuation.
+ */
+const JOINING_SCRIPTS = [
+    'Arabic',
+    'Syriac',
+    'Nko',
+    'Mongolian',
+    'Devanagari',
+    'Bengali',
+    'Gurmukhi',
+    'Gujarati',
+    'Oriya',
+    'Tamil',
+    'Telugu',
+    'Kannada',
+    'Malayalam',
+    'Sinhala',
+    'Myanmar',
+    'Khmer',
+].map((script) => new RegExp(`\\p{Script=${script}}`, 'u'));
+
 const TAB = 0x09;
 const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
@@ -160,6 +184,15 @@ function afterEmoji(text: string, index: number): boolean {
     return false;
 }
 
+/** Whether two code points are letters or marks of one joining script. */
+function sameJoiningScript(before: number | undefined, after: number | undefined): boolean {
+    if (!test(LETTER, before) || !test(LETTER, after)) {
+        return false;
+    }
+
+    return JOINING_SCRIPTS.some((script) => test(script, before) && test(script, after));
+}
+
 /**
  * Whether a candidate character at `index` is drawn as a marker. Joiners and variation selectors
  * that are part of an emoji, or of a word in a script that needs them, are left as they are.
@@ -174,11 +207,14 @@ function isHidden(text: string, index: number, code: number): boolean {
     }
 
     if (code === ZWJ || code === ZWNJ) {
-        if (test(LETTER, codePointBefore(text, index)) && test(LETTER, text.codePointAt(index + 1))) {
+        const after = text.codePointAt(index + 1);
+
+        if (sameJoiningScript(codePointBefore(text, index), after)) {
             return false;
         }
 
-        return !(code === ZWJ && afterEmoji(text, index));
+        // A zero-width joiner between two emoji makes one emoji of them, such as a family.
+        return !(code === ZWJ && test(EMOJI, after) && afterEmoji(text, index));
     }
 
     if (code === VS15 || code === VS16) {

@@ -393,6 +393,15 @@ describe('DiffView and what a text can hide', () => {
         expect(screen.getByText(WARNING)).toBeVisible();
     });
 
+    it('marks a joiner inside a Latin key, so a changed key does not look like the one it replaces, and warns', () => {
+        const { container } = render(
+            <DiffView oldText={'requires_approval: true\n'} newText={'requires_appro\u200cval: true\n'} oldLabel="v6" newLabel="v7" language="yaml" />,
+        );
+
+        expect(markersIn(container).map((node) => node.getAttribute('data-hidden-character'))).toEqual(['U+200C']);
+        expect(screen.getByText(WARNING)).toBeVisible();
+    });
+
     it('does not warn about CRLF line breaks', () => {
         const { container } = render(<DiffView oldText={'a: 1\r\nb: 2\r\n'} newText={'a: 1\r\nb: 3\r\n'} oldLabel="v6" newLabel="v7" />);
 

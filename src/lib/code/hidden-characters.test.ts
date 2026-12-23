@@ -112,7 +112,7 @@ describe('hidden characters', () => {
         expect(parts.at(-1)).toEqual({ text: Array.from({ length: 9 }, (_, index) => `w${index + 21}`).join('') });
     });
 
-    it('leaves joiners and variation selectors alone inside emoji, and joiners between letters, and marks them anywhere else', () => {
+    it('leaves joiners and variation selectors alone inside emoji, and joiners inside a word of a joining script, and marks them anywhere else', () => {
         const kept = [
             '\u{1f469}\u200d\u{1f4bb}',
             '\u{1f469}\u{1f3fd}\u200d\u{1f4bb}',
@@ -123,10 +123,56 @@ describe('hidden characters', () => {
             'می\u200cخواهم',
             'क्\u200dष',
         ];
-        const marked = ['1\u200d2', '\u200cabc', 'abc\u200d', 'a\ufe0f', '\ufe0fa', 'a \u200cc', '\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}'];
+        const marked = ['1\u200d2', '\u200cabc', 'abc\u200d', 'a\ufe0f', '\ufe0fa', 'a \u200cc', 'a\u200cc', '\u{1f3f4}\u{e0067}\u{e0062}\u{e007f}'];
 
         expect(kept.filter(hasHiddenCharacters)).toEqual([]);
         expect(marked.filter((text) => !hasHiddenCharacters(text))).toEqual([]);
+    });
+
+    it('leaves a joiner alone only between two letters of one joining script, or between two emoji', () => {
+        const kept = [
+            'می\u200cخواهم',
+            'ܐ\u200dܒ',
+            'ߊ\u200cߋ',
+            'ᠠ\u200dᠡ',
+            'क्\u200dष',
+            'ক্\u200dষ',
+            'ਕ\u200cਖ',
+            'ક્\u200dષ',
+            'କ୍\u200dଷ',
+            'க்\u200dஷ',
+            'క్\u200dష',
+            'ಕ್\u200dಷ',
+            'ക്\u200dഷ',
+            'ශ්\u200dරී',
+            'က\u200dခ',
+            'ក\u200cខ',
+            '\u{1f3f3}\ufe0f\u200d\u{1f308}',
+            '\u{1f9d1}\u{1f3fd}\u200d\u2695\ufe0f',
+            '\u{1f441}\ufe0f\u200d\u{1f5e8}\ufe0f',
+            '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}',
+        ];
+        const marked = [
+            'requires_appro\u200cval',
+            'require_appr\u200doval',
+            'run: npm te\u200cst',
+            'key: \u00a9\u200dvalue',
+            'ok \u{1f44d}\u200dx',
+            'x\u200d\u{1f44d}',
+            'αβ\u200cγ',
+            'ab\u200cвг',
+            'می\u200cabc',
+            'abc\u200cخواهم',
+            'क\u200da',
+            'ک\u200cक',
+            'ا1\u200c2',
+            '한\u200c국',
+            'ก\u200cข',
+        ];
+
+        expect(kept.filter(hasHiddenCharacters)).toEqual([]);
+        expect(marked.filter((text) => !hasHiddenCharacters(text))).toEqual([]);
+        expect(firstHiddenMarker('requires_appro\u200cval')).toEqual({ kind: 'character', code: 'U+200C', name: 'zero width non-joiner', count: 1 });
     });
 
     it('names the first hidden character, for the warning', () => {
