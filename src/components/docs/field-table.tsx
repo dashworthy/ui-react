@@ -222,8 +222,10 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
         fields.rows.map((row) => row.cells),
     );
 
+    // It spans every column of the table it opens in, whose columns take their width from what they hold.
+    // Width 0, and at least the row's width, fills the row and widens no column, so the columns keep their width as it opens.
     return (
-        <div className="border-l-2 border-docs-accent/25 pl-3 sm:pl-4">
+        <div className="w-0 min-w-full border-l-2 border-docs-accent/25 pl-3 sm:pl-4">
             <p className="mb-1 flex items-center gap-2 font-mono text-[11px] tracking-wide text-slate-500 uppercase">
                 {fields.title}
                 <a
