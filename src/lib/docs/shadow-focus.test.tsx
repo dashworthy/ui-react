@@ -88,4 +88,37 @@ describe('useHideOthers', () => {
         expect(page).not.toHaveAttribute('aria-hidden');
         expect(hidden).toHaveAttribute('aria-hidden', 'true');
     });
+
+    it('keeps live regions and the elements around them exposed, as Radix does, and hides what is beside them', () => {
+        const { shadow } = inShadow();
+        const page = document.createElement('div');
+        const article = document.createElement('main');
+        const polite = document.createElement('p');
+        const status = document.createElement('div');
+        const alert = document.createElement('div');
+        const log = document.createElement('div');
+        const popup = document.createElement('div');
+
+        polite.setAttribute('aria-live', 'polite');
+        status.setAttribute('role', 'status');
+        alert.setAttribute('role', 'alert');
+        log.setAttribute('role', 'log');
+        // A live region inside the page, beside the article; the others beside the page.
+        page.append(article, polite);
+        shadow.append(page, status, alert, log, popup);
+
+        const { rerender } = render(<Hider root={shadow} keep={popup} />);
+
+        for (const live of [polite, status, alert, log]) {
+            expect(live, live.outerHTML).not.toHaveAttribute('aria-hidden');
+        }
+
+        expect(page).not.toHaveAttribute('aria-hidden');
+        expect(article).toHaveAttribute('aria-hidden', 'true');
+
+        rerender(<Hider root={shadow} keep={null} />);
+
+        expect(article).not.toHaveAttribute('aria-hidden');
+        expect(shadow.querySelectorAll('[aria-hidden]')).toHaveLength(0);
+    });
 });

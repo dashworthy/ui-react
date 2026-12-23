@@ -43,11 +43,16 @@ export function moveFocus(items: readonly HTMLElement[], root: Document | Shadow
     return items[index];
 }
 
+/** Live regions, which stay exposed while a popup is open, so what they announce is heard. */
+const LIVE = '[aria-live], [role="status"], [role="alert"], [role="log"]';
+
 /**
- * While `keep` is in `root`, hides each other child of `root` from assistive
- * technology with aria-hidden, as Radix does for the children of
- * `document.body`, which in a shadow root hides only the host's neighbours.
- * It gives them back when `keep` goes. A child hidden already stays hidden.
+ * While `keep` is in `root`, hides the rest of `root` from assistive
+ * technology with aria-hidden, as Radix does for `document.body`, which in a
+ * shadow root hides only the host's neighbours. As Radix does, it keeps
+ * `keep` and the root's live regions exposed, with the elements around them,
+ * and hides what is beside them. It gives back what it hid when `keep` goes.
+ * An element hidden already stays hidden.
  */
 export function useHideOthers(root: ShadowRoot | null, keep: Element | null): void {
     useEffect(() => {
@@ -55,14 +60,36 @@ export function useHideOthers(root: ShadowRoot | null, keep: Element | null): vo
             return;
         }
 
-        const others = [...root.children].filter((child) => !child.contains(keep) && child.getAttribute('aria-hidden') === null);
+        const kept = new Set<Element>([keep, ...root.querySelectorAll(LIVE)]);
+        // The elements that hold one kept: their own children are walked, not hidden whole.
+        const around = new Set<Node>();
 
-        for (const child of others) {
-            child.setAttribute('aria-hidden', 'true');
+        for (const node of kept) {
+            for (let parent = node.parentNode; parent && parent !== root; parent = parent.parentNode) {
+                around.add(parent);
+            }
         }
 
+        const hidden: Element[] = [];
+        const walk = (parent: ParentNode) => {
+            for (const child of parent.children) {
+                if (kept.has(child)) {
+                    continue;
+                }
+
+                if (around.has(child)) {
+                    walk(child);
+                } else if (child.getAttribute('aria-hidden') === null) {
+                    child.setAttribute('aria-hidden', 'true');
+                    hidden.push(child);
+                }
+            }
+        };
+
+        walk(root);
+
         return () => {
-            for (const child of others) {
+            for (const child of hidden) {
                 child.removeAttribute('aria-hidden');
             }
         };
