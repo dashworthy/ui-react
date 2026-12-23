@@ -44,9 +44,10 @@ const SEVERITY_ORDER: CodeMarkerSeverity[] = ['error', 'warning', 'info'];
 export const MAX_MESSAGES_PER_LINE = 100;
 
 const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX; className: string }> = {
-    error: { word: 'Error', Icon: CircleX, className: 'border-destructive bg-destructive/10' },
-    warning: { word: 'Warning', Icon: TriangleAlert, className: 'border-warning bg-warning/15' },
-    info: { word: 'Note', Icon: Info, className: 'border-info bg-info/10' },
+    // The bar, not the faint tint, is what sets a message apart from the panel: 3:1 or more in both themes.
+    error: { word: 'Error', Icon: CircleX, className: 'border-code-marker-error bg-code-marker-error/10' },
+    warning: { word: 'Warning', Icon: TriangleAlert, className: 'border-code-marker-warning bg-code-marker-warning/15' },
+    info: { word: 'Note', Icon: Info, className: 'border-code-marker-info bg-code-marker-info/10' },
 };
 
 /** A marker's message, with its severity as an icon and, for screen readers, in words. */
@@ -247,7 +248,7 @@ export function CodeView({
                 role="region"
                 aria-labelledby={labelId}
                 tabIndex={0}
-                className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
             >
                 {lines.length === 0 ? (
                     <div className="px-3 py-2">
@@ -289,7 +290,11 @@ export function CodeView({
                                             data-highlighted={isHighlighted || undefined}
                                             data-severity={severity}
                                             aria-current={isCurrent ? 'location' : undefined}
-                                            className={cn((isHighlighted || isCurrent) && 'bg-code-highlight', isCurrent && 'shadow-[inset_3px_0_0] shadow-code-key')}
+                                            className={cn(
+                                                (isHighlighted || isCurrent) && 'bg-code-highlight',
+                                                // A bar in the gutter, as the tint alone is too faint to see: wider on the current line.
+                                                isCurrent ? 'shadow-[inset_5px_0_0] shadow-code-key' : isHighlighted && 'shadow-[inset_3px_0_0] shadow-code-line-number',
+                                            )}
                                         >
                                             <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>

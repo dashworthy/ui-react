@@ -80,6 +80,8 @@ const ROW_BACKGROUND = { equal: undefined, added: 'bg-diff-added', removed: 'bg-
 const NUMBER_CELL = 'w-px select-none whitespace-nowrap px-2 text-right align-top tabular-nums text-code-line-number';
 const MARK_CELL = 'w-px select-none px-1 text-center align-top text-foreground';
 const CODE_CELL = 'whitespace-pre pr-4 align-top';
+// Side by side, each side keeps half the width, so a long line wraps inside its own side.
+const SPLIT_CODE_CELL = 'whitespace-pre-wrap [overflow-wrap:anywhere] pr-4 align-top';
 
 type Sides = {
     oldTokens: CodeToken[][];
@@ -120,7 +122,7 @@ function FoldRow({ count, columns, onShow }: { count: number; columns: number; o
                 <button
                     type="button"
                     onClick={onShow}
-                    className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-foreground"
                 >
                     <UnfoldVertical aria-hidden className="size-3.5" />
                     Show {count} unchanged lines
@@ -168,6 +170,8 @@ export function DiffView({
     const [focusLine, setFocusLine] = useState<DiffLine | null>(null);
     const focusRow = useCallback((row: HTMLTableRowElement | null) => row?.focus(), []);
 
+    const numberWidth = `calc(${String(Math.max(sides.oldTokens.length, sides.newTokens.length)).length}ch + 1rem)`;
+
     const endingsDiffer = diff.endings.old !== 'none' && diff.endings.new !== 'none' && diff.endings.old !== diff.endings.new;
     const endingsNote = (
         <>
@@ -196,7 +200,7 @@ export function DiffView({
      * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
      */
     const focusProps = (target: boolean, className?: string) => ({
-        className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'),
+        className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground'),
         ...(target ? { tabIndex: -1, ref: focusRow } : {}),
     });
 
@@ -224,7 +228,7 @@ export function DiffView({
                 <td className={cn(MARK_CELL, background)}>
                     <ChangeMark line={line} />
                 </td>
-                <td className={cn(CODE_CELL, 'w-1/2', background)}>{line && <LineCode line={line} sides={sides} />}</td>
+                <td className={cn(SPLIT_CODE_CELL, background)}>{line && <LineCode line={line} sides={sides} />}</td>
             </>
         );
     };
@@ -294,9 +298,25 @@ export function DiffView({
                         role="region"
                         aria-labelledby={nameId}
                         tabIndex={0}
-                        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset"
+                        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-inset"
                     >
-                        <table aria-labelledby={nameId} data-mode={shown} className="w-full border-collapse font-mono text-xs leading-5 [tab-size:4]">
+                        <table
+                            aria-labelledby={nameId}
+                            data-mode={shown}
+                            className={cn('w-full border-collapse font-mono text-xs leading-5 [tab-size:4]', shown === 'split' && 'table-fixed')}
+                        >
+                            {shown === 'split' && (
+                                // Fixed widths for the numbers and marks, the same on both sides, leave the two code columns equal halves of the rest.
+                                <colgroup>
+                                    {(['old', 'new'] as const).map((side) => (
+                                        <Fragment key={side}>
+                                            <col style={{ width: numberWidth }} />
+                                            <col style={{ width: 'calc(1ch + 0.5rem)' }} />
+                                            <col />
+                                        </Fragment>
+                                    ))}
+                                </colgroup>
+                            )}
                             <thead className="sr-only select-none">
                                 {shown === 'unified' ? (
                                     <tr>

@@ -362,3 +362,45 @@ describe('DiffView and what a text can hide', () => {
         expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
     });
 });
+
+describe('DiffView cues that are not colour alone', () => {
+    it('underlines changed words, so colour is not the only cue', () => {
+        const { container } = render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" />);
+        const marks = [...container.querySelectorAll('ins, del')];
+
+        expect(marks.length).toBeGreaterThan(0);
+        expect(marks.filter((mark) => !mark.classList.contains('underline'))).toEqual([]);
+    });
+
+    it('rings the region and the fold button, and outlines a row it focuses, in the foreground colour', async () => {
+        render(<DiffView oldText={LONG_OLD} newText={LONG_NEW} oldLabel="v1" newLabel="v2" />);
+        const fold = screen.getByRole('button', { name: 'Show 6 unchanged lines' });
+
+        expect(screen.getByRole('region', { name: 'Changes from v1 to v2' }).className.split(' ')).toEqual(
+            expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-foreground', 'focus-visible:ring-inset']),
+        );
+        expect(fold.className.split(' ')).toEqual(expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-foreground']));
+
+        await userEvent.click(fold);
+
+        expect(document.activeElement!.className.split(' ')).toContain('focus-visible:outline-foreground');
+    });
+});
+
+describe('DiffView side by side', () => {
+    it('gives both sides the same width, whatever their line numbers or lines, and wraps a long line inside its own side', () => {
+        const oldText = 'a\nb\n';
+        const newText = `a\n${'c\n'.repeat(120)}run: ${'x'.repeat(400)}\n`;
+        const { container } = render(<DiffView oldText={oldText} newText={newText} oldLabel="v1" newLabel="v2" defaultMode="split" context={1000} />);
+        const table = screen.getByRole('table');
+        const widths = [...table.querySelectorAll('colgroup > col')].map((col) => (col as HTMLElement).style.width);
+        const fullRow = [...container.querySelectorAll('tbody tr')].find((row) => row.children.length === 6)!;
+
+        expect(table.classList.contains('table-fixed')).toBe(true);
+        expect(widths).toHaveLength(6);
+        expect([widths[0], widths[1], widths[2]]).toEqual([widths[3], widths[4], widths[5]]);
+        expect(widths[0]).not.toBe('');
+        expect(widths[2]).toBe('');
+        expect([fullRow.children[2], fullRow.children[5]].map((cell) => cell.classList.contains('whitespace-pre-wrap'))).toEqual([true, true]);
+    });
+});

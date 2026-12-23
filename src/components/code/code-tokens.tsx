@@ -49,7 +49,7 @@ function MarkerChip({ marker }: { marker: HiddenMarker }) {
         <span
             data-hidden-character={marker.kind === 'character' ? marker.code : marker.kind}
             title={markerTitle(marker)}
-            className="mx-px inline-block select-none rounded-xs border border-warning bg-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic"
+            className="mx-px inline-block select-none rounded-xs border border-code-marker-warning bg-code-marker-warning/15 px-0.5 font-sans text-[0.7rem] leading-4 text-foreground not-italic"
         >
             <span aria-hidden="true">{markerText(marker)}</span>
             <span className="sr-only">{markerSpoken(marker)}</span>
@@ -146,7 +146,7 @@ export function HiddenCharactersNotice({ texts }: { texts: string[] }): ReactNod
     }
 
     return (
-        <p className="flex items-start gap-1.5 border-b bg-warning/15 px-3 py-1.5 text-xs text-foreground">
+        <p className="flex items-start gap-1.5 border-b bg-code-marker-warning/15 px-3 py-1.5 text-xs text-foreground">
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
             <span>
                 This text has hidden or bidirectional Unicode characters, which can make it read differently from what it holds. Each is
@@ -237,7 +237,7 @@ export function CodeTokens({ tokens, marks, markAs }: { tokens: CodeToken[]; mar
         return (
             <Mark
                 key={index}
-                className={cn('rounded-xs no-underline', markAs === 'removed' ? 'bg-diff-removed-word' : 'bg-diff-added-word')}
+                className={cn('rounded-xs underline underline-offset-2', markAs === 'removed' ? 'bg-diff-removed-word' : 'bg-diff-added-word')}
             >
                 {run.map(draw)}
             </Mark>

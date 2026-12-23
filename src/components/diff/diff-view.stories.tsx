@@ -95,14 +95,14 @@ export const HiddenCharacters: Story = {
     },
 };
 
-/** A first version: every line is new. */
+/** From an empty text to the first 20 lines of v6: every line is new. */
 export const AllAdded: Story = {
-    args: { oldText: '', oldLabel: 'nothing', newLabel: 'v1', newText: FLOW_V6.split('\n').slice(0, 20).join('\n') + '\n' },
+    args: { oldText: '', oldLabel: 'empty', newLabel: 'v6 (first 20 lines)', newText: FLOW_V6.split('\n').slice(0, 20).join('\n') + '\n' },
 };
 
-/** Everything removed. */
+/** From the first 20 lines of v6 to an empty text: every line is removed. */
 export const AllRemoved: Story = {
-    args: { oldText: FLOW_V6.split('\n').slice(0, 20).join('\n') + '\n', oldLabel: 'v1', newLabel: 'empty', newText: '' },
+    args: { oldText: FLOW_V6.split('\n').slice(0, 20).join('\n') + '\n', oldLabel: 'v6 (first 20 lines)', newLabel: 'empty', newText: '' },
 };
 
 /** 5,000 lines with a change every 200 lines, side by side. Kept out of the story tests ('!test'): jsdom takes far longer than a browser to draw it. */

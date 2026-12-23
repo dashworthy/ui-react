@@ -414,3 +414,54 @@ describe('CodeView and what a text can hide', () => {
         expect(took).toBeLessThan(5000);
     });
 });
+
+describe('CodeView cues that are not colour alone', () => {
+    it('draws a highlighted line with a bar in its gutter, and the current line with a wider one', () => {
+        const { container } = render(<CodeView code={'a\nb\nc\n'} label="flow" highlightLines={[1]} scrollToLine={3} />);
+        const classesOf = (line: number) => container.querySelector(`tr[data-line="${line}"]`)!.className.split(' ');
+
+        expect(classesOf(1)).toEqual(expect.arrayContaining(['shadow-[inset_3px_0_0]', 'shadow-code-line-number']));
+        expect(classesOf(2).filter((name) => name.startsWith('shadow'))).toEqual([]);
+        expect(classesOf(3)).toEqual(expect.arrayContaining(['shadow-[inset_5px_0_0]', 'shadow-code-key']));
+    });
+
+    it("marks each message with a bar in its severity's own colour, beside its tint, under a line and with no lines", () => {
+        const barOf = (note: Element) => note.className.split(' ').find((name) => name.startsWith('border-code-marker-'));
+        const { container, unmount } = render(
+            <CodeView
+                code={'a\nb\n'}
+                label="flow"
+                markers={[
+                    { line: 1, severity: 'error', message: 'e' },
+                    { line: 1, severity: 'warning', message: 'w' },
+                    { line: 2, severity: 'info', message: 'i' },
+                ]}
+            />,
+        );
+
+        expect([...container.querySelectorAll('tr[data-marker] .border-l-2')].map(barOf)).toEqual([
+            'border-code-marker-error',
+            'border-code-marker-warning',
+            'border-code-marker-info',
+        ]);
+
+        unmount();
+        const empty = render(<CodeView code="" label="flow" markers={[{ line: 1, severity: 'info', message: 'i' }]} />);
+
+        expect([...empty.container.querySelectorAll('.border-l-2')].map(barOf)).toEqual(['border-code-marker-info']);
+    });
+
+    it('borders a hidden-character marker in the warning colour that keeps 3:1', () => {
+        const { container } = render(<CodeView code={'a​b\n'} label="flow" />);
+
+        expect(container.querySelector('[data-hidden-character]')!.className.split(' ')).toContain('border-code-marker-warning');
+    });
+
+    it('rings the focused scroll region in a solid colour', () => {
+        render(<CodeView code={FLOW} label="flow" />);
+
+        expect(screen.getByRole('region', { name: 'flow' }).className.split(' ')).toEqual(
+            expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-foreground', 'focus-visible:ring-inset']),
+        );
+    });
+});
