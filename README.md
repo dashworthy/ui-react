@@ -65,14 +65,17 @@ Import the theme after Tailwind in your app's stylesheet:
 
 Dark mode follows a `dark` class on an ancestor (usually `<html>`).
 
-Form controls (`Input`, `Textarea`, `SelectTrigger`, `Checkbox`, the `InputOTP` slots and
-`SidebarInput`) draw their border in `--control`: `#737373` in light and `#a1a1a1` in dark, each
-3:1 or more against the page and the control's fill, as WCAG 1.4.11 asks of a control's only
-boundary. A disabled control, and a read-only field, is filled with `--muted` instead of faded, so
-its border keeps that contrast. A focused field that is invalid keeps its red border and draws a
-solid red ring. A theme that sets its own colours and leaves out `--control` gets
-`--muted-foreground`. `--input` still fills a `SelectTrigger` in dark mode, and draws the outline
-buttons, toggles and the calendar's month and year pickers.
+Form controls (`Input`, `Textarea`, `SelectTrigger`, `Checkbox`, the `InputOTP` slots,
+`SidebarInput`, and the date range field of a filter set or the floating filters) draw their
+border in `--control`: `#737373` in light and `#a1a1a1` in dark, each 3:1 or more against the page
+and the control's fill, as WCAG 1.4.11 asks of a control's only boundary. A disabled control, and a
+read-only field, is filled with `--muted` instead of faded, so its border keeps that contrast. A
+focused field draws its border in `--primary`, and the `InputOTP` slot that takes the next key is
+framed in `--primary`. A focused field that is invalid keeps its red border and draws a solid red
+ring. `theme.css` sets `--control` with its other colours, so a host that changes the palette sets
+`--control` too, and checks it for 3:1 against its own `--background` and `--muted`. `--input`
+still fills a `SelectTrigger` in dark mode, and draws the outline buttons, toggles and the
+calendar's month and year pickers.
 
 ## Adapter
 
@@ -223,7 +226,9 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   a held Ctrl+Enter sends once. When the promise resolves, the dialog closes and focus goes back to
   what opened it. Each opening sends once: a press after its send resolved sends nothing, however
   late the host closes the dialog. When the promise rejects, the dialog stays open with the reason
-  as typed and says why.
+  as typed and says why. A press made before the refusal shows sends nothing: the second click of
+  a double-click on Confirm, or a second quick Ctrl+Enter. A new click, an edit of the reason, or
+  a moment's wait lets it send again.
 - Cancel, Escape and the close button (and, with nothing pending, a press outside) ask the host to
   close the dialog, and from then on the opening sends nothing, however late the host closes it:
   Confirm is disabled. A controlled host that ignores `onOpenChange(false)` keeps the dialog open;
@@ -271,8 +276,8 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 - `error` is the host's message about the reason, such as Inertia's `errors.reason`. Only a message
   that changes after this opening has sent is its own: one set before then belongs to an earlier
   opening, an abandoned send or another action, and never shows. A message that comes while a later
-  send is pending cannot be told from that send's, so a host that does not abort its request on
-  `signal` drops a late result itself:
+  send is pending, or after it is refused, cannot be told from that send's, so a host that does not
+  abort its request on `signal` drops a late result itself:
 
   ```ts
   onError: (errors) => {
@@ -287,6 +292,11 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   A host that closes the dialog during a send abandons it, as above.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
+- Characters that draw nothing (zero-width spaces and joiners, direction marks and other format
+  characters, variation selectors, the Hangul fillers and the blank braille pattern) do not fill a
+  reason or count towards `minLength`, so a reason of only those is blank. They still count towards
+  `maxLength`, and the reason is sent as typed, trimmed. Apply the same rule on the server, as a
+  request can skip the dialog.
 - The reason grows with its text to 16rem or 35% of the window's height, whichever is less, then
   scrolls, so a long paste keeps the title and the buttons on screen.
 - It keeps its own open state from a `trigger` element or `defaultOpen`, or takes `open` and
@@ -348,10 +358,11 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   versions: its request may still have moved the pointer.
 - `reasonError` reaches only the dialog open as it changes, once that dialog has sent: a message
   left from an earlier action, or one that comes late from an abandoned send, never shows in
-  another. A late one can still show while a later send is pending, so drop it with
-  `if (!signal.aborted)` when the request is not aborted.
+  another. A late one can still show while a later send is pending, or after it is refused, so
+  drop it with `if (!signal.aborted)` when the request is not aborted.
 - Authors, movers and reasons are isolated (`<bdi>`), so a name that ends in a direction mark
-  cannot reorder the time that follows it.
+  cannot reorder the time that follows it. A reason with no visible characters is left out, as
+  `ReasonDialog` counts it blank.
 - Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
   version that leaves `versions` is no longer ticked.
 - There is no delete: a version a run used is kept.
