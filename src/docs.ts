@@ -33,3 +33,5 @@ export { FieldTable } from './components/docs/field-table';
 export type { FieldTableNested, FieldTableProps, FieldTableRow } from './components/docs/field-table';
 export { CommandFilter } from './components/docs/command-filter';
 export type { CommandFilterGroup, CommandFilterProps, CommandFilterRow } from './components/docs/command-filter';
+export { Term, TermCards } from './components/docs/term-cards';
+export type { TermCardsProps, TermDefinition, TermProps } from './components/docs/term-cards';

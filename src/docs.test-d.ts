@@ -12,7 +12,10 @@ import type {
     LineKind,
     StepProps,
     StepsProps,
+    TermCardsProps,
+    TermDefinition,
     TerminalToken,
+    TermProps,
     TokenColour,
 } from './docs';
 
@@ -33,4 +36,7 @@ export type DocsPublicTypes = [
     CommandFilterGroup,
     CommandFilterProps,
     CommandFilterRow,
+    TermCardsProps,
+    TermDefinition,
+    TermProps,
 ];

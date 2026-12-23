@@ -183,6 +183,8 @@ const LABELS = [
     'Warning Stage',
     'Node Start',
     'Edge Start',
+    // components/docs/steps.stories.tsx, once STOP_WORDS drops its leading "For": a product name
+    'Claude Code',
     // The run tree's labels, each the tree's own word and a sample stage's name, or a sample region and month
     'Fold Draft', // run-tree.test.tsx, run-tree-renders.test.tsx: a fold button's name
     'Unfold Draft', // run-tree.test.tsx: a fold button's name
@@ -198,6 +200,27 @@ const LABELS = [
     'Apple Color Emoji', // theme.css: a font family
     'Noto Color Emoji', // theme.css: a font family
 ];
+
+/**
+ * English function words and common docs imperative verbs that are not given names. A capitalised match loses its
+ * leading words in this set before it is judged, so "Install Loom" is "Loom", and one word is no full name. Never add a
+ * word that is also a given name, as Will, Mark, Grace, Rose, Bill or May, or An, My or Go.
+ */
+const STOP_WORDS = new Set([
+    ...['The', 'A', 'Your', 'Our', 'This', 'That', 'These', 'Each', 'Every', 'All', 'No'],
+    ...['For', 'From', 'With', 'To', 'Of', 'In', 'On', 'At', 'By', 'About', 'Into', 'And', 'Or', 'If', 'When', 'How', 'What', 'Why', 'Where'],
+    ...['Install', 'Run', 'Get', 'Set', 'Add', 'Use', 'Open', 'Show', 'Create', 'Delete', 'Remove', 'Start', 'Stop', 'Read', 'Write'],
+    ...['Build', 'Check', 'Make', 'Try', 'See', 'Learn', 'Configure', 'Update'],
+]);
+
+/** A name match without its leading STOP_WORDS, or nothing where fewer than two words are left. */
+const withoutStopWords = (name: string) => {
+    const words = name.split(' ');
+    const first = words.findIndex((word) => !STOP_WORDS.has(word));
+    const rest = first === -1 ? [] : words.slice(first);
+
+    return rest.length >= 2 ? [rest.join(' ')] : [];
+};
 
 /** The initials every avatar fallback in a story shows: Sample User's. */
 const SAMPLE_INITIALS = ['SU'];
@@ -217,6 +240,8 @@ const RASTER_ALLOWED: readonly string[] = [];
  */
 const LINK_HOSTS: ReadonlyArray<{ host: string; path?: RegExp }> = [
     { host: 'npm.pkg.github.com' }, // package-manifest.test.ts: the registry the package publishes to, and its .npmrc token line
+    // components/docs/steps.stories.tsx and steps.test.tsx: the clone link of Loom's repository, the product the docs describe, shown as a docs step
+    { host: 'github.com', path: /^\/workflowable\/loom(?:\.git)?(?:[/?#]|$)/ },
     { host: 'www.w3.org', path: /^\/2000\/svg$/ }, // sample-avatar.svg: the SVG namespace, a name that loads nothing
 ];
 
@@ -767,6 +792,7 @@ function findingsOf(kind: Kind, path: string, source: string): string[] {
         case 'name':
             return [...textsOf(path, text), ...commentTextsOf(path, text)]
                 .flatMap((each) => [...each.matchAll(SCRIPT.test(path) ? SCRIPT_NAME : DOCUMENT_NAME)].map((match) => match[0].replace(/\s+/gu, ' ')))
+                .flatMap(withoutStopWords)
                 .filter((name) => !people.includes(name) && !LABELS.includes(name));
         case 'url': {
             // In every file, a link fails unless its host is this machine, a reserved example domain or one LINK_HOSTS
@@ -975,6 +1001,31 @@ describe('the checks', () => {
 
     it('flags a name in JSX text', () => {
         expect(findingsOf('name', story, 'const cell = <TableCell>Ilsa Brandwyke</TableCell>;')).toEqual(['Ilsa Brandwyke']);
+    });
+
+    it.each(['Install Loom', 'Your Playwright', 'For Claude Code'])('passes the docs heading %s once its leading function word is dropped', (heading) => {
+        expect(findingsOf('name', story, `const heading = <h2>${heading}</h2>;`)).toEqual([]);
+    });
+
+    it('flags the name left after a leading stop word', () => {
+        expect(findingsOf('name', story, 'const by = <p>By Jane Doe</p>;')).toEqual(['Jane Doe']);
+        expect(findingsOf('name', story, 'const by = <p>For Rowan Pellamy</p>;')).toEqual(['Rowan Pellamy']);
+    });
+
+    // Given names that are also function words: An and My (Vietnamese), Go (Japanese). The surnames are fictional.
+    it.each(['An Pellamy', 'My Haddleby', 'Go Brandwyke'])('flags the full name %s, whose given name is also a function word', (name) => {
+        expect(findingsOf('name', story, `const owner = <p>${name}</p>;`)).toEqual([name]);
+    });
+
+    it('does not drop a word that is also a given name', () => {
+        expect(findingsOf('name', story, 'const by = <p>Will Pellamy</p>;')).toEqual(['Will Pellamy']);
+    });
+
+    it('links to the library repository on github.com, but to no other path there', () => {
+        expect(findingsOf('url', story, "const a = 'https://github.com/workflowable/loom.git';")).toEqual([]);
+        expect(findingsOf('url', story, "const a = 'https://github.com/workflowable/loom';")).toEqual([]);
+        expect(findingsOf('url', story, "const a = 'https://github.com/workflowable/loom-extras';")).toEqual(['https://github.com/workflowable/loom-extras']);
+        expect(findingsOf('url', story, "const a = 'https://github.com/someone-else/loom.git';")).toEqual(['https://github.com/someone-else/loom.git']);
     });
 
     it('flags a name inside a longer string, in a test too', () => {
@@ -1241,7 +1292,7 @@ describe('the checks', () => {
 
     it.each([
         ['Markdown', './components/docs/guide.md', '## Getting Started\n\nPass a sample adapter to the grid.', ['Getting Started']],
-        ['MDX', './components/docs/tokens.mdx', '# Color Palette\n\nThe Design Tokens set each colour.', ['Color Palette', 'The Design Tokens']],
+        ['MDX', './components/docs/tokens.mdx', '# Color Palette\n\nThe Design Tokens set each colour.', ['Color Palette', 'Design Tokens']],
     ])('ends a run of words at a blank line in %s', (_type, path, source, runs) => {
         expect(findingsOf('name', path, source)).toEqual(runs);
     });
