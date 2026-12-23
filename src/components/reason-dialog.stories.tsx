@@ -93,17 +93,21 @@ export const EmptyReason: Story = {
     },
 };
 
-/** A send that has not settled: Confirm waits, and Cancel, Escape or Close abandon it. */
+/** A send that has not settled: the reason is read-only and filled, Confirm waits, and Cancel, Escape or Close abandon it. */
 export const Working: Story = {
     args: { onConfirm: fn(() => new Promise<void>(() => {})) },
     play: async () => {
         // The dialog opens into a portal, which a browser mounts after the story renders.
         const dialog = within(await within(document.body).findByRole('dialog'));
+        const reason = dialog.getByRole('textbox', { name: 'Reason' });
 
-        await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
+        await userEvent.type(reason, 'Fixes the summary prompt');
         await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
         await expect(dialog.getByRole('button', { name: 'Publish version 5' })).toBeDisabled();
         await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+        await expect(reason).toHaveAttribute('readonly');
+        await userEvent.type(reason, ' and more');
+        await expect(reason).toHaveValue('Fixes the summary prompt');
     },
 };
 
@@ -144,6 +148,7 @@ export const KeepOpen: Story = {
         await userEvent.click(dialog.getByRole('button', { name: 'Add the note' }));
         await waitFor(() => expect(note).toHaveValue(''));
         await expect(args.onConfirm).toHaveBeenCalledTimes(1);
+        await expect(dialog.getByRole('status')).toHaveTextContent('Sent.');
     },
 };
 

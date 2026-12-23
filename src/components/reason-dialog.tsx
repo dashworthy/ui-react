@@ -35,35 +35,46 @@ export type ReasonDialogProps = {
     maxLength?: number;
     /**
      * The host's message about the reason, such as Inertia's `errors.reason`.
-     * Only a message that changes while the dialog is open is its own: one
-     * already set as it opens belongs to an earlier opening or another action,
-     * and never shows. When a send is refused, the dialog shows, in order: the
-     * reason's message the rejection carries (see `onConfirm`); this message,
-     * if it changed since the send; the rejection's own words (an `Error`'s
-     * message or a string); this message again, unchanged, if it is this
-     * opening's own; and last "That didn't work. Try again."
+     * Only a message that changes after this opening has sent is its own: one
+     * set before then belongs to an earlier opening, an abandoned send or
+     * another action, and never shows. When a send is refused, the dialog
+     * shows, in order: the reason's message the rejection carries (see
+     * `onConfirm`); this message, if it changed since the send; the
+     * rejection's own words (an `Error`'s message, a string, or a plain
+     * object's `message`); and last "That didn't work. Try again."
+     *
+     * A host that does not abort its request on `signal` drops a late result
+     * itself, `if (!signal.aborted) setError(…)`: otherwise an abandoned
+     * send's error can show while a later send is pending.
      */
     error?: string | null;
     /**
      * Sends the trimmed reason. While the promise (or any thenable) is pending
-     * the dialog shows it is working and cannot send again. When it resolves
-     * the dialog closes; when it rejects the dialog stays open with the reason
-     * as typed, showing why. Reject a validation failure with the reason's
-     * message: Inertia's errors bag, or a Laravel 422's body
-     * (`{ errors: { reason: ['…'] } }`), not an HTTP client's own `Error`, whose
-     * words say only that the request failed.
+     * the dialog shows it is working, the reason is read-only, and it cannot
+     * send again. When it resolves the dialog closes (with `keepOpen`, it
+     * empties the reason for another); when it rejects the dialog stays open
+     * with the reason as typed, showing why. Reject a validation failure with
+     * the reason's message: Inertia's errors bag, or a Laravel 422's body
+     * (`{ message, errors: { reason: ['…'] } }`), not an HTTP client's own
+     * `Error`, whose words say only that the request failed. Reject any other
+     * refusal with words: an `Error`, a string, or a body whose `message` says
+     * why.
      *
      * Settle on every outcome, as in Inertia's `onFinish`: a send that never
      * settles leaves the dialog working until the user abandons it with
      * Cancel, Escape or the close button. Abandoning it, or the host closing
-     * the dialog, aborts `signal`, and its result is dropped.
+     * the dialog, aborts `signal`, and its result is dropped. Abandoning does
+     * not undo a request the server has already received: reload what it may
+     * have changed.
      */
     onConfirm: (reason: string, send: ReasonSend) => PromiseLike<unknown> | void;
     /**
      * Keeps the dialog open after a resolved send, its reason emptied for
-     * another, as for notes added one after another; Cancel, Escape and the
-     * close button close it. Without it, each opening sends once: after a
-     * resolved send nothing more is sent, however late the host closes it.
+     * another, as for notes added one after another; its status says "Sent.",
+     * and a press before the emptied reason is touched sends nothing. Cancel,
+     * Escape and the close button close it. Without it, each opening sends
+     * once: after a resolved send nothing more is sent, however late the host
+     * closes it.
      */
     keepOpen?: boolean;
     /** Controlled open state; leave out, with `trigger` or `defaultOpen`, to let the dialog keep its own. */
@@ -82,7 +93,11 @@ export type ReasonDialogProps = {
 
 /** What `onConfirm` gets with the reason. */
 export type ReasonSend = {
-    /** Aborts when the send is abandoned: with Cancel, Escape or the close button, or by the host closing the dialog. */
+    /**
+     * Aborts when the send is abandoned: with Cancel, Escape or the close
+     * button, or by the host closing the dialog. Abort the request with it, or
+     * drop its late result: `if (!signal.aborted) setError(…)`.
+     */
     signal: AbortSignal;
 };
 
@@ -128,8 +143,8 @@ export function ReasonDialog({
     const content = useRef<HTMLDivElement>(null);
     // What had focus as the dialog opened, to give it back when there is no trigger to.
     const opener = useRef<Element | null>(null);
-    // The current opening's form abandons its pending send with this, if it has one.
-    const abandon = useRef<(() => void) | null>(null);
+    // The current opening's form: abandons its pending send, if it has one, and sends no more.
+    const dismiss = useRef<(() => void) | null>(null);
 
     if (isOpen !== wasOpen) {
         setWasOpen(isOpen);
@@ -163,9 +178,10 @@ export function ReasonDialog({
         <Dialog
             open={isOpen}
             onOpenChange={(next) => {
-                // Escape and the close button abandon a pending send.
+                // Escape and the close button abandon a pending send, and this opening sends no more;
+                // so does a press outside, which is ignored while a send is pending.
                 if (!next) {
-                    abandon.current?.();
+                    dismiss.current?.();
                 }
 
                 setOpen(next);
@@ -217,7 +233,7 @@ export function ReasonDialog({
                     onConfirm={onConfirm}
                     keepOpen={keepOpen}
                     field={field}
-                    abandonRef={abandon}
+                    dismissRef={dismiss}
                     open={isOpen}
                     onPendingChange={setPending}
                     close={() => setOpen(false)}
@@ -236,8 +252,8 @@ type ReasonFormProps = Required<
     Pick<ReasonDialogProps, 'description' | 'placeholder' | 'maxLength'> & {
         error: string | null;
         field: RefObject<HTMLTextAreaElement | null>;
-        /** Set to this form's abandon, for Escape and the close button. */
-        abandonRef: RefObject<(() => void) | null>;
+        /** Set to this form's dismiss, for Escape, the close button and a press outside. */
+        dismissRef: RefObject<(() => void) | null>;
         /** Whether this form's opening is still open; a result that comes after it closed is dropped. */
         open: boolean;
         onPendingChange: (pending: boolean) => void;
@@ -267,7 +283,7 @@ function ReasonForm({
     onConfirm,
     keepOpen,
     field,
-    abandonRef,
+    dismissRef,
     open,
     onPendingChange,
     close,
@@ -277,23 +293,41 @@ function ReasonForm({
     const [tried, setTried] = useState(false);
     const [pending, setPendingState] = useState(false);
     const [refusal, setRefusal] = useState<Refusal | null>(null);
-    // The host's message as last drawn, and whether it has changed since the last send, and in this opening.
+    // The host's message as last drawn, and whether it has changed since this opening last sent.
+    // A change before this opening has sent is not its own, however late it comes.
     const [lastError, setLastError] = useState(error);
+    const [hasSent, setHasSent] = useState(false);
     const [changedSinceSend, setChangedSinceSend] = useState(false);
-    const [changedInOpening, setChangedInOpening] = useState(false);
     // Counts resolved sends; without keepOpen, the first ends this opening's sending.
     const [resolved, setResolved] = useState(0);
+    // With keepOpen, whether the last resolved send says "Sent." in the status.
+    const [announced, setAnnounced] = useState(false);
+    // Set by Cancel, Escape, the close button or a press outside: this opening sends no more, however
+    // late its host closes it. A host that keeps it open anyway lets the next edit of the reason send.
+    const [dismissed, setDismissedState] = useState(false);
+    const dismissedNow = useRef(false);
     // Set as a send starts, so a second press sends nothing, even one before React draws the
     // disabled button. A refused or abandoned send clears it; a resolved one does so only with keepOpen.
     const sent = useRef(false);
+    // With keepOpen, set as a resolved send empties the reason: a press before it is touched sends nothing.
+    const emptied = useRef(false);
+    // The resolved sends whose reason keepOpen has emptied.
+    const emptiedFor = useRef(0);
     // The pending send's controller; a send that is no longer it was abandoned, and its result is dropped.
     const active = useRef<AbortController | null>(null);
 
     if (error !== lastError) {
         setLastError(error);
-        setChangedSinceSend(true);
-        setChangedInOpening(true);
+
+        if (hasSent) {
+            setChangedSinceSend(true);
+        }
     }
+
+    const setDismissed = (next: boolean) => {
+        dismissedNow.current = next;
+        setDismissedState(next);
+    };
 
     const setPending = (next: boolean) => {
         setPendingState(next);
@@ -311,18 +345,23 @@ function ReasonForm({
         }
     };
 
+    const dismiss = () => {
+        abandon();
+        setDismissed(true);
+    };
+
     useEffect(() => {
-        abandonRef.current = abandon;
+        dismissRef.current = dismiss;
 
         return () => {
             abandon();
             onPendingChange(false);
 
-            if (abandonRef.current === abandon) {
-                abandonRef.current = null;
+            if (dismissRef.current === dismiss) {
+                dismissRef.current = null;
             }
         };
-        // Once: abandon reads only refs and setters.
+        // Once: dismiss reads only refs and setters.
     }, []);
 
     // An opening its host closes during a send abandons it.
@@ -342,15 +381,18 @@ function ReasonForm({
         // Once, on mount.
     }, []);
 
-    // With keepOpen, a resolved send leaves the dialog open and empty for another reason.
+    // With keepOpen, a resolved send leaves the dialog open and empty for another reason,
+    // once for each send, even one that resolved before keepOpen was turned on.
     useLayoutEffect(() => {
-        if (resolved > 0 && keepOpen && open) {
+        if (resolved > emptiedFor.current && keepOpen && open) {
+            emptiedFor.current = resolved;
             sent.current = false;
+            emptied.current = true;
             setReason('');
             setTried(false);
             field.current?.focus();
         }
-    }, [resolved]);
+    }, [resolved, keepOpen, open]);
 
     const trimmed = reason.trim();
     const length = characters(trimmed);
@@ -364,12 +406,9 @@ function ReasonForm({
               : maxLength !== undefined && length > maxLength
                 ? `Keep the reason to ${maxLength} characters.`
                 : null;
-    // A host message that changed since the send (or, before one, since the dialog opened).
+    // A host message that changed since this opening last sent.
     const hostNew = changedSinceSend ? error : null;
-    // A host message this opening has seen change: it may show again when unchanged.
-    const hostOwn = changedInOpening ? error : null;
-    const refusalMessage =
-        refusal === null ? hostNew : (refusal.field ?? hostNew ?? refusal.words ?? hostOwn ?? FAILED);
+    const refusalMessage = refusal === null ? hostNew : (refusal.field ?? hostNew ?? refusal.words ?? FAILED);
     const message = (tried ? problem : null) ?? refusalMessage;
     // Without keepOpen, an opening whose send resolved sends no more.
     const finished = resolved > 0 && !keepOpen;
@@ -382,8 +421,9 @@ function ReasonForm({
             .join(' ') || undefined;
 
     const send = async () => {
-        // Not while a send is pending or done, nor as the dialog closes.
-        if (sent.current || !open) {
+        // Not while a send is pending or done, nor after Cancel, Escape or Close, nor as the
+        // dialog closes, nor (with keepOpen) before the reason a send emptied is touched.
+        if (sent.current || dismissedNow.current || emptied.current || !open) {
             return;
         }
 
@@ -403,7 +443,9 @@ function ReasonForm({
         sent.current = true;
         active.current = controller;
         setRefusal(null);
+        setHasSent(true);
         setChangedSinceSend(false);
+        setAnnounced(false);
         setPending(true);
 
         try {
@@ -441,7 +483,9 @@ function ReasonForm({
 
         setResolved((count) => count + 1);
 
-        if (!keepOpen) {
+        if (keepOpen) {
+            setAnnounced(true);
+        } else {
             close();
         }
     };
@@ -482,7 +526,13 @@ function ReasonForm({
                         aria-required
                         aria-invalid={message !== null}
                         aria-describedby={describedBy}
-                        onChange={(event) => setReason(event.target.value)}
+                        onChange={(event) => {
+                            setReason(event.target.value);
+                            emptied.current = false;
+                            setAnnounced(false);
+                            // A host that kept the dialog open after Cancel lets an edited reason send.
+                            setDismissed(false);
+                        }}
                         onKeyDown={onKeyDown}
                     />
                     {maxLength !== undefined && (
@@ -508,7 +558,7 @@ function ReasonForm({
                         type="button"
                         variant="outline"
                         onClick={() => {
-                            abandon();
+                            dismiss();
                             close();
                         }}
                     >
@@ -517,16 +567,16 @@ function ReasonForm({
                     <Button
                         type="submit"
                         variant={variant === 'destructive' ? 'destructive' : 'default'}
-                        disabled={pending || finished}
+                        disabled={pending || finished || dismissed}
                     >
                         {pending && <Loader2Icon aria-hidden className="animate-spin" />}
                         {confirmLabel}
                     </Button>
                 </DialogFooter>
             </form>
-            {/* Outside the busy form, so "Working…" is read as it changes. */}
+            {/* Outside the busy form, so "Working…" and "Sent." are read as they change. */}
             <p role="status" className="sr-only">
-                {pending ? 'Working…' : ''}
+                {pending ? 'Working…' : keepOpen && announced ? 'Sent.' : ''}
             </p>
         </>
     );

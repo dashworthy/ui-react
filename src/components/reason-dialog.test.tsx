@@ -185,6 +185,10 @@ describe('ReasonDialog', () => {
 
         expect(confirmButton()).toBeDisabled();
         expect(screen.getByRole('status')).toHaveTextContent('Working…');
+        // The reason sent cannot change while it is pending; the contrast test checks that it looks read-only.
+        expect(reason()).toHaveAttribute('readonly');
+        await user.type(reason(), ' and more');
+        expect(reason()).toHaveValue('Fixes the gate');
 
         reason().focus();
         await user.keyboard('{Control>}{Enter}{/Control}');
@@ -228,15 +232,54 @@ describe('ReasonDialog', () => {
         );
     });
 
-    it('shows a message the host sends while it is open beside the reason', () => {
+    it('shows no host message that changes before this opening has sent', () => {
         const props = { defaultOpen: true, title: 'Publish version 7', confirmLabel: 'Publish version 7', onConfirm: vi.fn() };
         const { rerender } = render(<ReasonDialog {...props} />);
 
+        // Nothing this opening sent can have caused it: it belongs to an earlier send or another action.
         rerender(<ReasonDialog {...props} error="The reason may not be greater than 255 characters." />);
 
         const reason = screen.getByRole('textbox', { name: 'Reason' });
-        expect(reason).toHaveAttribute('aria-invalid', 'true');
-        expect(reason).toHaveAccessibleDescription('The reason may not be greater than 255 characters.');
+        expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it("shows no late host message from a send abandoned in an earlier opening, from a host that ignores the signal", async () => {
+        const user = userEvent.setup({ delay: null });
+        const first = deferred();
+
+        // A host that sets its errors from the 422 however late it comes, without `if (!signal.aborted)`.
+        function Host() {
+            const [error, setError] = useState<string | null>(null);
+
+            return (
+                <ReasonDialog
+                    title="Publish version 7"
+                    confirmLabel="Publish version 7"
+                    trigger={<Button>Publish</Button>}
+                    error={error}
+                    onConfirm={async () => {
+                        try {
+                            await first.promise;
+                        } catch (failure) {
+                            setError('The reason must be at least 20 characters.');
+                            throw failure;
+                        }
+                    }}
+                />
+            );
+        }
+
+        render(<Host />);
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Too short');
+        await user.click(confirmButton());
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await act(async () => first.reject({ status: 422 }));
+
+        expect(screen.getByRole('textbox', { name: 'Reason' })).not.toHaveAttribute('aria-invalid', 'true');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it("prefers the host's message to its own when a send is refused", async () => {
@@ -310,11 +353,11 @@ describe('ReasonDialog', () => {
         expect(reason).toHaveAccessibleDescription(FAILED);
     });
 
-    it('shows an unchanged host message again in the same opening when the next send is refused with no words', async () => {
+    it("shows the general failure, not an earlier send's host message, when a later send in the same opening is refused with no words", async () => {
         const user = userEvent.setup({ delay: null });
         const refusals = [deferred(), deferred()];
 
-        // As Inertia does: each 422 sets the same message, which leaves the prop unchanged the second time.
+        // A 422 fills the errors bag; a later 500 leaves it as it was, as Inertia does, and rejects with no words.
         function Host() {
             const [error, setError] = useState<string | null>(null);
             const [sends, setSends] = useState(0);
@@ -327,7 +370,10 @@ describe('ReasonDialog', () => {
                     error={error}
                     onConfirm={() => {
                         setSends(sends + 1);
-                        setError('The reason must be at least 20 characters.');
+
+                        if (sends === 0) {
+                            setError('The reason must be at least 20 characters.');
+                        }
 
                         return refusals[sends].promise;
                     }}
@@ -340,11 +386,13 @@ describe('ReasonDialog', () => {
         await user.type(reason, 'Too short');
         await user.click(confirmButton());
         await act(async () => refusals[0].reject({ status: 422 }));
-        await user.type(reason, ' still');
-        await user.click(confirmButton());
-        await act(async () => refusals[1].reject({ status: 422 }));
-
         expect(reason).toHaveAccessibleDescription('The reason must be at least 20 characters.');
+
+        await user.type(reason, ', now long enough to pass');
+        await user.click(confirmButton());
+        await act(async () => refusals[1].reject({ status: 500 }));
+
+        expect(reason).toHaveAccessibleDescription(FAILED);
     });
 
     it('styles its confirm as destructive for the destructive variant', async () => {
@@ -826,16 +874,84 @@ describe('ReasonDialog', () => {
         expect(onConfirm).toHaveBeenCalledTimes(1);
     });
 
-    it('ignores a held Ctrl+Enter after a success, before its host closes the dialog', async () => {
+    it('ignores a held Ctrl+Enter after a success that keeps it open, even once a new note is typed', async () => {
         const onConfirm = vi.fn();
 
+        render(<ReasonDialog defaultOpen keepOpen title="Add a note" confirmLabel="Add the note" onConfirm={onConfirm} />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        fireEvent.change(reason, { target: { value: 'First note' } });
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        await waitFor(() => expect(reason).toHaveValue(''));
+        // Only the key's repeat stands between this keydown and a second send: the dialog is open,
+        // nothing is pending, and the reason holds new text.
+        fireEvent.change(reason, { target: { value: 'Second note' } });
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true, repeat: true });
+        await act(async () => {});
+
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(reason).toHaveValue('Second note');
+    });
+
+    it('ignores a press while the reason a kept-open send emptied is untouched, and says the send went', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+
+        render(<ReasonDialog defaultOpen keepOpen title="Add a note" confirmLabel="Add the note" onConfirm={onConfirm} />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        const add = screen.getByRole('button', { name: 'Add the note' });
+
+        await user.type(reason, 'First note');
+        await user.click(add);
+        await waitFor(() => expect(reason).toHaveValue(''));
+        expect(screen.getByRole('status')).toHaveTextContent('Sent.');
+
+        // A second press that lands just after a fast send asks for no reason.
+        await user.click(add);
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+
+        // Once touched, the reason is checked again, and the status says nothing old.
+        await user.type(reason, ' ');
+        expect(screen.getByRole('status')).toHaveTextContent('');
+        await user.click(add);
+        expect(reason).toHaveAccessibleDescription('Give a reason.');
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends again once keepOpen is turned on after a resolved send, its reason emptied', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+        const props = { open: true, onOpenChange: () => {}, title: 'Add a note', confirmLabel: 'Add the note', onConfirm };
+        const { rerender } = render(<ReasonDialog {...props} />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+
+        await user.type(reason, 'First note');
+        await user.click(screen.getByRole('button', { name: 'Add the note' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Add the note' })).toBeDisabled());
+
+        rerender(<ReasonDialog {...props} keepOpen />);
+        await waitFor(() => expect(reason).toHaveValue(''));
+        await user.type(reason, 'Second note');
+        await user.click(screen.getByRole('button', { name: 'Add the note' }));
+
+        expect(onConfirm.mock.calls.map(([sent]) => sent)).toEqual(['First note', 'Second note']);
+    });
+
+    it('sends nothing after Cancel with nothing pending, while its host has yet to close the dialog', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+        const closing = deferred();
+
+        // A host that closes late, as after a visit or in a transition; the test says when.
         function Host() {
             const [open, setOpen] = useState(true);
 
             return (
                 <ReasonDialog
                     open={open}
-                    onOpenChange={(next) => void setTimeout(() => setOpen(next), 50)}
+                    onOpenChange={(next) => void closing.promise.then(() => setOpen(next))}
                     title="Publish version 7"
                     confirmLabel="Publish version 7"
                     onConfirm={onConfirm}
@@ -845,15 +961,80 @@ describe('ReasonDialog', () => {
 
         render(<Host />);
         const reason = screen.getByRole('textbox', { name: 'Reason' });
-        fireEvent.change(reason, { target: { value: 'Fixes the gate' } });
-        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
-        await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
-        await act(async () => {});
-        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true, repeat: true });
-        await act(async () => {});
+        await user.type(reason, 'Fixes the gate');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
-        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        expect(confirmButton()).toBeDisabled();
+        fireEvent.click(confirmButton());
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        fireEvent.submit(reason.closest('form') as HTMLFormElement);
+        await act(async () => {});
+        expect(onConfirm).not.toHaveBeenCalled();
+
+        await act(async () => closing.resolve());
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it.each([
+        ['Cancel', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Cancel' }))],
+        ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+        ['its close button', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Close' }))],
+    ])('sends once when a pending send is left with %s and its host has yet to close the dialog', async (_, leave) => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn((_reason: string, _sent: { signal: AbortSignal }) => never());
+        const closing = deferred();
+
+        function Host() {
+            const [open, setOpen] = useState(true);
+
+            return (
+                <ReasonDialog
+                    open={open}
+                    onOpenChange={(next) => void closing.promise.then(() => setOpen(next))}
+                    title="Publish version 7"
+                    confirmLabel="Publish version 7"
+                    onConfirm={onConfirm}
+                />
+            );
+        }
+
+        render(<Host />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        await user.type(reason, 'Fixes the gate');
+        await user.click(confirmButton());
+        await leave(user);
+
+        expect(onConfirm.mock.calls[0][1].signal.aborted).toBe(true);
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        expect(confirmButton()).toBeDisabled();
+        fireEvent.click(confirmButton());
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        await act(async () => {});
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+
+        await act(async () => closing.resolve());
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('sends again after Cancel only once the reason is edited, when its host keeps the dialog open', async () => {
+        const user = userEvent.setup({ delay: null });
+        const onConfirm = vi.fn();
+
+        render(<ReasonDialog open onOpenChange={() => {}} title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        await user.type(reason, 'Fixes the gate');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        expect(confirmButton()).toBeDisabled();
+        fireEvent.keyDown(reason, { key: 'Enter', ctrlKey: true });
+        expect(onConfirm).not.toHaveBeenCalled();
+
+        await user.type(reason, '.');
+        expect(confirmButton()).toBeEnabled();
+        await user.click(confirmButton());
+
+        expect(onConfirm).toHaveBeenCalledWith('Fixes the gate.', SENT);
     });
 
     it('gives focus back to its opener after it is reopened as it fades out, then closed', async () => {
