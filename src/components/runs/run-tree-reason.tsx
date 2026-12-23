@@ -25,7 +25,7 @@ export type RunCallbacks = {
  * goes with the status it belonged to, so focus goes back to the card
  * rather than to the page.
  */
-function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBack: (() => void) | undefined): void {
+export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBack: (() => void) | undefined): void {
     const latest = useRef({ parts, handBack });
 
     latest.current = { parts, handBack };
