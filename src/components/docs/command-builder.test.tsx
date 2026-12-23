@@ -4,8 +4,9 @@ import type { Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { below, LIGHT, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
-import type { Pair } from '../../lib/docs/colour-contrast';
+import { textPairs, themeTokenClasses } from '../../lib/docs/text-colours';
+import { below } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { FOCUS } from '../../lib/docs/tokens';
@@ -525,7 +526,7 @@ describe('CommandBuilder fields', () => {
 
 describe('CommandCard colours and focus', () => {
     /** The text on the light panel under the terminal, each on white and on the docs surface of a field that is off. */
-    const panelPairs = (): Pair[] =>
+    const panelPairs = (): ContrastPair[] =>
         textPairs(host, ['white', 'docs-surface'], {
             skip: (element) => element.getAttribute('role') === 'group',
         });
@@ -541,7 +542,7 @@ describe('CommandCard colours and focus', () => {
         const form = panelPairs();
 
         expect(list.length).toBeGreaterThan(10);
-        expect(form.some((pair) => pair.name.includes('(placeholder)'))).toBe(true);
+        expect(form.some(([name]) => name.includes('(placeholder)'))).toBe(true);
         expect(below(4.5, [...list, ...form])).toEqual([]);
     });
 
@@ -615,7 +616,7 @@ describe('CommandCard colours and focus', () => {
         act(() => button('Build it')!.click());
 
         expect([...list, ...themeTokenClasses(host)]).toEqual([]);
-        expect(below(3, LIGHT.map((on) => ({ name: 'ring', colour: 'var(--docs-accent)', on })))).toEqual([]);
+        expect(below(3, [['ring', 'docs-accent']])).toEqual([]);
     });
 });
 
