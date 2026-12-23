@@ -10,7 +10,8 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
-| `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -236,9 +237,30 @@ operator reference.
 ## Docs
 
 `@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
-as JSX and uses these components for the parts that are more than text: code blocks, field
-tables, diagrams, the sidebar, search and the "On this page" list. Each component has stories
-under **Docs** in Storybook.
+as JSX and uses these components for the parts that are more than text. So far it holds what they
+share: links that go through the site's router, the figure frame and the terminal window, and the
+article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
+later slices. Each component has stories under **Docs** in Storybook.
+
+### Article styles
+
+Import `@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give each article
+`prose docs-prose`:
+
+```css
+@import 'tailwindcss';
+@import '@dashworthy/ui-react/theme.css';
+@import '@dashworthy/ui-react/docs.css';
+```
+
+```tsx
+<article className="prose docs-prose">{page}</article>
+```
+
+`docs.css` loads `@tailwindcss/typography` and tunes it to the docs colours below. Links are
+underlined. The docs components mark themselves `not-prose`, so the article styles leave them as
+they are; mark your own components in an article `not-prose` too. A class you give an element of
+the article, such as `mt-0` on a heading, wins over the article's style.
 
 ### Colours
 
@@ -257,15 +279,20 @@ own stylesheet's `:root` to restyle every component, such as the accent for a si
 | `--docs-font-heading` | the theme's sans font | Headings drawn by the components |
 
 Each is a Tailwind colour too (`text-docs-ink`, `border-docs-line`, …) for a site's own pages.
-In dark mode the components keep these light colours.
+In dark mode the components keep these light colours, and so does the article text. A site with a
+`.dark` theme must paint `bg-docs-page` behind the article, or the dark page background leaves its
+text unreadable.
 
 ### Links
 
 The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
 component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
-and navigating loads the page.
+and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path or a
+hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes nowhere,
+and `navigate` ignores it.
 
 ```tsx
+import type { ReactNode } from 'react';
 import { DocsRouterProvider } from '@dashworthy/ui-react/docs';
 import type { DocsLinkProps } from '@dashworthy/ui-react/docs';
 import { Link, useNavigate } from 'react-router';
@@ -276,7 +303,7 @@ function Docs({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   return (
-    <DocsRouterProvider Link={RouterLink} navigate={(href) => navigate(href)}>
+    <DocsRouterProvider Link={RouterLink} navigate={navigate}>
       {children}
     </DocsRouterProvider>
   );
