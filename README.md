@@ -326,19 +326,19 @@ It takes a `RunSequence`: `participants` and `messages`.
 
 | `SequenceMessage` | |
 | --- | --- |
-| `id`, `label` | |
+| `id`, `label` | Ids are meant to be unique; of two messages with one id (a number and its string being one), the first is drawn. |
 | `from`, `to` | Participants' ids; the same id twice for a message a participant sends itself, drawn as a loop. |
 | `kind` | `call` (the default) or `reply`. |
 | `replyTo` | The call a reply answers: a screen reader hears how long after its call it came. |
 | `at` | When it was sent. Rows are drawn in this order; one with no `at` stays after the message before it. |
 | `status` | `done` by default. `failed` is crossed, `needs-person` amber, and a live status ticks. |
-| `frames` | The frames round it, outermost first: `{ id, kind: 'parallel' \| 'loop' \| 'retry', label? }`. Adjacent messages that share a frame's `id` are boxed together. |
+| `frames` | The frames round it, outermost first: `{ id, kind: 'parallel' \| 'loop' \| 'retry', label? }`. Adjacent messages that share a frame's `id` are boxed together. A message is drawn in its first 8, with a "+N frames" tag for the rest. |
 | `detail` | One line more: a command's output, a transition's reason. |
 
 | Prop | |
 | --- | --- |
 | `sequence` | The `RunSequence`. |
-| `onSelect` | Called with a message when its row is clicked, or on Enter or Space. Without it, rows are not selectable. |
+| `onSelect` | Called with a message when its row is clicked, or on Enter or Space on its select button. Without it, rows are not selectable. |
 | `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject on a message waiting on a person. |
 | `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one. |
@@ -347,7 +347,12 @@ It takes a `RunSequence`: `participants` and `messages`.
 | `label` | The diagram's accessible name; `Sequence` by default. |
 
 - **Participants left out.** A message that names an id no participant has still gets its two
-  ends: a dashed column, named by the id, at the end.
+  ends, in one dashed Unknown column at the end that every such id shares; its words name each id.
+- **Size.** What the diagram draws grows with what it shows, not with what the host sends: the
+  lifelines are one layer behind the rows, the columns stop at 24 (the rest fold into one dashed
+  "N more" column), the rows at 2,000 with a "Show 2,000 more" button, and a message draws at most
+  8 frames. Frames that cross without nesting each take a depth of their own, the eighth at most.
+  A tick of the viewer's clock draws only the live rows again.
 - **Screen readers.** The rows are an ordered list of the messages in words, such as "Verify to
   check-links, call: npm run links. 2:07:51 PM, 6m 38s in. Failed: exit code 1. In parallel: Verify
   branches." The arrows, lifelines and frames are hidden from it. A legend under the diagram keys
@@ -363,11 +368,17 @@ It takes a `RunSequence`: `participants` and `messages`.
   message shows no length, and without `timeZone` the times of day are written in UTC, until the
   page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's zone.
 - **Keyboard.** Without `onSelect`, Tab reaches the diagram, and the arrow keys scroll it. With
-  `onSelect`, the rows are a list box and one Tab stop: Down and Up move through the rows, Home and
-  End go to the first and last, Enter or Space selects, and Tab goes on to the rows' buttons. A
-  focused row, or the diagram, has an outline of its own, apart from the selected row's background.
-- **Colour.** A running message's line is drawn in `--info-line`, which stands 3:1 or more against
-  the background in both themes, and pulses no fainter than that.
+  `onSelect`, each row has a select button, named by the row's words and `aria-current` when
+  selected, beside the row's own buttons. The select buttons are one Tab stop: Down and Up move
+  through the rows, Home and End go to the first and last, Enter or Space selects, and Tab goes on
+  to the rows' buttons. When an answer or a steer moves a message on and its button goes, focus goes
+  back to the row. A focused row, or the diagram, has an outline of its own, inside the row, apart
+  from the selected row's ring of `--primary` outside it.
+- **Colour.** Every line, arrowhead, cross and frame stands 3:1 or more against the background, and
+  every text 4.5:1, in both themes. A running message's line is drawn in `--info-line`, and pulses
+  no fainter than 3:1; a failed one in `--destructive-foreground`; one waiting on a person in the
+  warning amber mixed 70% with the foreground, as the theme's amber is under 3:1 on a light page;
+  and one stopped or not started with a thin muted line, not by fading it.
 
 To map a run: a transition is a call from one stage to the next, labelled with its route; a
 command run is a call to its command, answered by a reply with its result; a gate is a
