@@ -1,7 +1,7 @@
 import { composeStory } from '@storybook/react-vite';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { cleanup, screen } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { userEvent, within } from 'storybook/test';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -26,6 +26,17 @@ function SaveButton() {
             {saved ? 'Saved' : 'Save'}
         </button>
     );
+}
+
+/** Says done once a promise it starts on mount resolves, as a story that loads its data does. */
+function Loader() {
+    const [text, setText] = useState('loading');
+
+    useEffect(() => {
+        void Promise.resolve().then(() => setText('done'));
+    }, []);
+
+    return <p>{text}</p>;
 }
 
 const meta = { title: 'Test/Counter', component: Counter } satisfies Meta<typeof Counter>;
@@ -67,6 +78,16 @@ it('lets a play function wait for a later update', async () => {
     await renderStory(composeStory(SavedLater, saveMeta));
 
     expect(screen.getByRole('button')).toHaveTextContent('Saved');
+    expect(error).not.toHaveBeenCalled();
+});
+
+it('renders a story with no play that updates after mount without an act warning', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await renderStory(composeStory({}, { title: 'Test/Loader', component: Loader }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByRole('paragraph')).toHaveTextContent('done');
     expect(error).not.toHaveBeenCalled();
 });
 

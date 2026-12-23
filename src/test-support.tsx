@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { getConfig, render } from '@testing-library/react';
+import { act, getConfig, render } from '@testing-library/react';
 import type { ComponentType, ReactNode } from 'react';
 import { vi } from 'vitest';
 import type { Mock } from 'vitest';
@@ -90,7 +90,9 @@ export type ComposedStory = ComponentType & {
  * `vi.useFakeTimers({ shouldAdvanceTime: true })`: the wrapper waits on a
  * `setTimeout`, which it advances only under Jest's fake timers, so under
  * Vitest's it never returns. A story with no play skips the wrapper, so it
- * renders under any timers.
+ * renders under any timers; it gets an empty async `act` instead, so an
+ * update it makes just after mount, as a story that loads its data does,
+ * lands inside act and logs no warning.
  */
 export async function renderStory(Story: ComposedStory) {
     const result = render(<Story />);
@@ -100,6 +102,8 @@ export async function renderStory(Story: ComposedStory) {
         await getConfig().asyncWrapper(async () => {
             await play({ canvasElement: result.container });
         });
+    } else {
+        await act(async () => {});
     }
 
     return result;
