@@ -6,12 +6,13 @@
 //   NODE_AUTH_TOKEN=<a token with write:packages> node scripts/release.mjs --tag next        a pre-release
 //   NODE_AUTH_TOKEN=<a token with write:packages> node scripts/release.mjs --first-publish   the first publish
 //
-// Run it with node, never through npm: npm run and npm exec put node_modules/.bin first on PATH,
-// where a dependency's git, docker or node would run beside the token. It refuses when npm runs
-// it, and in a clone that has node_modules. It runs git, docker and npm from PATH without any
-// node_modules folder. A fresh clone matters for git too: git runs the filter drivers,
-// core.sshCommand and credential helpers that a clone's own config names, and the release turns
-// off only fsmonitor and hooks.
+// Run it with node from the root of the clone, never through npm: npm run and npm exec put
+// node_modules/.bin first on PATH, where a dependency's git, docker or node would run beside the
+// token. It refuses when npm runs it, when it starts in any folder but the root of the clone it
+// is in, and in a clone that has node_modules. It runs git and docker in that root, and git, docker
+// and npm from PATH without any node_modules folder. A fresh clone matters for git too: git runs
+// the filter drivers, core.sshCommand and credential helpers that a clone's own config names, and
+// the release turns off only fsmonitor and hooks.
 //
 // The script runs the release guard, archives HEAD with git archive, and runs npm ci, npm test and
 // npm pack in a throwaway Docker container from a node image pinned by its digest, with no token
@@ -21,7 +22,7 @@
 // config. git runs with no token and no fsmonitor or hooks.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,13 +36,13 @@ import {
     readReleaseFiles,
     readTarball,
     ReleaseRefusal,
-    repositoryGit,
+    repositoryGitAt,
     requirePackageName,
     requireRegistry,
     runAsCommand,
     runNpm,
-    safePath,
     withoutTokens,
+    withSafePath,
 } from './release-guard.mjs';
 import { canonicalRelease } from './release-tarball.mjs';
 
@@ -124,9 +125,22 @@ function containerArguments({ source, out, user }) {
 }
 
 /**
+ * Refuses unless this process runs in the root of the clone the script is in. Started from another
+ * folder, git would read that folder's repository: its tags, its config's filter drivers, and its
+ * tree, which the container would build.
+ * @param {{ cwd: string, root: string }} folders
+ */
+export function requireCloneRoot({ cwd, root }) {
+    if (realpathSync.native(cwd) !== realpathSync.native(root)) {
+        throw new ReleaseRefusal('Run node scripts/release.mjs from the root of a fresh clone.');
+    }
+}
+
+/**
  * @param {{
  *   files: Record<string, string | Buffer>,
  *   root: string,
+ *   cwd: string,
  *   env: Env,
  *   tag: string,
  *   firstPublish: boolean,
@@ -139,7 +153,9 @@ function containerArguments({ source, out, user }) {
  * }} options
  * @returns {{ distTag: string }}
  */
-export function releaseFromMachine({ files, root, env, tag, firstPublish, git, docker, npm, user, log, write }) {
+export function releaseFromMachine({ files, root, cwd, env, tag, firstPublish, git, docker, npm, user, log, write }) {
+    requireCloneRoot({ cwd, root });
+
     if (env.npm_lifecycle_event) {
         throw new ReleaseRefusal(
             `Run node scripts/release.mjs itself, not through npm (${env.npm_lifecycle_event}), which puts node_modules/.bin first on PATH, where a dependency's git, docker or node would run beside the token.`,
@@ -158,7 +174,7 @@ export function releaseFromMachine({ files, root, env, tag, firstPublish, git, d
 
     requirePackageName(name);
 
-    const quiet = { ...withoutTokens(env), PATH: safePath(env.PATH) };
+    const quiet = withSafePath(withoutTokens(env));
 
     if (docker(['version', '--format', '{{.Server.Version}}'], quiet) !== 0) {
         throw new ReleaseRefusal('Start Docker, or install it, then run node scripts/release.mjs again, as it builds the release in a container so that no dependency runs on this machine.');
@@ -203,18 +219,23 @@ export function releaseFromMachine({ files, root, env, tag, firstPublish, git, d
 }
 
 runAsCommand(import.meta.url, () => {
-    const { firstPublish, tag } = parseReleaseArguments(process.argv.slice(2));
     const root = fileURLToPath(new URL('..', import.meta.url).href);
+    const cwd = process.cwd();
+
+    requireCloneRoot({ cwd, root });
+
+    const { firstPublish, tag } = parseReleaseArguments(process.argv.slice(2));
     const files = readReleaseFiles(root);
     const { name, version } = JSON.parse(String(files['package.json']));
     const { distTag } = releaseFromMachine({
         files,
         root,
+        cwd,
         env: process.env,
         tag,
         firstPublish,
-        git: repositoryGit,
-        docker: (args, env) => spawnSync(findExecutable('docker', env.PATH), args, { stdio: 'inherit', env }).status,
+        git: repositoryGitAt(root),
+        docker: (args, env) => spawnSync(findExecutable('docker', env.PATH), args, { cwd: root, stdio: 'inherit', env }).status,
         npm: runNpm,
         user: process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined,
         log: (message) => console.error(`release: ${message}`),

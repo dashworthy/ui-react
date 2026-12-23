@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import npa from 'npm-package-arg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -749,6 +750,27 @@ describe('gitCommand', () => {
         expect(env.PATH).toBe(['/usr/bin', '/bin'].join(delimiter));
     });
 
+    // Windows names the variable Path. process.env finds it under any case there, but a copy is a plain object.
+    it('writes PATH under one key, whatever case the environment gives it', () => {
+        expect(gitCommand(['status'], { Path: '/usr/bin' }).env).toEqual({ PATH: '/usr/bin' });
+        expect(gitCommand(['status'], { PATH: '/usr/bin', path: '/elsewhere' }).env).toEqual({ PATH: '/usr/bin' });
+    });
+
+    // git finds its repository through these before it looks at the folder it runs in.
+    it('runs git with no variable that points it at another repository', () => {
+        const { env } = gitCommand(['status'], {
+            PATH: '/bin',
+            GIT_DIR: '/other/.git',
+            GIT_WORK_TREE: '/other',
+            GIT_INDEX_FILE: '/other/.git/index',
+            GIT_OBJECT_DIRECTORY: '/other/.git/objects',
+            GIT_ALTERNATE_OBJECT_DIRECTORIES: '/other/.git/objects',
+            GIT_COMMON_DIR: '/other/.git',
+        });
+
+        expect(env).toEqual({ PATH: '/bin' });
+    });
+
     // A dependency's install script could set core.fsmonitor or a hook, which git status or git fetch would run.
     it('turns off fsmonitor and hooks for every git command', () => {
         expect(gitCommand(['status', '--porcelain'], {}).args).toEqual([
@@ -759,6 +781,66 @@ describe('gitCommand', () => {
             'status',
             '--porcelain',
         ]);
+    });
+});
+
+// The guard's own git, run as Node runs it, in a fixture checkout.
+describe('repositoryGitAt', () => {
+    const fixtureEnv = (home: string) => ({
+        PATH: process.env.PATH ?? '',
+        HOME: home,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'fixture',
+        GIT_AUTHOR_EMAIL: '',
+        GIT_COMMITTER_NAME: 'fixture',
+        GIT_COMMITTER_EMAIL: '',
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+    });
+
+    function git(cwd: string, home: string, ...args: string[]): void {
+        const result = spawnSync(findExecutable('git', process.env.PATH), ['-c', 'user.useConfigOnly=false', ...args], { cwd, env: fixtureEnv(home), encoding: 'utf8' });
+
+        expect(result.status, result.stderr).toBe(0);
+    }
+
+    it('finds git when the environment names PATH as Windows does, Path', () => {
+        const found = findExecutable('git', process.env.PATH);
+        const guard = pathToFileURL(join(__dirname, 'release-guard.mjs')).href;
+        const root = join(__dirname, '..');
+        const result = spawnSync(process.execPath, ['--input-type=module', '-e', `import { repositoryGitAt } from ${JSON.stringify(guard)}; repositoryGitAt(${JSON.stringify(root)}).tagsAtHead();`], {
+            cwd: root,
+            env: { Path: [dirname(found), '/usr/bin', '/bin'].join(delimiter), HOME: tmpdir(), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+            encoding: 'utf8',
+        });
+
+        expect(result.stderr).not.toContain('Install git');
+        expect(result.status).toBe(0);
+    });
+
+    // A clean checkout with the guard in it, started from another repository with an untracked file.
+    it('runs git in the checkout the guard is in, not in the folder it is started from', () => {
+        const home = temporary();
+        const checkout = temporary();
+        const other = temporary();
+
+        mkdirSync(join(checkout, 'scripts'));
+
+        for (const file of ['release-guard.mjs', 'release-tarball.mjs']) {
+            copyFileSync(join(__dirname, file), join(checkout, 'scripts', file));
+        }
+
+        writeFileSync(join(checkout, 'package.json'), releasedPackageJson);
+        git(checkout, home, 'init', '--quiet');
+        git(checkout, home, 'add', '-A');
+        git(checkout, home, 'commit', '--quiet', '-m', 'Fixture.');
+        git(other, home, 'init', '--quiet');
+        writeFileSync(join(other, 'untracked.txt'), 'x\n');
+
+        const result = spawnSync(process.execPath, [join(checkout, 'scripts', 'release-guard.mjs'), 'clean'], { cwd: other, env: fixtureEnv(home), encoding: 'utf8' });
+
+        expect(result.stderr).toBe('');
+        expect(result.status).toBe(0);
     });
 });
 
@@ -1278,6 +1360,15 @@ describe('checkLatestMove, the check-latest job', () => {
 
         expect(plan.move).toBe(false);
         expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A backport: GitHub sends released while its build runs, and latest never moves to it.
+    it('says latest stays, with no warning, for a version below latest that is not published yet', () => {
+        const { plan, warn, log } = check(registry({ latest: '0.3.0' }, ['0.1.9', '0.3.0']));
+
+        expect(plan.move).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+        expect(log).toHaveBeenCalledWith('Latest stays at 0.3.0, as 0.2.0 is not above it.');
     });
 
     // Its own published run may still be building it, or may have been cancelled.

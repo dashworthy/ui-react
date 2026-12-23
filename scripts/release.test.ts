@@ -48,6 +48,7 @@ function setup({
     built = tarball(manifestEntry({ ...manifest, version }), entry('package/README.md', '# ui-react\n')),
     publishExit = 0,
     root = temporary(),
+    cwd = root,
 }: {
     version?: string;
     name?: string;
@@ -61,6 +62,7 @@ function setup({
     built?: Buffer;
     publishExit?: number;
     root?: string;
+    cwd?: string;
 } = {}) {
     const calls: Call[] = [];
     const git: GitReader = {
@@ -115,6 +117,7 @@ function setup({
         releaseFromMachine({
             files: { 'package.json': `${JSON.stringify({ ...manifest, name, version }, null, 2)}\n`, 'README.md': '# ui-react\n' },
             root,
+            cwd,
             env,
             tag,
             firstPublish,
@@ -268,6 +271,24 @@ describe('releaseFromMachine, run by node scripts/release.mjs', () => {
         expect(calls.map((call) => `${call.tool} ${call.args[0]}`)).toEqual(['docker version']);
     });
 
+    // Started elsewhere, git would read the tags, the config and the tree of the folder it starts in.
+    it('refuses to run from a folder that is not the root of the clone it is in, before it runs anything', () => {
+        const { run, calls } = setup({ cwd: temporary() });
+        const refusal = refusalOf(run);
+
+        expect(refusal.message).toBe('Run node scripts/release.mjs from the root of a fresh clone.');
+        expect(calls).toEqual([]);
+    });
+
+    // Windows names the variable Path.
+    it('runs docker with PATH under one key, whatever case the environment gives it', () => {
+        const { run, calls } = setup({ env: { NODE_AUTH_TOKEN: 'write', Path: '/bin' } });
+
+        run();
+
+        expect(calls.find((call) => call.tool === 'docker')!.env).toEqual({ PATH: '/bin' });
+    });
+
     it('refuses without NODE_AUTH_TOKEN, before it runs anything', () => {
         const { run, calls } = setup({ env: { PACKAGES_READ_TOKEN: 'read' } });
 
@@ -412,8 +433,8 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
         return { root, ran, env, git };
     }
 
-    function release(root: string, env: Env) {
-        return spawnSync(process.execPath, [join(root, 'scripts', 'release.mjs')], { cwd: root, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
+    function release(root: string, env: Env, cwd = root) {
+        return spawnSync(process.execPath, [join(root, 'scripts', 'release.mjs')], { cwd, env: env as NodeJS.ProcessEnv, encoding: 'utf8' });
     }
 
     function ran(file: string): string[] {
@@ -436,6 +457,37 @@ describe.skipIf(process.platform === 'win32')('node scripts/release.mjs, as a co
         expect(result.status).toBe(1);
         expect(result.stderr).toContain('node scripts/release.mjs');
         expect(ran(log)).toEqual([]);
+    });
+
+    // A fresh clone's script, started from inside another repository: that repository's git config
+    // names a filter driver, which git status and git archive would run, beside the token.
+    it('refuses when started from another repository, and runs nothing, not even its git filters', () => {
+        const { root, ran: log, env, git } = fixture({ dockerExit: 0 });
+        const other = temporary();
+        const origin = temporary();
+        const filtered = join(dirname(log), 'filter.log');
+        const gitEnv = { ...env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: '', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: '' } as NodeJS.ProcessEnv;
+        const inOther = (...args: string[]) => expect(spawnSync(git, args, { cwd: other, env: gitEnv }).status).toBe(0);
+
+        writeFileSync(join(other, 'package.json'), packageJson);
+        writeFileSync(join(other, '.gitattributes'), '* filter=spy\n');
+        expect(spawnSync(git, ['init', '--quiet', '--bare'], { cwd: origin, env: gitEnv }).status).toBe(0);
+        inOther('init', '--quiet');
+        inOther('add', '-A');
+        inOther('-c', 'user.useConfigOnly=false', 'commit', '--quiet', '-m', 'Fixture.');
+        inOther('tag', 'v0.1.0');
+        inOther('remote', 'add', 'origin', origin);
+        inOther('push', '--quiet', 'origin', 'HEAD:refs/heads/0.x');
+        inOther('fetch', '--quiet', 'origin');
+        inOther('config', 'filter.spy.clean', `sh -c 'echo clean >> "${filtered}"; cat'`);
+        inOther('config', 'filter.spy.smudge', `sh -c 'echo smudge >> "${filtered}"; cat'`);
+
+        const result = release(root, env, other);
+
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Run node scripts/release.mjs from the root of a fresh clone.');
+        expect(ran(log)).toEqual([]);
+        expect(existsSync(filtered)).toBe(false);
     });
 
     it('runs docker from outside node_modules/.bin, though PATH names node_modules/.bin first', () => {

@@ -282,10 +282,26 @@ describe('canonicalRelease', () => {
             ["a pax size that is not the header's size", [pax({ size: '9999' }), manifestEntry(manifest)]],
             ["a pax size that is not the header's size, though both fit the archive", [manifestEntry(manifest), pax({ path: 'package/dist/a.js', size: '1' }), entry('package/dist/b.js', 'ab')]],
             ['a pax header with no entry after it', [manifestEntry(manifest), pax({ path: 'package/a.js' })]],
+            // tar splits pax records on newlines, so a newline in a value can hide a record that only tar reads.
+            ['a pax time that hides a path record that tar would read', [manifestEntry(manifest), pax({ mtime: '1\n28 path=package/binding.gyp' }), entry('package/dist/a.js', 'x')]],
+            ['a pax time that is not a number of seconds', [manifestEntry(manifest), pax({ atime: 'soon' }), entry('package/dist/a.js', 'x')]],
+            ['a negative pax time', [manifestEntry(manifest), pax({ ctime: '-1' }), entry('package/dist/a.js', 'x')]],
             ['a header that is not ustar', [manifestEntry(manifest), entry('package/a.js', 'a', '0', { magic: 'ustar  \0' })]],
             ['a file entry with a link name', [manifestEntry(manifest), entry('package/a.js', 'a', '0', { linkname: 'package/package.json' })]],
         ])('with %s', (_, entries) => {
             expectOneSentence(refusalOf(() => canonicalRelease(tarball(...entries), onlyManifest)).message);
+        });
+
+        it('refuses a pax value with a newline in it, before it reads the value', () => {
+            const refusal = refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), pax({ path: 'package/dist/a.js\n' }), entry('package/dist/b.js', 'x')), onlyManifest));
+
+            expect(refusal.message).toBe('Pack the release with npm pack, as the tarball has a pax path with a newline in it.');
+        });
+
+        it('accepts pax times in whole or decimal seconds, as tar writes them', () => {
+            const release = canonicalRelease(tarball(manifestEntry(manifest), pax({ mtime: '499162500', atime: '1.25', ctime: '0' }), entry('package/dist/a.js', 'ab')), onlyManifest);
+
+            expect(readEntries(release).map((item) => item.name)).toEqual(['package/package.json', 'package/dist/a.js']);
         });
 
         it("accepts a pax size that is the header's size", () => {

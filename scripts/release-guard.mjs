@@ -32,8 +32,9 @@
 //   node scripts/release-guard.mjs move-latest       the move-latest job, in its own checkout, with
 //                                                    NODE_AUTH_TOKEN: moves latest
 //
-// node scripts/release.mjs publishes from a machine with the same checks.
-// The checks take their git, environment and npm as arguments, so the tests need no real
+// node scripts/release.mjs publishes from a machine with the same checks. git runs in the
+// checkout above scripts/, whatever folder the guard starts in, with no variable that points it at
+// another repository. The checks take their git, environment and npm as arguments, so the tests need no real
 // repository or registry. This file and release-tarball.mjs import only Node's own modules, so
 // they run before npm ci, and in the jobs that hold the write token, which run no npm ci.
 
@@ -348,12 +349,18 @@ export function safePath(path) {
 }
 
 /**
- * The environment with PATH, whatever its case on Windows, made safe.
+ * The environment with PATH made safe, under the one key PATH. Windows names it Path: process.env
+ * finds it under any case there, but a copy of it is a plain object, which does not, and Windows
+ * finds a child's PATH under any case. On POSIX, PATH is the one that counts.
  * @param {Env} env
  * @returns {Env}
  */
-function withSafePath(env) {
-    return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, key.toUpperCase() === 'PATH' ? safePath(value) : value]));
+export function withSafePath(env) {
+    const entries = Object.entries(env);
+    const key = 'PATH' in env ? 'PATH' : entries.find(([name]) => name.toUpperCase() === 'PATH')?.[0];
+    const rest = Object.fromEntries(entries.filter(([name]) => name.toUpperCase() !== 'PATH'));
+
+    return key === undefined ? rest : { ...rest, PATH: safePath(env[key]) };
 }
 
 /**
@@ -727,9 +734,10 @@ export function publishFromCheckout({ directory, files, env, prerelease, git, ru
 
 /**
  * Whether to move latest to a version when a pre-release becomes a release. A published version
- * above latest moves it; anything else leaves it, with the reason.
+ * above latest moves it; anything else leaves it, with the reason. A version above latest that is
+ * not published yet is pending: its own published run may still be building it.
  * @param {{ version: string, registry: Registry | null }} release
- * @returns {{ move: boolean, published: boolean, reason: string }}
+ * @returns {{ move: boolean, published: boolean, pending: boolean, reason: string }} pending: above latest, or with no latest, and not published yet
  */
 export function planLatestMove({ version, registry }) {
     requireVersion(version);
@@ -738,22 +746,25 @@ export function planLatestMove({ version, registry }) {
     const latest = registry?.distTags.latest ?? null;
 
     if (isPrerelease(version)) {
-        return { move: false, published, reason: `Latest stays, as ${version} has a pre-release part.` };
+        return { move: false, published, pending: false, reason: `Latest stays, as ${version} has a pre-release part.` };
+    }
+
+    // Before the check for a published version: a backport is below latest whether or not its
+    // build has finished, and latest never moves to it.
+    if (latest !== null && compareVersions(version, latest) <= 0) {
+        return { move: false, published, pending: false, reason: `Latest stays at ${latest}, as ${version} is not above it.` };
     }
 
     if (!published) {
         return {
             move: false,
             published,
+            pending: true,
             reason: `Latest stays, as ${version} is not published yet: once it is, re-run all jobs in this run if latest is not at ${version} by then.`,
         };
     }
 
-    if (latest !== null && compareVersions(version, latest) <= 0) {
-        return { move: false, published, reason: `Latest stays at ${latest}, as ${version} is not above it.` };
-    }
-
-    return { move: true, published, reason: `Latest moves from ${latest ?? 'none'} to ${version}.` };
+    return { move: true, published, pending: false, reason: `Latest moves from ${latest ?? 'none'} to ${version}.` };
 }
 
 /**
@@ -772,7 +783,7 @@ export function checkLatestMove({ packageJson, env, git, run, log, warn }) {
 
     const plan = planLatestMove({ version, registry: readRegistry({ name, env, run, tokenVariable: 'PACKAGES_READ_TOKEN' }) });
 
-    (plan.published ? log : warn)(plan.reason);
+    (plan.pending ? warn : log)(plan.reason);
 
     return plan;
 }
@@ -864,26 +875,37 @@ export function createRepositoryGit(runGit) {
     };
 }
 
+// Variables that point git at another repository, index or object store than the folder it runs in.
+const GIT_LOCATION_VARIABLES = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR'];
+
 /**
  * git's arguments and environment: no token, no fsmonitor or hook, which a git config could name
- * to run a program whenever git status or git fetch runs, and a PATH without node_modules/.bin.
- * A git config can still name other programs: filter drivers, which git status and git archive
- * run, and core.sshCommand and credential helpers, which git fetch runs. Those are why a release
- * from a machine runs in a fresh clone.
+ * to run a program whenever git status or git fetch runs, no variable that points git elsewhere,
+ * and a PATH without node_modules/.bin. A git config can still name other programs: filter
+ * drivers, which git status and git archive run, and core.sshCommand and credential helpers,
+ * which git fetch runs. Those are why a release from a machine runs in a fresh clone.
  * @param {string[]} args
  * @param {Env} env
  */
 export function gitCommand(args, env) {
-    return { args: ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], env: withSafePath(withoutTokens(env)) };
+    const located = Object.fromEntries(Object.entries(withoutTokens(env)).filter(([key]) => !GIT_LOCATION_VARIABLES.includes(key.toUpperCase())));
+
+    return { args: ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], env: withSafePath(located) };
 }
 
-/** @type {GitReader} */
-export const repositoryGit = createRepositoryGit((args) => {
-    const command = gitCommand(args, process.env);
-    const result = spawnSync(findExecutable('git', command.env.PATH), command.args, { encoding: 'utf8', env: command.env, maxBuffer: 64 * 1024 * 1024 });
+/**
+ * git in one checkout: it runs in that folder, whatever folder this process started in.
+ * @param {string} root
+ * @returns {GitReader}
+ */
+export function repositoryGitAt(root) {
+    return createRepositoryGit((args) => {
+        const command = gitCommand(args, process.env);
+        const result = spawnSync(findExecutable('git', command.env.PATH), command.args, { cwd: root, encoding: 'utf8', env: command.env, maxBuffer: 64 * 1024 * 1024 });
 
-    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
-});
+        return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
+    });
+}
 
 /**
  * npm's command for spawnSync, which never needs a shell: npm's own script with Node when npm runs
@@ -921,7 +943,7 @@ export function runNpm(args, env, cwd) {
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? result.error?.message ?? '' };
 }
 
-// The checkout's root, above scripts/.
+// The checkout's root, above scripts/: where git runs, whatever folder the guard starts in.
 function checkoutRoot() {
     return fileURLToPath(new URL('..', import.meta.url).href);
 }
@@ -944,15 +966,16 @@ async function main(mode, directory) {
     /** @param {string} text */
     const write = (text) => void process.stderr.write(text);
     const { name, version } = JSON.parse(readPackageJson());
+    const git = repositoryGitAt(checkoutRoot());
 
     if (mode === 'prepublish') {
         refusePlainPublish();
     } else if (mode === 'registry') {
         console.log(registryOutput({ packageJson: readPackageJson(), env, run: runNpm }));
     } else if (mode === 'ci') {
-        log(`${name}@${version} would go out under ${guardRelease({ version, git: repositoryGit, env })}; the publish job chooses again.`);
+        log(`${name}@${version} would go out under ${guardRelease({ version, git, env })}; the publish job chooses again.`);
     } else if (mode === 'clean') {
-        checkWorkingTree(repositoryGit);
+        checkWorkingTree(git);
     } else if (mode === 'publish' && directory) {
         const files = readReleaseFiles(checkoutRoot());
 
@@ -960,11 +983,11 @@ async function main(mode, directory) {
 
         const prerelease = await readReleasePrerelease({ env, fetch: (url, init) => fetch(url, init) });
 
-        publishFromCheckout({ directory, files, env, prerelease, git: repositoryGit, run: runNpm, log, write });
+        publishFromCheckout({ directory, files, env, prerelease, git, run: runNpm, log, write });
     } else if (mode === 'check-latest') {
-        console.log(`move=${checkLatestMove({ packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log, warn }).move}`);
+        console.log(`move=${checkLatestMove({ packageJson: readPackageJson(), env, git, run: runNpm, log, warn }).move}`);
     } else if (mode === 'move-latest') {
-        moveLatest({ packageJson: readPackageJson(), env, git: repositoryGit, run: runNpm, log, write });
+        moveLatest({ packageJson: readPackageJson(), env, git, run: runNpm, log, write });
     } else {
         throw new Error(`Run the guard with prepublish, registry, ci, clean, publish <dir>, check-latest or move-latest, not ${mode ?? 'nothing'}.`);
     }

@@ -4,9 +4,10 @@
 //
 // The build that packed the tarball ran dependency code, so the tarball is checked before npm
 // sees it:
-// - Only files, folders and pax headers that set a path, a time, or the size the header already
-//   has are allowed: no links, no GNU long names, no global pax headers, nothing after the end of
-//   the archive.
+// - Only files, folders and pax headers that set a path, a time in seconds, or the size the
+//   header already has are allowed, with no newline in any value, which tar would read as the end
+//   of a record: no links, no GNU long names, no global pax headers, nothing after the end of the
+//   archive.
 // - Every name is a plain path under package/, each one once, whatever its case: no ./, no //, no
 //   .., so tar cannot read another package.json than the one checked here.
 // - It holds only package.json, files under dist/, src/theme.css, and a README or LICENSE. npm
@@ -27,6 +28,9 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 const BLOCK = 512;
 const MANIFEST = 'package/package.json';
 const PAX_KEYS = new Set(['path', 'mtime', 'atime', 'ctime', 'size']);
+const PAX_TIMES = new Set(['mtime', 'atime', 'ctime']);
+// Seconds since 1970, whole or decimal, as tar writes a time.
+const PAX_TIME = /^\d+(\.\d+)?$/;
 // npm packs README*, LICENSE* and LICENCE* at the root whatever "files" says; a name that ends in ~
 // or $ is a backup, which npm leaves out.
 const ROOT_DOCUMENT = /^(readme|license|licence)(\..*[^~$])?$/i;
@@ -97,7 +101,9 @@ function padding(length) {
 }
 
 /**
- * Pax records: lines of "<length> <key>=<value>\n". Only a path and times are allowed.
+ * Pax records: lines of "<length> <key>=<value>\n". Only a path, times and the size are allowed.
+ * tar splits the records on newlines, and this reader by their lengths, so a value with a newline
+ * could hide a record that only tar reads.
  * @param {Buffer} data
  * @returns {Record<string, string>}
  */
@@ -121,7 +127,17 @@ function paxRecords(data) {
             throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a pax header that sets ${JSON.stringify(key)}, not only a path or a time.`);
         }
 
-        records[key] = record.slice(equals + 1);
+        const value = record.slice(equals + 1);
+
+        if (value.includes('\n')) {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a pax ${key} with a newline in it.`);
+        }
+
+        if (PAX_TIMES.has(key) && !PAX_TIME.test(value)) {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a pax ${key} that is not a time in seconds.`);
+        }
+
+        records[key] = value;
         offset += length;
     }
 
