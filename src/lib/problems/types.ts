@@ -51,7 +51,7 @@ export type ProblemLineMarker = {
 
 /** The problems about one element, or about the whole when `target` is undefined. */
 export type ProblemGroup = {
-    /** Stable while the element has problems: `target:["<kind>","<id>"]`, or `whole`. */
+    /** Stable while the element has problems: `target:["<kind>","<id>"]`, or `whole`. A target whose id is not a string has a group of its own. */
     key: string;
     target?: ProblemTarget;
     problems: Problem[];

@@ -67,12 +67,8 @@ function firstRows(groups: readonly ProblemGroup[], limit: number): (ProblemGrou
 /** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
-const targetName = (target: ProblemTarget) => {
-    const kind = text(target.kind);
-    const label = text(target.label) ?? '';
-
-    return markHiddenCharacters(kind ? `${kind} ${label}` : label);
-};
+/** The target's kind and label, those that are text, as a screen reader names its problems: `Stage review`. */
+const targetName = (target: ProblemTarget) => markHiddenCharacters([text(target.kind), text(target.label)].filter(Boolean).join(' '));
 
 /**
  * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with

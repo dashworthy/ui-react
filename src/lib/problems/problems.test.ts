@@ -183,6 +183,18 @@ describe('groupProblems', () => {
         expect(groups.map((group) => group.problems.map((problem) => problem.message))).toEqual([['A', 'D'], ['B'], ['C']]);
     });
 
+    it('gives each target whose id is not a string a group of its own', () => {
+        const groups = groupProblems([
+            { severity: 'error', message: 'A', target: { kind: 'Stage', label: 'alpha' } as unknown as ProblemTarget },
+            { severity: 'error', message: 'B', target: { kind: 'Stage', label: 'beta' } as unknown as ProblemTarget },
+            { severity: 'error', message: 'C', target: { id: 7, kind: 'Stage', label: 'seven' } as unknown as ProblemTarget },
+            { severity: 'error', message: 'D', target: { id: 7, kind: 'Stage', label: 'seven' } as unknown as ProblemTarget },
+        ]);
+
+        expect(groups.map((group) => group.problems.map((problem) => problem.message))).toEqual([['A'], ['B'], ['C'], ['D']]);
+        expect(new Set(groups.map((group) => group.key)).size).toBe(4);
+    });
+
     it('keeps two groups apart when a colon in a kind would join their kind and id the same', () => {
         expect(
             groupProblems([

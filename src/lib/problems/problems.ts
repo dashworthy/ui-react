@@ -113,8 +113,9 @@ const targetKey = (target: ProblemTarget) => `target:${JSON.stringify([typeof ta
 export function groupProblems(problems: readonly Problem[]): ProblemGroup[] {
     const groups = new Map<string, ProblemGroup>();
 
-    for (const problem of problems) {
-        const key = problem.target ? targetKey(problem.target) : 'whole';
+    for (const [index, problem] of problems.entries()) {
+        // A target whose id is not a string cannot be matched with another, so it has a group of its own.
+        const key = !problem.target ? 'whole' : typeof problem.target.id === 'string' ? targetKey(problem.target) : `target#${index}`;
         const group = groups.get(key) ?? { key, target: problem.target, problems: [] };
 
         group.problems.push(problem);

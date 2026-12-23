@@ -200,6 +200,37 @@ describe('ProblemsList', () => {
         expect(screen.getByText(long).closest('p')).toHaveClass('min-w-0', 'break-words');
     });
 
+    it('keeps targets with no id apart, each under its own name, and gives each back when selected', async () => {
+        const onSelect = vi.fn();
+        const alpha = { kind: 'Stage', label: 'alpha' } as unknown as ProblemTarget;
+        const beta = { kind: 'Stage', label: 'beta' } as unknown as ProblemTarget;
+
+        render(
+            <ProblemsList
+                problems={[
+                    { severity: 'error', message: 'About alpha.', target: alpha },
+                    { severity: 'warning', message: 'About beta.', target: beta },
+                ]}
+                onSelect={onSelect}
+            />,
+        );
+
+        expect(screen.getByRole('list', { name: 'Stage alpha' })).toBeInTheDocument();
+        expect(screen.getByRole('list', { name: 'Stage beta' })).toBeInTheDocument();
+
+        await user().click(screen.getByRole('button', { name: 'Warning Stage beta: About beta.' }));
+
+        expect(onSelect).toHaveBeenCalledWith(beta, expect.objectContaining({ message: 'About beta.' }));
+    });
+
+    it('names a target with no label by its kind alone, never “undefined”', () => {
+        render(<ProblemsList problems={[{ severity: 'error', message: 'No label.', target: { id: 't', kind: 'Stage' } as unknown as ProblemTarget }]} onSelect={vi.fn()} />);
+
+        expect(screen.getByRole('list', { name: 'Stage' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Error Stage: No label.' })).toBeInTheDocument();
+        expect(document.body.textContent).not.toMatch(/undefined/);
+    });
+
     it('shows a target with no kind by its label alone', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
 
