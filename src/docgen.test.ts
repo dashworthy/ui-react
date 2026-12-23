@@ -13,8 +13,9 @@ type StoryModule = Record<string, StoryFn> & { default: Meta };
 type Documented = { __docgenInfo?: unknown };
 
 const stories = import.meta.glob<StoryModule>('./**/*.stories.tsx', { eager: true });
+// Every module Storybook's plugin would parse: each .ts and .tsx file but tests, type tests and stories.
 const sources = import.meta.glob<Record<string, unknown>>(
-    ['./**/*.tsx', '!./**/*.test.tsx', '!./**/*.stories.tsx'],
+    ['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./**/*.test-d.ts', '!./**/*.d.ts', '!./**/*.stories.tsx'],
     { eager: true },
 );
 
@@ -30,8 +31,9 @@ const sources = import.meta.glob<Record<string, unknown>>(
  * FindExportedDefinitionsResolver, the built-in handlers, a file system
  * importer, and no table for a file with no component. Two parts are left
  * out. Its actualNameHandler names the variable a table is attached to; here
- * a table goes to the export of its displayName. Its importer also follows
- * tsconfig paths; src imports its own files by relative path.
+ * a table goes to the export of its displayName, and a table that names no
+ * export fails the test, so no component goes unchecked. Its importer also
+ * follows tsconfig paths; src imports its own files by relative path.
  */
 function docgenOf(path: string): Documentation[] {
     const filename = resolve(__dirname, path);
@@ -52,14 +54,17 @@ function docgenOf(path: string): Documentation[] {
     }
 }
 
-/** Each exported component under src, with its props table. */
-const documented = Object.entries(sources).flatMap(([path, module]) =>
-    docgenOf(path).flatMap((documentation) => {
-        const component = documentation.displayName ? module[documentation.displayName] : undefined;
-
-        return component ? [{ path, name: documentation.displayName!, component, documentation }] : [];
-    }),
+const tables = Object.entries(sources).flatMap(([path, module]) =>
+    docgenOf(path).map((documentation) => ({
+        path,
+        name: documentation.displayName ?? '(no displayName)',
+        component: documentation.displayName ? module[documentation.displayName] : undefined,
+        documentation,
+    })),
 );
+
+/** Each exported component under src, with its props table. */
+const documented = tables.filter((table) => table.component !== undefined);
 const tableOf = new Map<unknown, Documentation>(documented.map(({ component, documentation }) => [component, documentation]));
 
 const restores: Array<() => void> = [];
@@ -83,6 +88,13 @@ function attachDocgen(component: unknown): void {
 afterEach(() => {
     restores.splice(0).reverse().forEach((restore) => restore());
     vi.restoreAllMocks();
+});
+
+it('finds the export of every props table', () => {
+    const unmatched = tables.filter((table) => table.component === undefined).map(({ path, name }) => `${name} (${path})`);
+
+    expect(tables.length).toBeGreaterThan(0);
+    expect(unmatched).toEqual([]);
 });
 
 it('parses with the react-docgen Storybook runs', () => {
