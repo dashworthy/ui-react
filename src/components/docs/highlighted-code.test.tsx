@@ -58,3 +58,18 @@ describe('HighlightedCode', () => {
         expect(container.querySelector('code')?.innerHTML).toBe('{"seq":1}');
     });
 });
+
+describe('HighlightedCode, for a line wider than its block', () => {
+    it('shows a scrollbar under the code that the reader can see, not only an overlay that shows on scroll', () => {
+        const { container } = render(<HighlightedCode code="name: change" lang="yaml" />);
+        const classes = container.querySelector('pre')?.className.split(/\s+/) ?? [];
+
+        expect(classes).toEqual(
+            expect.arrayContaining([
+                'overflow-x-auto',
+                '[&::-webkit-scrollbar]:h-2',
+                '[&::-webkit-scrollbar-thumb]:bg-slate-500',
+            ]),
+        );
+    });
+});

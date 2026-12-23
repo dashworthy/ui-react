@@ -80,6 +80,9 @@ export function HighlightedCode({
         <pre
             className={cn(
                 'overflow-x-auto font-mono text-[13px] leading-[1.75] text-slate-200',
+                // A drawn scrollbar, which stays in view: an overlay one shows only while
+                // the reader scrolls, so a line cut at the edge would look whole.
+                '[&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-500',
                 className,
             )}
         >
