@@ -20,8 +20,14 @@ import {
  * A terminal figure: an agent session drawn from a text spec (see
  * parseTerminal) in the landing page's terminal windows. Once it is in view,
  * a session of 20 lines or fewer plays in: the user's lines and the commands
- * type, and every other line appears after the one before.
+ * type, and every other line appears after the one before. A line still to
+ * come is see-through, not hidden, so a screen reader hears the whole
+ * session at once; a line that types gives it its whole text, and hides the
+ * typing from it.
  */
+
+/** A line still to come: drawn see-through, so it keeps its space and screen readers still read it. */
+const TO_COME = 'opacity-0';
 
 export type TerminalFigureProps =
     | {
@@ -105,7 +111,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                                     className={cn(
                                                         'block',
                                                         hidden(step + n) &&
-                                                            'invisible',
+                                                            TO_COME,
                                                     )}
                                                 >
                                                     <OutputLine
@@ -126,7 +132,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                             key={i}
                                             className={cn(
                                                 style.line,
-                                                hidden(step) && 'invisible',
+                                                hidden(step) && TO_COME,
                                             )}
                                         >
                                             {item.text}
@@ -168,7 +174,7 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
                                         className={cn(
                                             style.line,
                                             'flex',
-                                            state === 'hidden' && 'invisible',
+                                            state === 'hidden' && TO_COME,
                                         )}
                                     >
                                         <TerminalPrefix
