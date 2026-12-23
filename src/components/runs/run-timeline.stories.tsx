@@ -179,6 +179,72 @@ function Arriving(args: RunTimelineProps) {
 export const LiveAppend: Story = { render: (args) => <Arriving {...args} /> };
 
 /**
+ * Two gates under a running step. Add two sub-steps grows the step, and
+ * moves the gates down under a pointer aimed at one of them: their buttons
+ * take no pointer's click for half a second after a move, so the click does
+ * not land on the gate that came to stand there. What was sent shows by
+ * the button.
+ */
+function Growing(args: RunTimelineProps) {
+    const [parts, setParts] = useState(1);
+    const [sent, setSent] = useState<string[]>([]);
+    const at = (seconds: number) => new Date(now + seconds * 1_000).toISOString();
+    const run: RunTimelineStep = {
+        id: 'growing',
+        name: 'Deploy 4.2',
+        status: 'running',
+        start: at(-60),
+        children: [
+            {
+                id: 'build',
+                name: 'Build',
+                caption: 'group',
+                status: 'running',
+                start: at(-60),
+                children: Array.from({ length: parts }, (_, index) => ({
+                    id: `build/${index + 1}`,
+                    name: `Part ${index + 1}`,
+                    caption: 'command',
+                    status: 'running' as const,
+                    start: at(-59 + index),
+                    activity: 'Compiling',
+                })),
+            },
+            { id: 'staging', name: 'Staging', caption: 'gate', status: 'needs-person', start: at(-30), gate: { question: 'Deploy 4.2 to staging?' } },
+            {
+                id: 'production',
+                name: 'Production',
+                caption: 'gate',
+                status: 'needs-person',
+                start: at(-20),
+                gate: { question: 'Deploy 4.2 to production?' },
+            },
+        ],
+    };
+
+    return (
+        <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <button type="button" onClick={() => setParts((current) => current + 2)} className="rounded-md border px-2 py-1 text-foreground">
+                    Add two sub-steps
+                </button>
+                <span data-part="sent">{sent.length === 0 ? 'Nothing sent' : `Sent: ${sent.join(', ')}`}</span>
+            </div>
+            <RunTimeline
+                {...args}
+                run={run}
+                onAnswer={(step, answer) => {
+                    args.onAnswer?.(step, answer);
+                    setSent((current) => [...current, `${step.name} ${answer}`]);
+                }}
+            />
+        </div>
+    );
+}
+
+export const GatesUnderAGrowingStep: Story = { args: { onAnswer: fn() }, render: (args) => <Growing {...args} /> };
+
+/**
  * A long run, measured: how long the timeline took to draw first, and how
  * long its last update took, from Add a step to the change on screen.
  */
