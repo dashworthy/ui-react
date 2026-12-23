@@ -115,3 +115,73 @@ describe('useActionLatch', () => {
         expect(failure()).toBe('');
     });
 });
+
+/** Two gates, A and B, on one latch, each with its own Send. */
+function TwoSenders({ failure, onSend }: { failure?: string | null; onSend: (target: string) => void }) {
+    const latch = useActionLatch<string>(failure, 'run 1');
+
+    return (
+        <>
+            {['A', 'B'].map((target) => (
+                <button key={target} type="button" onClick={() => latch.send(target, 'approve', () => onSend(target))}>
+                    Send {target}
+                </button>
+            ))}
+            <output data-testid="pending">{['A', 'B'].map((target) => `${target}:${latch.pending(target) ?? ''}`).join(' ')}</output>
+            <output data-testid="failure">{latch.failure === null ? '' : `${latch.failure.target}: ${latch.failure.text}`}</output>
+        </>
+    );
+}
+
+const sendTo = (target: string) => fireEvent.click(screen.getByRole('button', { name: `Send ${target}` }));
+
+describe('useActionLatch with several targets waiting', () => {
+    /*
+     | A message does not say which send it is about. It is taken to be for
+     | the target sent to last when it came, and frees that one alone: the
+     | others still wait.
+     */
+    it('takes a failure to be for the target sent to last when it came, and frees that one alone', () => {
+        const onSend = vi.fn();
+        const { rerender } = render(<TwoSenders onSend={onSend} />);
+
+        sendTo('B');
+        sendTo('A');
+        rerender(<TwoSenders failure="Not taken." onSend={onSend} />);
+
+        expect(failure()).toBe('A: Not taken.');
+        expect(pending()).toBe('A: B:approve');
+
+        sendTo('B');
+        sendTo('A');
+
+        expect(onSend.mock.calls).toEqual([['B'], ['A'], ['A']]);
+    });
+
+    it('keeps a failure on the target it came for when another is sent after it', () => {
+        const onSend = vi.fn();
+        const { rerender } = render(<TwoSenders onSend={onSend} />);
+
+        sendTo('B');
+        rerender(<TwoSenders failure="No runner for B." onSend={onSend} />);
+        sendTo('A');
+
+        expect(failure()).toBe('B: No runner for B.');
+        expect(pending()).toBe('A:approve B:');
+    });
+
+    /* A host passes null as it sends, and its message when the send fails: the same message again counts. */
+    it('frees a target again for the same message, once the host cleared it as it sent', () => {
+        const onSend = vi.fn();
+        const { rerender } = render(<TwoSenders failure={null} onSend={onSend} />);
+
+        sendTo('A');
+        rerender(<TwoSenders failure="Busy." onSend={onSend} />);
+        sendTo('A');
+        rerender(<TwoSenders failure={null} onSend={onSend} />);
+        rerender(<TwoSenders failure="Busy." onSend={onSend} />);
+        sendTo('A');
+
+        expect(onSend.mock.calls).toEqual([['A'], ['A'], ['A']]);
+    });
+});
