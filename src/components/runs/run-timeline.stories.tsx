@@ -108,7 +108,7 @@ export const Narrow: Story = {
     args: { run: deployTimeline(now) },
     decorators: [
         (Story) => (
-            <div className="w-80 rounded-lg border p-3">
+            <div className="w-80 rounded-lg border border-solid p-3">
                 <Story />
             </div>
         ),
@@ -225,7 +225,7 @@ function Growing(args: RunTimelineProps) {
     return (
         <div className="flex flex-col gap-2">
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                <button type="button" onClick={() => setParts((current) => current + 2)} className="rounded-md border px-2 py-1 text-foreground">
+                <button type="button" onClick={() => setParts((current) => current + 2)} className="rounded-md border border-solid px-2 py-1 text-foreground">
                     Add two sub-steps
                 </button>
                 <span data-part="sent">{sent.length === 0 ? 'Nothing sent' : `Sent: ${sent.join(', ')}`}</span>
@@ -287,7 +287,7 @@ function Measured({ count, ...args }: RunTimelineProps & { count: number }) {
     return (
         <div className="flex h-[560px] flex-col gap-2">
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                <button type="button" onClick={addStep} className="rounded-md border px-2 py-1 text-foreground">
+                <button type="button" onClick={addStep} className="rounded-md border border-solid px-2 py-1 text-foreground">
                     Add a step
                 </button>
                 <span data-timing="mount">{timings.mount === null ? '' : `Drawn in ${timings.mount.toFixed(1)} ms`}</span>

@@ -47,19 +47,50 @@ describe.each(['light', 'dark'] as const)('RunTimeline’s focus in %s', (mode) 
     });
 });
 
+/*
+ | A selected step's ring and a marker's edge are box-shadows of their own,
+ | not `ring-*` utilities, which read Tailwind variables a shadow root never
+ | sets (see run-timeline-css.test.ts): 4px of the page's colour, then 2px
+ | of the primary colour, round the selected step, and 1px in the icon's
+ | colour round a filled marker.
+ */
+const SELECTED_RING = '[box-shadow:0_0_0_4px_var(--color-background),0_0_0_6px_var(--color-primary)]';
+const MARKER_EDGE = '[box-shadow:0_0_0_1px_currentColor]';
+
+describe('RunTimeline’s rings', () => {
+    it('rings the selected step with a box-shadow of its own, 4px out and 2px wide, in the primary colour', () => {
+        render(<RunTimeline run={releaseTimeline(T0)} now={T0} selectedId="collect" />);
+
+        const box = document.querySelector<HTMLElement>('[data-step-id="collect"] > div')!;
+
+        expect(box).toHaveClass(SELECTED_RING);
+        expect([...box.classList].filter((name) => name.startsWith('ring'))).toEqual([]);
+    });
+
+    it('edges a filled marker with a box-shadow of its own in its icon’s colour', () => {
+        render(<RunTimeline run={releaseTimeline(T0)} now={T0} />);
+
+        const markers = [...document.querySelectorAll<HTMLElement>('[data-part="marker"]')];
+        const filled = markers.filter((marker) => ['running', 'needs-person', 'done', 'failed'].includes(marker.dataset.status!));
+
+        expect(filled.length).toBeGreaterThan(0);
+        expect(filled.filter((marker) => !marker.classList.contains(MARKER_EDGE)).map((marker) => marker.dataset.status)).toEqual([]);
+        expect(markers.flatMap((marker) => [...marker.classList].filter((name) => name.startsWith('ring')))).toEqual([]);
+    });
+});
+
 describe('RunTimeline’s scroller', () => {
     /*
-     | A selected step's ring is 2px wide, 4px out from it. The scroller
-     | clips what it holds at its padding box, so its padding is 8px, and
-     | the whole ring shows.
+     | A selected step's ring reaches 6px out from it. The scroller clips
+     | what it holds at its padding box, so its padding is 8px, and the
+     | whole ring shows.
      */
     it('pads its scroller enough to hold a selected step’s ring', () => {
         render(<RunTimeline run={releaseTimeline(T0)} now={T0} selectedId="collect" />);
 
         const scroller = document.querySelector('[data-slot="run-timeline-scroller"]')!;
-        const ring = document.querySelector('[data-step-id="collect"] .ring-2')!;
 
-        expect(ring).toHaveClass('ring-offset-4');
+        expect(document.querySelector('[data-step-id="collect"] > div')).toHaveClass(SELECTED_RING);
         expect(scroller).toHaveClass('p-2');
         expect(scroller).not.toHaveClass('p-1');
     });

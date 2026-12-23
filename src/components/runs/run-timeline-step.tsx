@@ -132,10 +132,12 @@ function useClockText(write: (now: number | null) => string, ticking: boolean): 
 /*
  | A marker is filled in its status's colour, with its icon in the colour
  | drawn on it, at least 4.7:1 in light and dark. Where a fill is near the
- | page's own colour (amber on white, the dark fills on a dark page), a ring
- | in the icon's colour gives the marker an edge of at least 3:1. Not
- | started, waiting and stopped are outlined, dashed for the two the run
- | tree draws muted. Whole class names, so Tailwind finds them here. A
+ | page's own colour (amber on white, the dark fills on a dark page), a 1px
+ | edge in the icon's colour gives the marker an edge of at least 3:1: a
+ | box-shadow of its own, as a `ring-*` utility draws nothing in a shadow
+ | root. Not started, waiting and stopped are outlined, dashed for the two
+ | the run tree draws muted, each border with a style of its own for the
+ | same reason. Whole class names, so Tailwind finds them here. A
  | table with no prototype, read with Object.hasOwn: a status comes from a
  | host's data, and one the library does not know (`paused`, `__proto__`)
  | takes the neutral marker.
@@ -143,17 +145,17 @@ function useClockText(write: (now: number | null) => string, ticking: boolean): 
 const MARKERS: Readonly<Record<string, string>> = Object.freeze(
     Object.assign(Object.create(null) as Record<string, string>, {
         'not-started': 'border-[1.5px] border-dashed border-muted-foreground bg-background text-muted-foreground',
-        running: 'bg-info text-info-foreground ring-1 ring-current',
-        'needs-person': 'bg-warning text-warning-foreground ring-1 ring-current',
-        waiting: 'border-[1.5px] border-muted-foreground bg-secondary text-secondary-foreground',
-        done: 'bg-success text-success-foreground ring-1 ring-current',
-        failed: 'bg-destructive text-white ring-1 ring-current',
+        running: 'bg-info text-info-foreground [box-shadow:0_0_0_1px_currentColor]',
+        'needs-person': 'bg-warning text-warning-foreground [box-shadow:0_0_0_1px_currentColor]',
+        waiting: 'border-[1.5px] border-solid border-muted-foreground bg-secondary text-secondary-foreground',
+        done: 'bg-success text-success-foreground [box-shadow:0_0_0_1px_currentColor]',
+        failed: 'bg-destructive text-white [box-shadow:0_0_0_1px_currentColor]',
         stopped: 'border-[1.5px] border-dashed border-muted-foreground bg-secondary text-secondary-foreground',
     }),
 );
 
 /** The marker of a status the library does not know: outlined in the muted colour, with the neutral icon. */
-const NEUTRAL_MARKER = 'border-[1.5px] border-muted-foreground bg-background text-muted-foreground';
+const NEUTRAL_MARKER = 'border-[1.5px] border-solid border-muted-foreground bg-background text-muted-foreground';
 
 /** A step's status on the rail: its icon in a circle of its colour. Its name is in words beside it. */
 export function Marker({ status, small = false }: { status: RunStatus; small?: boolean }) {
@@ -580,7 +582,7 @@ function Gate({
 
     if (gate.waiting && !history) {
         return (
-            <div data-part="gate" data-waiting="true" className="mt-2 rounded-md border border-l-4 border-l-warning bg-warning/10 p-3 text-sm">
+            <div data-part="gate" data-waiting="true" className="mt-2 rounded-md border border-l-4 border-solid border-l-warning bg-warning/10 p-3 text-sm">
                 <p className="flex items-center gap-1.5 font-medium">
                     <HandIcon aria-hidden="true" className="size-4 shrink-0" />
                     Waiting for an answer
@@ -601,7 +603,7 @@ function Gate({
     }
 
     return (
-        <div data-part="gate" className="mt-2 rounded-md border p-3 text-sm">
+        <div data-part="gate" className="mt-2 rounded-md border border-solid p-3 text-sm">
             <Facts className="[&>p]:gap-y-1">
                 <span className="inline-flex flex-wrap items-center gap-x-1.5">
                     <AnswerBadge gate={gate} />
@@ -618,7 +620,7 @@ function Gate({
             </Facts>
             {question}
             {gate.reason ? (
-                <blockquote className="mt-1.5 border-l-2 pl-2 text-muted-foreground italic [overflow-wrap:anywhere]">
+                <blockquote className="mt-1.5 border-l-2 border-solid pl-2 text-muted-foreground italic [overflow-wrap:anywhere]">
                     <Isolated>{gate.reason}</Isolated>
                 </blockquote>
             ) : null}
@@ -739,6 +741,14 @@ export function MoreSteps({ rest, what, label, onMore }: { rest: number; what: [
     );
 }
 
+/**
+ * The selected step's ring: 4px of the page's colour, then 2px of the
+ * primary colour, as `ring-2 ring-offset-4` drew it, written as a
+ * box-shadow of its own, as a `ring-*` utility draws nothing in a shadow
+ * root.
+ */
+const SELECTED_RING = '[box-shadow:0_0_0_4px_var(--color-background),0_0_0_6px_var(--color-primary)]';
+
 export type StepItemProps = {
     entry: TimelineEntry;
     /** Whether the run has gone on from it, for the connector under it; null to draw none. */
@@ -839,7 +849,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                 className={cn(
                     'min-w-0 rounded-sm',
                     select && 'cursor-pointer',
-                    selected && 'ring-2 ring-primary ring-offset-4 ring-offset-background',
+                    selected && SELECTED_RING,
                 )}
             >
                 <div className="flex min-w-0 items-start gap-2">
