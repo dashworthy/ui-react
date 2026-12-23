@@ -16,15 +16,17 @@ function docsSources(): string[] {
 
 /**
  * outputTokens as it was first written, with lookbehind, to check the
- * rewrite colours the same; with one change made since: `waits at the gate
+ * rewrite colours the same; with two changes made since: `waits at the gate
  * plan` and `waits at gate plan` are the gate form, in which `the` and
- * `gate` are words, not stages.
+ * `gate` are words, not stages; and the answer after `loom gate`, or each
+ * choice of `approve|reject`, is an answer, not a stage.
  */
 function lookbehindTokens(text: string): Token[] {
     const part = new RegExp(
         [
             String.raw`(?<run>\br-\d{1,9}\b)`,
             String.raw`(?<key>\b[A-Za-z][\w.-]*)=(?<value>\S+)`,
+            String.raw`(?<answers>(?<=\bloom gate )[A-Za-z][\w-]*(?:\|[A-Za-z][\w-]*)*)`,
             String.raw`(?<stage>(?<=\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) )(?!(?:the )?gate(?: |$))[A-Za-z][\w-]*|(?<=· )[A-Za-z][\w-]*(?= \((?:agent|command|group)\b))`,
             String.raw`(?<good>✓|\b(?:passed|approved|done|no problems)\b)`,
             String.raw`(?<wait>\b(?:waits|waiting|[Ss]topped)\b)`,
@@ -46,6 +48,10 @@ function lookbehindTokens(text: string): Token[] {
 
         if (groups.key !== undefined) {
             tokens.push({ text: groups.key, colour: 'key' }, { text: '=', colour: 'output' }, { text: groups.value ?? '', colour: 'value' });
+        } else if (groups.answers !== undefined) {
+            groups.answers.split('|').forEach((answer, n) => {
+                tokens.push(...(n > 0 ? [{ text: '|', colour: 'output' } as const] : []), { text: answer, colour: 'subcommand' });
+            });
         } else {
             const colour = (['run', 'stage', 'good', 'wait', 'bad', 'number'] as const).find((name) => groups[name] !== undefined);
             tokens.push({ text: match[0], colour: colour ?? 'output' });
@@ -75,7 +81,7 @@ function randomLines(count: number): string[] {
         'gate', 'at', 'the', 'waits', 'waiting', 'to', 'reach', 'Stopped', 'stopped', '·', '(agent)', '(command)',
         '(group)', '(later)', 'r-12', 'r-0001', 'r-12x', 'plan', 'build-it', 'ship.v2', 'state=waiting', 'a.b-c=1',
         '=x', 'k=', 'passed', 'approved', 'done', 'no problems', 'failed', 'timeout', 'lost', '✓', '2.5s', '30ms',
-        '12', '7h', 'gateway', 'agate', 'plan,', 'plan;', '(agent),', '-', '.',
+        '12', '7h', 'gateway', 'agate', 'plan,', 'plan;', '(agent),', '-', '.', 'loom', 'approve|reject', 'approve|r-12',
     ];
     let seed = 7;
     const random = () => {
@@ -130,6 +136,23 @@ describe('outputTokens', () => {
             expect(tokens.map((token) => token.text).join('')).toBe(line);
         }
 
+        // A number or a run id inside the word does not make a key of the rest of it.
+        for (const line of [`${'a'.repeat(70)}-5-key=1`, `x-${'a'.repeat(70)}.r-1.key=1`]) {
+            const tokens = outputTokens(line);
+
+            expect(tokens.filter((token) => token.colour === 'key' || token.colour === 'value'), line).toEqual([]);
+            expect(tokens.map((token) => token.text).join('')).toBe(line);
+        }
+
+        // But a key may begin right after a run id, where no key could begin.
+        expect(outputTokens('r-12.state=waiting')).toEqual([
+            { text: 'r-12', colour: 'run' },
+            { text: '.', colour: 'output' },
+            { text: 'state', colour: 'key' },
+            { text: '=', colour: 'output' },
+            { text: 'waiting', colour: 'value' },
+        ]);
+
         expect(outputTokens('a.b-c=1 --max-retries=3')).toEqual([
             { text: 'a.b-c', colour: 'key' },
             { text: '=', colour: 'output' },
@@ -139,6 +162,36 @@ describe('outputTokens', () => {
             { text: '=', colour: 'output' },
             { text: '3', colour: 'value' },
         ]);
+    });
+
+    it('colours each answer of `loom gate`, as in approve|reject, the same, and none as a stage', () => {
+        expect(outputTokens('a person answers it in a terminal: loom gate approve|reject r-0001 --reason <text>')).toEqual([
+            { text: 'a person answers it in a terminal: loom gate ', colour: 'output' },
+            { text: 'approve', colour: 'subcommand' },
+            { text: '|', colour: 'output' },
+            { text: 'reject', colour: 'subcommand' },
+            { text: ' ', colour: 'output' },
+            { text: 'r-0001', colour: 'run' },
+            { text: ' --reason <text>', colour: 'output' },
+        ]);
+
+        for (const [line, answers] of [
+            ['loom gate approve|reject|retry r-12', ['approve', 'reject', 'retry']],
+            ['loom gate approve r-0001', ['approve']],
+            ['loom gate reject r-0001 --reason "not yet"', ['reject']],
+        ] as const) {
+            const tokens = outputTokens(line);
+
+            expect(tokens.filter((token) => token.colour === 'stage'), line).toEqual([]);
+            expect(tokens.filter((token) => token.colour === 'subcommand'), line).toEqual(answers.map((text) => ({ text, colour: 'subcommand' })));
+        }
+
+        // A run id after `loom gate` is a run id; a gate's name after `gate` alone is still a stage.
+        expect(outputTokens('loom gate r-0001')).toEqual([
+            { text: 'loom gate ', colour: 'output' },
+            { text: 'r-0001', colour: 'run' },
+        ]);
+        expect(outputTokens('! Stopped at gate plan-ok.')).toContainEqual({ text: 'plan-ok', colour: 'stage' });
     });
 
     it('draws a JSON line of 9 million characters as plain output, not overflowing the stack', () => {
@@ -180,6 +233,9 @@ describe('outputTokens', () => {
             'Stopped at gate: plan failed after 30s timeout',
             'gate r-12x and gate 12',
             'no problems · lint (agent) lost',
+            'loom gate approve|reject r-0001 --reason <text>',
+            'loom gate r-12 approve; loom gate approve|r-12x',
+            'r-12.state=waiting',
         ];
 
         for (const line of lines) {
@@ -197,6 +253,7 @@ describe('outputTokens', () => {
         ['`gate a ` repeated, a stage name every 7 characters', 'gate a '.repeat(4000)],
         ['a list of 1,700 stages', '· a (agent) '.repeat(1700)],
         ['a dashed word of 20,000 characters with no =', 'a-'.repeat(10_000)],
+        ['a dotted word of 800,000 characters with numbers and run ids in it, then =', `${`${'a'.repeat(70)}-5.r-1-`.repeat(10_390)}key=1`],
     ])('colours a line of %s in linear time', (_, line) => {
         let tokens: Token[] = [];
 

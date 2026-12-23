@@ -9,12 +9,16 @@ import type { AnchorHTMLAttributes, ComponentType, ReactNode } from 'react';
  *
  * Only web pages are followed: an http or https URL, a path, a query or a
  * hash. Any other href, such as javascript: or data:, draws as inert text
- * and never reaches the host. And only a page of this site, an href with no
- * origin of its own, reaches the host's link and navigate: a client-side
- * router such as Inertia's fetches the page it is given, with the reader's
- * tokens, and draws what comes back. A page of another site, including a
- * `//host` href that looks like a path, is a plain <a href>, and navigate
- * loads it with location.assign.
+ * and never reaches the host. And only a page of this site, a path, a query
+ * or a hash, reaches the host's link and navigate: a client-side router such
+ * as Inertia's fetches the page it is given, with the reader's tokens, and
+ * draws what comes back. An href with an origin or a scheme of its own is
+ * another site's page, even one that looks like a path: `//host`, `/\host`,
+ * or `http:host`, which an https page reads as http://host. So is an href
+ * that is a page of this site only with the white space around it, such as
+ * `\u3000javascript:…`, which a host that trims it would read as another
+ * scheme. Another site's page is a plain <a href>, and navigate loads it
+ * with location.assign. The host gets the href as it was given.
  */
 
 /** The props a docs link gets: an anchor's, with `href` always set. */
@@ -33,8 +37,13 @@ export type DocsRouter = {
     navigate: (href: string) => void;
 };
 
-/** Two fixed bases a relative href is read against: no other origin is either. */
-const BASES = ['http://docs.invalid/', 'http://other.invalid/'] as const;
+/**
+ * Two fixed bases a relative href is read against: no other origin is
+ * either, and their schemes differ, so an href with a scheme, such as
+ * `http:host`, which is a path only on a page of the same scheme, keeps the
+ * origin of no more than one of them.
+ */
+const BASES = ['http://docs.invalid/', 'https://other.invalid/'] as const;
 
 /** The origin an href resolves to from a base, or null if it does not parse. */
 function originFrom(href: string, base: string): { protocol: string; origin: string } | null {
@@ -63,11 +72,31 @@ function isWebPage(href: string): boolean {
 
 /**
  * Whether an href is a page of this site: one that keeps the origin of
- * whatever base it is read against, so a path, a query or a hash. `//host`,
- * `/\host` and `\\host` name another origin, as does any absolute URL.
+ * whatever base it is read against, http or https, so a path, a query or a
+ * hash. `//host`, `/\host` and `\\host` name another origin, as does any
+ * absolute URL, and so does `http:host` on an https page.
  */
 function isOnSite(href: string): boolean {
     return BASES.every((base) => originFrom(href, base)?.origin === new URL(base).origin);
+}
+
+/**
+ * Whether the host may have an href: a page of this site, both as it is and
+ * with the white space around it trimmed. The URL parser keeps a non-ASCII
+ * space, such as U+3000 or U+FEFF, as part of a path, but
+ * String.prototype.trim() takes it off, and a host that trims the href
+ * would read what is left.
+ */
+function isForHost(href: string): boolean {
+    return isOnSite(href) && isOnSite(href.trim());
+}
+
+/**
+ * An anchor's props without any whose name is `href` in another case, such as
+ * `HREF`: the DOM reads it as the href, which the checks here never saw.
+ */
+function withoutHref<Props extends object>(props: Props): Props {
+    return Object.fromEntries(Object.entries(props).filter(([name]) => name.toLowerCase() !== 'href')) as Props;
 }
 
 /** Loads a page in the window, as a plain link does. */
@@ -86,7 +115,7 @@ function toWebPages(navigate: ((href: string) => void) | null): (href: string) =
             return;
         }
 
-        if (navigate !== null && isOnSite(href)) {
+        if (navigate !== null && isForHost(href)) {
             navigate(href);
         } else {
             load(href);
@@ -102,14 +131,15 @@ const HostLinkContext = createContext<ComponentType<DocsLinkProps> | null>(null)
  * draws again, with a new navigate say, never remounts the links below it.
  * It reads the host's link from context.
  */
-function RouterLink({ href, ...props }: DocsLinkProps) {
+function RouterLink({ href, ...rest }: DocsLinkProps) {
     const HostLink = useContext(HostLinkContext);
+    const props = withoutHref(rest);
 
     if (!isWebPage(href)) {
         return <a {...props} />;
     }
 
-    if (HostLink === null || !isOnSite(href)) {
+    if (HostLink === null || !isForHost(href)) {
         return <a href={href} {...props} />;
     }
 

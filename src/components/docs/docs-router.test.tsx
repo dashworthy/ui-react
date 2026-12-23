@@ -286,7 +286,23 @@ describe('an href on another site', () => {
         );
     }
 
-    const offSite = ['https://evil.example', '//evil.example/x', '/\\evil.example/x', '\\\\evil.example/x', '\\/evil.example', 'https://example.com/docs/gates'];
+    const offSite = [
+        'https://evil.example',
+        '//evil.example/x',
+        '/\\evil.example/x',
+        '\\\\evil.example/x',
+        '\\/evil.example',
+        'https://example.com/docs/gates',
+        // A scheme with no //: a path on a page of the same scheme, another site on a page of the other.
+        'http:evil.example/x',
+        'http:/evil.example/x',
+        'http:\\evil.example/x',
+        'HTTP:\\\\evil.example/x',
+        ' http:evil.example',
+        'ht\ttp:evil.example',
+        'https:evil.example',
+        'http:127.0.0.1:8080/x',
+    ];
     const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
 
     it.each(offSite)("never hands %j to the host's link: DocsLink and the router's Link draw a plain link", (href) => {
@@ -333,6 +349,163 @@ describe('an href on another site', () => {
 
         expect(navigate).not.toHaveBeenCalled();
         expect(assign).toHaveBeenCalledWith(href);
+    });
+});
+
+describe('an href with a scheme and no //', () => {
+    it.each([
+        ['http:evil.example/x', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        ['http:/evil.example/x', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        ['http:\\evil.example/x', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        ['HTTP:\\\\evil.example/x', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        [' http:evil.example', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        ['ht\ttp:evil.example', 'https://docs.example.com/docs/runs', 'http://evil.example'],
+        ['http:127.0.0.1:8080/x', 'https://docs.example.com/docs/runs', 'http://127.0.0.1:8080'],
+        ['https:evil.example', 'http://docs.example.com/docs/runs', 'https://evil.example'],
+    ])('reads %j on %s as a page of %s, another site', (href, page, origin) => {
+        expect(new URL(href, page).origin).toBe(origin);
+    });
+});
+
+describe('an href that is a page of this site only with the white space around it', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    /** A link drawn with useDocsRouter().Link. */
+    function RouterLink({ href }: { href: string }) {
+        const { Link } = useDocsRouter();
+
+        return (
+            <Link href={href} className="text-docs-accent">
+                Router
+            </Link>
+        );
+    }
+
+    // A browser reads each as a path, but String.prototype.trim() takes off the white space before it.
+    const padded = [
+        '　javascript:alert(1)',
+        '﻿javascript:alert(1)',
+        ' javascript:alert(1)',
+        ' javascript:alert(1)',
+        '　//evil.example/x',
+        ' https://evil.example/x',
+    ];
+    const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
+
+    it.each(padded)("never hands %j to the host's link: DocsLink and the router's Link draw a plain link", (href) => {
+        const Link = hostLink();
+
+        render(
+            <DocsRouterProvider Link={Link} navigate={vi.fn()}>
+                <DocsLink href={href}>Docs</DocsLink>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+
+        for (const name of ['Docs', 'Router']) {
+            expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+            expect(screen.getByRole('link', { name })).not.toHaveAttribute('data-router');
+        }
+    });
+
+    it.each(padded)("never hands %j to the host's link in a server render", (href) => {
+        const Link = hostLink();
+        const html = renderToStaticMarkup(
+            <DocsRouterProvider Link={Link}>
+                <RouterLink href={href} />
+            </DocsRouterProvider>,
+        );
+
+        expect(Link).not.toHaveBeenCalled();
+        expect(html).toBe(`<a href="${href}" class="text-docs-accent">Router</a>`);
+    });
+
+    it.each(padded)("never hands %j to the host's navigate: it loads it as a plain link would", async (href) => {
+        const assign = vi.fn();
+        const navigate = vi.fn();
+        vi.stubGlobal('location', { href: 'https://docs.example.com/docs/runs', assign });
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <Go to={href} />
+            </DocsRouterProvider>,
+        );
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(navigate).not.toHaveBeenCalled();
+        expect(assign).toHaveBeenCalledWith(href);
+    });
+
+    it.each(['/docs/runs ', ' /docs/runs', '　/docs/runs　'])("still hands %j, a page of this site either way, to the host", async (href) => {
+        const Link = hostLink();
+        const navigate = vi.fn();
+
+        render(
+            <DocsRouterProvider Link={Link} navigate={navigate}>
+                <DocsLink href={href}>Docs</DocsLink>
+                <Go to={href} />
+            </DocsRouterProvider>,
+        );
+        await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+
+        expect(screen.getByRole('link', { name: 'Docs' })).toHaveAttribute('data-router', 'host');
+        expect(navigate).toHaveBeenCalledWith(href);
+    });
+});
+
+describe('an href prop in another case, such as HREF', () => {
+    /** A link drawn with useDocsRouter().Link, with props a caller spread onto it. */
+    function RouterLink({ href, extra }: { href: string; extra: Partial<DocsLinkProps> }) {
+        const { Link } = useDocsRouter();
+
+        return (
+            <Link href={href} {...extra}>
+                Router
+            </Link>
+        );
+    }
+
+    const hostLink = () => vi.fn(({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href} data-router="host">{children}</a>);
+    const cases = ['HREF', 'Href', 'hReF'].flatMap((name) =>
+        ['/docs/runs', 'https://example.com/docs', 'javascript:alert(1)'].map((href) => [name, href] as const),
+    );
+
+    it.each(cases)('drops %s beside href %j: it never reaches the page, with or without a host link', (name, href) => {
+        // Typed as a link's props, as a caller that spreads a spec's keys would have it.
+        const extra = { [name]: 'javascript:alert(2)' } as unknown as Partial<DocsLinkProps>;
+        const Link = hostLink();
+        const links = (
+            <>
+                <DocsLink href={href} {...extra}>
+                    Docs
+                </DocsLink>
+                <RouterLink href={href} extra={extra} />
+            </>
+        );
+        const tree = (
+            <>
+                {links}
+                <DocsRouterProvider Link={Link}>{links}</DocsRouterProvider>
+            </>
+        );
+        const { container } = render(tree);
+
+        expect(container.querySelectorAll('a')).toHaveLength(4);
+
+        for (const anchor of Array.from(container.querySelectorAll('a'))) {
+            expect(anchor.getAttribute('href') ?? '').not.toContain('alert(2)');
+        }
+
+        expect(container.innerHTML).not.toContain('alert(2)');
+        expect(renderToStaticMarkup(tree)).not.toContain('alert(2)');
+
+        for (const [props] of Link.mock.calls) {
+            expect(Object.keys(props).filter((key) => key.toLowerCase() === 'href')).toEqual(['href']);
+        }
     });
 });
 

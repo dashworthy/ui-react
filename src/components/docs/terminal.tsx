@@ -87,9 +87,11 @@ export function TerminalPrefix({
 /**
  * The window: a dark box with three dots and a centred title, painted from
  * the --docs-terminal and --docs-terminal-bar tokens, on screen and in print.
- * A docs block puts its tabs after the dots and its Copy button at the right.
- * It is a named group, not a landmark, and `not-prose`, so an article's
- * styles leave it alone.
+ * A docs block puts its tabs after the dots and its Copy button at the right;
+ * the title then sits between them, in the room they leave, and is cut short
+ * with an ellipsis on a narrow screen rather than drawn over them. It is a
+ * named group, not a landmark, and `not-prose`, so an article's styles leave
+ * it alone.
  */
 export function TerminalWindow({
     title,
@@ -107,6 +109,8 @@ export function TerminalWindow({
     className?: string;
     children: ReactNode;
 }) {
+    const inFlow = Boolean(tabs || actions);
+
     return (
         <div
             role="group"
@@ -122,18 +126,21 @@ export function TerminalWindow({
             <div
                 className={cn(
                     'relative flex items-center gap-2 border-b border-white/[.06] bg-docs-terminal-bar px-3.5',
-                    tabs || actions ? 'py-1.5' : 'py-3',
+                    inFlow ? 'py-1.5' : 'py-3',
                 )}
             >
                 <span className="size-3 flex-none rounded-full bg-[#ff5f57]" />
                 <span className="size-3 flex-none rounded-full bg-[#febc2e]" />
                 <span className="size-3 flex-none rounded-full bg-[#28c840]" />
-                {title && (
+                {title && !inFlow && (
                     <span className="pointer-events-none absolute inset-x-0 text-center text-xs text-zinc-400">
                         {title}
                     </span>
                 )}
                 {tabs && <div className="relative ml-2 min-w-0">{tabs}</div>}
+                {title && inFlow && (
+                    <span className="min-w-0 flex-1 truncate text-center text-xs text-zinc-400">{title}</span>
+                )}
                 {actions && (
                     <div className="relative ml-auto flex-none">{actions}</div>
                 )}
@@ -206,12 +213,13 @@ export function paint(tokens: readonly Token[]): ReactNode[] {
 
 /*
  * The parts of an output line that get a colour of their own, in order of
- * precedence: a run id, a key=value pair, a stage name, then status words
- * and numbers. A stage name is known by the words before it, which would
- * take lookbehind to match here, and Safari before 16.4 cannot load a
- * pattern with lookbehind; so stageStarts finds stage names apart, and
- * outputTokens takes whichever part starts first. A key is at most 64
- * characters: an unbounded one is quadratic on a long dashed word with no =.
+ * precedence: a run id, a key=value pair, a stage name or the answer to a
+ * gate, then status words and numbers. A stage name or an answer is known by
+ * the words before it, which would take lookbehind to match here, and Safari
+ * before 16.4 cannot load a pattern with lookbehind; so namedParts finds
+ * them apart, and outputTokens takes whichever part starts first. A key is
+ * at most 64 characters: an unbounded one is quadratic on a long dashed word
+ * with no =.
  */
 const OUTPUT_PART = new RegExp(
     [
@@ -228,9 +236,18 @@ const OUTPUT_PART = new RegExp(
 /** The words that name a stage after them, such as `waiting at plan`, ending where the name starts. */
 const BEFORE_STAGE = /\b(?:waits at|waiting at|at the gate|at gate|the gate|gate|to reach|reach) $/;
 /**
- * How much of the line before a stage name BEFORE_STAGE reads: more than its
- * longest words, `at the gate `, and the character before them, so it
- * matches as on the whole line, but in a time that does not grow with it.
+ * The command that answers a gate, ending where its answer starts: in
+ * `loom gate approve|reject r-0001`, the word after `gate` is the answer, or
+ * a choice of answers, and names no stage.
+ */
+const BEFORE_ANSWER = /\bloom gate $/;
+/** An answer, or answers to choose from with `|` between them: `approve|reject`. */
+const ANSWERS = /^[A-Za-z][\w-]*(?:\|[A-Za-z][\w-]*)*/;
+/**
+ * How much of the line before a stage name or an answer BEFORE_STAGE and
+ * BEFORE_ANSWER read: more than their longest words, `at the gate `, and the
+ * character before them, so they match as on the whole line, but in a time
+ * that does not grow with it.
  */
 const BEFORE_STAGE_READS = 16;
 const STAGE_NAME = /^[A-Za-z][\w-]*/;
@@ -242,9 +259,24 @@ const GATE_FORM = /^(?:the )?gate(?: |$)/;
 /** A stage in a list of them, after a `· `: `· review (agent)`. */
 const LISTED_STAGE = /^[A-Za-z][\w-]*(?= \((?:agent|command|group)\b)/;
 
-/** Where each stage name of a line starts, and the name, in order. */
-function stageStarts(text: string): { start: number; name: string }[] {
-    const stages: { start: number; name: string }[] = [];
+/** A part of a line known by the words before it: where it starts, its text and its tokens. */
+interface NamedPart {
+    readonly start: number;
+    readonly text: string;
+    readonly tokens: readonly Token[];
+}
+
+/** The answers after `loom gate`: each the same colour, as the shell blocks colour them, with the `|` between them plain. */
+function answerTokens(answers: string): Token[] {
+    return answers.split('|').flatMap((answer, n): Token[] => [
+        ...(n > 0 ? [{ text: '|', colour: 'output' as const }] : []),
+        { text: answer, colour: 'subcommand' },
+    ]);
+}
+
+/** The stage names and the answers to a gate in a line, in order. */
+function namedParts(text: string): NamedPart[] {
+    const parts: NamedPart[] = [];
 
     for (let start = 1; start < text.length; start += 1) {
         if (text[start - 1] !== ' ') {
@@ -253,6 +285,17 @@ function stageStarts(text: string): { start: number; name: string }[] {
 
         const before = text.slice(Math.max(0, start - BEFORE_STAGE_READS), start);
         const rest = text.slice(start);
+
+        if (BEFORE_ANSWER.test(before)) {
+            const answers = ANSWERS.exec(rest)?.[0];
+
+            if (answers !== undefined) {
+                parts.push({ start, text: answers, tokens: answerTokens(answers) });
+            }
+
+            continue;
+        }
+
         const name = BEFORE_STAGE.test(before)
             ? GATE_FORM.test(rest)
                 ? undefined
@@ -262,11 +305,11 @@ function stageStarts(text: string): { start: number; name: string }[] {
               : undefined;
 
         if (name !== undefined) {
-            stages.push({ start, name });
+            parts.push({ start, text: name, tokens: [{ text: name, colour: 'stage' }] });
         }
     }
 
-    return stages;
+    return parts;
 }
 
 // A JSON string, number or literal, or a piece of punctuation.
@@ -364,20 +407,39 @@ function isJsonLine(text: string): boolean {
 }
 
 /**
- * Whether a key match at `start` is the end of a longer dotted or dashed
- * word, such as `a.b.….key=1` past the 64 characters a key may have: a key
- * could have begun earlier in the word, at a letter after a non-word
- * character. Reads back no further than `from`, where the line's last token
- * ended, so a line is read once.
+ * Follows a line as its tokens are pushed, to tell whether a key match is the
+ * end of a longer dotted or dashed word, such as `a.b.….key=1` past the 64
+ * characters a key may have: a key could have begun earlier in the word, at a
+ * letter after a non-word character, and taken it all. It keeps where the
+ * earliest such key begins in the `[\w.-]` word the line has reached, even
+ * with a number or a run id pushed in the word since. A key never begins
+ * where a run id does, which comes first, nor inside a token, which a key
+ * would have had to begin before. It reads each character once.
  */
-function keyIsCut(text: string, start: number, from: number): boolean {
-    for (let at = start - 1; at >= from && /[\w.-]/.test(text[at]); at -= 1) {
-        if (/[A-Za-z]/.test(text[at]) && (at === 0 || !/\w/.test(text[at - 1]))) {
-            return true;
-        }
-    }
+function keyStarts(text: string) {
+    let keyFrom = -1;
 
-    return false;
+    const canBeginKey = (at: number) => /[A-Za-z]/.test(text[at]) && (at === 0 || !/\w/.test(text[at - 1]));
+
+    /** Reads text from `from` to `to`: between tokens if `between`, else a token, where only its first character may begin a key, if `keyFirst`. */
+    const read = (from: number, to: number, between: boolean, keyFirst: boolean) => {
+        for (let at = from; at < to; at += 1) {
+            if (!/[\w.-]/.test(text[at])) {
+                keyFrom = -1;
+            } else if (keyFrom === -1 && (between || (keyFirst && at === from)) && canBeginKey(at)) {
+                keyFrom = at;
+            }
+        }
+    };
+
+    return {
+        /** Text between tokens. */
+        between: (from: number, to: number) => read(from, to, true, true),
+        /** A token; a key is tried before it at its start unless it is a run id. */
+        token: (from: number, to: number, keyFirst: boolean) => read(from, to, false, keyFirst),
+        /** Whether a key that matches at `start`, once the text before it is read, could have begun earlier in its word. */
+        isCut: (start: number) => keyFrom !== -1 && keyFrom < start,
+    };
 }
 
 /** An output line as tokens: error lines (`loom: …`, `error`, `FAIL`) rose; a JSON line as JSON; run ids, names, values and status words coloured. */
@@ -391,20 +453,21 @@ export function outputTokens(text: string): Token[] {
     }
 
     const tokens: Token[] = [];
-    const stages = stageStarts(text);
+    const parts = namedParts(text);
+    const keys = keyStarts(text);
     let next = 0;
     let match: RegExpExecArray | null = null;
     let searched = false;
     let at = 0;
 
     for (;;) {
-        while (next < stages.length && stages[next].start < at) {
+        while (next < parts.length && parts[next].start < at) {
             next += 1;
         }
 
         // A match that starts at or after `at` is the one a search from `at`
         // would find, so the line is searched again only once `at` passes
-        // it: searching from every stage name is quadratic.
+        // it: searching from every stage name or answer is quadratic.
         if (!searched || (match !== null && match.index < at)) {
             OUTPUT_PART.lastIndex = at;
             match = OUTPUT_PART.exec(text);
@@ -412,23 +475,25 @@ export function outputTokens(text: string): Token[] {
         }
 
         const groups = match?.groups ?? {};
-        const stage = next < stages.length ? stages[next] : undefined;
-        // A stage name takes precedence over all but a run id or key=value starting where it does.
-        const stageFirst =
-            stage !== undefined &&
+        const part = next < parts.length ? parts[next] : undefined;
+        // A stage name or an answer takes precedence over all but a run id or key=value starting where it does.
+        const partFirst =
+            part !== undefined &&
             (match === null ||
-                stage.start < match.index ||
-                (stage.start === match.index &&
+                part.start < match.index ||
+                (part.start === match.index &&
                     groups.run === undefined &&
                     groups.key === undefined));
 
-        if (stageFirst) {
-            if (stage.start > at) {
-                tokens.push({ text: text.slice(at, stage.start), colour: 'output' });
+        if (partFirst) {
+            if (part.start > at) {
+                tokens.push({ text: text.slice(at, part.start), colour: 'output' });
+                keys.between(at, part.start);
             }
 
-            tokens.push({ text: stage.name, colour: 'stage' });
-            at = stage.start + stage.name.length;
+            tokens.push(...part.tokens);
+            keys.token(part.start, part.start + part.text.length, true);
+            at = part.start + part.text.length;
 
             continue;
         }
@@ -441,9 +506,14 @@ export function outputTokens(text: string): Token[] {
 
         if (start > at) {
             tokens.push({ text: text.slice(at, start), colour: 'output' });
+            keys.between(at, start);
         }
 
-        if (groups.key !== undefined && keyIsCut(text, start, at)) {
+        const cut = groups.key !== undefined && keys.isCut(start);
+
+        keys.token(start, start + match[0].length, groups.run === undefined);
+
+        if (cut) {
             tokens.push({ text: match[0], colour: 'output' });
         } else if (groups.key !== undefined) {
             tokens.push(

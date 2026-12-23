@@ -316,11 +316,21 @@ and navigating loads the page. Only web pages are followed: an `http` or `https`
 query or a hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes
 nowhere and never reaches your link component, and `navigate` ignores it.
 
-Only a page of your site, an href with no origin of its own (a path, a query or a hash), reaches
-your link component and your `navigate`. A client-side router such as Inertia's fetches the page it
-is given, with the reader's tokens, so it must never get another site's URL. A link to another site,
-including a `//host` href that looks like a path, draws as a plain `<a href>`, and `navigate` loads
-it with `location.assign`. Write links to your own pages as paths, not as full URLs. This holds for
+Only a page of your site, an href with no scheme or host of its own (a path, a query or a hash),
+reaches your link component and your `navigate`, and they get the href as it was written. A
+client-side router such as Inertia's fetches the page it is given, with the reader's tokens, so it
+must never get another site's URL. Any other web page draws as a plain `<a href>`, and `navigate`
+loads it with `location.assign`. That includes:
+
+- a full URL, even one of your own site;
+- an href that looks like a path but names a host, such as `//host` or `/\host`;
+- an href with a scheme but no `//`, such as `http:host`, which an https page reads as
+  `http://host`;
+- an href that is a path only with the white space around it, such as `javascript:alert(1)` after a
+  non-ASCII space, which a router that trims the href would read as `javascript:`.
+
+Write links to your own pages as paths, not as full URLs. The link reads its address only from
+`href`: a prop with the same name in another case, such as `HREF`, is dropped. This holds for
 `DocsLink` and for the `Link` and `navigate` that `useDocsRouter()` gives back.
 
 ```tsx

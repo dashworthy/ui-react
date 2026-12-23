@@ -1,7 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { composeStories } from '@storybook/react-vite';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { choiceText, OutputLine, TerminalPrefix, TerminalWindow, typed } from './terminal';
+import * as terminalStories from './terminal.stories';
 
 /** The text a screen reader reads: without aria-hidden parts, and without invisible ones. */
 function spoken(element: Element): string {
@@ -49,6 +52,63 @@ describe('TerminalWindow', () => {
         expect(window).toHaveClass('bg-docs-terminal');
         expect(bar).toHaveClass('bg-docs-terminal-bar');
         expect([window, bar].map((element) => element.className).join(' ')).not.toMatch(/bg-\[#/);
+    });
+
+    it('centres its title over the whole bar when it has no tabs or actions', () => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal">
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        expect(screen.getByText('zsh')).toHaveClass('absolute', 'inset-x-0', 'text-center');
+    });
+
+    it.each([
+        ['tabs', { tabs: <span>npm</span> }],
+        ['actions', { actions: <button type="button">Copy</button> }],
+        ['tabs and actions', { tabs: <span>npm</span>, actions: <button type="button">Copy</button> }],
+    ])('puts its title in the flow, after the tabs, where it shortens to fit, when it has %s', (_, parts) => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal" {...parts}>
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        const title = screen.getByText('zsh');
+
+        // In the flow, it takes the room the tabs and actions leave, so it never draws over them.
+        expect(title).toHaveClass('min-w-0', 'flex-1', 'truncate', 'text-center');
+        expect(title).not.toHaveClass('absolute');
+
+        if ('tabs' in parts) {
+            expect(screen.getByText('npm').compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        }
+    });
+});
+
+describe('the WithTabsAndActions story', () => {
+    it('shows the selected tab\'s command, in a panel the selected tab labels and every tab controls', async () => {
+        const { WithTabsAndActions } = composeStories(terminalStories);
+
+        render(<WithTabsAndActions />);
+
+        const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
+
+        for (const [n, command] of ['npm i @dashworthy/ui-react', 'pnpm add @dashworthy/ui-react', 'yarn add @dashworthy/ui-react'].entries()) {
+            await userEvent.click(tabs[n]);
+
+            const panel = screen.getByRole('tabpanel');
+
+            expect(tabs[n]).toHaveAttribute('aria-selected', 'true');
+            expect(panel).toHaveAttribute('aria-labelledby', tabs[n].id);
+            expect(panel).toHaveAccessibleName(tabs[n].textContent ?? '');
+            expect(panel).toHaveTextContent(command);
+
+            for (const tab of tabs) {
+                expect(tab).toHaveAttribute('aria-controls', panel.id);
+            }
+        }
     });
 });
 

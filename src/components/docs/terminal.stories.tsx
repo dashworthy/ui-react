@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
+import type { ComponentProps, KeyboardEvent } from 'react';
 
 import { docsPage, docsStoryParameters } from './docs-story';
 import {
@@ -52,34 +52,42 @@ export const Default: Story = {};
 
 export const Untitled: Story = { args: { title: null } };
 
+/** The package managers the tabs offer, each with its install command. */
+const INSTALLS = [
+    { name: 'npm', verb: 'i' },
+    { name: 'pnpm', verb: 'add' },
+    { name: 'yarn', verb: 'add' },
+] as const;
+
 /**
  * Tabs such as a code block's: the selected one has white text, a sky
  * underline (3:1 or more on the bar) and `aria-selected`; the arrow keys move
- * between them.
+ * between them. Each controls the panel below the bar, which the selected
+ * one labels.
  */
-function PackageTabs() {
-    const names = ['npm', 'pnpm', 'yarn'];
-    const [selected, setSelected] = useState(0);
+function PackageTabs({ id, selected, onSelect }: { id: string; selected: number; onSelect: (n: number) => void }) {
     const move = (event: KeyboardEvent<HTMLButtonElement>) => {
         const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
 
         if (step !== 0) {
-            const next = (selected + step + names.length) % names.length;
-            setSelected(next);
+            const next = (selected + step + INSTALLS.length) % INSTALLS.length;
+            onSelect(next);
             (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
         }
     };
 
     return (
         <div role="tablist" aria-label="Package manager" className="flex gap-3">
-            {names.map((name, n) => (
+            {INSTALLS.map(({ name }, n) => (
                 <button
                     key={name}
+                    id={`${id}-tab-${n}`}
                     type="button"
                     role="tab"
                     aria-selected={n === selected}
+                    aria-controls={`${id}-panel`}
                     tabIndex={n === selected ? 0 : -1}
-                    onClick={() => setSelected(n)}
+                    onClick={() => onSelect(n)}
                     onKeyDown={move}
                     className={
                         n === selected
@@ -94,20 +102,47 @@ function PackageTabs() {
     );
 }
 
+/** A window whose tabs choose the package manager, and whose panel shows its install command. */
+function InstallWindow(props: ComponentProps<typeof TerminalWindow>) {
+    const id = useId();
+    const [selected, setSelected] = useState(0);
+    const { name, verb } = INSTALLS[selected];
+
+    return (
+        <TerminalWindow {...props} tabs={<PackageTabs id={id} selected={selected} onSelect={setSelected} />}>
+            <pre
+                id={`${id}-panel`}
+                role="tabpanel"
+                aria-labelledby={`${id}-tab-${selected}`}
+                tabIndex={0}
+                className="px-4 py-3 font-mono text-[13px] leading-[1.75] outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-inset"
+            >
+                <span className="block">
+                    <TerminalPrefix className={TERMINAL_TOKEN_CLASSES.prompt}>$ </TerminalPrefix>
+                    <span className={TERMINAL_TOKEN_CLASSES.name}>{name}</span>{' '}
+                    <span className={TERMINAL_TOKEN_CLASSES.subcommand}>{verb}</span>{' '}
+                    <span className={TERMINAL_TOKEN_CLASSES.plain}>@dashworthy/ui-react</span>
+                </span>
+            </pre>
+        </TerminalWindow>
+    );
+}
+
 /**
  * A docs block puts its tabs after the dots and its actions, such as Copy, at
- * the right. The window has no tabs of its own: it draws the ones it is
- * given, and the block that owns them marks the selected one, as here.
+ * the right, and the title between them. The window has no tabs of its own:
+ * it draws the ones it is given, and the block that owns them marks the
+ * selected one and shows its panel, as here.
  */
 export const WithTabsAndActions: Story = {
     args: {
-        tabs: <PackageTabs />,
         actions: (
             <button type="button" className="h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300">
                 Copy
             </button>
         ),
     },
+    render: (args) => <InstallWindow {...args} />,
 };
 
 /** Each line kind with its prefix, hidden from screen readers, and a prompt box whose ❯ marks the chosen answer. */
