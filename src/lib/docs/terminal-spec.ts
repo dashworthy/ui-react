@@ -61,7 +61,8 @@ function readChoice(line: string): { chosen: boolean; label: string } | null {
  * agent, `! ` a stop, `you $ ` the person), `? ` a question whose numbered
  * choices follow (`❯` marks the one chosen, else the first), a line that
  * starts with `\` is output without it, and any other line is printed as it
- * is. Line endings may be `\r\n`. Null when the spec has no lines. It reads
+ * is. Line endings may be `\r\n`. Null when the spec has no lines, though
+ * it may have `window:` lines. It reads
  * each line once, by index, so its time grows with the spec's length.
  */
 export function parseTerminal(code: string): TerminalSpec | null {
@@ -132,5 +133,5 @@ export function parseTerminal(code: string): TerminalSpec | null {
         }
     }
 
-    return windows.length === 0 ? null : { caption, windows };
+    return windows.some((window) => window.items.length > 0) ? { caption, windows } : null;
 }

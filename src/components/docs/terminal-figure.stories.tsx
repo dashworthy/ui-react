@@ -107,9 +107,22 @@ export const OutputThatLooksLikeMarks: Story = {
     },
 };
 
-/** A spec with no lines, only a caption, is shown as it is. */
+/**
+ * A spec with a caption and a window but no lines does not parse: it is
+ * shown as it is, as plain text, as a site shows any other code. The story
+ * says so above it.
+ */
 export const DoesNotParse: Story = {
     args: {
-        source: 'caption: fig. 2 — the run stops at the gate',
+        source: ['caption: fig. 2 — the run stops at the gate', 'window: agent — my-app'].join('\n'),
     },
+    render: (args) => (
+        <>
+            <p className="mb-3 text-[14px] text-docs-body">
+                This spec has a caption and a window but no lines, so it does not parse. It is shown as it is, as
+                plain text.
+            </p>
+            <TerminalFigure {...args} />
+        </>
+    ),
 };
