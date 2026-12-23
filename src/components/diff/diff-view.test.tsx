@@ -139,7 +139,9 @@ describe('DiffView', () => {
         expect(document.activeElement).toHaveAttribute('tabindex', '-1');
         expect(document.activeElement).toHaveTextContent('line 1');
         expect(document.activeElement?.tagName).toBe('TR');
+        // Tailwind's outline-none sets the outline style to none, so the outline needs its style back to show.
         expect(document.activeElement?.className).toContain('focus-visible:outline-2');
+        expect(document.activeElement?.className).toContain('focus-visible:outline-solid');
     });
 
     it('colours an unchanged line as it reads in the new version, in both layouts', async () => {

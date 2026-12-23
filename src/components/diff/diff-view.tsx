@@ -187,9 +187,12 @@ export function DiffView({
         setExpanded({ for: folded, ids: new Set(expandedIds).add(id) });
         setFocusLine(first);
     };
-    /** Makes the row of the line to focus reachable by script, focuses it as it appears, and shows its focus. */
+    /**
+     * Makes the row of the line to focus reachable by script, focuses it as it appears, and shows its focus.
+     * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
+     */
     const focusProps = (target: boolean, className?: string) => ({
-        className: cn(className, target && 'outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'),
+        className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'),
         ...(target ? { tabIndex: -1, ref: focusRow } : {}),
     });
 
