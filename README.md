@@ -1518,7 +1518,8 @@ take its lane again, so the graph is only as tall as the most branches running a
   item.
 - **Many items.** At most 2,000 items are drawn, the latest first, as the run tree draws at most
   2,000 cards. "Show N more items" draws the next 2,000 back in time, tells a screen reader how many
-  it added, and takes focus to the first of them. A tick draws again only what is live: its items,
+  it added (and how many of them have not started), and takes focus to the first of them drawn, or
+  keeps it on the graph when none can be drawn, as when they have not started. A tick draws again only what is live: its items,
   and the lines that grow into now. The rest are placed by time through CSS variables, so only
   the window's variables change.
 - **Phones and narrow boxes.** The graph keeps a width of 36rem and scrolls sideways in its own

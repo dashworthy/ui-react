@@ -726,7 +726,7 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
             runId,
             seeded: started || (same && was.seeded),
             forks: same ? new Map([...was.forks, ...forks]) : forks,
-            ended: same && !started ? was.ended : ended,
+            ended: ended || (same && !started && was.ended),
         };
 
         if (gathered.current.runId !== runId) {
@@ -863,7 +863,9 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
 
         focusAfterMore.current = more;
         setView((current) => ({ ...current, shown: current.shown + ITEM_BUDGET }));
-        setTold(`${count(more.length, 'earlier item')} shown.`);
+        const queued = more.filter((key) => base.get(key) === null).length;
+
+        setTold(queued === 0 ? `${count(more.length, 'earlier item')} shown.` : `${count(more.length, 'more item')} shown, ${queued.toLocaleString('en-US')} of them not started yet.`);
     };
 
     useLayoutEffect(() => {
@@ -878,9 +880,8 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
         const added = new Set(more);
         const first = keyRows.flat().find((one) => added.has(one.item.key));
 
-        if (first) {
-            moveTo(first.item.key);
-        }
+        /* None of them drawn (an item not started yet is listed, not drawn): keep focus in the graph, on its tab stop. */
+        moveTo(first?.item.key ?? tabStop ?? undefined);
     });
 
     /* The track of the item focused, while focus is in the graph, and of the item selected, drawn strong. */
