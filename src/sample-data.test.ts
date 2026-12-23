@@ -183,6 +183,16 @@ const LABELS = [
     'Warning Stage',
     'Node Start',
     'Edge Start',
+    // The run tree's labels, each the tree's own word and a sample stage's name, or a sample region and month
+    'Fold Draft', // run-tree.test.tsx, run-tree-renders.test.tsx: a fold button's name
+    'Unfold Draft', // run-tree.test.tsx: a fold button's name
+    'Fold Verify', // run-tree.test.tsx, run-tree.stories.tsx: a fold button's name
+    'Unfold Verify', // run-tree.test.tsx, run-tree.stories.tsx: a fold button's name
+    'Fold Release', // run-tree.test.tsx: a fold button's name
+    'Unfold Build', // run-tree.test.tsx: a fold button's name
+    'Stop Sign', // run-tree.test.tsx: the Stop button of a stage named Sign-off
+    'From Dec', // run-tree.test.tsx: a time's title, from a date in December
+    'North America', // run-fixtures.ts: a region in a sample gate's question
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
