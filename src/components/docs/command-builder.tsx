@@ -5,9 +5,14 @@ import { useId, useState } from 'react';
 import {
     allArgs,
     allOptions,
+    argNote,
+    argProblem,
     commandLine,
     emptyForm,
     fieldNote,
+    filledArgs,
+    formOf,
+    own,
     problems,
     requiredOptions,
     stateOf,
@@ -21,6 +26,7 @@ import type {
     Value,
     ValueCheck,
 } from '../../lib/docs/command-usage';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { CopyButton } from './code-block';
 import type { CommandCardOption } from './command-card';
@@ -34,18 +40,39 @@ import { TerminalWindow } from './terminal';
  * ticked, with the options it needs; an option that those rule out turns off
  * and says why. The command line follows each change, and Copy turns on when
  * nothing is missing.
+ *
+ * A field that is off stays in the tab order, marked aria-disabled and
+ * described by why it is off, and takes no change. Every text reaches 4.5:1
+ * on white and on the docs surface.
  */
 
-const INPUT =
-    'h-9 w-full min-w-0 rounded-[2px] border border-docs-line bg-white px-2.5 font-mono text-[13px] text-docs-ink placeholder:text-slate-400 focus-visible:border-docs-accent focus-visible:outline-none aria-invalid:border-rose-400 disabled:cursor-not-allowed disabled:border-dashed disabled:bg-docs-surface disabled:placeholder:text-slate-300';
+const INPUT = cn(
+    // A border sets its own style and width: Tailwind's border reads --tw-border-style, which a shadow root never sets.
+    'h-9 w-full min-w-0 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-2.5 font-mono text-[13px] text-docs-ink placeholder:text-slate-500 aria-invalid:border-rose-700 aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-docs-surface aria-disabled:text-slate-500',
+    FOCUS.ring,
+);
 
-const CHECK =
-    'mt-[3px] size-4 flex-none accent-docs-accent disabled:cursor-not-allowed';
+const CHECK = cn(
+    'mt-[3px] size-4 flex-none accent-docs-accent aria-disabled:cursor-not-allowed',
+    FOCUS.ring,
+);
 
 const ABOUT = 'text-[13.5px] leading-[1.55] text-slate-600';
 
-const CODE =
-    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline-offset-2 hover:[&_a]:underline';
+/**
+ * Code and links in a description: links underlined at all times, as in an
+ * article, and ringed as FOCUS.ring rings a control, its classes written out
+ * for Tailwind to find.
+ */
+export const DESCRIPTION_CONTENT =
+    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent [&_a]:underline [&_a]:decoration-docs-accent/40 [&_a]:underline-offset-2 hover:[&_a]:decoration-docs-accent [&_a:focus-visible]:[outline-width:2px] [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-solid [&_a:focus-visible]:outline-docs-accent [&_a:focus-visible]:[box-shadow:0_0_0_2px_#fff]';
+
+/** The ids that describe a field, joined, or undefined when there are none. */
+function ids(...each: (string | null | undefined | false)[]): string | undefined {
+    const found = each.filter((id): id is string => typeof id === 'string' && id !== '');
+
+    return found.length > 0 ? found.join(' ') : undefined;
+}
 
 /** The description of an option, by any of the names its syntax gives it. */
 export function describeOption(
@@ -61,6 +88,11 @@ export function describeOption(
     return found?.description ?? null;
 }
 
+/**
+ * A field for one value: a list to pick from, or a box to type in. Under it
+ * goes why the value does not fit, which the field is described by; beside
+ * it, "optional" when the value can be left out.
+ */
 function ValueInput({
     id,
     value,
@@ -71,6 +103,7 @@ function ValueInput({
     about,
     clears = spec.optional,
     checks,
+    arg = false,
 }: {
     id: string;
     value: string;
@@ -82,52 +115,170 @@ function ValueInput({
     checks: Readonly<Record<string, ValueCheck>>;
     /** Whether a choice can be taken back: true for an option the command does not need. */
     clears?: boolean;
-    /** The id of the text that describes the field. */
+    /** The ids of the texts that describe the field, such as why it is off. */
     about?: string;
+    /** Whether it is an argument's value, which cannot start with `-`. */
+    arg?: boolean;
 }) {
-    const problem = valueProblem(spec.name, value.trim(), checks);
-
-    if (spec.choices) {
-        return (
-            <select
-                id={id}
-                value={value}
-                onChange={(event) => onChange(event.target.value)}
-                disabled={off}
-                aria-label={label}
-                aria-describedby={about}
-                className={INPUT}
-            >
-                {clears && <option value="">(none)</option>}
-                {!clears && value === '' && (
-                    <option value="" disabled>
-                        Choose…
-                    </option>
-                )}
-                {spec.choices.map((choice) => (
-                    <option key={choice} value={choice}>
-                        {choice}
-                    </option>
-                ))}
-            </select>
-        );
-    }
-
-    return (
+    const problem = (arg && !spec.choices ? argProblem : valueProblem)(spec.name, value.trim(), checks);
+    const optional = `${id}-optional`;
+    const wrong = `${id}-problem`;
+    const describedBy = ids(about, spec.optional && optional, problem !== null && wrong);
+    // A field that is off takes no change; it stays focusable, to say why.
+    const change = (next: string) => {
+        if (!off) {
+            onChange(next);
+        }
+    };
+    const control = spec.choices ? (
+        <select
+            id={id}
+            value={value}
+            onChange={(event) => change(event.target.value)}
+            aria-disabled={off || undefined}
+            aria-label={label}
+            aria-describedby={describedBy}
+            aria-invalid={problem !== null || undefined}
+            className={INPUT}
+        >
+            {clears && <option value="">(none)</option>}
+            {!clears && value === '' && (
+                <option value="" disabled>
+                    Choose…
+                </option>
+            )}
+            {spec.choices.map((choice) => (
+                <option key={choice} value={choice}>
+                    {choice}
+                </option>
+            ))}
+        </select>
+    ) : (
         <input
             id={id}
             type="text"
             value={value}
-            onChange={(event) => onChange(event.target.value)}
-            placeholder={`<${spec.name}>${spec.optional ? ' (optional)' : ''}`}
-            disabled={off}
+            onChange={(event) => change(event.target.value)}
+            placeholder={`<${spec.name}>`}
+            readOnly={off}
+            aria-disabled={off || undefined}
             aria-label={label}
-            aria-describedby={about}
+            aria-describedby={describedBy}
             aria-invalid={problem !== null || undefined}
             spellCheck={false}
             autoComplete="off"
             className={INPUT}
         />
+    );
+
+    return (
+        <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+                {control}
+                {spec.optional && (
+                    <span id={optional} className="flex-none text-[12px] text-slate-600">
+                        optional
+                    </span>
+                )}
+            </div>
+            {problem !== null && (
+                <p id={wrong} className="mt-1 text-[12px] text-rose-700">
+                    {problem}
+                </p>
+            )}
+        </div>
+    );
+}
+
+/**
+ * The fields of a value that may be given more than once: one for each time,
+ * a button to drop each after the first, and one to add another.
+ */
+function ValueList({
+    id,
+    name,
+    values,
+    spec,
+    off,
+    clears,
+    about,
+    after,
+    checks,
+    arg = false,
+    repeat,
+    onValue,
+    onAnother,
+    onDrop,
+}: {
+    id: (n?: number) => string;
+    /** How the fields are named, such as `--after` or `<run>`. */
+    name: string;
+    values: string[];
+    spec: Value;
+    off: boolean;
+    clears?: boolean;
+    about?: string;
+    /** What goes under the fields, before the button to add one, such as the description. */
+    after?: ReactNode;
+    checks: Readonly<Record<string, ValueCheck>>;
+    arg?: boolean;
+    repeat: boolean;
+    onValue: (index: number, value: string) => void;
+    onAnother: () => void;
+    onDrop: (index: number) => void;
+}) {
+    return (
+        <div className="flex flex-col gap-1.5">
+            {values.map((entry, n) => (
+                <div key={n} className="flex items-start gap-2">
+                    <ValueInput
+                        id={id(n)}
+                        value={entry}
+                        spec={spec}
+                        onChange={(next) => onValue(n, next)}
+                        label={n > 0 ? `${name} ${n + 1}` : name}
+                        off={off}
+                        clears={clears}
+                        about={about}
+                        checks={checks}
+                        arg={arg}
+                    />
+                    {n > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => onDrop(n)}
+                            aria-label={`Remove ${name} ${n + 1}`}
+                            className={cn(
+                                'flex size-9 flex-none items-center justify-center rounded-[2px] text-slate-500 hover:bg-docs-surface hover:text-docs-ink',
+                                FOCUS.ring,
+                            )}
+                        >
+                            <X className="size-4" aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
+            ))}
+            {after}
+            {repeat && (
+                <button
+                    type="button"
+                    onClick={() => {
+                        if (!off) {
+                            onAnother();
+                        }
+                    }}
+                    aria-disabled={off || undefined}
+                    aria-describedby={off ? about : undefined}
+                    className={cn(
+                        'inline-flex w-fit items-center gap-1 rounded-[2px] text-[12.5px] font-medium text-docs-accent hover:underline aria-disabled:cursor-not-allowed aria-disabled:text-slate-500 aria-disabled:no-underline',
+                        FOCUS.ring,
+                    )}
+                >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Another {name}
+                </button>
+            )}
+        </div>
     );
 }
 
@@ -140,7 +291,7 @@ export const OPTION_COLUMNS = 'sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]';
  */
 export function CommandPanel({ children }: { children: ReactNode }) {
     return (
-        <div className="rounded-b-[3px] border border-t-0 border-docs-line bg-white px-4 py-4 sm:px-5">
+        <div className="rounded-b-[3px] border-solid [border-width:0_1px_1px] border-docs-line bg-white px-4 py-4 sm:px-5">
             {children}
         </div>
     );
@@ -169,7 +320,7 @@ function Row({
                     htmlFor={id}
                     className={cn(
                         'font-mono text-[13.5px] font-medium',
-                        off ? 'text-slate-400' : 'text-docs-ink',
+                        off ? 'text-slate-500' : 'text-docs-ink',
                     )}
                 >
                     {name}
@@ -181,9 +332,10 @@ function Row({
                 )}
                 {note && (
                     <span
+                        id={noteId(id)}
                         className={cn(
                             'text-[12px] font-medium',
-                            off ? 'text-slate-500' : 'text-docs-accent',
+                            off ? 'text-slate-600' : 'text-docs-accent',
                         )}
                     >
                         {note}
@@ -193,6 +345,11 @@ function Row({
             <div className="min-w-0">{children}</div>
         </div>
     );
+}
+
+/** The id of the text that says why a field is off, or in. */
+function noteId(id: string): string {
+    return `${id}-note`;
 }
 
 /** An option's description, as the text beside or under its field. */
@@ -212,7 +369,7 @@ function About({
         return null;
     }
 
-    const props = { id, className: cn(ABOUT, CODE, className) };
+    const props = { id, className: cn(ABOUT, DESCRIPTION_CONTENT, className) };
 
     return htmlFor ? (
         <label htmlFor={htmlFor} {...props}>
@@ -236,6 +393,7 @@ function OptionField({
     on,
     fixed,
     off,
+    note,
     required,
     description,
     checks,
@@ -252,6 +410,8 @@ function OptionField({
     /** Whether the option is in only because the command or another option needs it. */
     fixed: boolean;
     off: boolean;
+    /** Why the option is off, or in without the reader, shown in its row. */
+    note: string | null;
     required: boolean;
     description: ReactNode;
     checks: Readonly<Record<string, ValueCheck>>;
@@ -263,6 +423,8 @@ function OptionField({
     const about = `${id()}-about`;
     const described = hasContent(description);
     const value = spec.value;
+    // Why the field is off, or in without the reader, then what it does.
+    const why = ids(note && noteId(id()), described && about);
 
     if (!value || value.optional) {
         // A box to tick, its description beside it; an optional value under both.
@@ -273,10 +435,14 @@ function OptionField({
                         id={id()}
                         type="checkbox"
                         checked={on}
-                        disabled={off || fixed}
-                        onChange={(event) => onTick(event.target.checked)}
+                        onChange={(event) => {
+                            if (!off && !fixed) {
+                                onTick(event.target.checked);
+                            }
+                        }}
+                        aria-disabled={off || fixed || undefined}
                         aria-label={spec.flag}
-                        aria-describedby={described ? about : undefined}
+                        aria-describedby={why}
                         className={CHECK}
                     />
                     <About
@@ -294,6 +460,7 @@ function OptionField({
                             onChange={(next) => onValue(0, next)}
                             label={`${spec.flag} <${value.name}>`}
                             off={off}
+                            about={ids(note && noteId(id()))}
                             checks={checks}
                         />
                     </div>
@@ -303,45 +470,21 @@ function OptionField({
     }
 
     return (
-        <div className="flex flex-col gap-1.5">
-            {values.map((entry, n) => (
-                <div key={n} className="flex items-center gap-2">
-                    <ValueInput
-                        id={id(n)}
-                        value={entry}
-                        spec={value}
-                        onChange={(next) => onValue(n, next)}
-                        label={n > 0 ? `${spec.flag} ${n + 1}` : spec.flag}
-                        off={off}
-                        clears={!required}
-                        about={described ? about : undefined}
-                        checks={checks}
-                    />
-                    {n > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => onDrop(n)}
-                            aria-label={`Remove ${spec.flag} ${n + 1}`}
-                            className="flex size-9 flex-none items-center justify-center rounded-[2px] text-slate-400 hover:bg-docs-surface hover:text-docs-ink"
-                        >
-                            <X className="size-4" aria-hidden="true" />
-                        </button>
-                    )}
-                </div>
-            ))}
-            <About id={about} description={description} />
-            {spec.repeat && (
-                <button
-                    type="button"
-                    onClick={onAnother}
-                    disabled={off}
-                    className="inline-flex w-fit items-center gap-1 text-[12.5px] font-medium text-docs-accent hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline"
-                >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    Another {spec.flag}
-                </button>
-            )}
-        </div>
+        <ValueList
+            id={id}
+            name={spec.flag}
+            values={values}
+            spec={value}
+            off={off}
+            clears={!required}
+            about={why}
+            after={<About id={about} description={description} />}
+            checks={checks}
+            repeat={spec.repeat}
+            onValue={onValue}
+            onAnother={onAnother}
+            onDrop={onDrop}
+        />
     );
 }
 
@@ -376,10 +519,14 @@ function Switch({
                 id={id}
                 type="checkbox"
                 checked={on}
-                disabled={off || fixed}
-                onChange={(event) => onTick(event.target.checked)}
+                onChange={(event) => {
+                    if (!off && !fixed) {
+                        onTick(event.target.checked);
+                    }
+                }}
+                aria-disabled={off || fixed || undefined}
                 aria-label={flag}
-                aria-describedby={hasContent(description) ? about : undefined}
+                aria-describedby={ids(note && noteId(id), hasContent(description) && about)}
                 className={CHECK}
             />
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
@@ -387,16 +534,17 @@ function Switch({
                     htmlFor={id}
                     className={cn(
                         'font-mono text-[13.5px] font-medium',
-                        off ? 'text-slate-400' : 'text-docs-ink',
+                        off ? 'text-slate-500' : 'text-docs-ink',
                     )}
                 >
                     {flag}
                 </label>
                 {note && (
                     <span
+                        id={noteId(id)}
                         className={cn(
                             'text-[12px] font-medium',
-                            off ? 'text-slate-500' : 'text-docs-accent',
+                            off ? 'text-slate-600' : 'text-docs-accent',
                         )}
                     >
                         {note}
@@ -428,7 +576,9 @@ export function CommandBuilder({
     const [form, setForm] = useState<FormState>(() => emptyForm(usage));
     const base = useId();
     const state = stateOf(usage, form);
-    const required = requiredOptions(usage, Object.keys(state.options));
+    const required = requiredOptions(usage, Object.keys(state.options), filledArgs(form));
+    // The usage line the command is built from, which says the arguments it needs.
+    const usageLine = formOf(usage, state);
     const missing = problems(usage, state, checks);
     const line = commandLine(usage, state);
     const entered =
@@ -443,7 +593,13 @@ export function CommandBuilder({
     const setValues = (flag: string, change: (values: string[]) => string[]) =>
         setForm((was) => ({
             ...was,
-            values: { ...was.values, [flag]: change(was.values[flag] ?? ['']) },
+            values: { ...was.values, [flag]: change(own(was.values, flag) ?? ['']) },
+        }));
+
+    const setArgs = (name: string, change: (values: string[]) => string[]) =>
+        setForm((was) => ({
+            ...was,
+            args: { ...was.args, [name]: change(own(was.args, name) ?? ['']) },
         }));
 
     // Untick an option with an optional value, and its value goes too.
@@ -452,7 +608,7 @@ export function CommandBuilder({
             ...was,
             ticked: { ...was.ticked, [flag]: on },
             values:
-                on || !(flag in was.values)
+                on || !Object.hasOwn(was.values, flag)
                     ? was.values
                     : { ...was.values, [flag]: [''] },
         }));
@@ -503,42 +659,54 @@ export function CommandBuilder({
                 <div className={checklist ? 'space-y-2.5' : 'space-y-4'}>
                     {allArgs(usage).map((arg) => {
                         const label = arg.word ? arg.name : `<${arg.name}>`;
+                        const status = argNote(usage, form, arg.name);
+                        const needed = usageLine.args.some(
+                            (each) => each.name === arg.name && each.required,
+                        );
+                        const id = idOf(arg.name);
 
                         return (
                             <Row
                                 key={`arg:${arg.name}`}
-                                id={idOf(arg.name)}
+                                id={id}
                                 name={label}
-                                required={arg.required}
+                                required={needed}
+                                note={status?.note}
+                                off={status !== null}
                             >
-                                <ValueInput
-                                    id={idOf(arg.name)}
-                                    value={form.args[arg.name]?.[0] ?? ''}
+                                <ValueList
+                                    id={(n = 0) => idOf(arg.name, n)}
+                                    name={label}
+                                    values={own(form.args, arg.name) ?? ['']}
                                     spec={{
                                         name: arg.name,
-                                        optional: !arg.required,
+                                        optional: !needed,
                                         choices: arg.choices,
                                     }}
-                                    onChange={(value) =>
-                                        setForm((was) => ({
-                                            ...was,
-                                            args: {
-                                                ...was.args,
-                                                [arg.name]: [value],
-                                            },
-                                        }))
-                                    }
-                                    label={label}
+                                    off={status !== null}
+                                    clears={!needed}
+                                    about={ids(status && noteId(id))}
                                     checks={checks}
+                                    arg={!arg.word}
+                                    repeat={arg.repeat}
+                                    onValue={(index, value) =>
+                                        setArgs(arg.name, (was) =>
+                                            was.map((v, n) => (n === index ? value : v)),
+                                        )
+                                    }
+                                    onAnother={() => setArgs(arg.name, (was) => [...was, ''])}
+                                    onDrop={(index) =>
+                                        setArgs(arg.name, (was) => was.filter((_, n) => n !== index))
+                                    }
                                 />
                             </Row>
                         );
                     })}
                     {allOptions(usage).map((spec) => {
-                        const values = form.values[spec.flag] ?? [''];
-                        const on = state.options[spec.flag] !== undefined;
+                        const values = own(form.values, spec.flag) ?? [''];
+                        const on = own(state.options, spec.flag) !== undefined;
                         const mine =
-                            form.ticked[spec.flag] === true ||
+                            own(form.ticked, spec.flag) === true ||
                             values.some((value) => value.trim() !== '');
                         const status = fieldNote(usage, form, spec.flag);
                         const off = status?.off === true;
@@ -579,6 +747,7 @@ export function CommandBuilder({
                                     on={on}
                                     fixed={on && !mine}
                                     off={off}
+                                    note={status?.note ?? null}
                                     required={needed}
                                     description={describeOption(
                                         options,

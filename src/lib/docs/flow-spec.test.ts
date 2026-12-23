@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseFlow } from './flow-spec';
+import { flowProblem, parseFlow, readFlow } from './flow-spec';
+import type { FlowSpec } from './flow-spec';
 
 describe('parseFlow', () => {
     it('reads routes, and makes start and end terminals', () => {
@@ -103,5 +104,73 @@ describe('parseFlow', () => {
     it('gives back null for a spec with no nodes', () => {
         expect(parseFlow('')).toBeNull();
         expect(parseFlow('caption: an empty flow\n# nothing yet')).toBeNull();
+    });
+});
+
+describe('parseFlow on a flow it cannot draw', () => {
+    it.each([
+        ['a parallel stage inside itself', 'start -> p\nparallel p { p }\np -> end'],
+        ['a parallel stage inside another, the outer first', 'start -> outer\nparallel outer { inner }\nparallel inner { x, y }'],
+        ['a parallel stage inside another, the inner first', 'start -> outer\nparallel inner { x, y }\nparallel outer { inner }'],
+        ['an empty parallel stage', 'start -> p\nparallel p { }\np -> end'],
+        ['an empty group', 'start -> plan\ngroup g { }'],
+        ['a member that is no name', 'start -> plan\ngroup g { "x", a b }'],
+        ['a branch of two parallel stages', 'parallel p { a }\nparallel q { a }'],
+        ['a parallel stage written twice', 'parallel p { a }\nparallel p { b }'],
+        ['a route from a parallel stage to its own branch', 'start -> p\nparallel p { a, b }\np -> a'],
+        ['start as a branch', 'parallel p { start, a }'],
+    ])('gives back null for %s', (_, source) => {
+        expect(parseFlow(source)).toBeNull();
+        expect(readFlow(source).problem).not.toBeNull();
+    });
+
+    it('says which line fits no statement', () => {
+        expect(readFlow('start -> build\nbuild => review')).toEqual({
+            spec: null,
+            problem: 'This line fits no statement: build => review',
+        });
+    });
+
+    it('reads lines that end in \\r\\n or \\r as lines that end in \\n', () => {
+        const flow = parseFlow('start -> plan\nplan -> end');
+
+        expect(parseFlow('start -> plan\r\nplan -> end')).toEqual(flow);
+        expect(parseFlow('start -> plan\rplan -> end')).toEqual(flow);
+    });
+
+    it('reads long hostile lines in linear time', () => {
+        const lines = [
+            `a${' '.repeat(50_000)}-`,
+            `a -> b [${'['.repeat(50_000)}`,
+            `a${' '.repeat(25_000)}"${'"'.repeat(25_000)}`,
+            `group g {${' a,'.repeat(20_000)}`,
+            `${'a'.repeat(50_000)}\u2028x`,
+        ];
+        const begun = performance.now();
+
+        for (const line of lines) {
+            expect(parseFlow(`start -> a\n${line}`)).toBeNull();
+        }
+
+        expect(performance.now() - begun).toBeLessThan(1000);
+    });
+});
+
+describe('flowProblem', () => {
+    const flow = (change: Partial<FlowSpec>): FlowSpec => ({ ...parseFlow('start -> plan\nplan -> end')!, ...change });
+
+    it('finds nothing wrong with a flow it can draw', () => {
+        expect(flowProblem(flow({}))).toBeNull();
+    });
+
+    it("checks a host's flow as it checks a spec", () => {
+        expect(flowProblem(flow({ edges: [{ from: 'plan', to: 'nowhere', loop: false }] }))).toBe(
+            'The route plan -> nowhere joins nowhere, which is not a stage',
+        );
+        expect(flowProblem(flow({ nodes: [] }))).toBe('The flow has no stages');
+        expect(flowProblem(flow({ groups: [{ name: 'g', members: ['ghost'] }] }))).toBe('ghost in g is not a stage');
+        expect(flowProblem(flow({ nodes: [...flow({}).nodes, { id: 'a b', kind: 'agent', terminal: false }] }))).toBe(
+            'a b is not a name',
+        );
     });
 });
