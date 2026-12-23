@@ -17,7 +17,7 @@ import {
     useRef,
     useState,
 } from 'react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useUiAdapter } from '../../adapter';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';
@@ -191,6 +191,17 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * row's key.
      */
     rowLabel?: (row: Row) => string;
+    /**
+     * What the body shows when the grid holds no rows and nothing narrows
+     * them, such as the page's words and its add button. Narrowing is any
+     * filter set the person or a saved view set: search text, a pressed
+     * chip, a column or floating filter, an Advanced set. While anything
+     * narrows the rows the body says "No results." as before, so the slot
+     * never says a filtered list is empty. `baseFilterSets` are the page's
+     * own scope and do not count. Never shown while the rows load, fail or
+     * are locked. Null, false or left out, "No results.".
+     */
+    empty?: ReactNode;
 };
 
 /** The row menu's items and label, which its cells read: the columns stay the same while the page's functions change. */
@@ -263,6 +274,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     quickFilter: givenQuickFilter,
     rowActions,
     rowLabel,
+    empty,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -429,6 +441,12 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         : status === 'loading' && rows.length > 0
           ? 'ready'
           : status;
+
+    // The empty slot, only when the grid counts no rows at all and nothing in the request beyond the page's base sets narrows them.
+    const emptySlot =
+        tableState.viewState.filter_sets.length > 0 || meta?.total !== 0
+            ? undefined
+            : empty;
 
     const { rowSelection, setRowSelection, selectedRows, deselect } =
         useRetainedSelection(rows as Row[], keyField);
@@ -822,6 +840,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                                     status={bodyStatus}
                                     onRetry={() => void refetch()}
                                     onRowClick={onRowClick}
+                                    empty={emptySlot}
                                 />
                             </RowMenuContext.Provider>
                         </Table>
