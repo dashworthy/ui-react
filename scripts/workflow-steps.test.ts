@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { extract as extractTar } from 'tar';
+import { extractSync as extractTar } from 'tar';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { findExecutable } from './release-guard.mjs';
@@ -541,7 +541,7 @@ function unpack(tgz: string): Record<string, string> {
     const files: Record<string, string> = {};
 
     try {
-        extractTar({ file: tgz, cwd: dir, sync: true, onReadEntry: (item) => void (files[item.path] = '') });
+        extractTar({ file: tgz, cwd: dir, onEntry: (item) => void (files[item.path] = '') });
 
         for (const path of Object.keys(files)) {
             files[path] = readFileSync(join(dir, path), 'utf8');

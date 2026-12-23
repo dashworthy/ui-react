@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { create as createTar, extract as extractTar } from 'tar';
+import { createSync as createTar, extractSync as extractTar } from 'tar';
 import { describe, expect, it } from 'vitest';
 import { canonicalRelease, expectedManifest, ReleaseRefusal } from './release-tarball.mjs';
 import { entry, gzipped, manifestEntry, packedManifest, pax, readEntries, tarball } from './tarball-fixture';
@@ -62,7 +62,7 @@ function packWithTar(files: Record<string, string>): Buffer {
         }
 
         createTar(
-            { cwd: join(dir, 'in'), prefix: 'package/', portable: true, gzip: { level: 9 }, mtime: new Date('1985-10-26T08:15:00.000Z'), sync: true, file: join(dir, 'out.tgz') },
+            { cwd: join(dir, 'in'), prefix: 'package/', portable: true, gzip: { level: 9 }, mtime: new Date('1985-10-26T08:15:00.000Z'), file: join(dir, 'out.tgz') },
             Object.keys(files),
         );
 
@@ -83,8 +83,7 @@ function unpackWithTar(tgz: Buffer): Record<string, string> {
         extractTar({
             file: join(dir, 'in.tgz'),
             cwd: join(dir, 'out'),
-            sync: true,
-            onReadEntry: (item) => {
+            onEntry: (item) => {
                 if (item.type === 'File') {
                     files[item.path] = '';
                 }
