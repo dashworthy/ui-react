@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
 import { useSettledClick } from '../../lib/runs/settled-click';
-import { plainText } from '../../lib/runs/text';
+import { dataText, nodeName, plainText } from '../../lib/runs/text';
 import type { RunAnswer, RunNode, RunSteer } from '../../lib/runs/types';
 import { Button } from '../button';
 import {
@@ -54,7 +54,7 @@ export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBac
  * nothing to open.
  */
 export function opensReason(node: RunNode, { onAnswer, onSteer }: RunCallbacks): boolean {
-    if (node.reason) {
+    if (dataText(node.reason) !== '') {
         return true;
     }
 
@@ -87,6 +87,8 @@ export function ReasonStatus({
 
     const failed = node.status === 'failed';
     const asks = node.status === 'needs-person';
+    const name = nodeName(node);
+    const reason = dataText(node.reason);
     const label = statusLabel(node.status);
     const act = (action: () => void) => {
         action();
@@ -117,12 +119,12 @@ export function ReasonStatus({
                 }}
             >
                 <DialogHeader>
-                    <DialogTitle aria-label={`${plainText(node.name)}: ${label}`}>
-                        <Isolated>{node.name}</Isolated>: {label}
+                    <DialogTitle aria-label={`${plainText(name)}: ${label}`}>
+                        <Isolated>{name}</Isolated>: {label}
                     </DialogTitle>
                     <DialogDescription className="whitespace-pre-wrap text-foreground">
-                        {node.reason ? (
-                            <Isolated>{node.reason}</Isolated>
+                        {reason ? (
+                            <Isolated>{reason}</Isolated>
                         ) : failed ? (
                             'It does not say why it failed.'
                         ) : (
@@ -153,14 +155,16 @@ export function ReasonStatus({
 /**
  * One steering button. Stop and Retry are each their own, so a Stop that
  * moves its card on goes, focus going back to `handBackFocus`, and a second
- * press of the same key does not retry what was just stopped. A pointer's
- * click counts only once the button has stood half a second where it is
- * (see `useSettledClick`), so the second click of a double click on Retry
- * does not stop what the first retried, and the second click of a double
- * click (`detail` 2 or more) never counts. After a press, Retry says
- * "Retrying…" and takes no other until its card's status or attempt
- * changes (its key does) or `failures` moves on: the host said a steer was
- * not taken.
+ * press of the same key does not retry what was just stopped. Focused, it
+ * takes the outline the card's other buttons take, 3:1 or more in both
+ * themes, as the shared `Button`'s own ring is fainter than that on a card.
+ * A pointer's click counts only once the button has stood half a second
+ * where it is (see `useSettledClick`), so the second click of a double
+ * click on Retry does not stop what the first retried, and the second
+ * click of a double click (`detail` 2 or more) never counts. After a press,
+ * Retry says "Retrying…" and takes no other until its card's status or
+ * attempt changes (its key does) or `failures` moves on: the host said a
+ * steer was not taken.
  */
 function SteerButton({
     node,
@@ -185,7 +189,7 @@ function SteerButton({
     const [sentAt, setSentAt] = useState<number | null>(null);
     const Icon = steer === 'stop' ? SquareIcon : RotateCcwIcon;
     const text = steer === 'stop' ? 'Stop' : 'Retry';
-    const name = plainText(node.name);
+    const name = plainText(nodeName(node));
     const sending = steer === 'retry' && sentAt !== null && sentAt === failures;
 
     useHandBackFocus([button], handBackFocus);
@@ -198,7 +202,7 @@ function SteerButton({
             variant="outline"
             aria-label={sending ? `Retrying ${name}…` : `${text} ${name}`}
             aria-disabled={sending || undefined}
-            className="h-7 gap-1 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
+            className="h-7 gap-1 px-2 text-xs outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground aria-disabled:cursor-progress aria-disabled:opacity-60"
             onPointerDown={settled.onPointerDown}
             onClick={(event) => {
                 if (event.detail > 1 || (steer === 'retry' && sent.current === failures) || !settled.counts(event)) {

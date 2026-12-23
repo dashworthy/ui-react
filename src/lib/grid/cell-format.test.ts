@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chipSeverity, formatDateCell } from './cell-format';
+import { chipSeverity, formatDateCell, momentMs } from './cell-format';
 
 describe('chipSeverity', () => {
     it("takes a mapped value's severity", () => {
@@ -207,5 +207,43 @@ describe('formatDateCell', () => {
         expect(formatDateCell({ toString: 'soon' }, 'datetime')).toBe(
             '{"toString":"soon"}',
         );
+    });
+});
+
+describe('momentMs', () => {
+    it('reads a moment with an offset, or none as UTC, as the cells do', () => {
+        expect(momentMs('2026-12-22T14:03:07.000000Z')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7));
+        expect(momentMs('2026-12-22 14:03:07')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7));
+        expect(momentMs('2026-12-22T09:03:07-05:00')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7));
+    });
+
+    it('reads a calendar day as its midnight in UTC', () => {
+        expect(momentMs('2026-12-22')).toBe(Date.UTC(2026, 11, 22));
+    });
+
+    it('takes epoch milliseconds and dates as they are', () => {
+        expect(momentMs(1_797_948_000_000)).toBe(1_797_948_000_000);
+        expect(momentMs(new Date(1_797_948_000_000))).toBe(1_797_948_000_000);
+    });
+
+    it('keeps the milliseconds of a fraction of a second, as Laravel can send microseconds', () => {
+        expect(momentMs('2026-12-22T14:03:07.250Z')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7, 250));
+        expect(momentMs('2026-12-22 14:03:07.123456')).toBe(Date.UTC(2026, 11, 22, 14, 3, 7, 123));
+        expect(momentMs('2026-12-22T14:03:07.5+01:00')).toBe(Date.UTC(2026, 11, 22, 13, 3, 7, 500));
+    });
+
+    it('is null for epoch milliseconds a Date cannot hold', () => {
+        expect(momentMs(8.64e15)).toBe(8.64e15);
+        expect(momentMs(8.64e15 + 1)).toBeNull();
+        expect(momentMs(-8.64e15 - 1)).toBeNull();
+    });
+
+    it('is null for what is not a moment', () => {
+        expect(momentMs('14:30')).toBeNull();
+        expect(momentMs('2026-02-30T10:00:00Z')).toBeNull();
+        expect(momentMs('soon')).toBeNull();
+        expect(momentMs(Number.NaN)).toBeNull();
+        expect(momentMs(new Date(Number.NaN))).toBeNull();
+        expect(momentMs(null)).toBeNull();
     });
 });

@@ -2,15 +2,21 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Options } from 'tsup';
 import { describe, expect, it, vi } from 'vitest';
+import { RELEASE_FILES } from '../scripts/release-tarball.mjs';
 import tsupConfig from '../tsup.config';
 
 // defineConfig returns its argument; loading the real tsup (esbuild) fails under jsdom.
 vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 
 interface Manifest {
+    private?: boolean;
     exports: Record<string, unknown>;
+    files?: string[];
+    scripts?: Record<string, string>;
+    publishConfig?: Record<string, string>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
+    peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     devDependencies?: Record<string, string>;
 }
 
@@ -18,11 +24,23 @@ const manifest = JSON.parse(
     readFileSync(resolve(__dirname, '../package.json'), 'utf8'),
 ) as Manifest;
 
+const npmrc = readFileSync(resolve(__dirname, '../.npmrc'), 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+
 describe('package manifest', () => {
     it('maps the headless entry to its built files', () => {
         expect(manifest.exports['./headless']).toEqual({
             types: './dist/headless.d.ts',
             import: './dist/headless.js',
+        });
+    });
+
+    it('maps the versions entry to its built files', () => {
+        expect(manifest.exports['./versions']).toEqual({
+            types: './dist/versions.d.ts',
+            import: './dist/versions.js',
         });
     });
 
@@ -50,6 +68,31 @@ describe('package manifest', () => {
         expect(names.filter((name) => name.startsWith('@dashworthy/'))).toEqual([]);
     });
 
+    // useEffectEvent, which the data hook, the grid and its views use, is stable only from React 19.2.
+    it.each(['react', 'react-dom'])('needs %s 19.2.0 or later', (name) => {
+        const range = manifest.peerDependencies?.[name] ?? '';
+        const lowest = /^(?:>=|\^|~)?\s*(\d+)\.(\d+)\.(\d+)$/.exec(range.trim());
+
+        expect(lowest, `${name} peer range "${range}" has one lowest version`).not.toBeNull();
+
+        const [major, minor] = lowest!.slice(1).map(Number);
+
+        expect(
+            major > 19 || (major === 19 && minor >= 2),
+            `${name} peer range "${range}" allows versions before 19.2.0`,
+        ).toBe(true);
+    });
+
+    // Only docs.css loads it, and it brings postcss-selector-parser 6.0.10 and its two audit advisories.
+    it('leaves @tailwindcss/typography to the sites that import docs.css, as an optional peer', () => {
+        const name = '@tailwindcss/typography';
+
+        expect(Object.keys(manifest.dependencies ?? {})).not.toContain(name);
+        expect(manifest.peerDependencies?.[name]).toMatch(/^\^0\.5\.\d+$/);
+        expect(manifest.peerDependenciesMeta?.[name]).toEqual({ optional: true });
+        expect(manifest.devDependencies?.[name]).toBe(manifest.peerDependencies?.[name]);
+    });
+
     it('builds every exported module from a tsup entry', () => {
         const entries = (tsupConfig as Options).entry as string[];
         const built = Object.values(manifest.exports)
@@ -57,8 +100,47 @@ describe('package manifest', () => {
             .map((target) => target.import.replace(/^\.\/dist\/(.+)\.js$/, 'src/$1.ts'));
 
         expect(built).toContain('src/headless.ts');
+        expect(built).toContain('src/versions.ts');
         expect(built).toContain('src/run-tree.ts');
         expect(built).toContain('src/run-timeline.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
+    });
+});
+
+describe('publishing', () => {
+    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read.
+    it('reads from git every file outside dist/ that "files" names, so a release can hold it', () => {
+        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path))).toEqual([]);
+    });
+
+    it('publishes to GitHub Packages', () => {
+        expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');
+    });
+
+    // npm refuses to publish a private package whatever ignore-scripts says, so a plain npm publish fails closed.
+    it('keeps "private": true, so a plain npm publish refuses', () => {
+        expect(manifest.private).toBe(true);
+    });
+
+    // npm runs prepublishOnly before it packs, so a plain npm publish stops at once with what to run instead.
+    it('refuses a plain npm publish in prepublishOnly', () => {
+        expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs prepublish');
+    });
+
+    // npm run puts node_modules/.bin first on PATH, so a dependency's git, docker or node would run
+    // beside the write token. A release from a machine is node scripts/release.mjs in a fresh clone.
+    it('has no npm script that releases', () => {
+        expect(Object.entries(manifest.scripts ?? {}).filter(([name, command]) => /release/.test(name) || /scripts\/release\.mjs/.test(command))).toEqual([]);
+    });
+
+    // The scope's registry wins over the registry setting and --registry. The release scripts also pass it on npm's command line, which publishConfig cannot override.
+    it("maps the @dashworthy scope to GitHub Packages in the repository's .npmrc", () => {
+        expect(npmrc).toContain('@dashworthy:registry=https://npm.pkg.github.com');
+    });
+
+    it('sends a token to GitHub Packages and to no other registry', () => {
+        const tokens = npmrc.filter((line) => /_authToken|_auth\b|_password/.test(line));
+
+        expect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);
     });
 });

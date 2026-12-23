@@ -4,6 +4,10 @@
   "description": "Shared React components, Tailwind theme and Storybook for dashworthy apps.",
   "license": "MIT",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dashworthy/ui-react.git"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -28,6 +32,16 @@
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js"
     },
+    "./versions": {
+      "types": "./dist/versions.d.ts",
+      "import": "./dist/versions.js"
+    },
+    "./docs": {
+      "types": "./dist/docs.d.ts",
+      "import": "./dist/docs.js"
+    },
+    "./theme.css": "./src/theme.css",
+    "./docs.css": "./src/docs.css",
     "./run-tree": {
       "types": "./dist/run-tree.d.ts",
       "import": "./dist/run-tree.js"
@@ -35,16 +49,17 @@
     "./run-timeline": {
       "types": "./dist/run-timeline.d.ts",
       "import": "./dist/run-timeline.js"
-    },
-    "./theme.css": "./src/theme.css"
+    }
   },
   "files": [
     "dist",
-    "src/theme.css"
+    "src/theme.css",
+    "src/docs.css"
   ],
   "scripts": {
     "build": "tsup",
     "prepare": "npm run build",
+    "prepublishOnly": "node scripts/release-guard.mjs prepublish",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
     "test:watch": "vitest",
@@ -53,9 +68,15 @@
     "build-storybook": "storybook build"
   },
   "peerDependencies": {
-    "react": ">=19.0.0",
-    "react-dom": ">=19.0.0",
+    "@tailwindcss/typography": "^0.5.20",
+    "react": ">=19.2.0",
+    "react-dom": ">=19.2.0",
     "tailwindcss": ">=4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tailwindcss/typography": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@radix-ui/react-avatar": "^1.1.3",
@@ -85,6 +106,8 @@
   "devDependencies": {
     "@storybook/addon-themes": "10.6.3",
     "@storybook/react-vite": "10.6.3",
+    "@tailwindcss/node": "^4.0.0",
+    "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.2",
@@ -95,13 +118,19 @@
     "@vitejs/plugin-react": "^5.2.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "jsdom": "^25.0.1",
+    "npm-package-arg": "^12.0.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "storybook": "10.6.3",
     "tailwindcss": "^4.0.0",
+    "tar": "^8.0.2",
     "tsup": "^8.3.5",
     "typescript": "^5.7.2",
     "vite": "^8.0.0",
-    "vitest": "^2.1.9"
+    "vitest": "^2.1.9",
+    "yaml": "^2.9.1"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
   }
 }

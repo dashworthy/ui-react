@@ -293,6 +293,17 @@ describe('pathBetween', () => {
         expect(pathBetween(indexRun(run), 'plan', 'nowhere')).toBeNull();
         expect(pathBetween(indexRun(run), 'nowhere', 'plan')).toBeNull();
     });
+
+    /*
+     | A view that lights a path asks for none longer than it draws: past
+     | that many steps there is no path, and the climb stops there.
+     */
+    it('has no path longer than the most steps asked for', () => {
+        expect(pathBetween(indexRun(run), 'check', 'plan', 3)).toEqual(['check', 'build', 'run', 'plan']);
+        expect(pathBetween(indexRun(run), 'check', 'plan', 2)).toBeNull();
+        expect(pathBetween(indexRun(run), 'run', 'check', 1)).toBeNull();
+        expect(pathBetween(indexRun(run), 'ship', 'ship', 0)).toEqual(['ship']);
+    });
 });
 
 /*
