@@ -1,6 +1,6 @@
 // Runs each run: step of the publish workflow as GitHub runs it, against a fixture repository: the
-// step's text from the parsed YAML, in bash --noprofile --norc -eo pipefail, with the step's env as
-// GitHub expands it. git, bash and Node are real, and so is npm for npm ci, npm test and npm pack.
+// step's text from the parsed YAML, in the shell GitHub picks from the workflow's defaults, with the
+// step's env as GitHub expands it. It refuses a workflow, job or step key that it does not model. git, bash and Node are real, and so is npm for npm ci, npm test and npm pack.
 // A stub npm stands in for the registry, and a server on this machine for GitHub's API. The uses:
 // steps are done here: checkout as a clone of the fixture's origin, upload and download as a copy.
 // No step reaches the network, and no token is real.
@@ -33,7 +33,59 @@ interface Job {
     steps: Step[];
 }
 
-const workflow = parse(readFileSync(resolve(__dirname, '../.github/workflows/publish.yml'), 'utf8')) as { jobs: Record<string, Job> };
+interface Workflow {
+    defaults?: { run?: { shell?: string } };
+    jobs: Record<string, Job>;
+}
+
+const workflow = parse(readFileSync(resolve(__dirname, '../.github/workflows/publish.yml'), 'utf8')) as Workflow;
+
+// The keys the fixture acts on, and keys that change nothing a run: step does, whose values the
+// workflow test checks: name, runs-on, timeout-minutes, permissions and concurrency. Any other key,
+// such as env, continue-on-error or working-directory, could change what a step runs or holds.
+const MODELLED = {
+    workflow: ['name', 'on', 'permissions', 'defaults', 'jobs'],
+    defaults: ['run'],
+    'defaults.run': ['shell'],
+    job: ['name', 'if', 'needs', 'runs-on', 'timeout-minutes', 'permissions', 'concurrency', 'outputs', 'steps'],
+    step: ['name', 'id', 'uses', 'with', 'run', 'env'],
+};
+
+function requireModelled(what: keyof typeof MODELLED, where: string, value: object): void {
+    const unknown = Object.keys(value).filter((key) => !MODELLED[what].includes(key));
+
+    if (unknown.length > 0) {
+        throw new Error(`The fixture does not model ${unknown.join(', ')} in ${where}.`);
+    }
+}
+
+function requireWorkflowModelled(parsed: Workflow): void {
+    requireModelled('workflow', 'the workflow', parsed);
+    requireModelled('defaults', 'the defaults', parsed.defaults ?? {});
+    requireModelled('defaults.run', 'the run defaults', parsed.defaults?.run ?? {});
+
+    for (const [name, job] of Object.entries(parsed.jobs)) {
+        requireModelled('job', name, job);
+
+        for (const step of job.steps) {
+            requireModelled('step', `${name}: ${step.name ?? step.uses}`, step);
+        }
+    }
+}
+
+// bash's options for a run: step, as GitHub picks them on Linux: bash -e {0} with no shell, and
+// bash --noprofile --norc -eo pipefail {0} with shell: bash.
+function shellOptions(shell: string | undefined): string[] {
+    if (shell === undefined) {
+        return ['-e'];
+    }
+
+    if (shell === 'bash') {
+        return ['--noprofile', '--norc', '-eo', 'pipefail'];
+    }
+
+    throw new Error(`The fixture does not model the shell ${shell}.`);
+}
 
 const TOKEN = 'fake-job-token';
 const REPOSITORY = 'dashworthy/ui-react';
@@ -331,6 +383,7 @@ class Fixture {
         const artifacts = join(dir, 'artifacts');
         const jobs: Record<string, JobResult> = {};
 
+        requireWorkflowModelled(workflow);
         mkdirSync(artifacts, { recursive: true });
         writeFileSync(this.calls, '');
         writeFileSync(this.state, JSON.stringify(event.registry));
@@ -439,7 +492,7 @@ class Fixture {
                 writeFileSync(output, '');
                 this.executed.add(`${name}: ${step.name}`);
 
-                const ran = await spawnAsync(findExecutable('bash', '/bin:/usr/bin'), ['--noprofile', '--norc', '-eo', 'pipefail', script], {
+                const ran = await spawnAsync(findExecutable('bash', '/bin:/usr/bin'), [...shellOptions(workflow.defaults?.run?.shell), script], {
                     cwd: workspace,
                     env: { ...this.baseEnv(), RUNNER_TEMP: temp, GITHUB_OUTPUT: output, ...env },
                 });
@@ -644,6 +697,24 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
             expect(check.steps.at(-1)?.stderr).toMatch(/^::warning::.*re-run all jobs in this run/m);
             expect(run.jobs['move-latest'].conclusion).toBe('skipped');
         });
+    });
+
+    it('models every key of the workflow, its jobs and its steps', () => {
+        expect(() => requireWorkflowModelled(workflow)).not.toThrow();
+        expect(() => requireWorkflowModelled({ jobs: { build: { steps: [{ name: 'Release guard', run: 'x', 'continue-on-error': true } as Step] } } })).toThrow(
+            'The fixture does not model continue-on-error in build: Release guard.',
+        );
+        expect(() => requireWorkflowModelled({ jobs: { build: { env: {}, steps: [] } as Job } })).toThrow('The fixture does not model env in build.');
+    });
+
+    // A command that fails before a pipe stops the step under shell: bash, and not without it.
+    it('runs a step in bash -e with no shell, and with pipefail under shell: bash, as GitHub does', () => {
+        const bash = findExecutable('bash', '/bin:/usr/bin');
+        const piped = (shell: string | undefined) => spawnSync(bash, [...shellOptions(shell), '-c', 'false | true'], { encoding: 'utf8' }).status;
+
+        expect(piped(undefined)).toBe(0);
+        expect(piped('bash')).toBe(1);
+        expect(() => shellOptions('sh')).toThrow();
     });
 
     it('has run every run: step in the workflow', () => {

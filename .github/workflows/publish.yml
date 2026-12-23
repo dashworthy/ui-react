@@ -38,7 +38,8 @@ name: publish
 # repository variable RELEASE_FIRST_PUBLISH is true; delete it after the first
 # publish, or the next release refuses.
 #
-# Every run: step here runs against a fixture in scripts/workflow-steps.test.ts.
+# Every run: step here runs against a fixture in scripts/workflow-steps.test.ts, which refuses a
+# key it does not model. No env at the workflow or job level: each step names what it holds.
 
 on:
   release:
@@ -46,6 +47,12 @@ on:
 
 permissions:
   contents: read
+
+# A run: step with no shell runs as bash -e, where a command that fails before a pipe does not
+# fail the step. shell: bash runs it as bash --noprofile --norc -eo pipefail.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:

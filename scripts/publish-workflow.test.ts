@@ -14,6 +14,8 @@ interface Step {
 }
 
 interface Job {
+    env?: unknown;
+    defaults?: unknown;
     if?: string;
     needs?: string | string[];
     permissions?: Record<string, string>;
@@ -26,10 +28,13 @@ interface Workflow {
     on: { release: { types: string[] } };
     permissions: Record<string, string>;
     concurrency?: unknown;
+    env?: unknown;
+    defaults?: unknown;
     jobs: Record<string, Job>;
 }
 
-const workflow = parse(readFileSync(resolve(__dirname, '../.github/workflows/publish.yml'), 'utf8')) as Workflow;
+const text = readFileSync(resolve(__dirname, '../.github/workflows/publish.yml'), 'utf8');
+const workflow = parse(text) as Workflow;
 const { build, publish } = workflow.jobs;
 const checkLatest = workflow.jobs['check-latest'];
 const moveLatest = workflow.jobs['move-latest'];
@@ -219,10 +224,47 @@ describe('the publish workflow', () => {
         }
     });
 
-    it('pins every action to a full commit SHA', () => {
+    it('pins every action to a full commit SHA, with its version in a comment', () => {
+        const lines = text.split('\n').filter((line) => /^\s*(- )?uses:/.test(line));
+
+        expect(lines).toHaveLength(Object.values(workflow.jobs).flatMap((job) => job.steps.filter((step) => step.uses)).length);
+
         for (const job of Object.values(workflow.jobs)) {
             for (const step of job.steps.filter((item) => item.uses)) {
                 expect(step.uses).toMatch(/^actions\/[\w-]+@[0-9a-f]{40}$/);
+            }
+        }
+
+        for (const line of lines) {
+            expect(line).toMatch(/uses: actions\/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+        }
+    });
+
+    // GitHub runs a step with no shell as bash -e, where a refusal piped into another command passes.
+    // shell: bash runs it as bash --noprofile --norc -eo pipefail.
+    it('runs every run: step in bash with pipefail, from the workflow defaults', () => {
+        expect(workflow.defaults).toEqual({ run: { shell: 'bash' } });
+    });
+
+    // A workflow's or a job's env reaches every step of the job, npm ci and npm test too.
+    it('sets no env at the workflow or job level, and no defaults but the shell', () => {
+        expect(workflow).not.toHaveProperty('env');
+
+        for (const [name, job] of Object.entries(workflow.jobs)) {
+            expect(job, name).not.toHaveProperty('env');
+            expect(job, name).not.toHaveProperty('defaults');
+        }
+    });
+
+    // continue-on-error would let a refused guard go on to npm ci; if, shell or working-directory
+    // would change what runs where.
+    it('gives each step only a name, an id, uses, with, run and env', () => {
+        for (const [name, job] of Object.entries(workflow.jobs)) {
+            for (const step of job.steps) {
+                expect(
+                    Object.keys(step).filter((key) => !['name', 'id', 'uses', 'with', 'run', 'env'].includes(key)),
+                    `${name}: ${step.name}`,
+                ).toEqual([]);
             }
         }
     });
