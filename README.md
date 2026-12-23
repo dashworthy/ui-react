@@ -390,10 +390,11 @@ your page's words and its add button. The grid adds no words of its own to it.
 | any, when null | An em dash |
 | any, when empty, with `meta.empty_text` | That text, muted, such as "No price" |
 
-A column's `meta.empty_text` is what its empty cells show: null, undefined or an empty string.
-The text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, striped, hovered
-or selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value such as 0 or false is not empty. Without `empty_text`, or with one that
-is blank or not text, a null cell shows the em dash, as before.
+A column's `meta.empty_text` is what its empty cells show: null, undefined or an empty string. The
+text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, striped, hovered or
+selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value
+such as 0 or false is not empty. Without `empty_text`, or with one that is blank or not text, a
+null cell shows the em dash, as before.
 
 Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
 `-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and
