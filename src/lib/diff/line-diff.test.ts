@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import type { DiffLine } from './line-diff';
-import { diffLines, diffSequence, diffWords, foldUnchanged, pairChanges } from './line-diff';
+import { diffLines, diffSequence, diffWords, foldUnchanged, markChangedWords, openFolds, pairChanges } from './line-diff';
+
+/** The fastest of `times` runs, in milliseconds: the best guess at the cost on a busy machine. */
+function fastest(run: () => unknown, times = 3): number {
+    let best = Infinity;
+
+    for (let index = 0; index < times; index++) {
+        const start = performance.now();
+        run();
+        best = Math.min(best, performance.now() - start);
+    }
+
+    return best;
+}
+
+/** The two texts rebuilt from a line diff, as lines: what a diff must always give back. */
+function rebuilt(lines: DiffLine[]): { old: string[]; new: string[] } {
+    return {
+        old: lines.filter((line) => line.kind !== 'added').map((line) => line.text),
+        new: lines.filter((line) => line.kind !== 'removed').map((line) => line.text),
+    };
+}
+
+/** `count` lines from `line`, each ending in a newline. */
+const textOf = (count: number, line: (index: number) => string) => Array.from({ length: count }, (_, index) => line(index)).join('\n') + '\n';
 
 /** A seeded pseudo-random generator, so every run checks the same cases. */
 function random(seed: number) {
@@ -166,6 +190,57 @@ describe('diffLines', () => {
     });
 });
 
+describe('the cost of a line diff', () => {
+    it('gives up its search past a step limit, and shows what is left as removed and then added', () => {
+        const edits = diffSequence(['x', 's', 'y'], ['p', 's', 'q'], { maxSteps: 0 });
+
+        expect(edits.map((edit) => edit.kind)).toEqual(['removed', 'removed', 'removed', 'added', 'added', 'added']);
+        expect(diffSequence(['x', 's', 'y'], ['p', 's', 'q']).filter((edit) => edit.kind === 'equal')).toHaveLength(1);
+    });
+
+    it('rewrites 5,000 lines that share only blank lines in well under a second', () => {
+        const old = textOf(5000, (index) => (index % 10 === 0 ? '' : `old line ${index}`));
+        const now = textOf(5000, (index) => (index % 10 === 0 ? '' : `new line ${index}`));
+
+        expect(fastest(() => diffLines(old, now))).toBeLessThan(250);
+        expect(rebuilt(diffLines(old, now).lines)).toEqual({ old: old.split('\n').slice(0, -1), new: now.split('\n').slice(0, -1) });
+    });
+
+    it('rewrites 20,000 lines that share only blank lines in about a second at most', () => {
+        const old = textOf(20000, (index) => (index % 10 === 0 ? '' : `    old: ${index}`));
+        const now = textOf(20000, (index) => (index % 10 === 0 ? '' : `      old: ${index}`));
+
+        expect(fastest(() => diffLines(old, now), 1)).toBeLessThan(1000);
+    });
+
+    it('diffs 64 KB a side that share one line in well under a second', () => {
+        const old = 'a\n'.repeat(32 * 1024);
+        const now = 'b\n'.repeat(32 * 1024 - 1) + 'a\n';
+        let diff = diffLines('', '');
+
+        expect(fastest(() => (diff = diffLines(old, now)), 1)).toBeLessThan(500);
+        expect(rebuilt(diff.lines)).toEqual({ old: old.split('\n').slice(0, -1), new: now.split('\n').slice(0, -1) });
+    });
+
+    it('handles 150,000 lines removed, and a fold of 150,000 lines, without running out of stack', () => {
+        const big = textOf(150_000, (index) => `line ${index}`);
+        const removed = diffLines(big, '');
+        const folded = foldUnchanged(diffLines(`${big}x\n`, `${big}y\n`).lines, 3);
+        const fold = folded.find((row) => row.kind === 'fold');
+
+        expect(removed.removed).toBe(150_000);
+        expect(fold?.kind === 'fold' && fold.lines.length).toBe(149_997);
+        expect(openFolds(folded, new Set([0]))).toEqual([{ kind: 'lines', lines: diffLines(`${big}x\n`, `${big}y\n`).lines }]);
+    });
+
+    it('keeps a last line without a newline apart from the same line with a NUL in it', () => {
+        const diff = diffLines('x', 'x\u0000\n');
+
+        expect(diff.identical).toBe(false);
+        expect(diff.lines.map(show)).toEqual(['- 1 - x (no newline)', '+ - 1 x\u0000']);
+    });
+});
+
 describe('diffWords', () => {
     it('marks the words that changed inside a changed line', () => {
         expect(diffWords('  model: opus # big', '  model: sonnet # big')).toEqual({
@@ -208,6 +283,72 @@ describe('diffWords', () => {
 
     it('answers null for a line too long to diff by word', () => {
         expect(diffWords('x '.repeat(6000), 'y '.repeat(6000))).toBeNull();
+    });
+});
+
+describe('the cost of word marks', () => {
+    it('answers quickly for 40 rewritten lines of 600 tokens that share only their spaces', () => {
+        const pairs = Array.from({ length: 40 }, (_, line) => [
+            Array.from({ length: 300 }, (_, word) => `old${line}x${word}`).join(' '),
+            Array.from({ length: 300 }, (_, word) => `new${line}y${word}`).join(' '),
+        ]);
+
+        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(50);
+        expect(pairs.every(([old, now]) => diffWords(old, now) === null)).toBe(true);
+    });
+
+    it('answers quickly for 40 lines of 600 tokens whose words come back in reverse', () => {
+        const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
+        const pairs = Array.from({ length: 40 }, () => [words.join(' '), [...words].reverse().join(' ')]);
+
+        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(50);
+    });
+});
+
+describe('markChangedWords', () => {
+    /** A diff of `count` lines, each with one word changed. */
+    const changedLines = (count: number) =>
+        diffLines(textOf(count, (index) => `run: npm test ${index}`), textOf(count, (index) => `run: npm lint ${index}`)).lines;
+
+    it('marks the changed words of each removed and added pair, as diffWords does', () => {
+        const lines = changedLines(2);
+        const marks = markChangedWords(lines);
+
+        expect(marks.get(lines[0])).toEqual(diffWords('run: npm test 0', 'run: npm lint 0')!.old);
+        expect(marks.get(lines[2])).toEqual(diffWords('run: npm test 0', 'run: npm lint 0')!.new);
+        expect(marks.size).toBe(4);
+    });
+
+    it('spends one budget across the whole diff, and marks no more pairs once it is spent', () => {
+        const lines = changedLines(100);
+
+        expect(markChangedWords(lines, { maxSteps: 0 }).size).toBe(0);
+
+        const some = markChangedWords(lines, { maxSteps: 400 }).size;
+
+        expect(some).toBeGreaterThan(0);
+        expect(some).toBeLessThan(200);
+        expect(markChangedWords(lines).size).toBe(200);
+    });
+
+    it('marks 256 KB of long changed lines in well under a second', () => {
+        const words = Array.from({ length: 500 }, (_, word) => `word${word}`);
+        const old = textOf(70, () => words.join(' '));
+        const now = textOf(70, (index) => [...words].reverse().join(' ') + ` ${index}`);
+        const lines = diffLines(old, now).lines;
+
+        expect(old.length).toBeGreaterThan(256 * 1024);
+        expect(fastest(() => markChangedWords(lines))).toBeLessThan(300);
+    });
+});
+
+describe('openFolds', () => {
+    it('joins the lines around an open fold into one run, and keeps a closed fold as it is', () => {
+        const lines = diffLines(textOf(20, (index) => `${index}`), textOf(20, (index) => (index === 10 ? 'ten' : `${index}`))).lines;
+        const rows = foldUnchanged(lines, 2);
+
+        expect(openFolds(rows, new Set()).map((row) => `${row.kind} ${row.lines.length}`)).toEqual(['fold 8', 'lines 6', 'fold 7']);
+        expect(openFolds(rows, new Set([0])).map((row) => `${row.kind} ${row.lines.length}`)).toEqual(['lines 14', 'fold 7']);
     });
 });
 
@@ -272,6 +413,14 @@ describe('foldUnchanged', () => {
 
     it('never folds a single line, as its expander would take the same room', () => {
         expect(summary(foldUnchanged(lines(9, [1, 9])))).toEqual(['-', '+', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '-', '+']);
+    });
+
+    it('reads a context that is not a whole number at or above zero as the nearest one below it, or none', () => {
+        const lines = diffLines(textOf(20, (index) => `${index}`), textOf(20, (index) => (index === 10 ? 'ten' : `${index}`))).lines;
+
+        expect(foldUnchanged(lines, -2)).toEqual(foldUnchanged(lines, 0));
+        expect(foldUnchanged(lines, 2.5)).toEqual(foldUnchanged(lines, 2));
+        expect(foldUnchanged(lines, Number.NaN)).toEqual(foldUnchanged(lines, 0));
     });
 
     it('gives each fold its own id', () => {
