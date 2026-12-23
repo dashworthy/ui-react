@@ -83,3 +83,12 @@ export const bodyEmpty = { empty: createElement('p', null, 'No workers yet') } s
     Parameters<typeof GridTableBody>[0],
     'empty'
 >;
+
+// A row menu item can be disabled, with an optional reason the menu shows as a tooltip and as its description.
+export const disabledItems = [
+    { label: 'Rename', disabled: true, disabledReason: 'Only an owner can rename a member', run: (row: Person) => row.column_Name.length },
+    { label: 'Remove', disabled: false, run: (row: Person) => row.column_Name.length },
+] satisfies RowMenuItem<Person>[];
+
+// A page opens with a chip pressed by its label, beside its page size.
+export const openingState = { pageSize: 25, quickFilter: 'Active' } satisfies NonNullable<GridProps['initialState']>;

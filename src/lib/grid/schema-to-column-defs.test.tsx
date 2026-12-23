@@ -195,3 +195,64 @@ function renderCellOf(
 function renderChip(value: unknown, meta: Record<string, unknown>) {
     return renderCellOf('chip', value, meta).firstElementChild;
 }
+
+describe("a column's empty text", () => {
+    /** A one-column schema of `type` whose column carries `meta`. */
+    const schemaOf = (meta: Record<string, unknown>, type: GridColumnSchema['type'] = 'number'): GridSchema => ({
+        visualization_key: 'grids.prices',
+        columns: [
+            {
+                field: 'column_price',
+                header: 'Price',
+                type,
+                pin: 'none',
+                is_row_key: false,
+                is_sortable: true,
+                is_filterable: true,
+                is_hidden: false,
+                meta,
+            },
+        ],
+        floating_filters: [],
+        default_sorts: [],
+    });
+
+    /** The default cell of that column for `value`, rendered. */
+    const cellOf = (meta: Record<string, unknown>, value: unknown, type?: GridColumnSchema['type']) => {
+        const [column] = schemaToColumnDefs(schemaOf(meta, type));
+        const cell = column.cell as (context: { getValue: () => unknown }) => ReactNode;
+
+        return render(<>{cell({ getValue: () => value })}</>).container;
+    };
+
+    it.each([
+        ['null', null],
+        ['undefined', undefined],
+        ['an empty string', ''],
+    ])('shows meta.empty_text, muted, in a cell whose value is %s', (_name, value) => {
+        const shown = cellOf({ empty_text: 'No price' }, value);
+
+        expect(shown).toHaveTextContent('No price');
+        expect(shown.querySelector('span')).toHaveClass('text-foreground/70');
+    });
+
+    it.each([
+        ['no empty_text', {}],
+        ['an empty_text that is not text', { empty_text: 42 }],
+        ['a blank empty_text', { empty_text: '   ' }],
+    ])('keeps the em dash for an empty cell with %s', (_name, meta) => {
+        expect(cellOf(meta, null).textContent).toBe('—');
+    });
+
+    it('shows a value, even 0 or false, rather than the empty text', () => {
+        expect(cellOf({ empty_text: 'No price' }, 0).textContent).toBe('0');
+        expect(cellOf({ empty_text: 'Not set' }, false, 'boolean').textContent).toBe('No');
+    });
+
+    it('shows the empty text as text, never as markup', () => {
+        const shown = cellOf({ empty_text: '<b>none</b>' }, null);
+
+        expect(shown.textContent).toBe('<b>none</b>');
+        expect(shown.querySelector('b')).toBeNull();
+    });
+});

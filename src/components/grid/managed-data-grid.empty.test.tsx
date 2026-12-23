@@ -50,6 +50,7 @@ const ROLE: GridQuickFilter = {
     options: [
         { label: 'All', filter: null },
         { label: 'Admin', filter: { operator: FilterOperator.In, value: ['admin'] } },
+        { label: 'Member', filter: { operator: FilterOperator.In, value: ['member'] } },
     ],
 };
 
@@ -195,6 +196,23 @@ describe('ManagedDataGrid empty slot', () => {
         expect(slot()).toBeNull();
 
         await user.click(chips.getByRole('button', { name: 'All' }));
+
+        expect(await screen.findByText('No people yet')).toBeInTheDocument();
+    });
+
+    it("shows the slot under the chip pressed at start, the page's own setup, and \"No results.\" under another chip", async () => {
+        const { user } = renderGrid({ quickFilter: ROLE, initialState: { quickFilter: 'Admin' } });
+
+        expect(await screen.findByText('No people yet')).toBeInTheDocument();
+
+        const chips = within(screen.getByRole('toolbar', { name: 'Role' }));
+
+        await user.click(chips.getByRole('button', { name: 'Member' }));
+
+        expect(await screen.findByText('No results.')).toBeInTheDocument();
+        expect(slot()).toBeNull();
+
+        await user.click(chips.getByRole('button', { name: 'Admin' }));
 
         expect(await screen.findByText('No people yet')).toBeInTheDocument();
     });
