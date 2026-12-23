@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { below, decoration, textPairs } from '../../lib/docs/colour-contrast';
@@ -18,6 +18,7 @@ import {
     ShellInline,
 } from './shell-code';
 import type { ShellCli } from './shell-code';
+import * as stories from './shell-code.stories';
 import { TERMINAL_TOKEN_CLASSES } from './terminal';
 
 const loom: ShellCli = {
@@ -393,7 +394,7 @@ describe('the shell colours', () => {
 
 describe('the shell components on the server', () => {
     it('render on the server and hydrate without a mismatch', async () => {
-        const { container, problems, unmount } = await serverThenHydrate(
+        const { container, errors, recovered, root } = await serverThenHydrate(
             <ShellCliProvider cli={loom}>
                 <ShellCode code={'$ loom status r-12\r\nr-12 waiting at plan'} animate />
                 <ShellInline code="loom flows" />
@@ -401,8 +402,23 @@ describe('the shell components on the server', () => {
             </ShellCliProvider>,
         );
 
-        expect(problems).toEqual([]);
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
         expect(container).toHaveTextContent('loom status r-12');
-        unmount();
+        act(() => root.unmount());
+        container.remove();
+    });
+});
+
+describe('the shell stories', () => {
+    it('line up the trailing comments of a script, as drawn', () => {
+        const { container } = render(<ShellCode code={String(stories.Script.args?.code)} />);
+        const columns = [...container.querySelectorAll('code > span')]
+            .map((line) => line.textContent ?? '')
+            .filter((line) => line.includes('#'))
+            .map((line) => line.indexOf('#'));
+
+        expect(columns.length).toBeGreaterThan(1);
+        expect(new Set(columns).size, String(columns)).toBe(1);
     });
 });
