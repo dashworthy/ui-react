@@ -52,6 +52,26 @@ function TimerLoader() {
     return <p>{text}</p>;
 }
 
+/** Loads its rows in a zero-delay timer on mount, then selects the first in an effect: an update that causes another. */
+function TimerChain() {
+    const [rows, setRows] = useState<string[] | null>(null);
+    const [selected, setSelected] = useState('none');
+
+    useEffect(() => {
+        const timer = setTimeout(() => setRows(['a', 'b']), 0);
+
+        return () => clearTimeout(timer);
+    }, []);
+
+    useEffect(() => {
+        if (rows) {
+            setSelected(rows[0]);
+        }
+    }, [rows]);
+
+    return <p>{selected}</p>;
+}
+
 const meta = { title: 'Test/Counter', component: Counter } satisfies Meta<typeof Counter>;
 
 /** A play function that updates the story's state through the DOM, as a story that opens a row or focuses a link does. */
@@ -111,6 +131,16 @@ it('renders a story with no play that updates in a timer after mount without an 
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(screen.getByRole('paragraph')).toHaveTextContent('done');
+    expect(error).not.toHaveBeenCalled();
+});
+
+it('renders a story with no play whose timer update causes another without an act warning', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await renderStory(composeStory({}, { title: 'Test/TimerChain', component: TimerChain }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(screen.getByRole('paragraph')).toHaveTextContent('a');
     expect(error).not.toHaveBeenCalled();
 });
 

@@ -91,15 +91,14 @@ export type ComposedStory = ComponentType & {
  * `setTimeout(0)`, which it advances only under Jest's fake timers, so under
  * Vitest's it never returns.
  *
- * A story with no play goes through the same wrapper under real timers. The
- * act environment is off until the wrapper's `setTimeout(0)` fires, so an
- * update the story makes after mount in a microtask, or in a timer it set on
- * mount that fires before the wrapper's own (a zero delay), logs no warning.
- * Under fake timers the wrapper would never return, so a story with no play
- * gets an empty async `act` instead, which covers an update it makes in a
- * microtask after mount. Neither covers a later timer, such as the fake
- * adapter's answer after its 150 ms latency: `src/stories.test.tsx` unmounts
- * each story before that fires.
+ * A story with no play settles inside an async `act`. Under real timers it
+ * waits there for one zero-delay timer, so an update the story makes after
+ * mount in a microtask or in a zero-delay timer, and the updates those cause
+ * in effects, land inside act and log no warning. Under fake timers that
+ * timer would never fire, so the `act` is empty, and covers an update the
+ * story makes in a microtask after mount. Neither covers a later timer, such
+ * as the fake adapter's answer after its 150 ms latency:
+ * `src/stories.test.tsx` unmounts each story before that fires.
  */
 export async function renderStory(Story: ComposedStory) {
     const result = render(<Story />);
@@ -112,7 +111,9 @@ export async function renderStory(Story: ComposedStory) {
     } else if (vi.isFakeTimers()) {
         await act(async () => {});
     } else {
-        await getConfig().asyncWrapper(async () => {});
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
     }
 
     return result;
