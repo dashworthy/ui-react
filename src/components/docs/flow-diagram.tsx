@@ -723,7 +723,7 @@ function placeLabel(
           };
 }
 
-/** A route label's height, in px: one line of 10.5px mono at the page's leading. */
+/** A route label's height, in px: one line of 10.5px mono at the canvas's 1.5 leading, which it sets whatever the page's is. */
 const LABEL_H = 16;
 /**
  * The clear space round a route label, in px: from the stages, group
@@ -1088,7 +1088,7 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
         <div ref={boxRef} className={fit.scroll ? 'overflow-x-auto' : undefined}>
             <div
                 aria-hidden="true"
-                className={cn('relative', !fit.measured && ['mx-auto', width > WIDTH ? 'min-w-max' : 'max-w-full'])}
+                className={cn('relative leading-[1.5]', !fit.measured && ['mx-auto', width > WIDTH ? 'min-w-max' : 'max-w-full'])}
                 style={{
                     // Where it does not scroll, it ends inside the box that holds it, as what it draws keeps inside the figure.
                     width: fit.measured && !fit.scroll ? Math.min(fit.width, Math.max(0, room.width - fit.offset)) : fit.width,
