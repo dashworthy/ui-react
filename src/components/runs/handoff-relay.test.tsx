@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClockTime } from '../../lib/runs/format';
 import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay, RunStatus } from '../../lib/runs/types';
-import { HandoffRelay } from './handoff-relay';
+import { HandoffRelay, TELL_MS } from './handoff-relay';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
@@ -61,6 +61,16 @@ const stepCard = (name: string) =>
 const summary = () => document.querySelector<HTMLElement>('[data-slot="handoff-relay-summary"]')!;
 const announcer = () => document.querySelector<HTMLElement>('[data-slot="handoff-relay-announcer"]')!;
 
+/** What a screen reader is told once the second that gathers arrivals has gone (with fake timers). */
+const told = () => {
+    act(() => vi.advanceTimersByTime(TELL_MS));
+
+    return announcer().textContent;
+};
+
+/** The listed item whose label is `label`. */
+const item = (label: string) => screen.getByText(label).closest<HTMLElement>('[data-part="item"]')!;
+
 /** The handoff card whose accessible heading is `text`. */
 const handoffCard = (text: string) => screen.getByText(text).closest<HTMLElement>('[data-slot="handoff-card"]')!;
 
@@ -92,7 +102,7 @@ describe('HandoffRelay layout', () => {
     it('reads as one list, with the empty gap between two steps left out', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
-        const list = screen.getByRole('list', { name: 'Handoffs' });
+        const list = within(screen.getByRole('region', { name: 'Handoffs' })).getAllByRole('list')[0];
         const items = within(list)
             .getAllByRole('listitem')
             .filter((item) => item.parentElement === list);
@@ -248,7 +258,7 @@ describe('HandoffRelay items', () => {
         expect(groups.map((group) => group.dataset.kind)).toEqual(['file', 'fact', 'decision']);
         expect(within(groups[0]).getByText('3 files')).toBeInTheDocument();
         expect(within(groups[1]).getByText('1 fact')).toBeInTheDocument();
-        expect(within(groups[0]).getAllByRole('listitem').map((item) => item.dataset.label)).toEqual([
+        expect(within(groups[0]).getAllByRole('listitem').map((entry) => entry.querySelector('[data-part="label"]')!.textContent)).toEqual([
             'changes.json',
             'areas.md',
             'screenshots.zip',
@@ -277,7 +287,7 @@ describe('HandoffRelay items', () => {
             />,
         );
 
-        const group = document.querySelector('[data-label="diagram.png"]')!.closest('[data-part="items"]')!;
+        const group = item('diagram.png').closest('[data-part="items"]')!;
 
         expect(group).toHaveAttribute('data-kind', 'other');
         expect(group).toHaveTextContent('1 other item');
@@ -286,11 +296,11 @@ describe('HandoffRelay items', () => {
     it('strikes a lost item through and says it was lost, and why', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
-        const item = document.querySelector<HTMLElement>('[data-label="screenshots.zip"]')!;
+        const lost = item('screenshots.zip');
 
-        expect(item).toHaveAttribute('data-lost', 'true');
-        expect(within(item).getByText('screenshots.zip').closest('[data-part="label"]')!.className).toContain('line-through');
-        expect(item).toHaveTextContent('Lost: Over the 10 MB limit');
+        expect(lost).toHaveAttribute('data-lost', 'true');
+        expect(within(lost).getByText('screenshots.zip').closest('[data-part="label"]')!.className).toContain('line-through');
+        expect(lost).toHaveTextContent('Lost: Over the 10 MB limit');
         expect(within(handoffCard('Handoff from Collect to Draft')).getByText('1 lost')).toBeInTheDocument();
     });
 
@@ -302,7 +312,7 @@ describe('HandoffRelay items', () => {
             />,
         );
 
-        expect(document.querySelector('[data-label="x"]')).toHaveTextContent(/^xLost$/);
+        expect(item('x')).toHaveTextContent(/^xLost$/);
     });
 
     it('strikes nothing through when nothing was lost', () => {
@@ -648,6 +658,14 @@ describe('HandoffRelay answers and steering', () => {
 describe('HandoffRelay arrivals', () => {
     const third: RunHandoff = { id: 'h3', from: 'edit', to: 'publish', text: 'Edited, 2 pages', at: at(520) };
 
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it('lights nothing when first drawn', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
@@ -665,7 +683,7 @@ describe('HandoffRelay arrivals', () => {
         expect(card).toHaveAttribute('data-lit', 'true');
         expect(card.closest('li[data-part="gap"]')!.querySelector('[data-part="arrow"]')).toHaveAttribute('data-lit', 'true');
         expect(handoffCard('Handoff from Collect to Draft')).not.toHaveAttribute('data-lit');
-        expect(announcer()).toHaveTextContent('Handoff from Edit to Publish: Edited, 2 pages.');
+        expect(told()).toBe('Handoff from Edit to Publish: Edited, 2 pages.');
     });
 
     /* An inset ring, so a selected handoff keeps its own ring; the arrow pulses no fainter than 3:1. */
@@ -698,7 +716,7 @@ describe('HandoffRelay arrivals', () => {
 
         rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, ...arriving] })} now={NOW} />);
 
-        expect(announcer().textContent).toBe(
+        expect(told()).toBe(
             [
                 `Handoff from Edit to Publish: ${'x'.repeat(169)}…`,
                 'Handoff from Edit to Publish: Part 1.',
@@ -761,6 +779,8 @@ describe('HandoffRelay text from the data', () => {
     });
 
     it('keeps bidirectional controls out of what a screen reader hears of an arrival', () => {
+        vi.useFakeTimers();
+
         const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} />);
 
         rerender(
@@ -770,7 +790,8 @@ describe('HandoffRelay text from the data', () => {
             />,
         );
 
-        expect(announcer().textContent).toBe('Handoff from Edit to Publish: Edited.');
+        expect(told()).toBe('Handoff from Edit to Publish: Edited.');
+        vi.useRealTimers();
     });
 });
 
@@ -791,5 +812,286 @@ describe('HandoffRelay focus', () => {
         expect(outlined(screen.getByRole('button', { name: 'Show 2 more files' }))).toBe(true);
         expect(outlined(screen.getByRole('region'))).toBe(true);
         expect(stepCard('Collect').className).toContain('ring-primary');
+    });
+});
+
+/*
+ | Review round 1. A relay's JSON is a host's: it is read once, entries that
+ | are not objects are left out, a list that is not an array is none, and
+ | each id keeps its first step or handoff (#30 sec L2, sec N2, code N1).
+ */
+describe('HandoffRelay data as a host sends it', () => {
+    it('skips entries that are not objects, and items that are not a list', () => {
+        const data = {
+            id: 'r',
+            steps: [null, { id: 'a', name: 'A', status: 'done' }, { id: 'b', name: 'B', status: 'done' }],
+            handoffs: [
+                null,
+                { from: 'a', to: 'b', items: [null, { label: 'x.md', kind: 'file' }] },
+                { from: 'a', to: 'b', items: 'abc' },
+            ],
+        } as unknown as RunRelay;
+
+        expect(() => render(<HandoffRelay relay={data} />)).not.toThrow();
+        expect(document.querySelectorAll('[data-slot="handoff-relay-step"]')).toHaveLength(2);
+        expect(document.querySelectorAll('[data-slot="handoff-card"]')).toHaveLength(2);
+        expect(screen.getByText('x.md')).toBeInTheDocument();
+    });
+
+    it('draws a relay whose lists are not arrays as an empty one', () => {
+        render(<HandoffRelay relay={{ steps: null, handoffs: 'x' } as unknown as RunRelay} />);
+
+        expect(screen.getByText('No steps yet.')).toBeInTheDocument();
+    });
+
+    it('draws the first step of each id: one click presses one, the app’s id marks one, and the arrows walk on', () => {
+        const steps = [
+            step('edit', 'Edit', 'done', { start: at(0), end: at(60) }),
+            step('verify', 'Verify', 'done', { start: at(60), end: at(90) }),
+            step('edit', 'Edit', 'done', { start: at(90), end: at(120), visit: 2 }),
+        ];
+        const { rerender } = render(<HandoffRelay relay={relay({ steps, handoffs: [] })} now={NOW} onSelect={vi.fn()} />);
+
+        expect(document.querySelectorAll('[data-slot="handoff-relay-step"]')).toHaveLength(2);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+        expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+
+        screen.getByRole('button', { name: 'Edit' }).focus();
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+        expect(screen.getByRole('button', { name: 'Verify' })).toHaveFocus();
+
+        rerender(<HandoffRelay relay={relay({ steps, handoffs: [] })} now={NOW} selectedId="edit" />);
+        expect(document.querySelectorAll('[data-part="step"][aria-current="true"]')).toHaveLength(1);
+    });
+
+    it('draws the first handoff of each id', () => {
+        render(<HandoffRelay relay={relay({ handoffs: [toDraft, { ...toDraft, text: 'A second with its id' }] })} now={NOW} />);
+
+        expect(document.querySelectorAll('[data-slot="handoff-card"]')).toHaveLength(1);
+        expect(screen.queryByText('A second with its id')).toBeNull();
+    });
+});
+
+/* The first data that holds anything is history, and another run starts afresh (#30 code L1 and L4). */
+describe('HandoffRelay runs', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const third: RunHandoff = { id: 'h3', from: 'edit', to: 'publish', text: 'Edited, 2 pages', at: at(520) };
+
+    it('lights and tells nothing when the run drawn empty while it loads is filled, then lights a later handoff', () => {
+        const { rerender } = render(<HandoffRelay relay={{ id: 'run-81', steps: [], handoffs: [] }} now={NOW} />);
+
+        rerender(<HandoffRelay relay={relay({ id: 'run-81' })} now={NOW} />);
+
+        expect(document.querySelector('[data-slot="handoff-card"][data-lit]')).toBeNull();
+        expect(told()).toBe('');
+
+        rerender(<HandoffRelay relay={relay({ id: 'run-81', handoffs: [toDraft, toEdit, third] })} now={NOW} />);
+
+        expect(handoffCard('Handoff from Edit to Publish')).toHaveAttribute('data-lit', 'true');
+        expect(told()).toBe('Handoff from Edit to Publish: Edited, 2 pages.');
+    });
+
+    it('neither lights nor keeps the selection when it is another run with the same step ids', () => {
+        const { rerender } = render(<HandoffRelay relay={relay({ id: 'run-81' })} now={NOW} onSelect={vi.fn()} />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Draft' }));
+        expect(screen.getByRole('button', { name: 'Draft' })).toHaveAttribute('aria-pressed', 'true');
+
+        rerender(<HandoffRelay relay={relay({ id: 'run-99', handoffs: [toDraft, toEdit, third] })} now={NOW} onSelect={vi.fn()} />);
+
+        expect(document.querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
+        expect(document.querySelector('[data-slot="handoff-card"][data-lit]')).toBeNull();
+        expect(told()).toBe('');
+    });
+});
+
+/* A handoff is told of once, and those of one second together (#30 sec L4). */
+describe('HandoffRelay announcements', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('tells of a handoff whose text grows once, not on every update', () => {
+        const growing = (words: number): RunHandoff => ({
+            from: 'edit',
+            to: 'publish',
+            at: at(520),
+            text: `Edited${' more'.repeat(words)}`,
+        });
+        const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} />);
+        const heard = new Set<string>();
+
+        for (let words = 0; words < 20; words += 1) {
+            rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, growing(words)] })} now={NOW} />);
+            act(() => vi.advanceTimersByTime(300));
+            heard.add(announcer().textContent ?? '');
+        }
+
+        heard.delete('');
+        expect([...heard]).toHaveLength(1);
+    });
+
+    it('joins the handoffs that arrive within a second into one telling', () => {
+        const third: RunHandoff = { id: 'h3', from: 'edit', to: 'publish', text: 'Edited', at: at(520) };
+        const fourth: RunHandoff = { id: 'h4', from: 'draft', to: 'publish', text: 'A note', at: at(521) };
+        const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, third] })} now={NOW} />);
+        act(() => vi.advanceTimersByTime(TELL_MS / 2));
+        expect(announcer()).toBeEmptyDOMElement();
+
+        rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, third, fourth] })} now={NOW} />);
+        act(() => vi.advanceTimersByTime(TELL_MS / 2));
+
+        expect(announcer().textContent).toBe('Handoff from Edit to Publish: Edited. Handoff from Draft to Publish: A note.');
+    });
+});
+
+/* One flat list keyed by step id: a step put first remounts nothing (#30 code L3). */
+describe('HandoffRelay keys', () => {
+    const three = () => [
+        step('alpha', 'Alpha', 'done', { start: at(0), end: at(10) }),
+        step('beta', 'Beta', 'done', { start: at(10), end: at(20) }),
+        step('gamma', 'Gamma', 'done', { start: at(20), end: at(30) }),
+    ];
+    const files = Array.from({ length: 8 }, (_, index) => ({ label: `file-${index}.md`, kind: 'file' as const }));
+    const handoffs: RunHandoff[] = [{ id: 'g', from: 'gamma', to: 'gamma', text: 'Notes', items: files }];
+
+    it('keeps focus on a step’s title when another step is put first', () => {
+        const { rerender } = render(<HandoffRelay relay={{ steps: three(), handoffs }} now={NOW} onSelect={vi.fn()} />);
+        const gamma = screen.getByRole('button', { name: 'Gamma' });
+
+        gamma.focus();
+        rerender(
+            <HandoffRelay
+                relay={{ steps: [step('zero', 'Zero', 'done', { start: at(0), end: at(5) }), ...three()], handoffs }}
+                now={NOW}
+                onSelect={vi.fn()}
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'Gamma' })).toBe(gamma);
+        expect(gamma).toHaveFocus();
+    });
+
+    it('keeps a handoff’s opened items open when another step is put first', () => {
+        const { rerender } = render(<HandoffRelay relay={{ steps: three(), handoffs }} now={NOW} />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show 3 more files' }));
+        rerender(
+            <HandoffRelay relay={{ steps: [step('zero', 'Zero', 'done'), ...three()], handoffs }} now={NOW} />,
+        );
+
+        expect(screen.queryByRole('button', { name: 'Show 3 more files' })).toBeNull();
+        expect(screen.getByText('file-7.md')).toBeInTheDocument();
+    });
+});
+
+/* Show more moves focus to what it shows, rather than drop it to the page (#30 code L2). */
+describe('HandoffRelay Show more', () => {
+    it('moves focus to the first item that Show more shows', async () => {
+        const files = Array.from({ length: 8 }, (_, index) => ({ label: `file-${index}.md`, kind: 'file' as const }));
+
+        render(<HandoffRelay relay={relay({ handoffs: [{ ...toDraft, items: files }] })} now={NOW} />);
+
+        screen.getByRole('button', { name: 'Show 3 more files' }).focus();
+        await userEvent.keyboard('{Enter}');
+
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement).toBe(item('file-5.md'));
+    });
+});
+
+/* A step's start and end are on its card, not only in a title (#30 code L6 and N4). */
+describe('HandoffRelay start and end', () => {
+    it('shows each step’s start and end, and describes its title by them', () => {
+        render(<HandoffRelay relay={relay()} now={NOW} timeZone="UTC" onSelect={vi.fn()} />);
+
+        expect(stepCard('Collect')).toHaveTextContent('2:00:00 PM to 2:01:12 PM');
+        expect(stepCard('Edit')).toHaveTextContent('Since 2:06:50 PM');
+        expect(screen.getByRole('button', { name: 'Collect' })).toHaveAccessibleDescription(
+            '2:00:00 PM to 2:01:12 PM 1m 12s',
+        );
+    });
+
+    it('dates a step’s ends and a handoff’s time when they are not today', () => {
+        render(
+            <HandoffRelay
+                relay={relay({
+                    steps: [
+                        step('collect', 'Collect', 'done', { start: '2026-12-21T23:00:00Z', end: '2026-12-22T01:00:00Z' }),
+                        step('draft', 'Draft', 'done', { start: '2026-12-22T01:00:00Z', end: at(60) }),
+                    ],
+                    handoffs: [{ id: 'h', from: 'collect', to: 'draft', at: '2026-12-21T23:30:00Z' }],
+                })}
+                now={NOW}
+                timeZone="UTC"
+            />,
+        );
+
+        expect(stepCard('Collect')).toHaveTextContent('Dec 21, 11:00:00 PM to 1:00:00 AM');
+        expect(handoffCard('Handoff from Collect to Draft').querySelector('[data-part="at"]')).toHaveTextContent(
+            'Dec 21, 11:30:00 PM',
+        );
+    });
+});
+
+/* Handoffs whose steps it does not list have a column of their own (#30 code N5). */
+describe('HandoffRelay unknown steps', () => {
+    it('draws handoffs naming no step it lists in one Unknown step column, and counts them', () => {
+        render(
+            <HandoffRelay
+                relay={{ steps: [], handoffs: [{ id: 'x', from: 'elsewhere', to: 'nowhere', text: 'Loose' }] }}
+                now={NOW}
+            />,
+        );
+
+        const column = document.querySelector<HTMLElement>('[data-part="unknown"]')!;
+
+        expect(column).toHaveTextContent('Unknown step');
+        expect(within(column).getByText('Loose')).toBeInTheDocument();
+        expect(summary()).toHaveTextContent('0 steps · 1 handoff');
+        expect(screen.queryByText('No steps yet.')).toBeNull();
+    });
+});
+
+/* No two titles, and not the region and its list, read the same (#30 code N6). */
+describe('HandoffRelay names', () => {
+    it('names two visits of one step apart', () => {
+        render(
+            <HandoffRelay
+                relay={relay({
+                    steps: [step('edit-1', 'Edit', 'done'), step('edit-2', 'Edit', 'done', { visit: 2, attempt: 3 })],
+                    handoffs: [],
+                })}
+                now={NOW}
+                onSelect={vi.fn()}
+            />,
+        );
+
+        expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Edit',
+            'Edit, visit 2, attempt 3',
+        ]);
+    });
+
+    it('names the region, and not its list as well', () => {
+        render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        const region = screen.getByRole('region', { name: 'Handoffs' });
+
+        expect(within(region).getAllByRole('list')[0]).not.toHaveAccessibleName();
     });
 });

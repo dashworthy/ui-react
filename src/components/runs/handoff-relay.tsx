@@ -1,16 +1,22 @@
 import { ArrowRightIcon } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
-import { countRelay, placeHandoffs, relayHandoffKey, useRelayArrivals } from '../../lib/runs/relay';
-import { RunStatusBadge } from '../../lib/runs/status';
+import { formatClockRange, formatClockTime, formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
+import { idText, indexRelay, useRelayArrivals, useRelayRun } from '../../lib/runs/relay';
+import type { RelayHandoff, RelayIndex, RelayStep } from '../../lib/runs/relay';
 import { cutText, plainText } from '../../lib/runs/text';
-import { runsToNow } from '../../lib/runs/time';
+import { isMomentMs, runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
-import { FOCUS_OUTLINE, HandoffCard, handoffName, RelayStepCard } from './handoff-relay-cards';
-import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import {
+    FOCUS_OUTLINE,
+    HandoffCard,
+    handoffName,
+    RelayMomentContext,
+    RelayNowContext,
+    RelayStepCard,
+} from './handoff-relay-cards';
 
 /** What the person selected: a step, or a handoff between two. */
 export type HandoffRelaySelection = { type: 'step'; step: RunPart } | { type: 'handoff'; handoff: RunHandoff };
@@ -27,7 +33,8 @@ export type HandoffRelayProps = {
     /**
      * The id of the selected step or handoff, for an app that holds the
      * selection (null for none), marked with or without `onSelect`. Without
-     * it, the relay remembers the last card selected.
+     * it, the relay remembers the last card selected, until it is another
+     * run.
      */
     selectedId?: string | null;
     /** The relay's accessible name; `Handoffs` by default. */
@@ -58,16 +65,31 @@ export type HandoffRelayProps = {
 
 const plural = (amount: number, one: string, many: string) => `${amount} ${amount === 1 ? one : many}`;
 
+/** A count as the relay writes it: `2,000`. */
+const written = (amount: number) => amount.toLocaleString('en-US');
+
 /** The most arrivals a screen reader hears at once, each cut to `ANNOUNCED_LENGTH` characters; the rest are counted. */
 const ANNOUNCED = 3;
 const ANNOUNCED_LENGTH = 200;
 
+/** How long the relay gathers arrivals before it tells a screen reader of them, as the run timeline does. */
+export const TELL_MS = 1_000;
+
+/** How many cards (steps and handoffs) the relay draws at first, and how many more each "Show more" adds. */
+export const RELAY_CARD_BUDGET = 2_000;
+
+/** The card budget a relay under it draws with: `RELAY_CARD_BUDGET`, or a smaller one a test sets. Not in the entry. */
+export const RelayCardBudgetContext = createContext(RELAY_CARD_BUDGET);
+
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
 
+/** Text from the data for a sentence: a string or a number as written, anything else nothing. */
+const textOf = (value: unknown): string =>
+    typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+
 /** The bar over the relay: how many steps and handoffs, how many items passed on, and how many were lost. */
-function Summary({ relay }: { relay: RunRelay }) {
-    const counts = countRelay(relay);
+function Summary({ counts }: { counts: RelayIndex['counts'] }) {
     const parts = [
         plural(counts.steps, 'step', 'steps'),
         plural(counts.handoffs, 'handoff', 'handoffs'),
@@ -80,7 +102,9 @@ function Summary({ relay }: { relay: RunRelay }) {
             {counts.lost > 0 ? (
                 <>
                     {' · '}
-                    <span className="font-medium text-destructive">{counts.lost} lost</span>
+                    <span data-part="lost" className="font-medium text-destructive-foreground">
+                        {counts.lost} lost
+                    </span>
                 </>
             ) : null}
         </p>
@@ -153,13 +177,166 @@ function Arrow({ lit }: { lit: boolean }) {
             data-part="arrow"
             data-lit={lit || undefined}
             className={cn(
-                'flex h-6 shrink-0 items-center text-muted-foreground/60',
+                'flex h-6 shrink-0 items-center text-muted-foreground',
                 lit && 'text-info-line motion-safe:animate-lit-pulse',
             )}
         >
             <ArrowRightIcon aria-hidden="true" className="size-4 rotate-90 @2xl:rotate-0" />
         </span>
     );
+}
+
+/** The day a moment falls on in `zone`, to tell when "today" has moved on: one formatter per zone. */
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function dayOf(ms: number, zone: string | undefined): string {
+    const key = zone ?? '';
+    let formatter = dayFormatters.get(key);
+
+    if (formatter === undefined) {
+        const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' };
+
+        try {
+            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: zone });
+        } catch {
+            formatter = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' });
+        }
+
+        dayFormatters.set(key, formatter);
+    }
+
+    return isMomentMs(ms) ? formatter.format(ms) : '';
+}
+
+/**
+ * The relay's clock: now, which only a live step's time reads, and how a
+ * moment is written, its date too when it is not today, which changes once
+ * a day. It ticks here, so a tick draws nothing above it: the relay's
+ * cards come in as `children`, made by the relay, and React keeps them.
+ */
+function RelayClock({
+    live,
+    clock,
+    zone,
+    children,
+}: {
+    live: boolean;
+    clock: RunMoment | null | undefined;
+    zone: string | undefined;
+    children: ReactNode;
+}) {
+    const now = useNow(live, clock);
+    const day = now === null ? null : dayOf(now, zone);
+    const [today, setToday] = useState<{ day: string | null; zone: string | undefined; at: number | null }>(() => ({
+        day,
+        zone,
+        at: now,
+    }));
+    let current = today;
+
+    if (current.day !== day || current.zone !== zone) {
+        current = { day, zone, at: now };
+        setToday(current);
+    }
+
+    const moment = useMemo(() => {
+        const { at, zone: written } = current;
+
+        return at === null
+            ? (ms: number) => formatClockTime(ms, written)
+            : (ms: number) => formatClockRange(ms, at, written)[0];
+    }, [current]);
+
+    return (
+        <RelayNowContext.Provider value={now}>
+            <RelayMomentContext.Provider value={moment}>{children}</RelayMomentContext.Provider>
+        </RelayNowContext.Provider>
+    );
+}
+
+/**
+ * What a screen reader hears of the handoffs that arrive: those of each
+ * second, told at its end (see `TELL_MS`), as they then are. The first
+ * three, each cut to 200 characters and without bidirectional controls,
+ * then how many more. Another run starts again.
+ */
+function useAnnouncer(index: RelayIndex, run: number, fresh: readonly string[], nameOf: (id: string | null) => string | null) {
+    const [heard, setHeard] = useState('');
+    const pending = useRef<string[]>([]);
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const latest = useRef({ index, nameOf });
+
+    useLayoutEffect(() => {
+        latest.current = { index, nameOf };
+    });
+
+    useEffect(() => {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        pending.current = [];
+        setHeard('');
+    }, [run]);
+
+    useEffect(() => {
+        if (fresh.length === 0) {
+            return;
+        }
+
+        pending.current = pending.current.concat(fresh);
+
+        if (timer.current !== undefined) {
+            return;
+        }
+
+        timer.current = setTimeout(() => {
+            timer.current = undefined;
+
+            const { index: now, nameOf: name } = latest.current;
+            const arrived = [...new Set(pending.current)].flatMap((key) => now.byKey.get(key) ?? []);
+            const said = arrived.slice(0, ANNOUNCED).map(({ handoff, from, to }) => {
+                const text = textOf(handoff.text);
+
+                return cutText(plainText(`${handoffName(name(from), name(to))}${text ? `: ${text}` : ''}.`), ANNOUNCED_LENGTH);
+            });
+            const more = arrived.length - ANNOUNCED;
+
+            pending.current = [];
+            setHeard([...said, ...(more > 0 ? [`And ${more} more.`] : [])].join(' '));
+        }, TELL_MS);
+    }, [fresh]);
+
+    useEffect(() => () => clearTimeout(timer.current), []);
+
+    return heard;
+}
+
+/** A row of the relay, in reading order: a gap's handoffs, a step, or the handoffs that name no step. */
+type Row =
+    | { kind: 'gap'; key: string; position: number; handoffs: readonly RelayHandoff[] }
+    | { kind: 'step'; key: string; position: number; entry: RelayStep }
+    | { kind: 'unknown'; key: string; handoffs: readonly RelayHandoff[] };
+
+/**
+ * The relay's rows, keyed by the steps' ids: a step by its own, and a gap
+ * by the ids of the steps either side of it, so a step put first, or one
+ * gone from the front of a windowed relay, remounts nothing after it.
+ */
+function rowsOf(index: RelayIndex): Row[] {
+    const { steps, gaps } = index;
+    const gapKey = (position: number) =>
+        `gap:${JSON.stringify([steps[position - 1]?.id ?? null, steps[position]?.id ?? null])}`;
+    const rows: Row[] = [{ kind: 'gap', key: gapKey(0), position: 0, handoffs: gaps[0] }];
+
+    steps.forEach((entry, position) => {
+        rows.push({ kind: 'step', key: `step:${entry.id}`, position, entry });
+        rows.push({ kind: 'gap', key: gapKey(position + 1), position: position + 1, handoffs: gaps[position + 1] });
+    });
+
+    if (index.unknown.length > 0) {
+        rows.push({ kind: 'unknown', key: 'unknown', handoffs: index.unknown });
+    }
+
+    return rows;
 }
 
 /**
@@ -170,6 +347,11 @@ function Arrow({ lit }: { lit: boolean }) {
  * arrives lights up for a moment. In a narrow box the steps stack, each
  * above its handoffs; in a wide one they sit side by side and the relay
  * scrolls sideways in its own region.
+ *
+ * The relay is read once (see `indexRelay`): entries that are not objects
+ * are left out, and each id keeps its first step or handoff. It draws at
+ * most 2,000 cards at first, and 2,000 more on each "Show more". A tick
+ * draws only the live steps' times.
  *
  * A server's clock and zone are not the viewer's: without `now`, a live
  * step shows no time, and without `timeZone` the times are written in UTC,
@@ -187,12 +369,15 @@ export function HandoffRelay({
     formatCost = formatDollars,
     className,
 }: HandoffRelayProps) {
-    const now = useNow(relay.steps.some(runsToNow), clock);
+    const budget = useContext(RelayCardBudgetContext);
+    const index = useMemo(() => indexRelay(relay), [relay]);
+    const run = useRelayRun(index);
+    const live = useMemo(() => index.steps.some(({ step }) => runsToNow(step)), [index]);
     const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
     const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     /** The zone times are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
     const zone = resolved ?? (hydrated ? undefined : 'UTC');
-    const scroller = useScrollEdges(relay);
+    const scroller = useScrollEdges(index);
     const region = useRef<HTMLDivElement | null>(null);
     const regionRef = useCallback(
         (element: HTMLDivElement | null) => {
@@ -201,59 +386,78 @@ export function HandoffRelay({
         },
         [scroller.ref],
     );
-    const arrivals = useRelayArrivals(relay);
-    const [ownSelected, setOwnSelected] = useState<string | null>(null);
-    const gaps = placeHandoffs(relay);
-    /** Each step's name by id, the first of any steps that share one, as `placeHandoffs` places them. */
-    const names = new Map<string, string>();
+    const names = useMemo(() => new Map(index.steps.map(({ id, step }) => [id, step.name] as const)), [index]);
+    const nameOf = useCallback((id: string | null) => (id === null ? null : (names.get(id) ?? null)), [names]);
+    const arrivals = useRelayArrivals(index, run);
+    const heard = useAnnouncer(index, run, arrivals.fresh, nameOf);
+    /* What the person selected and how many cards are shown hold for one run: another starts afresh. */
+    const [own, setOwn] = useState<{ run: number; key: string | null }>({ run, key: null });
+    const ownSelected = own.run === run ? own.key : null;
+    const [shown, setShown] = useState<{ run: number; cards: number; focus: number | null; said: string }>({
+        run,
+        cards: budget,
+        focus: null,
+        said: '',
+    });
+    const shownCards = shown.run === run ? shown.cards : budget;
+    const latest = useRef({ index, run, onSelect, onAnswer, onSteer });
 
-    relay.steps.forEach((step) => {
-        if (!names.has(step.id)) {
-            names.set(step.id, step.name);
-        }
+    useLayoutEffect(() => {
+        latest.current = { index, run, onSelect, onAnswer, onSteer };
     });
 
-    const nameOf = (id: string | null | undefined) => (typeof id === 'string' ? (names.get(id) ?? null) : null);
+    /* Stable calls, so a memoised card draws again only when its own data does. */
+    const selectKey = useCallback((key: string) => {
+        const { index: now, run: current, onSelect: select } = latest.current;
+
+        setOwn({ run: current, key });
+
+        if (key.startsWith('step:')) {
+            const position = now.positions.get(key.slice('step:'.length));
+
+            if (position !== undefined) {
+                select?.({ type: 'step', step: now.steps[position].step });
+            }
+        } else {
+            const entry = now.byKey.get(key.slice('handoff:'.length));
+
+            if (entry !== undefined) {
+                select?.({ type: 'handoff', handoff: entry.handoff });
+            }
+        }
+    }, []);
+    const answer = useCallback((step: RunPart, given: RunAnswer) => latest.current.onAnswer?.(step, given), []);
+    const steer = useCallback((step: RunPart, given: RunSteer) => latest.current.onSteer?.(step, given), []);
 
     /**
      * Gives focus back to a step when an answer or a steer moves it on and
      * the button pressed goes: to its title when cards are selectable, else
      * to the relay's region.
      */
-    const handBackFocus = (id: string) => () => {
+    const handBack = useCallback((id: string) => {
         const item = [...(region.current?.querySelectorAll<HTMLElement>('[data-part="step"]') ?? [])].find(
             (element) => element.dataset.stepId === id,
         );
 
         (item?.querySelector<HTMLElement>('[data-relay-focus]') ?? region.current)?.focus();
-    };
+    }, []);
 
-    /** A step or handoff the app names by id; one with no id (none, or null) is never the app's. */
-    const isSelected = (key: string, id: string | null | undefined) =>
-        selectedId !== undefined ? typeof id === 'string' && id === selectedId : ownSelected === key;
-    const selector = (key: string, selection: HandoffRelaySelection) =>
-        onSelect
-            ? () => {
-                  setOwnSelected(key);
-                  onSelect(selection);
-              }
-            : undefined;
+    /* "Show more" moves focus to the first card it shows. */
+    useLayoutEffect(() => {
+        if (shown.focus === null || shown.run !== run) {
+            return;
+        }
 
-    /*
-     | Who handed what to whom, for a screen reader: the first three that
-     | arrived, each cut to 200 characters and without bidirectional
-     | controls, and how many more.
-     */
-    const arrived = relay.handoffs
-        .filter((handoff) => arrivals.includes(relayHandoffKey(handoff)))
-        .map((handoff) =>
-            cutText(
-                plainText(`${handoffName(nameOf(handoff.from), nameOf(handoff.to))}${handoff.text ? `: ${handoff.text}` : ''}.`),
-                ANNOUNCED_LENGTH,
-            ),
-        );
-    const more = arrived.length - ANNOUNCED;
-    const announcement = [...arrived.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
+        region.current?.querySelector<HTMLElement>(`[data-card="${shown.focus}"]`)?.focus();
+        setShown((current) => ({ ...current, focus: null }));
+    }, [shown, run]);
+
+    const rows = useMemo(() => rowsOf(index), [index]);
+
+    /** A step or handoff the app names by id; one with no id is never the app's. */
+    const isSelected = (key: string, id: string | null) =>
+        selectedId !== undefined ? id !== null && id === selectedId : ownSelected === key;
+    const select = onSelect ? selectKey : undefined;
 
     /** The arrow keys move between the cards' titles, in reading order; Home and End go to the ends. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
@@ -264,12 +468,12 @@ export function HandoffRelay({
         }
 
         const titles = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-relay-focus]')];
-        const index = titles.indexOf(target);
+        const at = titles.indexOf(target);
         const next = {
-            ArrowRight: index + 1,
-            ArrowDown: index + 1,
-            ArrowLeft: index - 1,
-            ArrowUp: index - 1,
+            ArrowRight: at + 1,
+            ArrowDown: at + 1,
+            ArrowLeft: at - 1,
+            ArrowUp: at - 1,
             Home: 0,
             End: titles.length - 1,
         }[event.key];
@@ -282,52 +486,132 @@ export function HandoffRelay({
         titles[Math.min(Math.max(next, 0), titles.length - 1)].focus();
     };
 
-    const gap = (handoffs: readonly RunHandoff[], position: number): ReactNode => {
-        if (handoffs.length === 0) {
-            // Between two steps an empty gap is the arrow alone; before the first or after the last, nothing.
-            return position > 0 && position < relay.steps.length ? (
-                <li key={`gap-${position}`} data-part="gap" aria-hidden="true" className="flex justify-center px-2 py-1 @2xl:pt-9">
-                    <Arrow lit={false} />
+    const total = index.counts.steps + index.counts.handoffs;
+    let card = 0;
+
+    const handoffCards = (handoffs: readonly RelayHandoff[]) =>
+        handoffs.slice(0, Math.max(0, shownCards - card)).map((entry) => {
+            const key = `handoff:${entry.key}`;
+            const selected = isSelected(key, idText(entry.handoff.id));
+            const number = card;
+
+            card += 1;
+
+            return (
+                <li key={entry.key} aria-current={selected ? 'true' : undefined}>
+                    <HandoffCard
+                        entry={entry}
+                        fromName={nameOf(entry.from)}
+                        toName={nameOf(entry.to)}
+                        cardNumber={number}
+                        selectKey={key}
+                        onSelectKey={select}
+                        selected={selected}
+                        lit={arrivals.lit.has(entry.key)}
+                    />
                 </li>
-            ) : null;
+            );
+        });
+
+    const drawn: ReactNode[] = [];
+
+    for (const row of rows) {
+        if (card >= shownCards) {
+            break;
         }
 
-        const keys = handoffs.map(relayHandoffKey);
+        if (row.kind === 'step') {
+            const { entry, position } = row;
+            const key = row.key;
+            const selected = isSelected(key, entry.id);
+            const number = card;
 
-        return (
-            <li
-                key={`gap-${position}`}
-                data-part="gap"
-                className="flex flex-col items-center gap-2 px-2 pt-1 pb-3 @2xl:w-64 @2xl:shrink-0 @2xl:pt-9 @2xl:pb-0"
-            >
-                <Arrow lit={keys.some((key) => arrivals.includes(key))} />
-                <ul className="flex w-full flex-col gap-2">
-                    {handoffs.map((handoff, index) => {
-                        const key = keys[index];
-                        const selected = isSelected(`handoff:${key}`, handoff.id);
+            card += 1;
+            drawn.push(
+                <li
+                    key={key}
+                    data-part="step"
+                    data-step-id={entry.id}
+                    aria-current={selected ? 'true' : undefined}
+                    className="flex @2xl:w-60 @2xl:shrink-0"
+                >
+                    <RelayStepCard
+                        step={entry.step}
+                        stepId={entry.id}
+                        position={position + 1}
+                        count={index.counts.steps}
+                        cardNumber={number}
+                        timeZone={zone}
+                        formatCost={formatCost}
+                        selectKey={key}
+                        onSelectKey={select}
+                        selected={selected}
+                        onAnswer={onAnswer ? answer : undefined}
+                        onSteer={onSteer ? steer : undefined}
+                        onHandBack={handBack}
+                    />
+                </li>,
+            );
+        } else if (row.kind === 'gap') {
+            if (row.handoffs.length === 0) {
+                // Between two steps an empty gap is the arrow alone; before the first or after the last, nothing.
+                if (row.position > 0 && row.position < index.steps.length) {
+                    drawn.push(
+                        <li key={row.key} data-part="gap" aria-hidden="true" className="flex justify-center px-2 py-1 @2xl:pt-9">
+                            <Arrow lit={false} />
+                        </li>,
+                    );
+                }
 
-                        return (
-                            <li key={`${key}#${index}`} aria-current={selected ? 'true' : undefined}>
-                                <HandoffCard
-                                    handoff={handoff}
-                                    fromName={nameOf(handoff.from)}
-                                    toName={nameOf(handoff.to)}
-                                    timeZone={zone}
-                                    select={selector(`handoff:${key}`, { type: 'handoff', handoff })}
-                                    selected={selected}
-                                    lit={arrivals.includes(key)}
-                                />
-                            </li>
-                        );
-                    })}
-                </ul>
-            </li>
-        );
+                continue;
+            }
+
+            const lit = row.handoffs.some((entry) => arrivals.lit.has(entry.key));
+
+            drawn.push(
+                <li
+                    key={row.key}
+                    data-part="gap"
+                    className="flex flex-col items-center gap-2 px-2 pt-1 pb-3 @2xl:w-64 @2xl:shrink-0 @2xl:pt-9 @2xl:pb-0"
+                >
+                    <Arrow lit={lit} />
+                    <ul className="flex w-full flex-col gap-2">{handoffCards(row.handoffs)}</ul>
+                </li>,
+            );
+        } else {
+            drawn.push(
+                <li
+                    key={row.key}
+                    data-part="unknown"
+                    className="flex flex-col gap-2 px-2 pt-1 pb-3 @2xl:w-64 @2xl:shrink-0 @2xl:pb-0"
+                >
+                    <p
+                        data-slot="handoff-relay-unknown"
+                        className="rounded-lg border border-dashed p-3 text-sm font-medium text-muted-foreground"
+                    >
+                        Unknown step
+                    </p>
+                    <ul className="flex w-full flex-col gap-2">{handoffCards(row.handoffs)}</ul>
+                </li>,
+            );
+        }
+    }
+
+    const hidden = total - Math.min(total, shownCards);
+    const showMore = () => {
+        const added = Math.min(budget, hidden);
+
+        setShown({
+            run,
+            cards: shownCards + budget,
+            focus: shownCards,
+            said: `Showing ${written(added)} more cards, ${written(shownCards + 1)} to ${written(shownCards + added)} of ${written(total)}.`,
+        });
     };
 
     return (
         <div data-slot="handoff-relay" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
-            {relay.steps.length > 0 ? <Summary relay={relay} /> : null}
+            {index.empty ? null : <Summary counts={index.counts} />}
             <div className="relative min-w-0">
                 <div
                     ref={regionRef}
@@ -336,66 +620,37 @@ export function HandoffRelay({
                     tabIndex={0}
                     className={cn('relative overflow-x-auto rounded-md pb-4', FOCUS_OUTLINE)}
                 >
-                    <ol
-                        aria-label={label}
-                        onKeyDown={onKeyDown}
-                        className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
-                    >
-                        {gap(gaps[0], 0)}
-                        {relay.steps.map((step, index) => {
-                            const key = `step:${step.id}`;
-                            const selected = isSelected(key, step.id);
-
-                            return [
-                                <li
-                                    key={key}
-                                    data-part="step"
-                                    data-step-id={step.id}
-                                    aria-current={selected ? 'true' : undefined}
-                                    className="flex @2xl:w-60 @2xl:shrink-0"
-                                >
-                                    <RelayStepCard
-                                        step={step}
-                                        position={index + 1}
-                                        count={relay.steps.length}
-                                        now={now}
-                                        timeZone={zone}
-                                        formatCost={formatCost}
-                                        select={selector(key, { type: 'step', step })}
-                                        selected={selected}
-                                        status={
-                                            opensReason(step, { onAnswer, onSteer }) ? (
-                                                /*
-                                                 | Keyed by status, as the run tree's: a step that
-                                                 | moves on takes its button and dialog with it,
-                                                 | and focus goes back to the step.
-                                                 */
-                                                <ReasonStatus
-                                                    key={step.status}
-                                                    node={step}
-                                                    onAnswer={onAnswer}
-                                                    onSteer={onSteer}
-                                                    handBackFocus={handBackFocus(step.id)}
-                                                />
-                                            ) : (
-                                                <RunStatusBadge status={step.status} />
-                                            )
-                                        }
-                                    >
-                                        <SteerButtons node={step} onSteer={onSteer} handBackFocus={handBackFocus(step.id)} />
-                                    </RelayStepCard>
-                                </li>,
-                                gap(gaps[index + 1], index + 1),
-                            ];
-                        })}
-                    </ol>
-                    {relay.steps.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
+                    <RelayClock live={live} clock={clock} zone={zone}>
+                        <ol
+                            onKeyDown={onKeyDown}
+                            className="flex flex-col items-stretch p-1 @2xl:w-max @2xl:min-w-full @2xl:flex-row @2xl:items-start"
+                        >
+                            {drawn}
+                        </ol>
+                    </RelayClock>
+                    {hidden > 0 ? (
+                        <button
+                            type="button"
+                            data-part="show-more"
+                            onClick={showMore}
+                            className={cn(
+                                'mt-2 ml-1 cursor-pointer rounded-sm text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
+                                FOCUS_OUTLINE,
+                            )}
+                        >
+                            Show {written(Math.min(budget, hidden))} more of {written(hidden)}
+                        </button>
+                    ) : null}
+                    {index.empty ? <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p> : null}
                 </div>
                 {scroller.edges.left ? <MoreFade side="left" /> : null}
                 {scroller.edges.right ? <MoreFade side="right" /> : null}
             </div>
             <p data-slot="handoff-relay-announcer" aria-live="polite" className="sr-only">
-                {announcement}
+                {heard}
+            </p>
+            <p data-slot="handoff-relay-shown" aria-live="polite" className="sr-only">
+                {shown.run === run ? shown.said : ''}
             </p>
         </div>
     );

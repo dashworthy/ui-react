@@ -8,19 +8,19 @@ import {
     StickyNoteIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useState } from 'react';
+import { createContext, memo, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { formatClockRange, formatClockTime, formatDuration, formatTokens } from '../../lib/runs/format';
 import { Isolated } from '../../lib/runs/isolated';
-import { groupHandoffItems } from '../../lib/runs/relay';
-import type { HandoffItemGroup } from '../../lib/runs/relay';
-import { statusAccentClass } from '../../lib/runs/status';
+import type { HandoffItemGroup, RelayHandoff } from '../../lib/runs/relay';
+import { RunStatusBadge, statusAccentClass } from '../../lib/runs/status';
 import { plainText } from '../../lib/runs/text';
 import { runsToNow, spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
-import type { RunHandoff, RunPart } from '../../lib/runs/types';
+import type { RunAnswer, RunPart, RunSteer } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
+import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 /** Items of one kind shown before a "Show more" button. */
 const ITEMS_SHOWN = 5;
@@ -33,6 +33,19 @@ const ITEMS_SHOWN = 5;
  */
 export const FOCUS_OUTLINE =
     'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
+/**
+ * Now, for a live step's time: null while there is none (see `useNow`).
+ * Only a live step's time reads it, so a tick draws nothing else.
+ */
+export const RelayNowContext = createContext<number | null>(null);
+
+/**
+ * How the relay writes a moment: its time of day, and its date too when it
+ * is not today in the relay's zone. Only its time of day while there is no
+ * now. It changes once a day, not on each tick.
+ */
+export const RelayMomentContext = createContext<(ms: number) => string>((ms) => formatClockTime(ms));
 
 const KINDS: Record<HandoffItemGroup['kind'], { icon: LucideIcon; one: string; many: string }> = {
     file: { icon: FileTextIcon, one: 'file', many: 'files' },
@@ -63,18 +76,21 @@ export function selectOnClick(select: (() => void) | undefined) {
  * A card's title: a button that selects the card when the relay is
  * selectable, marked pressed while it is selected, else plain text. The
  * arrow keys move between the buttons (see `data-relay-focus`). `label`,
- * without bidirectional controls, names the button in place of its text.
+ * without bidirectional controls, names the button in place of its text,
+ * and `describedBy` names what describes it.
  */
 function Title({
     select,
     selected,
     label,
+    describedBy,
     className,
     children,
 }: {
     select?: () => void;
     selected: boolean;
     label?: string;
+    describedBy?: string;
     className?: string;
     children: ReactNode;
 }) {
@@ -92,6 +108,7 @@ function Title({
             data-part="heading"
             data-relay-focus=""
             aria-label={label}
+            aria-describedby={describedBy}
             aria-pressed={selected}
             onClick={select}
             className={cn('cursor-pointer rounded-sm text-left hover:underline', FOCUS_OUTLINE, className)}
@@ -111,6 +128,16 @@ function visitText(step: RunPart): string | null {
     return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+/** A step's title button's name: its name, and its visit and attempt, so two visits never read the same. */
+function stepLabel(step: RunPart): string {
+    const visit = [
+        (step.visit ?? 1) > 1 ? `visit ${step.visit}` : null,
+        (step.attempt ?? 1) > 1 ? `attempt ${step.attempt}` : null,
+    ].filter((part): part is string => part !== null);
+
+    return [plainText(step.name), ...visit].join(', ');
+}
+
 /** A time's title: its start and end, dated when they fall on different days in `timeZone`. */
 function timeTitle(span: RunSpan, timeZone: string | undefined): string {
     if (span.end === null) {
@@ -122,63 +149,113 @@ function timeTitle(span: RunSpan, timeZone: string | undefined): string {
     return span.live ? `From ${start}, still going` : `From ${start} to ${end}`;
 }
 
+/** A step's start and end as its card shows them, each in the relay's own writing (see `RelayMomentContext`). */
+function spanText(span: RunSpan, moment: (ms: number) => string): string {
+    if (span.live) {
+        return `Since ${moment(span.start)}`;
+    }
+
+    return span.end === null ? `From ${moment(span.start)}` : `${moment(span.start)} to ${moment(span.end)}`;
+}
+
 const finite = (value: number | null | undefined): value is number =>
     typeof value === 'number' && Number.isFinite(value);
 
+/** A time's length, with its moments in its title. */
+function TimeText({ span, id, timeZone }: { span: RunSpan; id: string; timeZone?: string }) {
+    const ms = spanMs(span);
+
+    return ms === null ? null : (
+        <span
+            id={id}
+            data-part="time"
+            data-live={span.live || undefined}
+            title={timeTitle(span, timeZone)}
+            className="text-xs tabular-nums text-muted-foreground"
+        >
+            {formatDuration(ms)}
+        </span>
+    );
+}
+
+/** A live step's time, drawn again on each tick; nothing while there is no now. */
+function LiveTime({ step, id, timeZone }: { step: RunPart; id: string; timeZone?: string }) {
+    const now = useContext(RelayNowContext);
+    const span = now === null ? null : spanOf(step, now);
+
+    return span === null ? null : <TimeText span={span} id={id} timeZone={timeZone} />;
+}
+
 export type RelayStepCardProps = {
     step: RunPart;
+    /** Its id as text: what the relay gives focus back to. */
+    stepId: string;
     /** Its place in the relay, from 1, and how many steps there are. */
     position: number;
     count: number;
-    /** Now, or null while there is none (see `useNow`), when a live step shows no time. */
-    now: number | null;
+    /** Its place among the cards in reading order, from 0, which "Show more" moves focus to. */
+    cardNumber: number;
     timeZone?: string;
     formatCost: (amount: number) => string;
-    /** Selects the step; undefined when the relay is not selectable. */
-    select?: () => void;
+    /** What the relay selects it by, and the call that selects it; no call when the relay is not selectable. */
+    selectKey: string;
+    onSelectKey?: (key: string) => void;
     selected: boolean;
-    /** The status, drawn by the relay: a badge, or a button opening the reason. */
-    status: ReactNode;
-    children?: ReactNode;
+    onAnswer?: (step: RunPart, answer: RunAnswer) => void;
+    onSteer?: (step: RunPart, steer: RunSteer) => void;
+    /** Gives focus back to the step when an answer or a steer moves it on. */
+    onHandBack: (stepId: string) => void;
 };
 
 /**
  * One step of a relay, its column's head: its number, name and caption, a
  * visit or attempt badge, its status and time, ticking while live (and not
- * shown while there is no now), and its activity, cost and tokens when it
- * has them. Its name, caption and activity are the host's text, each
- * isolated, so a bidirectional control in one does not reorder the words
- * after it, and left out of its titles.
+ * shown while there is no now), when it started and ended, and its
+ * activity, cost and tokens when it has them. Its name, caption and
+ * activity are the host's text, each isolated, so a bidirectional control
+ * in one does not reorder the words after it, and left out of its titles.
+ * Memoised: a tick draws only a live step's time (see `RelayNowContext`).
  */
-export function RelayStepCard({
+export const RelayStepCard = memo(function RelayStepCard({
     step,
+    stepId,
     position,
     count: steps,
-    now,
+    cardNumber,
     timeZone,
     formatCost,
-    select,
+    selectKey,
+    onSelectKey,
     selected,
-    status,
-    children,
+    onAnswer,
+    onSteer,
+    onHandBack,
 }: RelayStepCardProps) {
-    const span = now === null && runsToNow(step) ? null : spanOf(step, now ?? 0);
-    const ms = spanMs(span);
+    const idBase = useId();
+    const moment = useContext(RelayMomentContext);
+    const live = runsToNow(step);
+    const span = spanOf(step, Number.NEGATIVE_INFINITY);
     const visit = visitText(step);
     const usage = [
         finite(step.cost) ? formatCost(step.cost) : null,
         finite(step.tokens) ? `${formatTokens(step.tokens)} tokens` : null,
     ].filter((part): part is string => part !== null);
     const muted = step.status === 'not-started' || step.status === 'stopped';
+    const select = onSelectKey ? () => onSelectKey(selectKey) : undefined;
+    const handBackFocus = () => onHandBack(stepId);
+    const callbacks = { onAnswer, onSteer };
 
     return (
         <div
             data-slot="handoff-relay-step"
             data-status={step.status}
             data-selected={selected || undefined}
+            data-card={cardNumber}
+            tabIndex={-1}
             onClick={selectOnClick(select)}
             className={cn(
                 'relative w-full rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground shadow-xs',
+                FOCUS_OUTLINE,
                 statusAccentClass(step.status),
                 muted && 'border-dashed bg-muted/40 shadow-none',
                 select && 'cursor-pointer',
@@ -190,7 +267,13 @@ export function RelayStepCard({
             </p>
             <div className="mt-0.5 flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                    <Title select={select} selected={selected} label={plainText(step.name)} className="block max-w-full">
+                    <Title
+                        select={select}
+                        selected={selected}
+                        label={stepLabel(step)}
+                        describedBy={span !== null ? `${idBase}-span ${idBase}-time` : undefined}
+                        className="block max-w-full"
+                    >
                         <span data-part="name" className="block truncate font-medium" title={plainText(step.name)}>
                             <Isolated>{step.name}</Isolated>
                         </span>
@@ -209,18 +292,34 @@ export function RelayStepCard({
             </div>
 
             <div className="mt-2 flex items-center justify-between gap-2">
-                {status}
-                {span !== null && ms !== null ? (
-                    <span
-                        data-part="time"
-                        data-live={span.live || undefined}
-                        title={timeTitle(span, timeZone)}
-                        className="text-xs tabular-nums text-muted-foreground"
-                    >
-                        {formatDuration(ms)}
-                    </span>
+                {opensReason(step, callbacks) ? (
+                    /*
+                     | Keyed by status, as the run tree's: a step that moves on
+                     | takes its button and dialog with it, and focus goes back
+                     | to the step.
+                     */
+                    <ReasonStatus
+                        key={step.status}
+                        node={step}
+                        onAnswer={onAnswer}
+                        onSteer={onSteer}
+                        handBackFocus={handBackFocus}
+                    />
+                ) : (
+                    <RunStatusBadge status={step.status} />
+                )}
+                {live ? (
+                    <LiveTime step={step} id={`${idBase}-time`} timeZone={timeZone} />
+                ) : span !== null ? (
+                    <TimeText span={span} id={`${idBase}-time`} timeZone={timeZone} />
                 ) : null}
             </div>
+
+            {span !== null ? (
+                <p id={`${idBase}-span`} data-part="span" className="mt-1 text-xs tabular-nums text-muted-foreground">
+                    {spanText(span, moment)}
+                </p>
+            ) : null}
 
             {step.activity ? (
                 <p
@@ -238,21 +337,31 @@ export function RelayStepCard({
                 </p>
             ) : null}
 
-            {children}
+            <SteerButtons node={step} onSteer={onSteer} handBackFocus={handBackFocus} />
         </div>
     );
-}
+});
 
 /**
- * A handoff's items of one kind: the first few, and the rest on request. A
+ * A handoff's items of one kind: the first few, and the rest on request,
+ * focus going to the first item the button shows, as the button goes. A
  * lost item is struck through, and says so. Each label and reason is
  * isolated.
  */
 function ItemGroup({ group }: { group: HandoffItemGroup }) {
     const [open, setOpen] = useState(false);
+    const firstShown = useRef<HTMLLIElement>(null);
+    const opened = useRef(false);
     const shown = open ? group.items : group.items.slice(0, ITEMS_SHOWN);
     const more = group.items.length - shown.length;
     const Icon = KINDS[group.kind].icon;
+
+    useLayoutEffect(() => {
+        if (open && opened.current) {
+            opened.current = false;
+            firstShown.current?.focus();
+        }
+    }, [open]);
 
     return (
         <div data-part="items" data-kind={group.kind} className="mt-2">
@@ -263,10 +372,12 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
             <ul className="mt-1 flex flex-col gap-0.5 pl-4">
                 {shown.map((item, index) => (
                     <li
-                        key={`${item.label}-${index}`}
-                        data-label={item.label}
+                        key={index}
+                        ref={index === ITEMS_SHOWN ? firstShown : undefined}
+                        tabIndex={index === ITEMS_SHOWN ? -1 : undefined}
+                        data-part="item"
                         data-lost={item.lost ? 'true' : undefined}
-                        className="text-xs"
+                        className={cn('text-xs', index === ITEMS_SHOWN && FOCUS_OUTLINE)}
                     >
                         <span
                             data-part="label"
@@ -275,7 +386,10 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                             <Isolated>{item.label}</Isolated>
                         </span>
                         {item.lost ? (
-                            <span data-part="lost-reason" className="block text-destructive [overflow-wrap:anywhere]">
+                            <span
+                                data-part="lost-reason"
+                                className="block text-destructive-foreground [overflow-wrap:anywhere]"
+                            >
                                 Lost
                                 {item.reason ? (
                                     <>
@@ -290,7 +404,10 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
             {more > 0 ? (
                 <button
                     type="button"
-                    onClick={() => setOpen(true)}
+                    onClick={() => {
+                        opened.current = true;
+                        setOpen(true);
+                    }}
                     className={cn(
                         'mt-1 ml-4 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground',
                         FOCUS_OUTLINE,
@@ -316,12 +433,15 @@ export function handoffName(fromName: string | null, toName: string | null): str
 }
 
 export type HandoffCardProps = {
-    handoff: RunHandoff;
+    entry: RelayHandoff;
     /** The names of the steps it came from and went to, when they are in the relay. */
     fromName: string | null;
     toName: string | null;
-    timeZone?: string;
-    select?: () => void;
+    /** Its place among the cards in reading order, from 0, which "Show more" moves focus to. */
+    cardNumber: number;
+    /** What the relay selects it by, and the call that selects it; no call when the relay is not selectable. */
+    selectKey: string;
+    onSelectKey?: (key: string) => void;
     selected: boolean;
     /** Lit for a while when it has just arrived. */
     lit: boolean;
@@ -332,21 +452,35 @@ export type HandoffCardProps = {
  * said, and what it passed on by kind, a lost item struck through with its
  * reason. A handoff just arrived shows an inset ring, so a selected one
  * keeps its own ring outside it. The steps' names and what it said are the
- * host's text, each isolated.
+ * host's text, each isolated. Memoised: it draws again only when its own
+ * data, names, selection or light change.
  */
-export function HandoffCard({ handoff, fromName, toName, timeZone, select, selected, lit }: HandoffCardProps) {
-    const groups = groupHandoffItems(handoff.items);
-    const lost = (handoff.items ?? []).filter((item) => item.lost).length;
+export const HandoffCard = memo(function HandoffCard({
+    entry,
+    fromName,
+    toName,
+    cardNumber,
+    selectKey,
+    onSelectKey,
+    selected,
+    lit,
+}: HandoffCardProps) {
+    const { handoff, groups, lost } = entry;
+    const moment = useContext(RelayMomentContext);
     const at = toMs(handoff.at);
+    const select = onSelectKey ? () => onSelectKey(selectKey) : undefined;
 
     return (
         <div
             data-slot="handoff-card"
             data-lit={lit || undefined}
             data-selected={selected || undefined}
+            data-card={cardNumber}
+            tabIndex={-1}
             onClick={selectOnClick(select)}
             className={cn(
                 'w-full rounded-lg border bg-card p-3 text-left text-sm text-card-foreground shadow-xs transition-[box-shadow]',
+                FOCUS_OUTLINE,
                 select && 'cursor-pointer',
                 selected && 'ring-2 ring-primary',
                 lit && 'inset-ring-2 inset-ring-info-line',
@@ -387,7 +521,7 @@ export function HandoffCard({ handoff, fromName, toName, timeZone, select, selec
             </div>
             {at !== null ? (
                 <p data-part="at" className="text-xs tabular-nums text-muted-foreground">
-                    {formatClockTime(at, timeZone)}
+                    {moment(at)}
                 </p>
             ) : null}
             {handoff.text ? (
@@ -400,4 +534,4 @@ export function HandoffCard({ handoff, fromName, toName, timeZone, select, selec
             ))}
         </div>
     );
-}
+});
