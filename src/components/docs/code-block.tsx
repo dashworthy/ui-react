@@ -138,14 +138,16 @@ const TAB =
  * Radix's roving focus stops when document.activeElement changes, but in a
  * shadow root that is the host and never changes: it would focus, and so
  * show, every tab in turn and stop on the last. So the list moves focus
- * itself, one focus() each, and Radix's handlers are skipped.
+ * itself, one focus() each, for every key Radix moves it on (the arrows,
+ * Home, End, PageUp and PageDown), and Radix's handlers are skipped.
  */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
     const all = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
     const at = all.indexOf(event.currentTarget);
-    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[event.key];
+    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, PageUp: 0, End: all.length - 1, PageDown: all.length - 1 } as Record<string, number>)[event.key];
 
-    if (to !== undefined) {
+    // As Radix does: a key with a modifier, such as Alt+← for Back, is the browser's.
+    if (to !== undefined && !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)) {
         event.preventDefault();
         all[(to + all.length) % all.length]?.focus();
     }
