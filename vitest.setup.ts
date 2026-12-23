@@ -33,6 +33,36 @@ window.matchMedia ??= (query: string) =>
 Element.prototype.scrollIntoView ??= () => {};
 Element.prototype.hasPointerCapture ??= () => false;
 
+/*
+ | jsdom 29 and later computes `display: inline` for a span, where the jsdom this suite ran on computed
+ | none. dom-accessibility-api then joins an inline element's name to the text next to it with no space,
+ | and trims the element's own edge spaces first, so `<span class="sr-only">Publish </span>version`
+ | is named "Publishversion". A browser keeps that space, as the one the tests were written for does.
+ | Report an inline element as having no `display`, which is how jsdom reported every span before.
+ */
+const computedStyle = window.getComputedStyle.bind(window);
+
+window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
+  const style = computedStyle(element, pseudo);
+
+  return new Proxy(style, {
+    get: (target, key) => {
+      if (key === 'getPropertyValue') {
+        return (name: string) => {
+          const value = target.getPropertyValue(name);
+
+          return name === 'display' && value === 'inline' ? '' : value;
+        };
+      }
+
+      const value = Reflect.get(target, key, target);
+
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}) as typeof window.getComputedStyle;
+globalThis.getComputedStyle = window.getComputedStyle;
+
 // jsdom lays nothing out, and has no Range rects. CodeMirror (the markdown editor) measures its text with a range's
 // client rects after each update, and the missing method throws outside the test, so an empty list stands in.
 // getBoundingClientRect stays missing: the code view reads its absence as jsdom, and measures nothing.

@@ -175,7 +175,7 @@
     "@tailwindcss/node": "^4.0.0",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.0.0",
-    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
     "@types/node": "^22.20.5",
@@ -184,7 +184,7 @@
     "@vitejs/plugin-react": "^5.2.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "entities": "^6.0.1",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.3.0",
     "npm-package-arg": "^12.0.2",
     "react": "^19.2.0",
     "react-docgen": "^8.0.4",
@@ -192,13 +192,28 @@
     "storybook": "10.6.3",
     "tailwindcss": "^4.0.0",
     "tar": "^8.0.2",
-    "tsup": "^8.3.5",
+    "tsup": "^9.0.0",
     "typescript": "^5.7.2",
-    "vite": "^8.0.0",
-    "vitest": "^2.1.9",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2",
     "yaml": "^2.9.1"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
+  },
+  "overrides": {
+    "@joshwooding/vite-plugin-react-docgen-typescript": {
+      "glob": "^15.0.10"
+    },
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.6"
+    }
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^22.22.2 || ^24.15.0",
+      "onFail": "error"
+    }
   }
 }

@@ -61,7 +61,7 @@ describe('the tutorial frame', () => {
     it('heads each step with its place, keeping the heading id', () => {
         const { container } = render(<Tutorial />);
 
-        expect(container.querySelector('h2#1-write-the-flow')?.textContent).toBe('Write the flow');
+        expect(container.querySelector('h2[id="1-write-the-flow"]')?.textContent).toBe('Write the flow');
         expect(container).toHaveTextContent('Step 1 of 2');
         expect(container).toHaveTextContent('Step 2 of 2');
     });

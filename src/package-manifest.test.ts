@@ -18,6 +18,7 @@ interface Manifest {
     peerDependencies?: Record<string, string>;
     peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     devDependencies?: Record<string, string>;
+    devEngines?: { runtime?: { name?: string; version?: string; onFail?: string } };
 }
 
 const manifest = JSON.parse(
@@ -244,5 +245,10 @@ describe('publishing', () => {
         const tokens = npmrc.filter((line) => /_authToken|_auth\b|_password/.test(line));
 
         expect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);
+    });
+
+    // jsdom 31 needs 22.22.2 on Node 22 and 24.15.0 on Node 24, and vitest, vite and tsup need less. Only developing here runs them: a consumer installs dist.
+    it('asks of the Node a developer runs for 22.22.2 or later on 22, or 24.15.0 or later on 24, and stops an install on another', () => {
+        expect(manifest.devEngines?.runtime).toEqual({ name: 'node', version: '^22.22.2 || ^24.15.0', onFail: 'error' });
     });
 });

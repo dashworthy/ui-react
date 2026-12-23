@@ -1552,8 +1552,11 @@ describe('ReasonDialog', () => {
         // press that types would leave its "inside" flag set, and the next press outside would only clear it.
         await act(() => new Promise((done) => setTimeout(done, 0)));
         await user.type(reason, 'Fixes the gate');
+        // The press and its click: with jsdom 29's PointerEvent, a left button's pointerdown alone is held
+        // by Radix until the click that ends the press (the body takes no pointer from user-event while the dialog is modal).
         await act(async () => {
             fireEvent.pointerDown(document.body);
+            fireEvent.click(document.body);
         });
 
         expect(onOpenChange).toHaveBeenCalledWith(false);
