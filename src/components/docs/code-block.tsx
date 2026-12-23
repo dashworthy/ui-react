@@ -1,9 +1,11 @@
-import { Check, Copy } from 'lucide-react';
+import * as TabsPrimitive from '@radix-ui/react-tabs';
+import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
+import { FOCUS_RING_ON_DARK, PANEL_FOCUS_RING } from '../../lib/docs/focus-ring';
 import { shownTab, useChosenTabs } from '../../lib/docs/tab-choice';
 import { cn } from '../../lib/utils';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../tabs';
 import { FigureFrame } from './figure-frame';
 import { HighlightedCode } from './highlighted-code';
 import { isShell, ShellCode, shellCopyText } from './shell-code';
@@ -57,7 +59,11 @@ function copyText(tab: CodeTab): string {
     return isShell(tab.lang, tab.code) ? shellCopyText(tab.code) : tab.code;
 }
 
-/** A Copy button for a dark block: it copies `code` and says Copied for two seconds. */
+/**
+ * A Copy button for a dark block: it copies `code` and says Copied for two
+ * seconds, or Copy failed where the browser gives no clipboard, as on plain
+ * http. What it says is for the code it copied: new code says Copy again.
+ */
 export function CopyButton({
     code,
     className,
@@ -67,20 +73,31 @@ export function CopyButton({
     className?: string;
     disabled?: boolean;
 }) {
-    const [copied, setCopied] = useState(false);
+    const [done, setDone] = useState<{ code: string; ok: boolean } | null>(null);
     const timer = useRef<number | undefined>(undefined);
+    const shown = done?.code === code ? done : null;
 
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
     const copy = async () => {
+        let ok = true;
+
         try {
-            await navigator.clipboard.writeText(code);
-            setCopied(true);
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => setCopied(false), 2000);
+            // Undefined where the page is not a secure context, such as on plain http.
+            const clipboard = navigator.clipboard as Clipboard | undefined;
+
+            if (clipboard === undefined) {
+                throw new Error('No clipboard');
+            }
+
+            await clipboard.writeText(code);
         } catch {
-            setCopied(false);
+            ok = false;
         }
+
+        setDone({ code, ok });
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setDone(null), 2000);
     };
 
     return (
@@ -89,43 +106,111 @@ export function CopyButton({
             onClick={copy}
             disabled={disabled}
             className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 transition-colors hover:border-white/30 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[2px] border border-white/15 bg-docs-terminal/80 px-2.5 text-xs text-slate-300 transition-colors hover:border-white/30 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-white/15 disabled:hover:text-slate-300',
+                FOCUS_RING_ON_DARK,
                 className,
             )}
         >
-            {copied ? (
+            {shown?.ok ? (
                 <Check className="size-3.5" aria-hidden="true" />
+            ) : shown ? (
+                <X className="size-3.5" aria-hidden="true" />
             ) : (
                 <Copy className="size-3.5" aria-hidden="true" />
             )}
-            <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+            <span aria-live="polite">
+                {shown ? (shown.ok ? 'Copied' : 'Copy failed') : 'Copy'}
+            </span>
         </button>
     );
 }
 
+/** A tab in a block's dark bar: light text, white when chosen, and white with the ring inside it when focused. */
+const TAB =
+    'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 data-[state=active]:bg-white/10 data-[state=active]:text-white';
+
+/** The list of a block's tabs, named for screen readers. */
+function TabList({ tabs, className }: { tabs: CodeTab[]; className?: string }) {
+    return (
+        <TabsPrimitive.List
+            aria-label="Show the code in"
+            className={cn('flex items-center', className)}
+        >
+            {tabs.map((tab, n) => (
+                <TabsPrimitive.Trigger
+                    key={n}
+                    value={String(n)}
+                    className={cn(TAB, FOCUS_RING_ON_DARK)}
+                >
+                    {tab.label ?? `Tab ${n + 1}`}
+                </TabsPrimitive.Trigger>
+            ))}
+        </TabsPrimitive.List>
+    );
+}
+
+/**
+ * A tab's panel. Every panel stays mounted, hidden while another tab shows,
+ * so a console tab types once per page load and coloured code stays
+ * coloured. Its block draws the ring when it has focus.
+ */
+function TabPanel({
+    n,
+    active,
+    children,
+}: {
+    n: number;
+    active: string;
+    children: ReactNode;
+}) {
+    return (
+        <TabsPrimitive.Content
+            value={String(n)}
+            forceMount
+            hidden={active !== String(n)}
+            className="outline-none"
+        >
+            {children}
+        </TabsPrimitive.Content>
+    );
+}
+
+/** Lines that end in `\r\n` or `\r` as lines that end in `\n`. */
+const withLineFeeds = (code: string) => code.replace(/\r\n?/g, '\n');
+
 /**
  * A code block in an article: dark, with an optional file name, tabs when
  * there are several and a Copy button. Give it `tabs`, or the `code` and
- * `lang` of a block of one tab.
+ * `lang` of a block of one tab. Lines may end in `\n`, `\r\n` or `\r`.
  */
 export function CodeBlock(props: CodeBlockProps) {
-    const tabs: CodeTab[] =
+    const tabs: CodeTab[] = (
         props.tabs ??
         (props.code === undefined
             ? []
-            : [{ label: null, lang: props.lang, code: props.code }]);
-    const [own, setOwn] = useState(0);
+            : [{ label: null, lang: props.lang, code: props.code }])
+    ).map((tab) => ({ ...tab, code: withLineFeeds(tab.code) }));
     const [chosen, chooseTab] = useChosenTabs();
+    // The tab the reader picked on this block, and the choices kept when
+    // they did: it shows until a choice is kept after it, so a tab without
+    // a label, which is never kept, can be picked too.
+    const [own, setOwn] = useState<{
+        index: number;
+        chosen: readonly string[] | null;
+    }>({ index: 0, chosen: null });
     const active = String(
-        shownTab(
-            tabs.map((tab) => tab.label),
-            chosen,
-            own,
-        ),
+        own.chosen === chosen
+            ? own.index
+            : shownTab(
+                  tabs.map((tab) => tab.label),
+                  chosen,
+                  own.index,
+              ),
     );
     const setActive = (value: string) => {
-        setOwn(Number(value));
-        const label = tabs[Number(value)]?.label;
+        const index = Number(value);
+        setOwn({ index, chosen });
+        const label = tabs[index]?.label;
 
         if (label) {
             chooseTab(label);
@@ -157,10 +242,10 @@ export function CodeBlock(props: CodeBlockProps) {
 
     if (tabbed) {
         return (
-            <Tabs
+            <TabsPrimitive.Root
                 value={active}
                 onValueChange={setActive}
-                className={cn(frame, 'gap-0')}
+                className={cn(frame, PANEL_FOCUS_RING)}
             >
                 <div className="flex items-center gap-2 border-b border-white/10 bg-docs-terminal-bar px-3 py-2">
                     {title && (
@@ -168,28 +253,18 @@ export function CodeBlock(props: CodeBlockProps) {
                             [ {title} ]
                         </span>
                     )}
-                    <TabsList className="h-8 bg-transparent p-0">
-                        {tabs.map((tab, n) => (
-                            <TabsTrigger
-                                key={n}
-                                value={String(n)}
-                                className="h-7 rounded-[2px] border-0 px-2.5 font-mono text-[11px] text-slate-400 hover:text-slate-200 data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=active]:shadow-none"
-                            >
-                                {tab.label ?? `Tab ${n + 1}`}
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
+                    <TabList tabs={tabs} className="h-8" />
                     <CopyButton code={copyText(current)} className="ml-auto" />
                 </div>
                 {tabs.map((tab, n) => (
-                    <TabsContent key={n} value={String(n)} className="mt-0">
+                    <TabPanel key={n} n={n} active={active}>
                         <Code
                             tab={tab}
                             className="px-5 py-[18px] text-[13.5px]"
                         />
-                    </TabsContent>
+                    </TabPanel>
                 ))}
-            </Tabs>
+            </TabsPrimitive.Root>
         );
     }
 
@@ -211,7 +286,8 @@ export function CodeBlock(props: CodeBlockProps) {
         <div className={cn(frame, 'group relative')}>
             <CopyButton
                 code={copyText(current)}
-                className="absolute top-2.5 right-2.5 opacity-100 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100"
+                // Shown at all times where the reader cannot hover, such as on a tablet.
+                className="absolute top-2.5 right-2.5 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"
             />
             <Code
                 tab={current}
@@ -224,7 +300,8 @@ export function CodeBlock(props: CodeBlockProps) {
 /**
  * A shell or console block as a terminal: a dark window with three dots,
  * titled by its tab (or "terminal"), and its tabs and Copy in the title bar.
- * A block with a title sits in a figure with that caption.
+ * A block with a title sits in a figure with that caption. The first tab's
+ * console types its commands as it comes into view, once per page load.
  */
 function ShellBlock({
     title,
@@ -242,35 +319,24 @@ function ShellBlock({
     const body = 'px-4 py-4 text-[13px] sm:px-5';
     const copy = <CopyButton code={copyText(current)} />;
     const window = tabbed ? (
-        <Tabs value={active} onValueChange={onChange} className="gap-0">
+        <TabsPrimitive.Root value={active} onValueChange={onChange}>
             <TerminalWindow
                 label={current.label ?? 'terminal'}
-                tabs={
-                    <TabsList className="h-7 bg-transparent p-0">
-                        {tabs.map((tab, n) => (
-                            <TabsTrigger
-                                key={n}
-                                value={String(n)}
-                                className="h-7 rounded-[2px] border-0 px-2.5 font-mono text-[11px] text-zinc-400 hover:text-zinc-200 data-[state=active]:bg-white/10 data-[state=active]:text-white data-[state=active]:shadow-none"
-                            >
-                                {tab.label ?? `Tab ${n + 1}`}
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
-                }
+                tabs={<TabList tabs={tabs} className="h-7" />}
                 actions={copy}
+                className={PANEL_FOCUS_RING}
             >
                 {tabs.map((tab, n) => (
-                    <TabsContent key={n} value={String(n)} className="mt-0">
+                    <TabPanel key={n} n={n} active={active}>
                         <ShellCode
                             code={tab.code}
                             className={body}
                             animate={n === 0}
                         />
-                    </TabsContent>
+                    </TabPanel>
                 ))}
             </TerminalWindow>
-        </Tabs>
+        </TabsPrimitive.Root>
     ) : (
         <TerminalWindow
             title={current.label ?? 'terminal'}

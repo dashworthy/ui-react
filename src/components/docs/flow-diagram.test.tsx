@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseFlow } from '../../lib/docs/flow-spec';
 import { DIAGRAM_LINE, DIAGRAM_LOOP } from './diagram-parts';
 import { FlowCanvas, FlowDiagram } from './flow-diagram';
@@ -39,7 +40,7 @@ describe('FlowDiagram', () => {
     it('draws the flow in a figure with its caption', () => {
         render(<FlowDiagram source={gates} />);
 
-        const figure = screen.getByRole('figure', { name: 'A flow diagram' });
+        const figure = screen.getByRole('figure', { name: '[ fig. 1 — the flow on this page ]' });
 
         expect(within(figure).getByText('[ fig. 1 — the flow on this page ]')).toBeInTheDocument();
 
@@ -128,15 +129,11 @@ describe('FlowDiagram', () => {
     });
 
     it('offers a replay where it can play', () => {
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                observe() {}
-                disconnect() {}
-            },
-        );
+        stubIntersectionObserver();
 
         render(<FlowDiagram source={gates} />);
+        // Drawn whole until the observer reports; out of view, it waits to play.
+        lastObserver().report({ ratio: 0 });
 
         expect(screen.getByRole('button', { name: 'Play the figure again' })).toBeInTheDocument();
         // Hidden until it plays.

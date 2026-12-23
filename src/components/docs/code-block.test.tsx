@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { below, LIGHT, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
+import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
 import { CodeBlock } from './code-block';
@@ -77,8 +81,8 @@ describe('CodeBlock', () => {
             </>,
         );
 
-        const [plain, titled] = screen.getAllByRole('region', { name: 'terminal' });
-        const figure = screen.getByRole('figure', { name: 'scripts/diff-size.sh' });
+        const [plain, titled] = screen.getAllByRole('group', { name: 'terminal' });
+        const figure = screen.getByRole('figure', { name: '[ scripts/diff-size.sh ]' });
 
         expect(plain).toHaveTextContent('loom init');
         expect(figure).toHaveTextContent('[ scripts/diff-size.sh ]');
@@ -145,5 +149,237 @@ describe('CodeBlock', () => {
         const { container } = render(<CodeBlock tabs={[]} />);
 
         expect(container).toBeEmptyDOMElement();
+    });
+});
+
+const shellTabs: CodeTab[] = [
+    { label: 'npm', lang: 'console', code: '$ npm install @workflowable/loom' },
+    { label: 'pnpm', lang: 'console', code: '$ pnpm add @workflowable/loom' },
+];
+
+/** Every focusable part of a block: its buttons, its tabs and its tab panels. */
+const focusables = (container: HTMLElement) => [
+    ...container.querySelectorAll<HTMLElement>('button, [role="tab"], [role="tabpanel"]'),
+];
+
+describe('CodeBlock focus', () => {
+    it("rings a tab panel's block when the panel has focus, in the accent, on the page", () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+            </>,
+        );
+        const panels = screen.getAllByRole('tabpanel');
+
+        expect(panels).toHaveLength(2);
+
+        for (const panel of panels) {
+            expect(panel).toHaveAttribute('tabindex', '0');
+            // The panel fills its dark block, so the ring goes round the block, outside it.
+            const block = panel.closest('[class*="has-[[role=tabpanel]:focus-visible]"]');
+
+            expect(block).not.toBeNull();
+            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-docs-accent');
+            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-offset-2');
+            expect(block?.className).toContain('has-[[role=tabpanel]:focus-visible]:outline-solid');
+        }
+
+        expect(container).toBeTruthy();
+    });
+
+    it('rings every tab and button with the one solid accent ring, on white where the block is dark', () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock title="loom/flows/default.yaml" lang="yaml" code="name: change" />
+                <CodeBlock lang="yaml" code="name: change" />
+                <CodeBlock lang="sh" code="loom init" />
+            </>,
+        );
+        const controls = focusables(container).filter((element) => element.getAttribute('role') !== 'tabpanel');
+
+        expect(controls.length).toBeGreaterThan(8);
+
+        for (const control of controls) {
+            const classes = control.className.split(/\s+/);
+
+            expect(classes, control.textContent ?? '').toEqual(
+                expect.arrayContaining([
+                    'focus-visible:outline-2',
+                    'focus-visible:outline-solid',
+                    'focus-visible:outline-docs-accent',
+                    // On the dark bar the accent is under 3:1, so the control turns white and the ring sits inside it.
+                    'focus-visible:bg-white!',
+                    'focus-visible:text-docs-ink!',
+                    'focus-visible:-outline-offset-2',
+                ]),
+            );
+            expect(classes.filter((name) => /ring|outline-(?!2$|solid$|docs-accent$|offset)/.test(name.split(':').at(-1) ?? ''))).toEqual([]);
+        }
+    });
+});
+
+describe('CodeBlock and the docs tokens', () => {
+    it('draws its tabs in the docs colours, not the app theme, so dark mode leaves them alone', () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+            </>,
+        );
+
+        expect(themeTokenClasses(container)).toEqual([]);
+    });
+});
+
+describe('CodeBlock tabs', () => {
+    it('names its list of tabs', () => {
+        render(<CodeBlock tabs={listener} />);
+
+        expect(screen.getByRole('tablist', { name: 'Show the code in' })).toBeInTheDocument();
+    });
+
+    it('lets a reader pick a tab without a label after another block chose a label', async () => {
+        const user = userEvent.setup();
+        window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['TypeScript']));
+        resetStored();
+
+        render(
+            <CodeBlock
+                tabs={[
+                    { label: 'TypeScript', lang: 'ts', code: 'export {}' },
+                    { lang: 'yaml', code: 'name: change' },
+                ]}
+            />,
+        );
+
+        await user.click(screen.getByRole('tab', { name: 'Tab 2' }));
+
+        expect(screen.getByRole('tab', { name: 'Tab 2' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('keeps each panel mounted, so a console tab types once, not each time a reader comes back', async () => {
+        const user = userEvent.setup();
+
+        render(<CodeBlock tabs={shellTabs} />);
+
+        const first = screen.getByRole('tabpanel').querySelector('pre');
+
+        await user.click(screen.getByRole('tab', { name: 'pnpm' }));
+        await user.click(screen.getByRole('tab', { name: 'npm' }));
+
+        expect(first).not.toBeNull();
+        expect(screen.getByRole('tabpanel').querySelector('pre')).toBe(first);
+    });
+});
+
+describe('CodeBlock Copy', () => {
+    it('says Copy failed when the clipboard is not there, as on plain http', async () => {
+        const user = userEvent.setup();
+        vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
+
+        render(<CodeBlock lang="yaml" code="name: change" />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(await screen.findByText('Copy failed')).toBeInTheDocument();
+    });
+
+    it('says Copy again when the tab changes', async () => {
+        const user = userEvent.setup();
+        vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+
+        render(<CodeBlock tabs={listener} />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+        expect(await screen.findByText('Copied')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('tab', { name: 'JavaScript' }));
+
+        expect(screen.queryByText('Copied')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
+    it('shows Copy on a block without a title wherever the reader cannot hover, such as a tablet', () => {
+        render(<CodeBlock lang="yaml" code="name: change" />);
+
+        const copy = screen.getByRole('button', { name: 'Copy' });
+
+        expect(copy.className).not.toContain('sm:opacity-0');
+        expect(copy.className).toContain('[@media(hover:hover)]:opacity-0');
+    });
+
+    it('copies text written on Windows with plain line ends', async () => {
+        const user = userEvent.setup();
+        const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+
+        render(<CodeBlock lang="yaml" code={'name: change\r\nat: leave\r\n'} />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(writeText).toHaveBeenCalledWith('name: change\nat: leave\n');
+        expect(document.querySelector('code')?.textContent).not.toContain('\r');
+    });
+});
+
+describe('CodeBlock colours', () => {
+    it("keeps its title, tabs and Copy at 4.5:1 on the block's bar", () => {
+        const { container } = render(
+            <>
+                <CodeBlock title="index" tabs={listener} />
+                <CodeBlock title="loom/flows/default.yaml" lang="yaml" code="name: change" />
+            </>,
+        );
+        const bars = [...container.querySelectorAll('.bg-docs-terminal-bar')];
+
+        // A focused tab or Copy turns white, so its focused text sits on white, not on the bar.
+        const pairs = bars
+            .flatMap((bar) => textPairs(bar, ['docs-terminal-bar']))
+            .map((pair) => (pair.name.endsWith('(focus-visible)') ? { ...pair, on: 'white' as const } : pair));
+
+        expect(bars).toHaveLength(2);
+        expect(pairs.some((pair) => pair.on === 'white')).toBe(true);
+        expect(below(4.5, pairs)).toEqual([]);
+    });
+
+    it('keeps the focus ring at 3:1 on the page, the surface and white, and its text on white at 4.5:1', () => {
+        expect(
+            below(
+                3,
+                LIGHT.map((on) => ({ name: 'outline-docs-accent', colour: 'var(--docs-accent)', on })),
+            ),
+        ).toEqual([]);
+        expect(below(4.5, [{ name: 'focused control', colour: 'var(--docs-ink)', on: 'white' }])).toEqual([]);
+    });
+});
+
+describe('CodeBlock on the server', () => {
+    it('renders on the server and hydrates without a mismatch, with a stored tab choice', async () => {
+        window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['JavaScript']));
+        resetStored();
+
+        const { container, problems, unmount } = await serverThenHydrate(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock title="scripts/diff-size.sh" lang="sh" code="git diff --stat" />
+            </>,
+        );
+
+        expect(problems).toEqual([]);
+        expect(container).toHaveTextContent('npm install @workflowable/loom');
+        unmount();
+    });
+});
+
+describe('the code block package', () => {
+    it('depends on Shiki core and its JavaScript engine, not the whole of shiki', () => {
+        const manifest = JSON.parse(readFileSync(resolve(__dirname, '../../../package.json'), 'utf8')) as {
+            dependencies: Record<string, string>;
+        };
+
+        expect(Object.keys(manifest.dependencies)).not.toContain('shiki');
+        expect(Object.keys(manifest.dependencies)).toEqual(
+            expect.arrayContaining(['@shikijs/core', '@shikijs/engine-javascript', '@shikijs/langs']),
+        );
     });
 });

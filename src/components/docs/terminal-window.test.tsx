@@ -1,0 +1,98 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { choiceText, OutputLine, TerminalPrefix, TerminalWindow, typed } from './terminal';
+
+/** The text a screen reader reads: without aria-hidden parts, and without invisible ones. */
+function spoken(element: Element): string {
+    if (element.getAttribute('aria-hidden') === 'true' || element.classList.contains('invisible')) {
+        return '';
+    }
+
+    return Array.from(element.childNodes)
+        .map((node) => (node.nodeType === Node.TEXT_NODE ? (node.textContent ?? '') : node instanceof Element ? spoken(node) : ''))
+        .join('');
+}
+
+describe('TerminalWindow', () => {
+    it('is a named group, not a landmark', () => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal">
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        expect(screen.queryByRole('region')).toBeNull();
+        expect(screen.getByRole('group', { name: 'A terminal' })).toHaveTextContent('loom');
+    });
+
+    it('marks itself not-prose, so an article leaves it as it is', () => {
+        render(
+            <TerminalWindow label="A terminal">
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        expect(screen.getByRole('group', { name: 'A terminal' })).toHaveClass('not-prose');
+    });
+
+    it('paints its window and bar from the --docs-terminal tokens', () => {
+        render(
+            <TerminalWindow title="zsh" label="A terminal">
+                <pre>loom</pre>
+            </TerminalWindow>,
+        );
+
+        const window = screen.getByRole('group', { name: 'A terminal' });
+        const bar = screen.getByText('zsh').parentElement as HTMLElement;
+
+        expect(window).toHaveClass('bg-docs-terminal');
+        expect(bar).toHaveClass('bg-docs-terminal-bar');
+        expect([window, bar].map((element) => element.className).join(' ')).not.toMatch(/bg-\[#/);
+    });
+});
+
+describe('the prefixes', () => {
+    it("hides an output line's ⎿ lead-in from screen readers", () => {
+        const { container } = render(<OutputLine text="r-12 waits at plan" first />);
+
+        expect(container.textContent).toContain('⎿');
+        expect(spoken(container)).toBe('r-12 waits at plan');
+    });
+
+    it('hides a prefix such as $ or ⏺ from screen readers, and from a copy', () => {
+        const { container } = render(
+            <p>
+                <TerminalPrefix className="text-sky-300">$ </TerminalPrefix>
+                loom next
+            </p>,
+        );
+
+        expect(container.textContent).toBe('$ loom next');
+        expect(spoken(container)).toBe('loom next');
+        expect(screen.getByText('$')).toHaveClass('select-none', 'text-sky-300');
+    });
+
+    it("hides a choice's ❯ from screen readers, and says which is chosen", () => {
+        const { container } = render(
+            <>
+                <p>{choiceText(false, 0, 'Approve')}</p>
+                <p>{choiceText(true, 1, 'Reject')}</p>
+            </>,
+        );
+        const [approve, reject] = Array.from(container.querySelectorAll('p'));
+
+        expect(reject.textContent).toContain('❯ 2. Reject');
+        expect(spoken(approve)).toBe('1. Approve');
+        expect(spoken(reject)).toBe('2. Reject (chosen)');
+    });
+});
+
+describe('typed', () => {
+    it('gives screen readers the whole line while it types', () => {
+        const { container } = render(<p>{typed([{ text: 'loom ', colour: 'name' }, { text: 'next', colour: 'subcommand' }], 3)}</p>);
+
+        expect(spoken(container)).toBe('loom next');
+        expect(screen.getByText('loo').closest('[aria-hidden="true"]')).not.toBeNull();
+    });
+});

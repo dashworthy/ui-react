@@ -63,7 +63,10 @@ export function writeStored(key: string, value: string | null): void {
     window.dispatchEvent(new Event(CHANGE));
 }
 
-/** Forgets this page's writes, for tests. */
+/**
+ * Forgets this page's writes. For tests only: the ./docs entry leaves it out,
+ * so only this repository's tests can import it, from this module.
+ */
 export function resetStored(): void {
     written.clear();
 }
