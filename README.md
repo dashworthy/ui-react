@@ -281,6 +281,9 @@ A `Problem` is `{ severity, message }`, with what else you have:
   problem with a line, its field before its message, for a text view's markers.
 - **Folding.** The heading folds the list (`collapsible`, on by default; `defaultOpen`, or `open`
   and `onOpenChange` to hold it yourself), and the count stays in view.
+- **Long lists.** The list draws the first 500 problems, counted across the groups, and a
+  `Show 500 more` button under them draws 500 more at each press. The heading still counts every
+  problem. Focus stays on the button, or goes to the first new problem when the button goes.
 - **Empty.** With no problems, the heading says No problems, or with `empty="hidden"` nothing
   shows.
 - **Announcing.** A polite live region reads the count out when the list first shows problems and

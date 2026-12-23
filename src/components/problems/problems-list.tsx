@@ -1,7 +1,7 @@
 import { ChevronDown, CircleX, TriangleAlert } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { countProblems, groupProblems, problemsSummary, severityOf } from '../../lib/problems/problems';
-import type { Problem, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
+import type { Problem, ProblemGroup, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
@@ -43,6 +43,26 @@ const SEVERITY: Record<ProblemSeverity, { word: string; Icon: typeof CircleX; va
  | forced colours keep an outline where they drop a ring's shadow.
  */
 const FOCUS = 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
+/** How many rows the list draws at first, and how many more each press of its button adds. */
+const PAGE = 500;
+
+/** The groups cut to their first `limit` rows, counted across the groups in order, each with the number of its first row. */
+function firstRows(groups: readonly ProblemGroup[], limit: number): (ProblemGroup & { first: number })[] {
+    const shown: (ProblemGroup & { first: number })[] = [];
+    let first = 0;
+
+    for (const group of groups) {
+        if (first >= limit) break;
+
+        const problems = group.problems.slice(0, limit - first);
+
+        shown.push({ ...group, problems, first });
+        first += problems.length;
+    }
+
+    return shown;
+}
 
 /** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
@@ -104,7 +124,13 @@ export function ProblemsList({
     className,
 }: ProblemsListProps) {
     const headingId = useId();
-    const counts = countProblems(problems);
+    const counts = useMemo(() => countProblems(problems), [problems]);
+    const groups = useMemo(() => groupProblems(problems), [problems]);
+    const [limit, setLimit] = useState(PAGE);
+    const shown = useMemo(() => firstRows(groups, limit), [groups, limit]);
+    const drawn = Math.min(limit, counts.total);
+    const [focusRow, setFocusRow] = useState<number | null>(null);
+    const listRef = useRef<HTMLUListElement>(null);
     const summary = problemsSummary(counts);
     const announcement = useAnnouncement(summary, counts.total);
     const [localOpen, setLocalOpen] = useState(defaultOpen);
@@ -118,18 +144,46 @@ export function ProblemsList({
         onOpenChange?.(next);
     };
 
+    // Focus stays on the button while it stays; when it goes, focus goes to the first row it drew.
+    const showMore = () => {
+        if (limit + PAGE >= counts.total) setFocusRow(limit);
+        setLimit(limit + PAGE);
+    };
+
+    useEffect(() => {
+        if (focusRow === null) return;
+
+        const row = listRef.current?.querySelector<HTMLElement>(`[data-row="${focusRow}"]`);
+
+        (row?.querySelector<HTMLElement>('button') ?? row)?.focus();
+    }, [focusRow]);
+
     const list = hasProblems && (
-        <ul className="divide-y divide-border">
-            {groupProblems(problems).map((group) => (
-                <ProblemGroupItem
-                    key={group.key}
-                    target={group.target}
-                    problems={group.problems}
-                    wholeLabel={wholeLabel}
-                    onSelect={onSelect}
-                />
-            ))}
-        </ul>
+        <>
+            <ul ref={listRef} className="divide-y divide-border">
+                {shown.map((group) => (
+                    <ProblemGroupItem
+                        key={group.key}
+                        target={group.target}
+                        problems={group.problems}
+                        first={group.first}
+                        focusRow={focusRow}
+                        wholeLabel={wholeLabel}
+                        onSelect={onSelect}
+                    />
+                ))}
+            </ul>
+            {drawn < counts.total && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2">
+                    <button type="button" onClick={showMore} className={cn('rounded-md px-1.5 py-1 text-start font-medium hover:bg-accent', FOCUS)}>
+                        Show {Math.min(PAGE, counts.total - drawn)} more
+                    </button>
+                    <span className="text-xs text-muted-foreground">
+                        {drawn} of {counts.total} shown
+                    </span>
+                </div>
+            )}
+        </>
     );
 
     return (
@@ -164,11 +218,17 @@ export function ProblemsList({
 function ProblemGroupItem({
     target,
     problems,
+    first,
+    focusRow,
     wholeLabel,
     onSelect,
 }: {
     target?: ProblemTarget;
     problems: Problem[];
+    /** The list-wide number of the group's first row. */
+    first: number;
+    /** The row the list sent focus to, which takes focus even when it is text. */
+    focusRow: number | null;
     wholeLabel: string;
     onSelect?: ProblemsListProps['onSelect'];
 }) {
@@ -196,7 +256,12 @@ function ProblemGroupItem({
                 {problems.map((problem, index) => (
                     // The place first, so a host's id can neither equal another row's key nor repeat
                     // one; the rows hold no state of their own.
-                    <li key={`${index}:${problem.id ?? ''}`}>
+                    <li
+                        key={`${index}:${problem.id ?? ''}`}
+                        data-row={first + index}
+                        tabIndex={first + index === focusRow && !(target && onSelect) ? -1 : undefined}
+                        className={first + index === focusRow ? cn('rounded-md', FOCUS) : undefined}
+                    >
                         {target && onSelect ? (
                             <button
                                 type="button"

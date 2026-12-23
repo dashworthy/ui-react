@@ -250,6 +250,82 @@ describe('ProblemsList', () => {
         });
     });
 
+    describe('a long list', () => {
+        const many = (length: number): Problem[] =>
+            Array.from({ length }, (_, index) => ({
+                id: `p${index}`,
+                severity: index % 4 === 3 ? 'warning' : 'error',
+                message: `Message ${index}.`,
+                // Twenty to a group, one group after another, so the rows are drawn in this order.
+                target: { id: `t${Math.floor(index / 20)}`, kind: 'Stage', label: `s${Math.floor(index / 20)}` },
+            }));
+        // The count of drawn rows comes first in each test: a role query over every row of a list
+        // that draws them all walks each through jsdom's getComputedStyle, which takes minutes. With
+        // hundreds of row buttons, the button is found by its text, not by role and name, for the same reason.
+        const drawn = () => document.querySelectorAll('ul[aria-labelledby] > li').length;
+        const showMore = (text: string) => screen.getByText(text, { selector: 'button' });
+
+        it('draws 500 rows across the groups, under a heading that counts them all', () => {
+            render(<ProblemsList problems={many(10_000)} />);
+
+            expect(drawn()).toBe(500);
+            expect(screen.getByRole('heading', { name: '10000 problems: 7500 errors, 2500 warnings' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Show 500 more' })).toBeInTheDocument();
+            expect(screen.getByText('500 of 10000 shown')).toBeInTheDocument();
+        });
+
+        it('draws 500 more each time the button is pressed, and keeps focus on it', async () => {
+            render(<ProblemsList problems={many(10_000)} onSelect={vi.fn()} />);
+
+            expect(drawn()).toBe(500);
+
+            const more = showMore('Show 500 more');
+
+            expect(more).toHaveClass('focus-visible:outline-solid', 'focus-visible:outline-foreground');
+
+            more.focus();
+            await user().keyboard('{Enter}');
+
+            expect(drawn()).toBe(1000);
+            expect(more).toHaveFocus();
+            expect(more).toHaveTextContent('Show 500 more');
+            expect(screen.getByText('1000 of 10000 shown')).toBeInTheDocument();
+            expect(screen.getByRole('heading', { name: '10000 problems: 7500 errors, 2500 warnings' })).toBeInTheDocument();
+        });
+
+        it('offers only as many more as are left, and when none are left sends focus to the first new row', async () => {
+            render(<ProblemsList problems={many(700)} onSelect={vi.fn()} />);
+
+            expect(drawn()).toBe(500);
+            showMore('Show 200 more').focus();
+            await user().keyboard('{Enter}');
+
+            expect(drawn()).toBe(700);
+            expect(screen.queryByText(/^Show \d+ more$/)).not.toBeInTheDocument();
+            expect(document.activeElement).toHaveTextContent('Message 500.');
+            expect(document.activeElement?.tagName).toBe('BUTTON');
+        });
+
+        it('sends focus to the first new row when the rows are text', async () => {
+            render(<ProblemsList problems={many(501)} />);
+
+            expect(drawn()).toBe(500);
+            showMore('Show 1 more').focus();
+            await user().keyboard('{Enter}');
+
+            expect(drawn()).toBe(501);
+            expect(document.activeElement).toHaveTextContent('Message 500.');
+            expect(document.activeElement?.tagName).toBe('LI');
+        });
+
+        it('draws every row and no button when there are 500 or fewer', () => {
+            render(<ProblemsList problems={many(500)} />);
+
+            expect(drawn()).toBe(500);
+            expect(screen.queryByRole('button', { name: /^Show/ })).not.toBeInTheDocument();
+        });
+    });
+
     describe('text from the data', () => {
         const hidden = /[‪-‮⁦-⁩‎‏؜​-‍⁠﻿]/;
         const isolated = (element: HTMLElement) => {
