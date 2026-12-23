@@ -45,6 +45,10 @@ describe('the docs entry', () => {
                 'progressKey',
                 'useProgress',
                 'OnThisPage',
+                'DocsSidebar',
+                'parseOpenGroups',
+                'sidebarKey',
+                'useOpenGroups',
             ].sort(),
         );
     });

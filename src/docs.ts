@@ -52,3 +52,7 @@ export type {
 export { parseProgress, progressKey, useProgress } from './lib/docs/tutorial';
 export { OnThisPage } from './components/docs/on-this-page';
 export type { OnThisPageProps, TocEntry } from './components/docs/on-this-page';
+export { DocsSidebar } from './components/docs/docs-sidebar';
+export type { DocsNavGroup, DocsNavItem, DocsPageIcon, DocsSidebarProps } from './components/docs/docs-sidebar';
+export { parseOpenGroups, sidebarKey, useOpenGroups } from './lib/docs/sidebar-state';
+export type { OpenGroups } from './lib/docs/sidebar-state';
