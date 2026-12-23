@@ -37,7 +37,7 @@ import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { CARD_BUDGET, RunTree } from './run-tree';
+import { CARD_BUDGET, RunTree, RunTreeKeepContext } from './run-tree';
 import { BUTTON_FOCUS, useHandBackFocus } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 
@@ -444,6 +444,9 @@ type View = {
 
 const idText = (id: unknown): string | null => (typeof id === 'string' || typeof id === 'number' ? String(id) : null);
 
+/** The words to tell, changed by a no-break space at the end when they are the words told last, so the region changes and a screen reader hears them again. */
+const again = (was: string, text: string): string => (was === text ? `${text}\u00A0` : text);
+
 /** What a screen reader is told of runs whose status changed: the first three, each cut to 200 characters, and how many more. */
 function tell(said: readonly string[]): string {
     const more = said.length - ANNOUNCED;
@@ -528,6 +531,8 @@ export function RunFleet({
      | the first after none, are what was there, and are not told.
      */
     const [told, setTold] = useState('');
+    const [keep] = useState(() => ({ answers: new Map(), steers: new Map(), turns: new Map() }));
+    const [sentFrom, setSentFrom] = useState<{ answer: string | null; steer: string | null }>({ answer: null, steer: null });
     const statuses = useRef<FleetStatuses | null>(null);
     const gathered = useRef<{ keys: string[]; timer?: ReturnType<typeof setTimeout> }>({ keys: [] });
     const latest = useRef({ byKey, openKey, onOpenChange, onSelect, onAnswer, onSteer, controlled: openId !== undefined });
@@ -537,6 +542,10 @@ export function RunFleet({
     });
 
     useEffect(() => {
+        if (runs.length === 0) {
+            return;
+        }
+
         const { statuses: now, changed } = statusChanges(statuses.current, runs);
 
         statuses.current = now;
@@ -569,7 +578,7 @@ export function RunFleet({
             gathering.timer = undefined;
 
             if (said.length > 0) {
-                setTold(tell(said));
+                setTold((was) => again(was, tell(said)));
             }
         }, TELL_MS);
     }, [runs]);
@@ -683,7 +692,7 @@ export function RunFleet({
 
         focusAfterMore.current = added[0]?.key ?? null;
         setView((was) => ({ ...was, shown: was.shown + CARD_BUDGET }));
-        setTold(`${added.length.toLocaleString('en-US')} more ${added.length === 1 ? 'run' : 'runs'} shown.`);
+        setTold((was) => again(was, `${added.length.toLocaleString('en-US')} more ${added.length === 1 ? 'run' : 'runs'} shown.`));
     };
 
     useLayoutEffect(() => {
@@ -698,13 +707,20 @@ export function RunFleet({
     /* The callbacks the open tree takes, each with the run, steady while the app's are given, so a tick does not hand the tree new ones. */
     const [canSelect, canAnswer, canSteer] = [onSelect !== undefined, onAnswer !== undefined, onSteer !== undefined];
     const select = useCallback((node: RunNode, run: RunNode) => latest.current.onSelect?.(node, run), []);
-    const answer = useCallback((node: RunNode, given: RunAnswer, run: RunNode) => latest.current.onAnswer?.(node, given, run), []);
-    const steer = useCallback((node: RunNode, given: RunSteer, run: RunNode) => latest.current.onSteer?.(node, given, run), []);
+    const answer = useCallback((node: RunNode, given: RunAnswer, run: RunNode) => {
+        setSentFrom((was) => (was.answer === run.id ? was : { ...was, answer: run.id }));
+        latest.current.onAnswer?.(node, given, run);
+    }, []);
+    const steer = useCallback((node: RunNode, given: RunSteer, run: RunNode) => {
+        setSentFrom((was) => (was.steer === run.id ? was : { ...was, steer: run.id }));
+        latest.current.onSteer?.(node, given, run);
+    }, []);
     const nextMore = Math.min(hidden, CARD_BUDGET);
 
     return (
         <div ref={frame} data-slot="run-fleet" className={cn('flex min-w-0 flex-col gap-3', className)}>
             <FleetSummary counts={counts} formatCost={formatCost} />
+            <RunTreeKeepContext.Provider value={keep}>
             <FleetClock live={live} clock={clock}>
                 <div role="group" aria-label={plainText(label)} data-slot="run-fleet-cards" onKeyDown={onKeyDown} className={GRID}>
                     {drawn.map((item) => (
@@ -725,8 +741,8 @@ export function RunFleet({
                                     item={item}
                                     treeId={treeId}
                                     selectedId={selectedId}
-                                    answerError={answerError}
-                                    steerError={steerError}
+                                    answerError={sentFrom.answer === null || sentFrom.answer === item.key ? answerError : null}
+                                    steerError={sentFrom.steer === null || sentFrom.steer === item.key ? steerError : null}
                                     timeZone={timeZone}
                                     formatCost={formatCost}
                                     select={canSelect ? select : undefined}
@@ -739,6 +755,7 @@ export function RunFleet({
                     ))}
                 </div>
             </FleetClock>
+            </RunTreeKeepContext.Provider>
             {runs.length === 0 ? <p className="text-sm text-muted-foreground">No runs.</p> : null}
             {hidden > 0 ? (
                 <div data-part="more" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">

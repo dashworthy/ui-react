@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useActionLatch } from './action-latch';
+import type { LatchKeep } from './action-latch';
 
-type SenderProps = { failure?: string | null; scope?: unknown; target?: string; twice?: boolean; onSend: (target: string) => void };
+type SenderProps = { failure?: string | null; scope?: unknown; target?: string; twice?: boolean; keep?: LatchKeep; onSend: (target: string) => void };
 
-function Sender({ failure, scope = 'run 1', target = 'gate', twice = false, onSend }: SenderProps) {
-    const latch = useActionLatch<string>(failure, scope);
+function Sender({ failure, scope = 'run 1', target = 'gate', twice = false, keep, onSend }: SenderProps) {
+    const latch = useActionLatch<string>(failure, scope, keep);
 
     return (
         <>
@@ -183,5 +184,48 @@ describe('useActionLatch with several targets waiting', () => {
         sendTo('A');
 
         expect(onSend.mock.calls).toEqual([['A'], ['A'], ['A']]);
+    });
+
+    describe('with a keeper', () => {
+        it('holds what was sent, though the view that sent it is drawn again, and takes no other', () => {
+            const onSend = vi.fn();
+            const keep: LatchKeep = new Map();
+            const first = render(<Sender keep={keep} onSend={onSend} />);
+
+            send();
+            first.unmount();
+            render(<Sender keep={keep} onSend={onSend} />);
+
+            expect(pending()).toBe('approve');
+            send();
+            expect(onSend).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps each scope apart, so another run starts afresh', () => {
+            const onSend = vi.fn();
+            const keep: LatchKeep = new Map();
+            const first = render(<Sender keep={keep} scope="run 1" onSend={onSend} />);
+
+            send();
+            first.unmount();
+            render(<Sender keep={keep} scope="run 2" onSend={onSend} />);
+
+            expect(pending()).toBe('');
+            send();
+            expect(onSend).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps the host’s message and its target', () => {
+            const keep: LatchKeep = new Map();
+            const first = render(<Sender keep={keep} failure={null} onSend={vi.fn()} />);
+
+            send();
+            first.rerender(<Sender keep={keep} failure="Gone." onSend={vi.fn()} />);
+            expect(failure()).toBe('gate: Gone.');
+            first.unmount();
+            render(<Sender keep={keep} failure="Gone." onSend={vi.fn()} />);
+
+            expect(failure()).toBe('gate: Gone.');
+        });
     });
 });

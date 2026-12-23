@@ -773,3 +773,207 @@ describe('RunFleet in a shadow root', () => {
         }
     });
 });
+
+/** Opens the sign-off gate's dialog in the open tree, by keyboard (a key press counts at once, past the settle guard). */
+async function openGate(user: ReturnType<typeof userEvent.setup>) {
+    const signOff = screen.getByRole('treeitem', { name: 'Sign-off, Needs you' });
+
+    act(() => within(signOff).getByRole('button', { name: 'Needs you: see what is asked' }).focus());
+    await user.keyboard('{Enter}');
+}
+
+/** Presses a button by keyboard. */
+async function press(user: ReturnType<typeof userEvent.setup>, button: HTMLElement) {
+    act(() => button.focus());
+    await user.keyboard('{Enter}');
+}
+
+/** Folds or opens a card's tree by keyboard. */
+async function toggle(user: ReturnType<typeof userEvent.setup>, id: string) {
+    act(() => cardOf(id).focus());
+    await user.keyboard('{Enter}');
+}
+
+describe('RunFleet latch kept across a fold', () => {
+    it('control: a second answer to the same gate is not sent while the first waits, the tree left open', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunFleet runs={projectRuns(T0)} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: /^Reject/ }));
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('M1: sends one answer to a gate, though the person folds its tree and opens it again before the host moves it on', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunFleet runs={projectRuns(T0)} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+
+        /* Fold the tree and open it again; the host has not answered yet. */
+        await toggle(user, 'release-notes');
+        await toggle(user, 'release-notes');
+        await openGate(user);
+
+        /* The gate's answer still waits: its buttons should say so and take no press. */
+        const reject = screen.getByRole('button', { name: /^Reject/ });
+
+        await press(user, reject);
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('M1 (same, through another tree): sends one answer, though the person looks at another run and comes back', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunFleet runs={projectRuns(T0)} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+        await toggle(user, 'docs-rebuild');
+        await toggle(user, 'release-notes');
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: /^Approv/ }));
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('M1 (same, with no press of the person’s): sends one answer, though the host passes no runs for a moment as it reloads', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const runs = projectRuns(T0);
+        const { rerender } = render(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+
+        rerender(<RunFleet runs={[]} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+        rerender(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: /^Approv/ }));
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('RunFleet host message on its run', () => {
+    it('L1: does not show the message on an answer sent from one run over another run’s tree, opened after', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const runs = projectRuns(T0);
+        const { rerender } = render(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} answerError={null} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+
+        /* The host says the answer was not taken: it shows on Release notes' gate. */
+        rerender(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} answerError="The gate has moved on." />);
+
+        expect(within(screen.getByRole('region', { name: /^Steps of Release notes/ })).getByRole('alert')).toHaveTextContent('The gate has moved on.');
+
+        /* The person opens the docs run, which was sent nothing. */
+        await toggle(user, 'docs-rebuild');
+
+        const docs = screen.getByRole('region', { name: 'Steps of Docs site rebuild' });
+
+        expect(within(docs).queryByRole('alert')).toBeNull();
+    });
+
+    it('L1 (the message comes while another tree is open): does not show it over the tree that sent nothing', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const runs = projectRuns(T0);
+        const { rerender } = render(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} answerError={null} />);
+
+        await openGate(user);
+        await press(user, screen.getByRole('button', { name: 'Approve' }));
+        await user.keyboard('{Escape}');
+        await toggle(user, 'docs-rebuild');
+
+        rerender(<RunFleet runs={runs} now={T0} defaultOpenId="release-notes" onAnswer={onAnswer} answerError="The gate has moved on." />);
+
+        const docs = screen.getByRole('region', { name: 'Steps of Docs site rebuild' });
+
+        expect(within(docs).queryByRole('alert')).toBeNull();
+    });
+});
+
+describe('RunFleet announcements repeated', () => {
+    it('L2: tells the same words again when a second run of the same name changes the same way', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const a = run('a', 'running', { name: 'Deploy' });
+        const b = run('b', 'running', { name: 'Deploy' });
+        const { rerender } = render(<RunFleet runs={[a, b]} now={T0} />);
+
+        rerender(<RunFleet runs={[{ ...a, status: 'needs-person' }, b]} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(announcer().textContent).toBe('Deploy: Needs you.');
+
+        const observer = new MutationObserver(() => undefined);
+
+        observer.observe(announcer(), { subtree: true, childList: true, characterData: true });
+
+        /* A minute later, the second Deploy run stops at its gate too. */
+        rerender(<RunFleet runs={[{ ...a, status: 'needs-person' }, { ...b, status: 'needs-person' }]} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        const changes = observer.takeRecords();
+
+        observer.disconnect();
+
+        /* The live region must change, or a screen reader hears nothing of the second run. */
+        expect(changes.length).toBeGreaterThan(0);
+    });
+
+    it('control: tells nothing when the host passes no runs while it reloads, then the same runs', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const runs = [run('a', 'running'), run('b', 'running')];
+        const { rerender } = render(<RunFleet runs={runs} now={T0} />);
+
+        rerender(<RunFleet runs={[]} now={T0} />);
+        rerender(<RunFleet runs={runs.map((one) => ({ ...one }))} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(2 * SECOND);
+        });
+
+        expect(announcer().textContent).toBe('');
+    });
+
+    it('L3: tells of a run that failed while the host reloaded, passing no runs for a moment', () => {
+        vi.useFakeTimers({ now: T0 });
+
+        const { rerender } = render(<RunFleet runs={[run('a', 'running'), run('b', 'running')]} now={T0} />);
+
+        rerender(<RunFleet runs={[]} now={T0} />);
+        rerender(<RunFleet runs={[run('a', 'running'), run('b', 'failed')]} now={T0} />);
+        act(() => {
+            vi.advanceTimersByTime(2 * SECOND);
+        });
+
+        expect(announcer().textContent).toBe('Run b: Failed.');
+    });
+});

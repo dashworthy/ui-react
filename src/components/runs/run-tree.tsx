@@ -14,7 +14,7 @@ import {
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 import { useActionLatch } from '../../lib/runs/action-latch';
-import type { ActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch, LatchKeep } from '../../lib/runs/action-latch';
 import { formatCost as formatDollars, formatTokens, resolveTimeZone } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
@@ -384,6 +384,9 @@ type TreeActions = {
 
 const RunTreeActionsContext = createContext<TreeActions | null>(null);
 
+/** Where a view that draws a run tree again for the same run (the fleet) keeps what the tree's latches held. Not exported from the entry. */
+export const RunTreeKeepContext = createContext<{ answers: LatchKeep; steers: LatchKeep; turns: Map<unknown, Turns> } | null>(null);
+
 /**
  * A latch's target for what is sent to a node (`'answer'`, `'stop'` or
  * `'retry'`): the node's id as it is (so 5 and "5" stay apart), its
@@ -414,7 +417,7 @@ function steerGroup(status: unknown): 'stop' | 'retry' | null {
 
 type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
 
-type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
+export type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
 
 /**
  * How many times each node a retry went to has moved on since, for the
@@ -425,8 +428,8 @@ type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
  * are followed, so each draw looks at a handful, and another run starts
  * with none.
  */
-function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
-    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
+function useTurns(index: RunIndex, runId: string, keep?: Map<unknown, Turns>): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
+    const [stored, setTurns] = useState<Turns>(() => keep?.get(runId) ?? { runId, of: new Map() });
     let turns = stored;
 
     if (turns.runId !== runId) {
@@ -455,6 +458,7 @@ function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => 
 
     useLayoutEffect(() => {
         latest.current = turns;
+        keep?.set(runId, turns);
     });
 
     const note = useCallback((node: RunNode) => {
@@ -1182,9 +1186,10 @@ export function RunTree({
     /* A host's message is text: anything else, such as an `Error`, is no message. */
     const answerSaid = dataText(answerError) || null;
     const steerSaid = dataText(steerError) || null;
-    const answers = useActionLatch<RunAnswer>(answerSaid, run.id);
-    const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id);
-    const { turnOf, note } = useTurns(index, run.id);
+    const keep = useContext(RunTreeKeepContext);
+    const answers = useActionLatch<RunAnswer>(answerSaid, run.id, keep?.answers);
+    const steers = useActionLatch<RunSteer['type']>(steerSaid, run.id, keep?.steers);
+    const { turnOf, note } = useTurns(index, run.id, keep?.turns);
     /* Each Stop is a target of its own, as no Stop is held: the latch only says which card a message is for. */
     const stops = useRef(0);
     const sendAnswer = answers.send;
