@@ -2,113 +2,175 @@
 // npm run release: publishes @dashworthy/ui-react from a machine, from the commit tagged v and
 // package.json's version, with NODE_AUTH_TOKEN set for that one command:
 //
-//   NODE_AUTH_TOKEN=<a token with write:packages> npm run release              latest
-//   NODE_AUTH_TOKEN=<a token with write:packages> npm run release --tag next   a pre-release
+//   NODE_AUTH_TOKEN=<a token with write:packages> npm run release                    latest
+//   NODE_AUTH_TOKEN=<a token with write:packages> npm run release --tag next         a pre-release
+//   NODE_AUTH_TOKEN=<a token with write:packages> npm run release -- --first-publish the first publish
 //
-// It runs the release guard, then npm ci, npm test and npm pack with the token taken out of their
-// environment, so no dependency's code runs with it. It lifts "private" in the packed copy alone,
-// reads the registry's latest again, and publishes that tarball with --ignore-scripts: npm runs no
-// package script when it publishes a tarball, so npm alone runs with the token.
+// No dependency's code runs on this machine. The script runs the release guard, archives HEAD
+// with git archive, and runs npm ci, npm test and npm pack in a throwaway Docker container from a
+// node image pinned by its digest, with no token and no host folder but the archive's and the
+// output's. On this machine, it checks and rebuilds the tarball against package.json
+// (release-tarball.mjs), reads the registry again, and publishes the tarball by its absolute path
+// with --ignore-scripts and a fresh npm config. git runs with no token and no fsmonitor or hooks.
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+    chooseDistTag,
     guardPublish,
-    npmCommand,
-    packRelease,
-    readRegistryLatest,
-    recheckLatest,
-    REGISTRY,
+    publishTarball,
+    readRegistry,
     ReleaseRefusal,
     repositoryGit,
+    requireRegistry,
     runAsCommand,
     runNpm,
+    tarballIn,
+    withoutTokens,
 } from './release-guard.mjs';
+import { canonicalRelease } from './release-tarball.mjs';
 
 /** @typedef {import('./release-guard.mjs').Env} Env */
 /** @typedef {import('./release-guard.mjs').GitReader} GitReader */
 /** @typedef {import('./release-guard.mjs').NpmRunner} NpmRunner */
-/** @typedef {(args: string[], env: Env) => number | null} NpmCommand runs npm with the terminal as its output, and answers its exit code */
+/** @typedef {(args: string[], env: Env) => number | null} DockerCommand runs docker with the terminal as its output, and answers its exit code */
+
+// node:22.24.0-bookworm-slim, the Node line the tests run on, by the digest of its multi-platform index.
+export const BUILD_IMAGE = 'node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e';
+
+// In the container: unpack the archive of HEAD into a folder of the container's own, then install,
+// test and pack into the output folder.
+const BUILD_SCRIPT = [
+    'set -eu',
+    'mkdir /tmp/work',
+    'tar -xf /source/source.tar -C /tmp/work',
+    'cd /tmp/work',
+    'npm ci',
+    'npm test',
+    'npm pack --ignore-scripts --pack-destination /out',
+].join('; ');
+
+/**
+ * @param {string[]} argv the arguments after npm run release --
+ * @returns {{ firstPublish: boolean }}
+ */
+export function parseReleaseArguments(argv) {
+    const unknown = argv.filter((arg) => arg !== '--first-publish');
+
+    if (unknown.length > 0) {
+        throw new ReleaseRefusal(`Run npm run release with no arguments, or with -- --first-publish, not ${unknown.join(' ')}.`);
+    }
+
+    return { firstPublish: argv.includes('--first-publish') };
+}
+
+/**
+ * docker run's arguments: a throwaway container with no capabilities, the archive's folder
+ * read-only and the output folder, and no environment but HOME.
+ * @param {{ source: string, out: string, user: string | undefined }} folders
+ */
+function containerArguments({ source, out, user }) {
+    for (const folder of [source, out]) {
+        if (folder.includes(',')) {
+            throw new ReleaseRefusal(`Set TMPDIR to a folder whose path has no comma, not ${folder}, as docker --mount cannot take one.`);
+        }
+    }
+
+    return [
+        'run',
+        '--rm',
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        ...(user ? ['--user', user] : []),
+        '--env',
+        'HOME=/tmp',
+        '--mount',
+        `type=bind,source=${source},target=/source,readonly`,
+        '--mount',
+        `type=bind,source=${out},target=/out`,
+        BUILD_IMAGE,
+        'sh',
+        '-c',
+        BUILD_SCRIPT,
+    ];
+}
 
 /**
  * @param {{
- *   name: string,
- *   version: string,
+ *   packageJson: string,
  *   env: Env,
+ *   firstPublish: boolean,
  *   git: GitReader,
- *   readNpm: NpmRunner,
- *   execNpm: NpmCommand,
- *   pack: (env: Env) => string,
+ *   docker: DockerCommand,
+ *   npm: NpmRunner,
+ *   user: string | undefined,
  *   log: (message: string) => void,
  * }} options
- * @returns {{ tarball: string, distTag: string }}
+ * @returns {{ distTag: string }}
  */
-export function releaseFromMachine({ name, version, env, git, readNpm, execNpm, pack, log }) {
+export function releaseFromMachine({ packageJson, env, firstPublish, git, docker, npm, user, log }) {
     if (!env.NODE_AUTH_TOKEN) {
         throw new ReleaseRefusal('Run NODE_AUTH_TOKEN=<a token with write:packages> npm run release, so the token is set for this one command.');
     }
 
-    /** @type {Env} */
-    const withoutToken = { ...env };
+    const { name, version } = JSON.parse(packageJson);
+    const quiet = withoutTokens(env);
 
-    delete withoutToken.NODE_AUTH_TOKEN;
-    delete withoutToken.PACKAGES_READ_TOKEN;
+    if (docker(['version', '--format', '{{.Server.Version}}'], quiet) !== 0) {
+        throw new ReleaseRefusal('Start Docker, or install it, then run npm run release again, as it builds the release in a container so that no dependency runs on this machine.');
+    }
 
-    const readLatest = () => readRegistryLatest({ name, env, run: readNpm, tokenVariable: 'NODE_AUTH_TOKEN', warn: log });
-    const distTag = guardPublish({ version, git, env, readLatest });
+    const tokenVariable = 'NODE_AUTH_TOKEN';
+    const readState = () => requireRegistry({ name, registry: readRegistry({ name, env, run: npm, tokenVariable }), firstPublish, tokenVariable });
+    const distTag = guardPublish({ version, git, env, registry: readState() });
+    const folder = mkdtempSync(join(tmpdir(), 'ui-react-release-'));
 
-    for (const command of ['ci', 'test']) {
-        log(`npm ${command}, without the token`);
+    try {
+        const source = join(folder, 'source');
+        const out = join(folder, 'out');
 
-        if (execNpm([command], withoutToken) !== 0) {
-            throw new ReleaseRefusal(`Make npm ${command} pass, then run npm run release again.`);
+        mkdirSync(source);
+        mkdirSync(out);
+        git.archive(join(source, 'source.tar'));
+        log(`npm ci, npm test and npm pack in ${BUILD_IMAGE}, with no token`);
+
+        if (docker(containerArguments({ source, out, user }), quiet) !== 0) {
+            throw new ReleaseRefusal('Make npm ci, npm test and npm pack pass in the container, then run npm run release again.');
         }
+
+        const tarball = canonicalRelease(readFileSync(tarballIn(out)), packageJson);
+        const now = chooseDistTag({ version, prerelease: distTag === 'next', registry: readState() });
+
+        if (now !== distTag) {
+            throw new ReleaseRefusal(`Publish ${version} with --tag ${now}, as the registry's dist-tags moved while the release ran.`);
+        }
+
+        publishTarball({ name, version, tarball, distTag, env, run: npm, log });
+
+        return { distTag };
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
     }
-
-    if (git.status().trim() !== '') {
-        throw new ReleaseRefusal('Find out why npm ci or npm test changed the working tree, and release from a clean one.');
-    }
-
-    log('npm pack, without the token');
-
-    const tarball = pack(withoutToken);
-
-    recheckLatest({ version, distTag, latest: readLatest() });
-    log(`npm publish ${tarball} under ${distTag}`);
-
-    const scope = name.split('/')[0];
-
-    if (execNpm(['publish', tarball, '--ignore-scripts', '--tag', distTag, `--${scope}:registry=${REGISTRY}`], env) !== 0) {
-        throw new ReleaseRefusal(`Read npm publish's error above, as it did not publish ${name}@${version}.`);
-    }
-
-    return { tarball, distTag };
 }
 
 runAsCommand(import.meta.url, () => {
-    const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    const destination = mkdtempSync(join(tmpdir(), 'ui-react-release-'));
+    const { firstPublish } = parseReleaseArguments(process.argv.slice(2));
+    const packageJson = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    const { name, version } = JSON.parse(packageJson);
+    const { distTag } = releaseFromMachine({
+        packageJson,
+        env: process.env,
+        firstPublish,
+        git: repositoryGit,
+        docker: (args, env) => spawnSync('docker', args, { stdio: 'inherit', env }).status,
+        npm: runNpm,
+        user: process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined,
+        log: (message) => console.error(`release: ${message}`),
+    });
 
-    try {
-        const { distTag } = releaseFromMachine({
-            name,
-            version,
-            env: process.env,
-            git: repositoryGit,
-            readNpm: runNpm,
-            execNpm: (args, env) => {
-                const [command, commandArgs, shell] = npmCommand(args, env);
-
-                return spawnSync(command, commandArgs, { stdio: 'inherit', env, shell }).status;
-            },
-            pack: (env) => packRelease({ destination, env, run: runNpm }),
-            log: (message) => console.error(`release: ${message}`),
-        });
-
-        console.error(`release: published ${name}@${version} under the ${distTag} dist-tag.`);
-    } finally {
-        rmSync(destination, { recursive: true, force: true });
-    }
+    console.error(`release: published ${name}@${version} under the ${distTag} dist-tag.`);
 });

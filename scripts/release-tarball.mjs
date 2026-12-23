@@ -1,22 +1,41 @@
 // @ts-check
-// Reads and rewrites the tarball that npm pack writes (gzipped ustar, every path under package/).
-// The repository's package.json keeps "private": true, so a plain npm publish refuses. liftPrivate
-// removes "private" from the packed copy's package.json alone: it rewrites that one entry in the
-// tarball's bytes and leaves every other entry, and every file on disk, as it was.
-// It imports only Node's own modules, so the publish job can run it with no npm ci.
+// Reads the tarball that npm pack wrote strictly, and builds the one that is published from what
+// it read. The repository's package.json keeps "private": true, so a plain npm publish refuses.
+//
+// The build that packed the tarball ran dependency code, so the tarball is checked before npm
+// sees it:
+// - Only files, folders and pax headers that set a path or a time are allowed: no links, no GNU
+//   long names, no global pax headers, nothing after the end of the archive.
+// - Every name is a plain path under package/, each one once, whatever its case: no ./, no //, no
+//   .., so tar cannot read another package.json than the one checked here.
+// - The packed package.json, without "private", must be package.json from git without "private",
+//   byte for byte, as expectedManifest writes it. So its name, version and publishConfig are the
+//   ones in git.
+// canonicalRelease then writes a new archive, plain ustar, from the entries it read, with that
+// package.json, and that is what npm publishes. Only the content of dist/ rests on the build.
+//
+// It imports only Node's own modules, so it runs where no npm ci has run.
 
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 const BLOCK = 512;
 const MANIFEST = 'package/package.json';
+const PAX_KEYS = new Set(['path', 'mtime', 'atime', 'ctime']);
+const SEGMENT = /^[A-Za-z0-9._@+~-]+$/;
+const USTAR = Buffer.from('ustar\u000000', 'latin1');
+
+/** A reason not to publish, worded as what to do about it. */
+export class ReleaseRefusal extends Error {
+    name = 'ReleaseRefusal';
+}
 
 /**
  * @typedef {object} TarEntry
- * @property {string} name the entry's path, from its header or a pax header before it
- * @property {string} type the header's type flag: 0 for a file, x for a pax header, and so on
- * @property {Buffer} header the raw 512-byte header
- * @property {Buffer} data the entry's content, without padding
- * @property {Record<string, string>} pax the pax records that apply to this entry
+ * @property {string} name the entry's path, from its header or the pax header before it
+ * @property {'0' | '5'} type 0 for a file, 5 for a folder
+ * @property {number} mode the permission bits
+ * @property {number} mtime seconds since 1970
+ * @property {Buffer} data the entry's content
  */
 
 /**
@@ -37,11 +56,11 @@ function text(block, start, length) {
  * @param {number} length
  */
 function octal(block, start, length) {
-    if (block[start] & 0x80) {
-        throw new Error('The tarball has a base-256 number in a header, which this reader does not handle.');
-    }
-
     const digits = text(block, start, length).trim();
+
+    if (!/^[0-7]*$/.test(digits)) {
+        throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a header number that is not octal at byte ${start}.`);
+    }
 
     return digits === '' ? 0 : parseInt(digits, 8);
 }
@@ -63,7 +82,7 @@ function padding(length) {
 }
 
 /**
- * Pax records: lines of "<length> <key>=<value>\n".
+ * Pax records: lines of "<length> <key>=<value>\n". Only a path and times are allowed.
  * @param {Buffer} data
  * @returns {Record<string, string>}
  */
@@ -75,14 +94,19 @@ function paxRecords(data) {
         const space = data.indexOf(0x20, offset);
         const length = Number(data.subarray(offset, space).toString('latin1'));
 
-        if (space === -1 || !Number.isInteger(length) || length <= 0) {
-            throw new Error('The tarball has a pax header this reader cannot parse.');
+        if (space === -1 || !Number.isInteger(length) || length <= 0 || offset + length > data.length || data[offset + length - 1] !== 0x0a) {
+            throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has a pax header that cannot be read.');
         }
 
         const record = data.subarray(space + 1, offset + length - 1).toString('utf8');
         const equals = record.indexOf('=');
+        const key = record.slice(0, equals);
 
-        records[record.slice(0, equals)] = record.slice(equals + 1);
+        if (equals <= 0 || !PAX_KEYS.has(key)) {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a pax header that sets ${JSON.stringify(key)}, not only a path or a time.`);
+        }
+
+        records[key] = record.slice(equals + 1);
         offset += length;
     }
 
@@ -90,17 +114,38 @@ function paxRecords(data) {
 }
 
 /**
- * Splits an uncompressed tar archive into its entries, up to the end-of-archive blocks.
+ * The entry's path without a folder's final slash, refused unless it is a plain path under package/.
+ * @param {string} name
+ * @param {'0' | '5'} type
+ */
+function plainPath(name, type) {
+    const path = type === '5' && name.endsWith('/') ? name.slice(0, -1) : name;
+    const segments = path.split('/');
+
+    if (segments.length < 2 || segments[0] !== 'package' || !segments.every((segment) => SEGMENT.test(segment) && segment !== '.' && segment !== '..')) {
+        throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has an entry named ${JSON.stringify(name)}, not a plain path under package/.`);
+    }
+
+    return path;
+}
+
+/**
+ * Reads an uncompressed tar archive strictly: files and folders, each named once, then zero blocks.
  * @param {Buffer} tar
  * @returns {TarEntry[]}
  */
-function readTar(tar) {
+function readStrictTar(tar) {
     /** @type {TarEntry[]} */
     const entries = [];
-    /** @type {Record<string, string>} */
-    let pending = {};
+    /** @type {Map<string, '0' | '5'>} every path so far, in lower case, and its type */
+    const seen = new Map();
+    /** @type {Set<string>} every folder a path so far is inside, in lower case */
+    const folders = new Set();
+    /** @type {Record<string, string> | null} */
+    let pax = null;
+    let offset = 0;
 
-    for (let offset = 0; offset + BLOCK <= tar.length; ) {
+    for (; offset + BLOCK <= tar.length; ) {
         const header = tar.subarray(offset, offset + BLOCK);
 
         if (header.every((byte) => byte === 0)) {
@@ -108,96 +153,152 @@ function readTar(tar) {
         }
 
         if (octal(header, 148, 8) !== checksum(header)) {
-            throw new Error(`The tarball has a header with a wrong checksum at byte ${offset}.`);
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a header with a wrong checksum at byte ${offset}.`);
         }
 
+        if (!header.subarray(257, 265).equals(USTAR)) {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has a header at byte ${offset} that is not POSIX ustar.`);
+        }
+
+        const type = String.fromCharCode(header[156]);
         const size = octal(header, 124, 12);
-        const type = header[156] === 0 ? '0' : String.fromCharCode(header[156]);
-        const ustar = header.subarray(257, 263).equals(Buffer.from('ustar\0', 'latin1'));
-        const prefix = ustar ? text(header, 345, 155) : '';
-        const base = text(header, 0, 100);
         const data = tar.subarray(offset + BLOCK, offset + BLOCK + size);
 
         if (data.length !== size) {
-            throw new Error('The tarball ends inside an entry.');
+            throw new ReleaseRefusal('Pack the release with npm pack, as the tarball ends inside an entry.');
         }
 
-        const pax = pending;
-
-        entries.push({ name: pax.path ?? (prefix ? `${prefix}/${base}` : base), type, header, data, pax });
-        pending = type === 'x' ? paxRecords(data) : {};
         offset += BLOCK + size + padding(size).length;
+
+        if (type === 'x') {
+            if (pax) {
+                throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has two pax headers in a row.');
+            }
+
+            pax = paxRecords(data);
+            continue;
+        }
+
+        if (type !== '0' && type !== '5') {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has an entry of type ${JSON.stringify(type)}, and a release holds only files and folders.`);
+        }
+
+        if (text(header, 157, 100) !== '') {
+            throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has a file or folder with a link name.');
+        }
+
+        if (type === '5' && size !== 0) {
+            throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has a folder with content.');
+        }
+
+        const prefix = text(header, 345, 155);
+        const base = text(header, 0, 100);
+        const name = pax?.path ?? (prefix ? `${prefix}/${base}` : base);
+        const path = plainPath(name, type);
+        const key = path.toLowerCase();
+        const parents = key.split('/').slice(1, -1).map((_, i, rest) => ['package', ...rest.slice(0, i + 1)].join('/'));
+
+        if (seen.has(key) || parents.some((parent) => seen.get(parent) === '0') || (type === '0' && folders.has(key))) {
+            throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has ${JSON.stringify(name)} more than once, or as both a file and a folder.`);
+        }
+
+        seen.set(key, type);
+        parents.forEach((parent) => folders.add(parent));
+        entries.push({ name: path, type, mode: octal(header, 100, 8) & 0o777, mtime: octal(header, 136, 12), data: Buffer.from(data) });
+        pax = null;
+    }
+
+    if (pax) {
+        throw new ReleaseRefusal('Pack the release with npm pack, as the tarball ends with a pax header that applies to no entry.');
+    }
+
+    const end = tar.subarray(offset);
+
+    if (end.length < BLOCK * 2 || !end.every((byte) => byte === 0)) {
+        throw new ReleaseRefusal('Pack the release with npm pack, as the tarball has something other than the two zero blocks after its last entry.');
     }
 
     return entries;
 }
 
-/** @param {string} type */
-function isFile(type) {
-    return type === '0' || type === '7';
-}
-
 /**
- * @param {TarEntry[]} entries
- * @returns {TarEntry}
+ * A ustar header for a file or folder, with no owner, no link and no pax header.
+ * @param {TarEntry} entry
  */
-function manifestOf(entries) {
-    const manifests = entries.filter((entry) => entry.name === MANIFEST && isFile(entry.type));
+function header(entry) {
+    const block = Buffer.alloc(BLOCK);
+    const name = entry.type === '5' ? `${entry.name}/` : entry.name;
+    const split = name.length <= 100 ? -1 : name.lastIndexOf('/', Math.min(155, name.length - 2));
 
-    if (manifests.length !== 1) {
-        throw new Error(`The tarball must hold one ${MANIFEST}, and it holds ${manifests.length}.`);
+    if (name.length > 100 && (split <= 0 || name.length - split - 1 > 100)) {
+        throw new ReleaseRefusal(`Shorten the path ${name}, as it does not fit a ustar header.`);
     }
 
-    return manifests[0];
-}
+    /** @param {number} value @param {number} start @param {number} length */
+    const number = (value, start, length) => block.write(`${value.toString(8).padStart(length - 1, '0')}\0`, start, length, 'latin1');
 
-/**
- * A copy of a header with a new size, and the checksum that goes with it.
- * @param {Buffer} header
- * @param {number} size
- */
-function resized(header, size) {
-    const copy = Buffer.from(header);
+    block.write(split === -1 ? name : name.slice(split + 1), 0, 100, 'utf8');
+    number(entry.mode, 100, 8);
+    number(0, 108, 8);
+    number(0, 116, 8);
+    number(entry.data.length, 124, 12);
+    number(entry.mtime, 136, 12);
+    block.write(entry.type, 156, 1, 'latin1');
+    USTAR.copy(block, 257);
 
-    copy.write(`${size.toString(8).padStart(11, '0')}\0`, 124, 12, 'latin1');
-    copy.write(`${checksum(copy).toString(8).padStart(6, '0')}\0 `, 148, 8, 'latin1');
-
-    return copy;
-}
-
-/**
- * The package.json packed in a tarball from npm pack.
- * @param {Buffer} tgz
- * @returns {Record<string, unknown>}
- */
-export function readPackedManifest(tgz) {
-    return JSON.parse(manifestOf(readTar(gunzipSync(tgz))).data.toString('utf8'));
-}
-
-/**
- * A copy of the tarball whose package.json has no "private" field. Every other entry is copied
- * byte for byte; the package.json is written as npm writes it, two spaces and a final newline.
- * @param {Buffer} tgz
- * @returns {Buffer}
- */
-export function liftPrivate(tgz) {
-    const entries = readTar(gunzipSync(tgz));
-    const manifest = manifestOf(entries);
-
-    if ('size' in manifest.pax) {
-        throw new Error(`A pax header sets the size of ${MANIFEST}, which liftPrivate would have to rewrite.`);
+    if (split !== -1) {
+        block.write(name.slice(0, split), 345, 155, 'utf8');
     }
 
-    const json = JSON.parse(manifest.data.toString('utf8'));
+    block.write(`${checksum(block).toString(8).padStart(6, '0')}\0 `, 148, 8, 'latin1');
+
+    return block;
+}
+
+/**
+ * The packed package.json a release must have: package.json from git, without "private", as two-space
+ * JSON with a final newline.
+ * @param {string} packageJson
+ */
+export function expectedManifest(packageJson) {
+    const json = JSON.parse(packageJson);
 
     delete json.private;
 
-    const data = Buffer.from(`${JSON.stringify(json, null, 2)}\n`, 'utf8');
-    const blocks = entries.flatMap((entry) =>
-        entry === manifest
-            ? [resized(entry.header, data.length), data, padding(data.length)]
-            : [entry.header, entry.data, padding(entry.data.length)],
-    );
+    return `${JSON.stringify(json, null, 2)}\n`;
+}
+
+/**
+ * Reads npm pack's tarball strictly, checks its package.json against package.json from git, and
+ * answers the tarball to publish: plain ustar, written from the entries it read, with "private" lifted.
+ * @param {Buffer} tgz the tarball npm pack wrote
+ * @param {string} packageJson package.json from git, read where no npm has run
+ * @returns {Buffer}
+ */
+export function canonicalRelease(tgz, packageJson) {
+    const entries = readStrictTar(gunzipSync(tgz));
+    const manifest = entries.find((entry) => entry.name === MANIFEST && entry.type === '0');
+
+    if (!manifest) {
+        throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball has no ${MANIFEST}.`);
+    }
+
+    const expected = expectedManifest(packageJson);
+    let packed;
+
+    try {
+        packed = expectedManifest(manifest.data.toString('utf8'));
+    } catch {
+        throw new ReleaseRefusal(`Pack the release with npm pack, as the tarball's ${MANIFEST} is not JSON.`);
+    }
+
+    if (packed !== expected) {
+        throw new ReleaseRefusal(`Find out what changed the packed package.json, as without "private" it is not package.json from git without "private".`);
+    }
+
+    manifest.data = Buffer.from(expected, 'utf8');
+
+    const blocks = entries.flatMap((entry) => [header(entry), entry.data, padding(entry.data.length)]);
 
     return gzipSync(Buffer.concat([...blocks, Buffer.alloc(BLOCK * 2)]), { level: 9 });
 }
