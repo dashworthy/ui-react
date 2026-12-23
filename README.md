@@ -676,23 +676,30 @@ import { CodeView } from '@dashworthy/ui-react/code';
   elsewhere would copy the page's selection, or nothing. When the copy does not count, a read-only
   box below the warning holds the raw code, selected, to copy by hand. It says that it holds any
   hidden characters as they are. It shows each line break as a new line (a textarea shows CR and
-  CRLF as LF), but copying from it gives the real code, line breaks included.
+  CRLF as LF), but copying from it gives the real code, line breaks included. Escape in the box
+  closes the box and gives focus back to Copy; inside a dialog, the dialog stays open.
 - Selecting the code by hand copies what the view draws, not the real code: the line numbers,
   markers and messages are left out, and so are the hidden characters the markers stand for (and
   the whitespace a ⟨300 columns of whitespace⟩ marker counts). Past the view's budget of markers
   (see [Hidden characters](#hidden-characters)), what stands for hidden characters is plain text,
   and a selection copies it as drawn. Line breaks come out as LF. To copy the real code, use Copy.
-- The view draws the first 5,000 lines. When the code has more, a note above it says how many are
-  drawn, and how many messages are on lines not drawn yet, and a "Show 5,000 more lines" button
-  after them draws more and moves focus to the first new line. A `scrollToLine` past them draws up
-  to that line.
+- The view draws 5,000 lines: the first 5,000, or with a `scrollToLine` past them, the 5,000-line
+  page that holds that line (lines 15,001 to 20,000 for line 20,000). When the code has more, a note
+  above it says which lines are drawn, and how many messages are on lines not drawn yet. A "Show
+  5,000 more lines" button after them draws more and moves focus to the first new line, and a "Show
+  5,000 earlier lines" button before them draws the page before and moves focus to its last line.
+- A line drawn wider than the view (without wrapping) ends in a small cue that stays at the
+  region's right edge while the line runs on past it, so text pushed out of view by narrow
+  characters, such as a dot every 39 spaces, is still signalled. Its title and screen-reader text
+  say "Line 2 continues past the right edge (377 columns)". The view measures its width once and on
+  each resize, with one ResizeObserver.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 
-The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, strings,
-numbers, booleans, null, comments, anchors, aliases, tags, block scalars and punctuation). It
-colours; it never parses or checks the YAML, so invalid YAML still shows, coloured as well as it
-can be. It reads any text in time linear in its length, and joining a line's tokens gives the line
+The only language is `yaml`. `tokenizeYaml(text)` gives one list of tokens per line (keys, an
+explicit key after `? ` too, strings, numbers, booleans, null, comments, anchors, aliases, tags,
+block scalars and punctuation). It colours; it never parses or checks the YAML, so invalid YAML
+still shows, coloured as well as it can be. It reads any text in time linear in its length, and joining a line's tokens gives the line
 back.
 
 ### Hidden characters
@@ -716,14 +723,17 @@ text has them, and Copy still copies the real text.
   whitespace and a lone CR get their own past a line's 20 too, up to 200 runs in all on a line, a
   label or a message. Past those 200, one marker spells every tag character left on the line, such
   as ⟨tags (4,800, in 4,800 runs) “…”⟩, and the ⟨+N more⟩ marker counts the rest of its hidden
-  characters and whitespace, which are left out, so the text after them stays in view.
+  characters and whitespace, which are left out, so the text after them stays in view. A run of
+  whitespace left out is drawn as one space, so the words around it stay apart, and a line
+  separator left out (U+2028, U+2029 or NEL, which some YAML parsers read as a line break) is drawn
+  as a line break.
 - The page can't stall, because past a budget everything is plain text. A view (a `CodeView`, or
-  one `DiffView`) draws at most 2,000 markers (chips, buttons and popovers), and a label or a
-  message at most 20 each. Only the markers drawn count: folded lines and lines not drawn yet take
-  none, and a diff takes an unchanged line's markers once in one column and twice side by side. Past
-  its budget, each run is drawn as plain, inert text in the same place:
-  - a run of tag characters as ⟨tags: …⟩ with the ASCII it spells, cut at 200 characters and then
-    "… and N more";
+  one `DiffView`) draws at most 2,000 markers (chips, buttons and popovers) in its lines. All the
+  messages a `CodeView` draws share another 2,000, in the order it draws them, and each message
+  draws at most 20 of those. A label draws at most 20. Only the markers drawn count: folded lines
+  and lines not drawn yet take none, and a diff takes an unchanged line's markers once in one column
+  and twice side by side. Past its budget, each run is drawn as plain, inert text in the same place:
+  - a run of tag characters as ⟨tags: …⟩ with all the ASCII it spells;
   - any other run as its marker reads, such as ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨+5 more⟩ or ⟨300 columns of
     whitespace⟩.
 
@@ -731,7 +741,7 @@ text has them, and Copy still copies the real text.
   read, two different payloads draw differently, and the page stays small. As a line, a label or a
   message draws at most 200 runs, it holds at most about 200 of these, so a browser lays out even a
   megabyte line quickly (text like ⟨…⟩ comes from a fallback font, and a long line of it is slow to
-  lay out). The warning says how
+  lay out; the ASCII a tag run spells is one text in one font, however long). The warning says how
   many runs are drawn as text, with one as a sample. Plain text such as ⟨U+200B⟩ looks like the same
   characters typed into the text; the warning says the view has drawn some.
 - A view draws at most 5,000 lines (a diff, 5,000 rows after folding), then a "Show 5,000 more
@@ -745,7 +755,9 @@ text has them, and Copy still copies the real text.
 - A run of spaces and tabs whose drawn width reaches 40 columns, with text after it on its line, is
   drawn as one marker, such as ⟨300 columns of whitespace⟩, so the text after it stays in view, in
   `CodeView` and in both diff layouts. A tab counts to the view's next tab stop (every 4 columns), so
-  tabs, spaces and both mixed count together. Indentation counts too: YAML folds a more-indented line
+  tabs, spaces and both mixed count together. A combining mark on a space or tab, such as U+0301,
+  draws on it and takes no column, so it is part of the run: 39 spaces and a mark, eight times, are
+  one run of 312 columns. A hidden mark, such as a variation selector, is marked on its own. Indentation counts too: YAML folds a more-indented line
   into the plain scalar above it, and a shell ignores the indent. A normal indent, up to 38 columns,
   and whitespace at the end of a line, which nothing follows, are drawn as they are. A line with such
   a marker sets off the warning.
@@ -760,9 +772,10 @@ text has them, and Copy still copies the real text.
   a key with a non-joiner inside it does not look like `requires_approval`.
 - Inside a YAML key (with `language="yaml"`), every zero width joiner and non-joiner is marked,
   whatever its script: a key is an identifier, and a joiner in it makes another key that draws the
-  same.
+  same. So is a joiner in an explicit key (after `? `), an anchor (`&name`) or an alias (`*name`),
+  as an alias with a joiner points at another anchor than the one it draws like.
 - The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too, at
-  most 20 in each, then plain text.
+  most 20 in each (a message's from the messages' pool), then plain text.
 
 ## Diff
 
@@ -785,7 +798,10 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   kept next to each change.
 - It draws the first 5,000 rows after folding. When there are more, a note above says how many are
   drawn and how many changed lines are not drawn yet, and a "Show 5,000 more lines" button after
-  them draws more and moves focus to the first new row.
+  them (side by side, "Show 5,000 more rows", as a row there can hold two lines) draws more and
+  moves focus to the first new row.
+- In one column, a line wider than the view ends in the same right-edge cue as in `CodeView`. Side
+  by side, a long line wraps inside its own side, so it never runs past the edge.
 - The header counts the lines added and removed (+N −M). Identical texts show "No changes".
 - CRLF, LF and a lone CR (as YAML reads it) compare as the same line break. When the endings
   differ, the view says so, and when both sides mix their endings, it says how many lines end
