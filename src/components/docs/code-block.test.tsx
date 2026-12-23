@@ -334,6 +334,26 @@ describe.each([
         expect(selectedIn(shadow)).toBe(labels[1]);
     });
 
+    it('ArrowLeft from the first tab goes round to the last, and Home and End go to the first and the last', async () => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={three} />, { container: mount });
+
+        const first = shadow.querySelector<HTMLElement>('[role=tab]')!;
+        const press = async (key: string) => {
+            fireEvent.keyDown(shadow.activeElement!, { key });
+            await tick();
+
+            return [focusedIn(shadow), selectedIn(shadow)];
+        };
+
+        act(() => first.focus());
+
+        expect(await press('ArrowLeft')).toEqual(['Python', 'Python']);
+        expect(await press('Home')).toEqual(['TypeScript', 'TypeScript']);
+        expect(await press('End')).toEqual(['Python', 'Python']);
+    });
+
     it('leaves a second block on its tab while the reader tabs through the first', async () => {
         const { shadow, mount } = mountOf();
 
