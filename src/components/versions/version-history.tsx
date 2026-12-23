@@ -61,9 +61,9 @@ export type VersionHistoryProps = {
     /** Compares two picked versions, the older first. */
     onCompare?: (older: VersionItem, newer: VersionItem) => void;
     /** Publishes a version newer than the published one; a rejection's message shows in the dialog. */
-    onPublish?: (version: VersionItem, reason: string) => Promise<unknown> | void;
+    onPublish?: (version: VersionItem, reason: string) => PromiseLike<unknown> | void;
     /** Rolls the pointer back to an older version; a rejection's message shows in the dialog. */
-    onRollback?: (version: VersionItem, reason: string) => Promise<unknown> | void;
+    onRollback?: (version: VersionItem, reason: string) => PromiseLike<unknown> | void;
     /** The host's message about the reason, such as Inertia's `errors.reason`. */
     reasonError?: string | null;
     reasonMinLength?: number;
@@ -73,18 +73,25 @@ export type VersionHistoryProps = {
     /**
      * Loads older versions. Resolve once they are in `versions`: focus then
      * moves to the first of them. A rejection's message shows by the button.
+     * Any thenable will do.
      */
-    onLoadMore?: () => Promise<unknown> | void;
+    onLoadMore?: () => PromiseLike<unknown> | void;
     /**
      * The time relative times are counted from. When absent, the real time,
      * read once the list has mounted and then each minute; until then only the
-     * date and time show, so a server render and its hydration agree.
+     * date and time show, so a server render and its hydration agree. A
+     * client-only app's first paint also shows no relative times: pass `now`
+     * to show them on it.
      */
     now?: Date;
     className?: string;
 };
 
 type Action = { kind: 'publish' | 'rollback'; version: VersionItem };
+
+/** Whether `value` can be awaited as a promise: a promise from any realm, or any thenable. */
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+    typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
 
 /** "No runs", "1 run" or "4 runs". */
 function runs(count: number): string {
@@ -203,7 +210,7 @@ export function VersionHistory({
         try {
             const answer = onLoadMore();
 
-            if (answer instanceof Promise) {
+            if (isThenable(answer)) {
                 setLoading(true);
                 await answer;
             }

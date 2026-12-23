@@ -394,4 +394,39 @@ describe('VersionHistory', () => {
         const moves = within(within(screen.getByRole('region', { name: 'Publishing history' })).getByRole('list')).getAllByRole('listitem');
         expect(moves.map((move) => move.lastElementChild?.textContent)).toEqual(['Fourth', 'Third', 'Second', 'First']);
     });
+
+    it('waits on a thenable from onLoadMore as it waits on a promise', async () => {
+        let settle!: () => void;
+        const thenable = {
+            then: (onFulfilled: () => void) => {
+                settle = onFulfilled;
+            },
+        } as unknown as PromiseLike<void>;
+        const onLoadMore = vi.fn(() => thenable);
+        const { user, rerender } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore });
+
+        const more = screen.getByRole('button', { name: 'Load more versions' });
+        await user.click(more);
+
+        expect(more).toBeDisabled();
+        expect(screen.getByRole('list', { name: 'Versions' })).toHaveAttribute('aria-busy', 'true');
+
+        rerender({ versions: [v3, v2, v1], hasMore: false, onLoadMore });
+        await act(async () => settle());
+
+        await waitFor(() => expect(item(1)).toHaveFocus());
+    });
+
+    it('says why a thenable from onLoadMore was refused', async () => {
+        const thenable = {
+            then: (_onFulfilled: unknown, onRejected: (reason: unknown) => void) => {
+                onRejected(new Error('The server is busy. Try again in a minute.'));
+            },
+        } as unknown as PromiseLike<void>;
+        const { user } = renderHistory({ versions: [v3, v2], hasMore: true, onLoadMore: () => thenable });
+
+        await user.click(screen.getByRole('button', { name: 'Load more versions' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('The server is busy. Try again in a minute.');
+    });
 });
