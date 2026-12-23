@@ -43,7 +43,8 @@ export type RunCallbacks = {
  * Calls `handBack` when the component goes while focus is in one of
  * `parts`: an answer or a steer moves a card on, and the button pressed
  * goes with the status it belonged to, so focus goes back to the card
- * rather than to the page.
+ * rather than to the page. It reads what has focus in each part's own
+ * root, as in a shadow root the page's active element is the root's host.
  */
 export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBack: (() => void) | undefined): void {
     const latest = useRef({ parts, handBack });
@@ -52,10 +53,14 @@ export function useHandBackFocus(parts: RefObject<HTMLElement | null>[], handBac
 
     useLayoutEffect(
         () => () => {
-            const active = document.activeElement;
             const { parts: current, handBack: give } = latest.current;
+            const holdsFocus = (part: HTMLElement | null) => {
+                const active = part === null ? null : ((part.getRootNode() as Partial<Document | ShadowRoot>).activeElement ?? null);
 
-            if (active && current.some((part) => part.current?.contains(active))) {
+                return part !== null && active !== null && part.contains(active);
+            };
+
+            if (current.some((part) => holdsFocus(part.current))) {
                 give?.();
             }
         },
