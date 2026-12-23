@@ -867,6 +867,8 @@ node: give each step and each handoff an id of its own.
 | `selectedId` | The id of the selected step or handoff, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. Keep step and handoff ids apart. |
 | `onAnswer` | Shows Approve and Reject in a needs-person step's dialog. |
 | `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `answerError` | Why the host did not take the last answer: shown on the step it was for, or over the relay when nothing was sent in this run. A step takes one answer until the host moves it on, or sets or changes this. |
+| `steerError` | The same for the last Stop or Retry. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `timeZone` | The zone the times of steps and handoffs are shown in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A step's time dates its start and end in its tooltip when they fall on different days there. |
 | `formatCost` | How a cost is written; US dollars by default. |
@@ -889,10 +891,19 @@ node: give each step and each handoff an id of its own.
   history and lights nothing, so a relay drawn empty while it loads does not light what fills it.
   Nor do the handoffs of another run: one with another `id` or, without ids, one that shares no
   step with the relay before.
+- **Answers and steering.** Stop, Retry, Approve and Reject are the run tree's. A pointer's click
+  counts only once the button has stood half a second where it is, in its run and at its place
+  among the cards, so a handoff that arrives before a step and moves its Stop makes it wait again;
+  the second click of a double click never counts, and a key press counts at once. A step takes
+  one answer and one Stop or Retry until the host moves it on or passes a new `answerError` or
+  `steerError`, which shows on the step it was for.
 - **Text from the data.** Step names, captions and activities, what a handoff said and its items
   are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one
   does not reorder the words after it, and the bidirectional controls are left out of tooltips,
-  labels and what a screen reader hears.
+  labels and what a screen reader hears. A step with no name shows its id, and a value that is
+  not text (a null, an object) shows as nothing. A tooltip that joins names with the relay's own
+  words sets each name apart (U+2068 … U+2069). Ids given twice are named in a warning in
+  development.
 - **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live step
   shows no time, and without `timeZone` the times are written in UTC, until the page has hydrated;
   then the browser fills them in, on the viewer's clock and in the viewer's zone.
