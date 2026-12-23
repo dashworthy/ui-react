@@ -10,6 +10,7 @@ export default defineConfig({
       '@dashworthy/ui-react/widgets': resolve(__dirname, 'src/widgets.ts'),
       '@dashworthy/ui-react/headless': resolve(__dirname, 'src/headless.ts'),
       '@dashworthy/ui-react/versions': resolve(__dirname, 'src/versions.ts'),
+      '@dashworthy/ui-react/docs': resolve(__dirname, 'src/docs.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },

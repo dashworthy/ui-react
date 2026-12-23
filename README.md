@@ -11,6 +11,8 @@ filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
+| `@dashworthy/ui-react/docs` | Components for a documentation site: links, the figure frame and the terminal window; more come in later slices |
+| `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 
 ## Install
@@ -125,6 +127,11 @@ updates:
 React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
 entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
 entry imports only React.
+
+`@tailwindcss/typography`, a 0.5 release from 0.5.20 (`^0.5.20`), is an optional peer dependency:
+only `docs.css` needs it.
+If you import `docs.css`, install it in your app (`npm install -D @tailwindcss/typography`). npm
+does not install it for you, so an app that does not use the docs styles does not get it.
 
 ## Theme
 
@@ -502,6 +509,130 @@ This repository's
 metrics and floating filters, what each endpoint reads, sending through the adapter, and the
 operator reference.
 
+## Docs
+
+`@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
+as JSX and uses these components for the parts that are more than text. So far it holds what they
+share: links that go through the site's router, the figure frame and the terminal window, and the
+article styles in `docs.css`. Code blocks, field tables, diagrams, the sidebar and search come in
+later slices. Each component has stories under **Docs** in Storybook. The hooks that animate the
+docs' figures and terminals as they scroll into view serve the docs' own components, which draw
+what they give back, so the entry does not export them.
+
+### Article styles
+
+Install `@tailwindcss/typography` (see [Install](#install)). Import
+`@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give each article
+`prose docs-prose`:
+
+```css
+@import 'tailwindcss';
+@import '@dashworthy/ui-react/theme.css';
+@import '@dashworthy/ui-react/docs.css';
+```
+
+```tsx
+<article className="prose docs-prose">{page}</article>
+```
+
+`docs.css` loads `@tailwindcss/typography` and tunes it to the docs colours below. Links are
+underlined. A plain `<pre>` is drawn in the terminal's colours. Most classes you give an element of
+the article, such as `mt-0` on a heading, `p-0` or `text-sm`, win over the article's style. `m-*`,
+`mx-*` and `my-*` do not: Tailwind sorts them before the article's style, so the article's margins
+win over them. Set an element's margins with `mt-*` and `mb-*`.
+
+A wide table scrolls sideways in its own frame. Wrap it in a `div.table-wrap`, and make the frame
+reachable from the keyboard, so a reader without a mouse can scroll it: give it `tabIndex={0}`,
+`role="region"` and an `aria-label`. It is outlined while it has focus.
+
+```tsx
+<div className="table-wrap" tabIndex={0} role="region" aria-label="The stage fields">
+  <table>{rows}</table>
+</div>
+```
+
+The article styles skip any element marked `not-prose` and everything in it, and nothing turns
+them back on inside it. The docs components that draw themselves, such as the figure frame and the
+terminal window, are `not-prose`. A component of yours that holds article text keeps `not-prose`
+off its container, resets its own list and padding with utilities, and marks `not-prose` only the
+parts that must not get article styles.
+
+### Colours
+
+The docs components are drawn light, in their own colours from the theme. Set any of them in your
+own stylesheet's `:root` to restyle every component, such as the accent for a site's brand. The
+theme sets them on `:host` too, so a shadow root that holds the CSS has them; there, set yours on
+the host element:
+
+| Token | Default | Used for |
+| --- | --- | --- |
+| `--docs-ink` | `#0a2540` | Headings and strong text |
+| `--docs-body` | `#425466` | Body text |
+| `--docs-accent` | `#4f46e5` | Links, markers, focus outlines and the current item |
+| `--docs-surface` | `#f6f9fc` | Figure and panel backgrounds |
+| `--docs-page` | `#fbfbfa` | The page behind the article |
+| `--docs-line` | `#e3e8ee` | Borders and rules |
+| `--docs-terminal`, `--docs-terminal-bar` | `#0b1324`, `#111b2e` | Code and terminal backgrounds |
+| `--docs-font-heading` | the theme's sans font | Headings drawn by the components |
+
+Each is a Tailwind colour too (`text-docs-ink`, `border-docs-line`, …) for a site's own pages.
+In dark mode the components keep these light colours, and so does the article text. A site with a
+`.dark` theme must paint `bg-docs-page` behind the article, or the dark page background leaves its
+text unreadable.
+
+### Links
+
+The docs components never import a router. Give them yours with `DocsRouterProvider`: a link
+component that takes `href`, and a `navigate` function. Without a provider, a link is a plain `<a>`
+and navigating loads the page. Only web pages are followed: an `http` or `https` URL, a path, a
+query or a hash. A link to anything else, such as `javascript:` or `data:`, draws as text that goes
+nowhere and never reaches your link component, and `navigate` ignores it.
+
+Only a page of your site, an href with no scheme or host of its own (a path, a query or a hash),
+reaches your link component and your `navigate`, and they get the href as it was written. A
+client-side router such as Inertia's fetches the page it is given, with the reader's tokens, so it
+must never get another site's URL. Any other web page draws as a plain `<a href>`, and `navigate`
+loads it with `location.assign`. That includes:
+
+- a full URL, even one of your own site;
+- an href that looks like a path but names a host, such as `//host` or `/\host`;
+- an href with a scheme but no `//`, such as `http:host`, which an https page reads as
+  `http://host`;
+- an href that is a path only with the white space around it, such as `javascript:alert(1)` after a
+  non-ASCII space, which a router that trims the href would read as `javascript:`.
+
+Write links to your own pages as paths, not as full URLs. The link reads its address only from
+`href`. It drops these props: `href` in any case other than the real prop's, such as `HREF`;
+`xlink:href` and `xlinkHref` in any case, which an `<svg>` reads as the link; and `ping` in any
+case, the addresses a click posts to. This holds for `DocsLink` and for the `Link` and `navigate`
+that `useDocsRouter()` gives back.
+
+```tsx
+import type { ReactNode } from 'react';
+import { DocsRouterProvider } from '@dashworthy/ui-react/docs';
+import type { DocsLinkProps } from '@dashworthy/ui-react/docs';
+import { Link, useNavigate } from 'react-router';
+
+const RouterLink = ({ href, ...props }: DocsLinkProps) => <Link to={href} {...props} />;
+
+function Docs({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+
+  return (
+    <DocsRouterProvider Link={RouterLink} navigate={navigate}>
+      {children}
+    </DocsRouterProvider>
+  );
+}
+```
+
+### Kept choices
+
+A reader's choices, such as a code block's tab or a tutorial's finished steps, are kept in
+`localStorage` with `useStored(key)`, and every component that reads a key follows a write to it,
+in this tab and in others. On the server and before hydration a choice reads `null`, so a
+prerendered page first shows the defaults.
+
 ## Develop
 
 ```bash
@@ -563,14 +694,14 @@ The `publish` workflow then runs two jobs:
    dependency code, and takes nothing from it but the tarball:
    1. checks out the release commit itself, with no Node setup, no `npm ci` and no build:
       `scripts/`, `package.json`, and the other files npm packs from outside `dist/`:
-      `README.md`, `LICENSE.md` and `src/theme.css`;
+      `README.md`, `LICENSE.md`, `src/theme.css` and `src/docs.css`;
    2. under the publish lock, runs the guard's tag and first-parent checks again, reads the
       release from GitHub for its **pre-release** box as it is now, reads the registry, and
       chooses the dist-tag;
    3. reads the tarball strictly: only files and folders, each a plain path under `package/`,
-      each once. It holds only `package.json`, `dist/`, `src/theme.css` and the README and
-      LICENSE: npm makes manifest fields from other files, such as an install script from a
-      `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
+      each once. It holds only `package.json`, `dist/`, `src/theme.css`, `src/docs.css` and the
+      README and LICENSE: npm makes manifest fields from other files, such as an install script
+      from a `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
       `package.json` without `"private"` must be this checkout's without `"private"`, so the
       build cannot change the name, the version or `publishConfig`;
    4. rebuilds the tarball from what it read, with `"private"` lifted, and publishes it with
@@ -663,10 +794,10 @@ code on your machine:
    image pinned by its digest, with no token, no capabilities, and no folder of yours but the
    archive's (read-only) and an output folder.
 3. On your machine, it checks and rebuilds the tarball as the publish job does, against the
-   clone's own `package.json`, `README.md`, `LICENSE.md` and `src/theme.css`, reads the registry
-   again, publishes the tarball by its absolute path with `--ignore-scripts` and a fresh npm
-   config, and moves the line's tag after a publish under `latest`. git runs with no token, and
-   with fsmonitor and hooks turned off.
+   clone's own `package.json`, `README.md`, `LICENSE.md`, `src/theme.css` and `src/docs.css`,
+   reads the registry again, publishes the tarball by its absolute path with `--ignore-scripts`
+   and a fresh npm config, and moves the line's tag after a publish under `latest`. git runs with
+   no token, and with fsmonitor and hooks turned off.
 
 The guard refuses the release unless:
 
