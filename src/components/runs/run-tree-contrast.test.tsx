@@ -92,6 +92,37 @@ function utilityColour(classes: Iterable<string>, utility: string): { token: str
 const ratio = (mode: Mode, found: { token: string; opacity: number }) =>
     contrast(colour(mode, found.token, found.opacity), colour(mode, 'background'));
 
+/** Tailwind's own `animate-pulse` goes down to half opacity. */
+const BUILT_IN_LOWEST: Record<string, number> = { pulse: 0.5 };
+
+/**
+ * The lowest opacity an element's `motion-safe:animate-*` class takes it
+ * to: Tailwind's own, or one whose keyframes theme.css holds. 1 without one.
+ */
+function lowestOpacity(classes: Iterable<string>): number {
+    const name = [...classes].map((one) => /^(?:motion-safe:)?animate-([\w-]+)$/.exec(one)?.[1]).find(Boolean);
+
+    if (name === undefined) {
+        return 1;
+    }
+
+    if (name in BUILT_IN_LOWEST) {
+        return BUILT_IN_LOWEST[name];
+    }
+
+    const animation = new RegExp(`--animate-${name}:\\s*([\\w-]+)`).exec(theme)?.[1];
+    const start = animation === undefined ? -1 : theme.indexOf(`@keyframes ${animation} {`);
+
+    if (start < 0) {
+        throw new Error(`theme.css has no keyframes for animate-${name}`);
+    }
+
+    const body = theme.slice(start, theme.indexOf('\n    }', start));
+    const opacities = [...body.matchAll(/opacity:\s*([\d.]+)/g)].map(([, value]) => Number(value));
+
+    return Math.min(1, ...opacities);
+}
+
 const node = (id: string, status: RunStatus, extra: Partial<RunNode> = {}): RunNode => ({ id, name: id, status, ...extra });
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -132,6 +163,70 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
     });
 
     /*
+     | A lit line pulses while it is lit. At the faintest of its pulse it
+     | still stands 3:1 or more against the page.
+     */
+    it('keeps its lit lines at 3:1 or more at the faintest of their pulse', () => {
+        const run = (handoff: RunNode['handoff']) =>
+            node('run', 'running', {
+                children: [node('plan', 'done'), node('build', 'running'), node('ship', 'running', { handoff })],
+            });
+        const { container, rerender } = render(<RunTree run={run(null)} now={T0} />);
+
+        rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} />);
+
+        const lit = container.querySelectorAll<HTMLElement>('[data-part="bus-lit"], [data-part="drop"][data-lit], [data-part="stub"][data-lit]');
+        const low = [...lit]
+            .map((line) => {
+                const found = utilityColour(line.classList, 'border')!;
+                const faintest = { ...found, opacity: found.opacity * lowestOpacity(line.classList) };
+
+                return `${line.dataset.part} at ${faintest.opacity}: ${ratio(mode, faintest).toFixed(2)}:1`;
+            })
+            .filter((line) => Number(line.split(': ')[1].split(':')[0]) < 3);
+
+        expect(lit.length).toBeGreaterThan(0);
+        expect(low).toEqual([]);
+    });
+
+    /*
+     | A card's own buttons, its fold and its status, take the card's focus
+     | outline. In Tailwind 4, outline-none sets the outline's style to none,
+     | and outline-2 then reads that style, so a button that hides its
+     | outline at rest gives it a style again on focus, or none is drawn.
+     */
+    it('outlines a focused fold or status button at 3:1 or more, with a style to draw it in', () => {
+        const run = node('run', 'running', {
+            children: [
+                node('gate', 'needs-person', { reason: 'Ship it?' }),
+                node('build', 'failed', { children: [node('write', 'failed')] }),
+            ],
+        });
+
+        render(<RunTree run={run} now={T0} onAnswer={() => undefined} onSteer={() => undefined} />);
+
+        const buttons = [...document.querySelectorAll<HTMLElement>('[data-part="fold"], [data-part="reason"]')];
+        const faults = buttons.flatMap((button) => {
+            const classes = [...button.classList];
+            const focus = classes.filter((name) => name.startsWith('focus-visible:')).map((name) => name.slice('focus-visible:'.length));
+            const outline = utilityColour(focus, 'outline');
+            const hidden = classes.some((name) => name === 'outline-none' || name === 'outline-hidden');
+            const what = button.getAttribute('aria-label');
+
+            return [
+                outline === null ? `${what}: no outline colour` : null,
+                outline !== null && ratio(mode, outline) < 3 ? `${what}: ${ratio(mode, outline).toFixed(2)}:1` : null,
+                !focus.includes('outline-2') ? `${what}: no outline width` : null,
+                hidden && !focus.includes('outline-solid') ? `${what}: no outline style` : null,
+            ].filter((fault): fault is string => fault !== null);
+        });
+
+        /* The run's and build's folds, and the gate's, build's and write's statuses. */
+        expect(buttons.length).toBe(5);
+        expect(faults).toEqual([]);
+    });
+
+    /*
      | Focus and selection are each their own mark: a focused card takes an
      | outline of 3:1 or more, outside it, and a selected one keeps its ring,
      | so a selected card with focus shows both.
@@ -151,5 +246,23 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
         expect(focusClasses.some((name) => /:outline-(?:2|offset-2)$/.test(name))).toBe(true);
         expect(focusClasses.filter((name) => /:ring-/.test(name))).toEqual([]);
         expect(treeitem.querySelector(':scope > [data-slot="run-tree-card"]')).toHaveClass('ring-2', 'ring-primary');
+    });
+
+    /*
+     | The selection's ring is drawn just outside the card. An outline
+     | offset no further than the ring is wide runs into it, and the two read
+     | as one thick line; one offset further leaves a gap of the page
+     | between them.
+     */
+    it('leaves a gap between the focus outline and the selection ring', () => {
+        render(<RunTree run={releaseRun(T0)} now={T0} selectedId="draft" />);
+
+        const treeitem = screen.getByRole('treeitem', { name: /^Draft,/ });
+        const card = treeitem.querySelector(':scope > [data-slot="run-tree-card"]')!;
+        const ring = Math.max(0, ...[...card.classList].map((name) => Number(/^ring-(\d+)$/.exec(name)?.[1] ?? 0)));
+        const offset = Math.max(0, ...[...treeitem.classList].map((name) => Number(/:outline-offset-(\d+)$/.exec(name)?.[1] ?? 0)));
+
+        expect(ring).toBe(2);
+        expect(offset).toBeGreaterThan(ring);
     });
 });

@@ -202,15 +202,21 @@ function useTree(): TreeContext {
 /** A line between cards: full-strength muted-foreground, 3:1 or more against the page in both themes. */
 const LINE = 'border-muted-foreground';
 
-/** A lit connector: solid, in the info colour lines take (3:1 or more in both themes), pulsing where motion is welcome. */
-const LIT_LINE = 'border-solid border-info-line motion-safe:animate-pulse';
+/**
+ * A lit connector: solid, in the info colour lines take, pulsing where
+ * motion is welcome, and 3:1 or more in both themes at the faintest of its
+ * pulse.
+ */
+const LIT_LINE = 'border-solid border-info-line motion-safe:animate-lit-pulse';
 
 /**
  * The focused card's outline, outside it: 3:1 or more in both themes, and
  * apart from the selection's ring, so a selected card with focus shows both.
+ * It is offset 4px, past the ring's 2px, so a gap of the page lies between
+ * them; the tree's padding leaves it room.
  */
 const FOCUS_OUTLINE =
-    '[&:focus-visible>[data-slot=run-tree-card]]:outline-2 [&:focus-visible>[data-slot=run-tree-card]]:outline-offset-2 [&:focus-visible>[data-slot=run-tree-card]]:outline-foreground';
+    '[&:focus-visible>[data-slot=run-tree-card]]:outline-2 [&:focus-visible>[data-slot=run-tree-card]]:outline-offset-4 [&:focus-visible>[data-slot=run-tree-card]]:outline-foreground';
 
 /**
  * The lines into a child: the bus on each side it has a sibling, and the
@@ -347,7 +353,7 @@ function FoldButton({ entry, open, tabIndex }: { entry: RunIndexEntry; open: boo
             className={cn(
                 badgeVariants({ variant: open ? 'outline' : statusBadgeVariant(urgent) }),
                 'absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 cursor-pointer gap-0.5 rounded-full px-1.5',
-                'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground',
+                'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground',
                 open && 'bg-card text-muted-foreground hover:text-foreground',
             )}
         >
@@ -875,7 +881,7 @@ export function RunTree({
                             role="tree"
                             aria-label={plainText(label ?? run.name)}
                             onKeyDown={onKeyDown}
-                            className="flex w-max min-w-full justify-start p-1"
+                            className="flex w-max min-w-full justify-start p-2"
                         >
                             <Branch id={run.id} level={1} position={1} siblings={1} />
                         </ul>

@@ -101,7 +101,7 @@ export function ReasonStatus({
                     tabIndex={tabIndex}
                     data-part="reason"
                     aria-label={asks ? `${label}: see what is asked` : `${label}: see why`}
-                    className="cursor-pointer rounded-md outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+                    className="cursor-pointer rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
                 >
                     <RunStatusBadge status={node.status} className="underline decoration-dotted underline-offset-2" />
                 </button>

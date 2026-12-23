@@ -47,6 +47,15 @@
     --color-info-foreground: var(--info-foreground);
     /* The info colour for a line or a ring drawn on the background: 3:1 or more against it in both themes. */
     --color-info-line: var(--info-line);
+    /* A lit line's pulse: down to 0.8 opacity, where --info-line still stands 3:1 or more against the background. */
+    --animate-lit-pulse: lit-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+    @keyframes lit-pulse {
+        50% {
+            opacity: 0.8;
+        }
+    }
+
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
 

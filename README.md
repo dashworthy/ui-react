@@ -294,7 +294,8 @@ scrolls sideways in its own box.
   buttons and then leaves the tree, and Shift+Tab comes back to the same card. On a card, Down
   and Up move through the cards shown, Right unfolds a branch or goes into it, Left folds it or
   goes to the parent, Home and End go to the first and last card, and Enter or Space selects. The
-  focused card has an outline of its own, apart from the selected card's ring.
+  focused card, and a focused fold or status button, has an outline of its own, apart from the
+  selected card's ring.
   Escape closes a dialog and gives focus back to the card's status. When an answer, Stop or Retry
   moves a card on, so the button pressed goes, focus goes back to the card.
 
