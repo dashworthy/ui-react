@@ -687,7 +687,7 @@ describe('SequenceDiagram selection', () => {
         render(<SequenceDiagram sequence={sequence()} selectedId="b" />);
 
         expect(row('b')).toHaveAttribute('aria-current', 'true');
-        expect(row('b')).toHaveClass('ring-2', 'ring-primary');
+        expect(row('b')).toHaveClass('outline-solid', 'outline-primary');
         expect(row('a')).not.toHaveAttribute('aria-current');
     });
 
@@ -735,7 +735,7 @@ describe('SequenceDiagram selection', () => {
 
     /*
      | The run tree's focus outline, not a ring: inside the row, 4px in, clear
-     | of the selected row's ring of the primary colour outside it (#26's C4).
+     | of the selected row's outline of the primary colour outside it (#26's C4).
      */
     it('outlines a focused row and the region in the foreground’s colour, a row’s inside it', () => {
         const outlined = (element: HTMLElement) =>
@@ -746,7 +746,7 @@ describe('SequenceDiagram selection', () => {
 
         expect(outlined(option('collect-draft'))).toBe(true);
         expect(option('collect-draft').className).toContain('focus-visible:-outline-offset-4');
-        expect(row('collect-draft')).toHaveClass('ring-2', 'ring-primary');
+        expect(row('collect-draft')).toHaveClass('outline-solid', '[outline-width:2px]', 'outline-primary');
 
         rerender(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
 

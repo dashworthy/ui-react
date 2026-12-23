@@ -56,7 +56,7 @@ import type {
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Button } from '../button';
-import { AnswerButtons, NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
+import { AnswerButtons, BUTTON_FOCUS, NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
 
 export type SequenceDiagramProps = {
     /** The participants, a column each, and the messages between them, a row each. */
@@ -201,10 +201,21 @@ const lineOf = (status: RunStatus) => LINES.get(status) ?? 'border-muted-foregro
  * A focused row or region's outline, as the run tree draws its own: the
  * foreground's colour, 3:1 or more in both themes. A row's is inside it, so
  * the scrolling box does not clip it and the row below does not cover it,
- * and 4px in, clear of the selected row's ring outside it. Tailwind's
+ * and 4px in, clear of the selected row's outline outside it. Tailwind's
  * `outline-none` sets no style, so the focused one sets its own.
  */
 const FOCUS_OUTLINE = 'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-foreground';
+
+/*
+ | A host may hold the diagram in a shadow root, which never sets the
+ | `--tw-*` variables that `ring-*`, `shadow-*` and one-axis translates
+ | read, and where a border with no style draws nothing. As #26 does in its
+ | own files, each border here has a style, and these set their own value.
+ */
+/** The selected row's mark (#26's C4): a solid outline of the primary colour, outside the row, apart from the focus outline inside it. */
+const SELECTED_OUTLINE = 'outline-solid [outline-width:2px] outline-primary';
+/** A participant head's shadow, as Tailwind's `shadow-xs` draws it, and as the run tree's cards draw theirs. */
+const HEAD_SHADOW = '[box-shadow:0_1px_2px_0_rgb(0_0_0/0.05)]';
 const ROW_OUTLINE = `${FOCUS_OUTLINE} focus-visible:-outline-offset-4`;
 
 /** Nothing to subscribe to: a value that changes only from server to browser. */
@@ -259,7 +270,8 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
                 aria-hidden="true"
                 title={title}
                 className={cn(
-                    'flex w-full max-w-44 min-w-0 items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-card-foreground shadow-xs',
+                    'flex w-full max-w-44 min-w-0 items-center gap-2 rounded-lg border border-solid bg-card px-2.5 py-1.5 text-card-foreground',
+                    HEAD_SHADOW,
                     implicit && 'border-dashed',
                 )}
             >
@@ -291,7 +303,7 @@ function Arrowhead({ direction, className }: { direction: 'left' | 'right'; clas
             data-direction={direction}
             viewBox="0 0 8 8"
             className={cn(
-                'absolute top-1/2 size-2 -translate-y-1/2 fill-current',
+                'absolute top-1/2 size-2 [translate:0_-50%] fill-current',
                 direction === 'right' ? '-right-0.5' : '-left-0.5 rotate-180',
                 className,
             )}
@@ -307,7 +319,7 @@ function Cross({ side, className }: { side: 'left' | 'right'; className?: string
         <XIcon
             data-part="cross"
             strokeWidth={3}
-            className={cn('absolute top-1/2 size-3.5 -translate-y-1/2', side === 'right' ? '-right-1.5' : '-left-1.5', className)}
+            className={cn('absolute top-1/2 size-3.5 [translate:0_-50%]', side === 'right' ? '-right-1.5' : '-left-1.5', className)}
         />
     );
 }
@@ -345,7 +357,7 @@ function FramePiece({ piece }: { piece: FramePieceData }) {
             data-closes={closes || undefined}
             style={style}
             className={cn(
-                'pointer-events-none relative border-x border-muted-foreground',
+                'pointer-events-none relative border-x border-solid border-muted-foreground',
                 opens && 'rounded-t-md border-t',
                 closes && 'rounded-b-md border-b',
             )}
@@ -354,7 +366,7 @@ function FramePiece({ piece }: { piece: FramePieceData }) {
                 <span
                     data-part="frame-tab"
                     title={title}
-                    className="pointer-events-auto absolute top-0 left-0 max-w-full truncate rounded-tl-md rounded-br-md border-r border-b border-muted-foreground bg-muted px-1.5 text-[0.6875rem] leading-5 font-medium text-foreground"
+                    className="pointer-events-auto absolute top-0 left-0 max-w-full truncate rounded-tl-md rounded-br-md border-r border-b border-solid border-muted-foreground bg-muted px-1.5 text-[0.6875rem] leading-5 font-medium text-foreground"
                 >
                     {kind}
                     {label ? (
@@ -510,7 +522,8 @@ function RowAnswers({ message, label, place, handBack }: { message: SequenceMess
     useHandBackFocus([box], handBack);
 
     return (
-        <div ref={box} className="flex gap-1">
+        /* #26's Reject is an outline Button: its border takes a style here, so it shows in a shadow root. */
+        <div ref={box} className="flex gap-1 [&>button]:border-solid">
             <AnswerButtons sending={actions.sentAnswer(message)} settled={settled} onAnswer={(given) => actions.answer(message, given)} name={label} size="sm" />
         </div>
     );
@@ -764,7 +777,7 @@ const MessageRow = memo(function MessageRow({
                 'relative grid rounded-md',
                 !selectable && ROW_OUTLINE,
                 selectable && 'cursor-pointer hover:bg-accent/50',
-                selected && 'ring-2 ring-primary',
+                selected && SELECTED_OUTLINE,
             )}
         >
             {frames.pieces.map((piece) => (
@@ -1183,7 +1196,7 @@ export function SequenceDiagram({
                         <Button
                             variant="outline"
                             size="sm"
-                            className="self-start"
+                            className={cn('self-start border-solid', BUTTON_FOCUS)}
                             onClick={() => {
                                 setRevealed(rows.length);
                                 setLimit((current) => current + ROW_BATCH);

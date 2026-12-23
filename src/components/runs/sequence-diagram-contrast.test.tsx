@@ -234,15 +234,16 @@ describe.each(['light', 'dark'] as const)('SequenceDiagram’s contrast in %s', 
         expect([...new Set(low)]).toEqual([]);
     });
 
-    it('rings the selected row and outlines a focused row at 3:1 or more', () => {
+    it('marks the selected row and outlines a focused row at 3:1 or more', () => {
         const { container } = draw();
         const selected = container.querySelector('[data-message-id="done-call"]')!;
-        const ring = utilityColour(mode, selected.classList, 'ring');
+        const ring = utilityColour(mode, selected.classList, 'outline');
         const focusable = selected.querySelector('[data-part="select"]') ?? selected;
         const focus = [...focusable.classList].filter((name) => name.startsWith('focus-visible:')).map((name) => name.slice('focus-visible:'.length));
         const outline = utilityColour(mode, focus, 'outline');
 
-        expect(ring?.name).toBe('ring-primary');
+        expect(ring?.name).toBe('outline-primary');
+        expect(selected).toHaveClass('outline-solid', '[outline-width:2px]');
         expect(contrast(ring!.rgb, page(mode))).toBeGreaterThanOrEqual(3);
         expect(outline?.name).toBe('outline-foreground');
         expect(contrast(outline!.rgb, page(mode))).toBeGreaterThanOrEqual(3);

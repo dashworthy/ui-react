@@ -186,12 +186,12 @@ describe('SequenceDiagram focus after an answer or a steer', () => {
 });
 
 describe('SequenceDiagram selection mark', () => {
-    /* #26's C4: a selected row keeps a ring of its own, apart from the focus outline. */
-    it('rings the selected row in the primary colour', () => {
+    /* #26's C4: a selected row keeps a mark of its own, a solid outline outside it, apart from the focus outline inside it. */
+    it('marks the selected row in the primary colour', () => {
         render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'), message('b', 'verify', 'publish'))} onSelect={vi.fn()} selectedId="b" />);
 
-        expect(row('b').className.split(' ')).toEqual(expect.arrayContaining(['ring-2', 'ring-primary']));
-        expect(row('a').className.split(' ')).not.toContain('ring-primary');
+        expect(row('b').className.split(' ')).toEqual(expect.arrayContaining(['outline-solid', '[outline-width:2px]', 'outline-primary']));
+        expect(row('a').className.split(' ')).not.toContain('outline-primary');
     });
 });
 
