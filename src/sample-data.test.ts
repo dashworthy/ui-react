@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-import { SAMPLE_PEOPLE } from './sample-people';
+import { SAMPLE_LONG_NAME, SAMPLE_PEOPLE } from './sample-people';
 
 /*
  * What this scan catches. It catches personal data written as literal text: in string, template and regex literals,
@@ -413,7 +413,7 @@ function isImageInSource(before: string, text: string): boolean {
 /** What a check finds in a file: each name, URL, handle, domain, initials, alt or image it fails on. */
 function findingsOf(kind: Kind, path: string, source: string): string[] {
     const category = categoryOf(path);
-    const people: readonly string[] = SAMPLE_PEOPLE;
+    const people: readonly string[] = [...SAMPLE_PEOPLE, SAMPLE_LONG_NAME];
 
     switch (kind) {
         case 'name':

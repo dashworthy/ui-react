@@ -19,6 +19,13 @@ export const SAMPLE_PEOPLE = [
     'Juno Fenwhistle',
 ] as const;
 
+/**
+ * An invented person with a long, hyphenated name, for a story that shows how
+ * a long name wraps. It is apart from `SAMPLE_PEOPLE`, as the grid stories
+ * take their rows from that list in turn.
+ */
+export const SAMPLE_LONG_NAME = 'Maximilian Thistlecombe-Hollowmarsh';
+
 /** A sample person's first name, as a filter or an email address takes it. */
 export function firstNameOf(name: string): string {
     return name.split(' ')[0];
