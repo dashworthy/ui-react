@@ -875,6 +875,12 @@ not read it as one, so a `#` after it does not start a comment. Tab, LF and CRLF
 Such a character can make a changed line read as something else. A warning above the view says the
 text has them, and Copy still copies the real text.
 
+The views build on the same rule as `markHiddenCharacters` (see [Problems](#problems)), in
+`src/lib/hidden-characters.ts`: what it marks, they mark, with its rules for joiners and selectors.
+They add what suits code and not prose, which that rule leaves alone: spaces other than U+0020, the
+line and paragraph separators, the interlinear annotation characters, the Braille pattern blank, a
+lone CR, wide runs of whitespace, and joiners in YAML keys, anchors and aliases.
+
 - Each marker names its character in a title and to screen readers. A character with no name is
   named by its code point.
 - A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line draws at most 20
@@ -925,8 +931,8 @@ text has them, and Copy still copies the real text.
   zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
   with them: Arabic, Syriac, N'Ko, Mongolian, Devanagari, Bengali, Gurmukhi, Gujarati, Oriya,
   Tamil, Telugu, Kannada, Malayalam, Sinhala, Myanmar or Khmer. So are two more: a zero width joiner
-  after a Malayalam virama at the end of a word (the old encoding of a chillu), and a zero width
-  non-joiner after an Arabic letter and its haraka, before another Arabic letter. Anywhere else,
+  after a virama on a Malayalam letter, at the end of a word (the old encoding of a chillu), and a
+  zero width non-joiner after an Arabic letter and its harakat, before another Arabic letter. Anywhere else,
   such as inside a Latin, Greek or Cyrillic word or next to a digit or punctuation, it is marked, so
   a key with a non-joiner inside it does not look like `requires_approval`.
 - Inside a YAML key (with `language="yaml"`), every zero width joiner and non-joiner is marked,
