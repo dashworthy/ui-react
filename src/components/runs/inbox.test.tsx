@@ -355,12 +355,12 @@ describe('RunInbox answers', () => {
     });
 
     it('shows an answerError over the inbox when nothing was sent, or its run is not drawn', () => {
-        render(<RunInbox runs={inboxRuns(T0)} now={T0} onAnswer={vi.fn()} answerError="Mill is not reachable." />);
+        render(<RunInbox runs={inboxRuns(T0)} now={T0} onAnswer={vi.fn()} answerError="The server is not reachable." />);
 
         const alert = screen.getByRole('alert');
 
         expect(alert.closest('[data-slot="run-inbox-card"]')).toBeNull();
-        expect(alert).toHaveTextContent('Mill is not reachable.');
+        expect(alert).toHaveTextContent('The server is not reachable.');
     });
 
     it('takes no message that is not text', () => {
