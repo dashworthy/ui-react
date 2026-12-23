@@ -212,6 +212,12 @@ const LABELS = [
     'Retry Run', // sequence-diagram.test.tsx: the Retry button of a message reading "Run checks"
     'Approve Approve', // sequence-diagram.test.tsx: the Approve button of a message reading "Approve the plan?"
     'Reject Approve', // sequence-diagram.test.tsx: the Reject button of a message reading "Approve the plan?"
+    // The timeline's labels, each the timeline's own word and a sample stage's name, or a time zone's city
+    'Collapse Draft', // timeline.test.tsx: the button that folds the rows of a group named Draft
+    'Expand Draft', // timeline.test.tsx: that button once folded
+    'Expand Verify', // timeline.test.tsx: the button that opens the rows of a group named Verify
+    'New York', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
+    'Lord Howe', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family

@@ -19,6 +19,9 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
 | `@dashworthy/ui-react/time-split` | `TimeSplit`, where a run's time went, and the types it takes |
+| `@dashworthy/ui-react/lanes` | `RunLanes`, a live timeline with a lane for each worker, and the types it takes |
+| `@dashworthy/ui-react/handoff` | `HandoffRelay`, a run's steps in order with what each handed on to the next, and the types it takes |
+| `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
 
 ## Install
