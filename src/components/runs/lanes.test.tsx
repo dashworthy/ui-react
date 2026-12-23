@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
+import { inShadow } from '../../test-shadow';
 import type { RunLane, RunPart, RunStatus } from '../../lib/runs/types';
 import { RunLanes } from './lanes';
 import { crewLanes, longNameLanes, projectLanes } from './lanes-fixtures';
@@ -459,8 +460,8 @@ describe('RunLanes handoffs', () => {
         expect(container.querySelectorAll('[data-lit]')).toHaveLength(0);
     });
 
-    /* An inset ring, so a selected block keeps its own ring; the line pulses no fainter than 3:1. */
-    it('lights a block with an inset ring that leaves a selected one its ring, and its line in the line colour', () => {
+    /* An inset ring (a box-shadow of its own), so a selected block keeps its outline; the line pulses no fainter than 3:1. */
+    it('lights a block with an inset ring that leaves a selected one its outline, and its line in the line colour', () => {
         const lanes = crewLanes(T0);
         const withoutSignOffHandoff = lanes.map((each) =>
             each.id === 'reviewer' ? { ...each, blocks: each.blocks.map((part) => ({ ...part, handoff: null })) } : each,
@@ -471,8 +472,7 @@ describe('RunLanes handoffs', () => {
 
         const line = container.querySelector('[data-part="handoff"][data-to="sign-off"]')!;
 
-        expect(blockOf('sign-off').className).toContain('inset-ring-info-line');
-        expect(blockOf('sign-off').className).toContain('ring-primary');
+        expect(blockOf('sign-off')).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]', 'outline-primary');
         expect(line.getAttribute('class')).toContain('stroke-info-line');
         expect(line.getAttribute('class')).toContain('motion-safe:animate-lit-pulse');
         expect(line.getAttribute('class')).not.toContain('animate-pulse ');
@@ -579,7 +579,7 @@ describe('RunLanes focus', () => {
         const classes = blockOf('draft').className.split(' ');
 
         expect(classes).toEqual(
-            expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground', 'ring-primary']),
+            expect.arrayContaining(['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground', 'outline-primary']),
         );
         expect(classes.filter((name) => name.startsWith('focus-visible:ring'))).toEqual([]);
     });
@@ -973,19 +973,24 @@ describe('RunLanes with many blocks', () => {
         ),
     ];
 
-    /* code L4, sec L2: at most 2,000 blocks are drawn, the latest, and the rest on request. */
-    it('draws at most 2,000 blocks, then shows more on request, saying so and taking focus to the first shown', async () => {
+    /*
+     | code L4, sec L2: at most 2,000 lanes and blocks are drawn together,
+     | the latest blocks first, and the rest on request: here one lane and
+     | 1,999 blocks.
+     */
+    it('draws at most 2,000 lanes and blocks, then shows more on request, saying so and taking focus to the first shown', async () => {
         render(<RunLanes lanes={many(2_500)} now={T0 + 6_000 * SECOND} />);
 
-        expect(document.querySelectorAll('[data-block-id]')).toHaveLength(2_000);
+        expect(document.querySelectorAll('[data-block-id]')).toHaveLength(1_999);
         expect(blockOf('b2499')).toBeInTheDocument();
         expect(document.querySelector('[data-block-id="b0"]')).toBeNull();
+        expect(document.querySelector('[data-part="more"]')).toHaveTextContent('501 blocks are not drawn.');
 
-        await userEvent.click(screen.getByRole('button', { name: 'Show 500 more blocks' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Show 501 more blocks' }));
 
         expect(document.querySelectorAll('[data-block-id]')).toHaveLength(2_500);
-        expect(screen.queryByRole('button', { name: /^Show .* more blocks$/ })).toBeNull();
-        expect(document.querySelector('[data-slot="run-lanes-announcer"]')).toHaveTextContent('500 earlier blocks shown.');
+        expect(screen.queryByRole('button', { name: /^Show .* more/ })).toBeNull();
+        expect(document.querySelector('[data-slot="run-lanes-announcer"]')).toHaveTextContent('501 earlier blocks shown.');
         expect(blockOf('b0')).toHaveFocus();
     }, 20_000);
 });
@@ -1240,5 +1245,255 @@ describe('RunLanes answers, guarded', () => {
 
         expect(alert).toHaveTextContent('The server is away.');
         expect(decisionOf('g').contains(alert)).toBe(false);
+    });
+});
+
+/*
+ | The lean review's round (rr/rv-rr-decisions.md): #26's exported answer
+ | buttons, the shadow-root rule, "Show more"'s focus, lanes in the budget,
+ | the live window held still while the person aims at it, and path keys.
+ */
+describe('RunLanes answers, with #26’s answer buttons', () => {
+    const gate = (id: string, start: number) => block(id, 'needs-person', start, undefined, { name: id, reason: `${id}?` });
+    const answerButton = (id: string, word: RegExp) => within(decisionOf(id)).getByRole('button', { name: word });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('outlines a focused Approve or Reject as the run views do, not with the shared Button’s ring', () => {
+        render(<RunLanes lanes={[lane('a', gate('g', 0))]} now={T0 + MINUTE} onAnswer={vi.fn()} />);
+
+        for (const button of [answerButton('g', /^Approve g$/), answerButton('g', /^Reject g$/)]) {
+            expect(button).toHaveClass('focus-visible:outline-solid', 'focus-visible:outline-foreground');
+        }
+    });
+
+    it('takes no answer from a key held down past its repeat', () => {
+        const onAnswer = vi.fn();
+
+        render(<RunLanes lanes={[lane('a', gate('g', 0))]} now={T0 + MINUTE} onAnswer={onAnswer} />);
+
+        fireEvent.keyDown(answerButton('g', /^Approve g$/), { key: 'Enter', repeat: true });
+        fireEvent.click(answerButton('g', /^Approve g$/), { detail: 0 });
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(answerButton('g', /^Approve g$/), { key: 'Enter' });
+        fireEvent.click(answerButton('g', /^Approve g$/), { detail: 0 });
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    /* #26's latch pins a message to the gate answered last: that gate takes an answer again, and the other still waits. */
+    it('frees only the gate answered last when the host’s message comes', () => {
+        const lanes = [lane('a', gate('g1', 0), gate('g2', 10))];
+        const view = (answerError: string | null) => <RunLanes lanes={lanes} now={T0 + MINUTE} onAnswer={vi.fn()} answerError={answerError} />;
+        const { rerender } = render(view(null));
+
+        fireEvent.click(answerButton('g1', /^Approve g1$/), { detail: 0 });
+        fireEvent.click(answerButton('g2', /^Approve g2$/), { detail: 0 });
+        rerender(view('Not now.'));
+
+        expect(answerButton('g1', /^Approving g1…$/)).toHaveAttribute('aria-disabled', 'true');
+        expect(answerButton('g2', /^Approve g2$/)).not.toHaveAttribute('aria-disabled');
+        expect(within(decisionOf('g2').parentElement!).getByRole('alert')).toHaveTextContent('Not now.');
+    });
+});
+
+/*
+ | rv-rr L1: Tailwind's borders, rings, shadows and one-axis translates read
+ | --tw-* variables that only an @property rule sets, and a shadow root
+ | never sets them. Each is written with values of its own, as #26 did in
+ | its own files (D24).
+ */
+describe('RunLanes in a shadow root', () => {
+    const lanes = (handoff: RunPart['handoff']) => [
+        lane('a', block('d', 'done', -120, -60), block('h', 'running', -50, undefined, { handoff }), block('g', 'needs-person', -30, undefined, { reason: 'Ship?' })),
+    ];
+
+    it('gives every border a style, and draws the selection, a block’s shadow and the labels’ shifts with values of their own', () => {
+        render(<RunLanes lanes={lanes(null)} now={T0} selectedId="d" onAnswer={() => {}} />);
+
+        const done = blockOf('d');
+
+        expect(done).toHaveClass('border-solid', 'outline-solid', '[outline-width:2px]', 'outline-primary');
+        expect(done.className).toContain('[box-shadow:');
+        expect(done.className).not.toMatch(/(^|\s)(shadow-|ring-\d|inset-ring)/);
+
+        for (const part of ['[data-part="now"]', '[data-lane-id="a"]', '[data-part="baseline"]', '[data-part="decision"]']) {
+            expect(document.querySelector(part)).toHaveClass('border-solid');
+        }
+
+        const shifted = [...document.querySelectorAll('[data-part="tick"], [data-part="now-label"]')];
+
+        expect(shifted.length).toBeGreaterThan(1);
+        expect(shifted.filter((label) => /(^|\s)-?translate-/.test(label.className))).toEqual([]);
+        expect(document.querySelector('[data-part="now-label"]')).toHaveClass('[translate:50%_0]');
+    });
+
+    it('lights a block with a box-shadow of its own', () => {
+        const { rerender } = render(<RunLanes lanes={lanes(null)} now={T0} />);
+
+        rerender(<RunLanes lanes={lanes({ from: 'd', at: at(-60) })} now={T0} />);
+
+        expect(blockOf('h')).toHaveAttribute('data-lit', 'true');
+        expect(blockOf('h')).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
+        expect(blockOf('h').className).not.toContain('inset-ring');
+    });
+
+    it('draws in an open shadow root', () => {
+        const { host, mount } = inShadow();
+
+        try {
+            render(<RunLanes lanes={lanes(null)} now={T0} onAnswer={() => {}} />, { container: mount });
+
+            expect(mount.querySelectorAll('[data-block-id]')).toHaveLength(3);
+        } finally {
+            host.remove();
+        }
+    });
+});
+
+describe('RunLanes Show more and the budget', () => {
+    /* rv-rr L2: "Show more" outlines its focus as the run views' buttons do: the shared Button's ring is 1.21:1. */
+    it('outlines a focused Show more as the run views’ buttons do, with a border of its own', () => {
+        const blocks = Array.from({ length: 2_001 }, (_, index) => block(`b${index}`, 'done', index * 2, index * 2 + 1));
+
+        render(<RunLanes lanes={[lane('a', ...blocks)]} now={T0 + 5_000 * SECOND} />);
+
+        expect(screen.getByRole('button', { name: /^Show \d+ more blocks?$/ })).toHaveClass(
+            'focus-visible:outline-solid',
+            'focus-visible:outline-foreground',
+            'border-solid',
+        );
+    });
+
+    /* rv-rr L3: lanes count toward the 2,000 budget, with the blocks. */
+    it('draws at most 2,000 lanes and blocks together, then more on request', async () => {
+        const lanes = Array.from({ length: 10_000 }, (_, index) => lane(`l${index}`, block(`b${index}`, index === 0 ? 'running' : 'done', -600 + index / 100, index === 0 ? undefined : -300)));
+        const { rerender } = render(<RunLanes lanes={lanes} now={T0} />);
+
+        rerender(<RunLanes lanes={lanes} now={T0 + SECOND} />);
+
+        const drawn = () => document.querySelectorAll('[data-lane-id]').length + document.querySelectorAll('[data-block-id]').length;
+
+        expect(drawn()).toBeLessThanOrEqual(2_000);
+        expect(document.querySelectorAll('[data-lane-id]').length).toBeGreaterThan(0);
+
+        await userEvent.click(screen.getByRole('button', { name: /^Show 2,000 more/ }));
+
+        expect(drawn()).toBeLessThanOrEqual(4_000);
+        expect(drawn()).toBeGreaterThan(2_000);
+    }, 20_000);
+});
+
+/*
+ | rv-rr's decision on the drifting decision: while the pointer is over the
+ | lanes, or focus is in them, the live window holds still, so a decision
+ | moves only when the person is not aiming at it.
+ */
+describe('RunLanes held still while aimed at', () => {
+    const lanes = [lane('a', block('r', 'running', 0), block('g', 'needs-person', 30, undefined, { reason: 'Ship?' }))];
+    const body = () => document.querySelector<HTMLElement>('[data-slot="run-lanes-body"]')!;
+    const from = () => Number(body().style.getPropertyValue('--lanes-from'));
+    const frame = () => document.querySelector<HTMLElement>('[data-slot="run-lanes"]')!;
+    const tick = (ms = SECOND) =>
+        act(() => {
+            vi.advanceTimersByTime(ms);
+        });
+
+    beforeEach(() => vi.useFakeTimers({ now: T0 + 5 * MINUTE }));
+    afterEach(() => vi.restoreAllMocks());
+
+    it('holds the window, and the decision with it, for three ticks while the pointer is over the lanes', () => {
+        render(<RunLanes lanes={lanes} windowMs={15 * MINUTE} onAnswer={vi.fn()} />);
+        fireEvent.pointerOver(frame());
+
+        const held = from();
+
+        tick();
+        tick();
+        tick();
+
+        expect(from()).toBe(held);
+    });
+
+    it('slides on again once the pointer leaves, and holds while focus is in the lanes', () => {
+        render(<RunLanes lanes={lanes} windowMs={15 * MINUTE} onAnswer={vi.fn()} />);
+        fireEvent.pointerOver(frame());
+        tick();
+
+        const held = from();
+
+        fireEvent.pointerOut(frame(), { relatedTarget: document.body });
+        tick();
+
+        expect(from()).toBeGreaterThan(held);
+
+        act(() => blockOf('r').focus());
+
+        const focused = from();
+
+        tick();
+        tick();
+
+        expect(from()).toBe(focused);
+
+        act(() => blockOf('r').blur());
+        tick();
+
+        expect(from()).toBeGreaterThan(focused);
+    });
+
+    /* With the window held, a decision does not drift under the pointer, so its guard does not wait again at each tick. */
+    it('counts a click 600 ms after the pointer reached Approve, with a tick between', () => {
+        const onAnswer = vi.fn();
+        const rect = HTMLElement.prototype.getBoundingClientRect;
+
+        // A decision stands where its block starts in the window: it moves 2 px a second as the window slides.
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            return this.dataset.part === 'decision' ? DOMRect.fromRect({ x: 800 - from() * 2, y: 100, width: 200, height: 30 }) : rect.call(this);
+        });
+        vi.mocked(clickClock.now).mockImplementation(() => 0);
+
+        render(<RunLanes lanes={lanes} windowMs={15 * MINUTE} onAnswer={onAnswer} />);
+
+        const approve = within(decisionOf('g')).getByRole('button', { name: 'Approve g' });
+
+        vi.mocked(clickClock.now).mockImplementation(() => 10_000);
+        fireEvent.pointerOver(approve);
+        vi.mocked(clickClock.now).mockImplementation(() => 10_300);
+        tick();
+        vi.mocked(clickClock.now).mockImplementation(() => 10_600);
+        fireEvent.pointerDown(approve);
+        fireEvent.click(approve, { detail: 1 });
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('RunLanes handoff path keys', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /* rv-rr Nit: `${from}>${to}` gave ('a>b', 'c') and ('a', 'b>c') one key. */
+    it('keys each handoff’s path by its two ids, so ids holding > do not share a key', () => {
+        const error = vi.spyOn(console, 'error');
+
+        render(
+            <RunLanes
+                lanes={[
+                    lane(
+                        'x',
+                        block('a>b', 'done', 0, 10),
+                        block('c', 'done', 20, 30, { handoff: { from: 'a>b' } }),
+                        block('a', 'done', 40, 50),
+                        block('b>c', 'done', 60, 70, { handoff: { from: 'a' } }),
+                    ),
+                ]}
+                now={T0 + MINUTE}
+            />,
+        );
+
+        expect(document.querySelectorAll('[data-part="handoff"]')).toHaveLength(2);
+        expect(error.mock.calls.filter(([message]) => /same key/i.test(String(message)))).toEqual([]);
     });
 });

@@ -1,6 +1,6 @@
 import { ChevronLeftIcon } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import type { CSSProperties, FocusEvent, KeyboardEvent } from 'react';
 import { useActionLatch } from '../../lib/runs/action-latch';
 import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockRange, formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
@@ -26,10 +26,11 @@ import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
 import { SettleLayoutContext, useSettleLayout, useSettledClick } from '../../lib/runs/settled-click';
 import { useNow } from '../../lib/runs/use-now';
+import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { NotTaken } from './run-tree-reason';
+import { AnswerButtons, BUTTON_FOCUS, NotTaken } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 
 export type RunLanesProps = {
@@ -128,7 +129,10 @@ type Placed = {
  */
 const LANES_ROOT_ID = '\u0000lanes';
 
-/** The most blocks drawn at once, the latest first, as the run tree draws at most 2,000 cards (#26's `CARD_BUDGET`). */
+/**
+ * The most lanes and blocks drawn at once, together, the latest blocks
+ * first, as the run tree draws at most 2,000 cards (#26's `CARD_BUDGET`).
+ */
 const BLOCK_BUDGET = 2_000;
 
 /** How long the lanes gather arrivals before a screen reader is told of them, as ./run-timeline does. */
@@ -143,8 +147,17 @@ const TRACKS_LEFT = 'left-30 @lg:left-44';
 /** A live view leaves out an axis tick this near its right edge, where the Now label sits. */
 const NOW_LABEL_ROOM = 6;
 
-/** The lanes' lines and edges: 3:1 or more against the page in both themes. */
-const LINE = 'border-muted-foreground/80';
+/** The lanes' lines and edges: 3:1 or more against the page in both themes, with a style of their own, so they draw in a shadow root. */
+const LINE = 'border-solid border-muted-foreground/80';
+
+/*
+ | A block's shadow, its lit ring and the selection, written out, so they
+ | draw in a shadow root too, where Tailwind's shadow, ring and inset-ring
+ | utilities read variables no one registers, as #26's card has them.
+ */
+const BLOCK_SHADOW = '[box-shadow:0_1px_2px_0_rgb(0_0_0/0.05)]';
+const LIT_RING = '[box-shadow:inset_0_0_0_2px_var(--color-info-line)]';
+const SELECTED = 'outline-solid [outline-width:2px] outline-primary';
 
 /*
  | A block's place by time: its start and end are CSS variables in seconds
@@ -182,15 +195,6 @@ const GROWING_EDGES: ReadonlyMap<string, string> = new Map([
 /** A block's tint: plain card for a status the library does not know, as its badge is plain. */
 const tintOf = (status: RunStatus) => TINTS.get(status) ?? 'bg-card';
 const growingEdgeOf = (status: RunStatus) => GROWING_EDGES.get(status) ?? 'bg-muted-foreground';
-
-/**
- * A focused block's outline: the foreground's colour, 3:1 or more in both
- * themes, as the run tree draws its own, and an outline, not a ring, so it
- * stands apart from a selected block's ring. Tailwind's `outline-none`
- * sets no style, so the focused one sets its own.
- */
-const FOCUS_OUTLINE =
-    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
 
 /** The most arrivals a screen reader hears at once, each cut to `ANNOUNCED_LENGTH` characters; the rest are counted. */
 const ANNOUNCED = 3;
@@ -320,38 +324,6 @@ function describeBlock(
     return { spoken: say(asIs), title: say(isolate) };
 }
 
-/** True outside a production build: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
-function isDevelopment(): boolean {
-    try {
-        return process.env.NODE_ENV !== 'production';
-    } catch {
-        return true;
-    }
-}
-
-/** How many of the ids given twice the development warning names, as #26's tree names. */
-const DUPLICATES_NAMED = 20;
-
-/** The controls and the bidirectional characters, which the warning writes as escapes. */
-const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
-
-/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
-function quotedId(id: string): string {
-    const escaped = id
-        .replace(/["\\]/g, '\\$&')
-        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
-
-    return `"${escaped}"`;
-}
-
-/** The ids named, the first 20, and how many more. */
-function namedIds(ids: readonly string[]): string {
-    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
-    const more = ids.length - named.length;
-
-    return `${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''}`;
-}
-
 /** Each lane's track, by lane id: its top and height inside the lanes' body, for drawing handoffs. */
 type Geometry = { width: number; tracks: ReadonlyMap<string, { top: number; height: number }> };
 
@@ -423,7 +395,7 @@ function AxisRow({ timeWindow, axis, timeZone }: { timeWindow: LanesWindow; axis
                     <span
                         key={tick}
                         data-part="tick"
-                        className="absolute bottom-1 -translate-x-1/2 text-[11px] whitespace-nowrap tabular-nums text-muted-foreground"
+                        className="absolute bottom-1 [translate:-50%_0] text-[11px] whitespace-nowrap tabular-nums text-muted-foreground"
                         style={{ left: `${left}%` }}
                     >
                         {formatAxisTime(tick, axis.step, timeZone)}
@@ -432,7 +404,7 @@ function AxisRow({ timeWindow, axis, timeZone }: { timeWindow: LanesWindow; axis
                 {timeWindow.live ? (
                     <span
                         data-part="now-label"
-                        className="absolute right-0 bottom-1 translate-x-1/2 rounded-sm bg-info px-1 text-[11px] font-medium text-info-foreground"
+                        className="absolute right-0 bottom-1 [translate:50%_0] rounded-sm bg-info px-1 text-[11px] font-medium text-info-foreground"
                     >
                         Now
                     </span>
@@ -520,16 +492,16 @@ const Block = memo(function RunLanesBlock({
             onClick={onSelect ? () => onSelect(key) : undefined}
             style={{ ...PLACE_STYLE, '--block-start': from, '--block-end': to } as CSSProperties}
             className={cn(
-                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 border-r-muted-foreground text-card-foreground shadow-xs',
+                'absolute top-1.5 bottom-1.5 z-[1] min-w-1.5 overflow-hidden rounded-md border border-l-4 border-solid border-r-muted-foreground text-card-foreground',
                 'hover:z-[2] focus-visible:z-[2]',
-                FOCUS_OUTLINE,
+                BUTTON_FOCUS,
                 statusAccentClass(block.status),
                 tintOf(block.status),
                 clippedStart && 'rounded-l-none border-l-0',
                 clippedEnd && 'rounded-r-none',
                 onSelect && 'cursor-pointer',
-                selectable && selected && 'ring-2 ring-primary',
-                lit && 'inset-ring-2 inset-ring-info-line',
+                selectable && selected && SELECTED,
+                lit ? LIT_RING : BLOCK_SHADOW,
             )}
         >
             <div title={`${isolate(plainText(name))}. ${description.title}`} className="flex h-full min-w-0 items-center gap-1 px-1.5">
@@ -552,46 +524,43 @@ const Block = memo(function RunLanesBlock({
     );
 });
 
-/** The words on an answer's button, as it waits to be pressed and once it is being sent, as #26's dialog has them. */
-const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
-    approve: { text: 'Approve', sending: 'Approving' },
-    reject: { text: 'Reject', sending: 'Rejecting' },
-};
-
-/**
- * Under a block waiting on a person, what it asks, from where the block
- * starts as far as fits: with Approve and Reject when the app passes
- * `onAnswer`. Its text is for sighted people, its name and question each
- * isolated; the block says it in words. A pointer's click on its buttons
- * counts only once they have stood half a second where they are (see
- * `useSettledClick`): after it appeared, after it moved in its lane's list
- * (`place`), or after it drifted as a live window slid. A key press counts
- * at once. While an answer sent waits (`sending`), both buttons say so and
- * take no press. The host's message on it shows under it.
- */
-function Decision({
-    placed,
-    place,
-    sending,
-    error,
-    onAnswer,
-}: {
-    placed: Placed;
+/** A decision to draw under a waiting block: where its block starts, in seconds from the lanes' origin, and what its buttons read of the latch. */
+type DecisionItem = {
+    entry: Entry;
+    /** Its block's start, for its place (see `DECISION_PLACE`). */
+    from: number;
+    /** Where its guard stands: the run, the lane and its place among the lane's decisions. */
     place: string;
     sending: RunAnswer | null;
     error: string | null;
-    onAnswer?: (entry: Entry, answer: RunAnswer) => void;
-}) {
-    const { entry, place: spot } = placed;
+};
+
+/*
+ | A decision starts where its block starts in the window, as far as fits:
+ | read from the block's start and the body's window, as a block is placed,
+ | so a tick does not draw it again.
+ */
+const DECISION_PLACE =
+    'max(0px, min(calc((max(var(--block-start), var(--lanes-from)) - var(--lanes-from)) / var(--lanes-span) * 100%), calc(100% - 22rem)))';
+
+/**
+ * Under a block waiting on a person, what it asks, from where the block
+ * starts as far as fits: with #26's Approve and Reject (`AnswerButtons`)
+ * when the app passes `onAnswer`. Its text is for sighted people, its name
+ * and question each isolated; the block says it in words. A pointer's
+ * click on its buttons counts only once they have stood half a second
+ * where they are (see `useSettledClick`): after it appeared, after it
+ * moved in its lane's list (`place`), or after it moved under the pointer.
+ * A key press counts at once, but not a repeated one. While an answer sent
+ * waits (`sending`), both buttons say so and take no press. The host's
+ * message on it shows under it.
+ */
+function Decision({ item, onAnswer }: { item: DecisionItem; onAnswer?: (entry: Entry, answer: RunAnswer) => void }) {
+    const { entry, from, place, sending, error } = item;
     const name = nodeName(entry.block);
     const reason = dataText(entry.block.reason);
     const box = useRef<HTMLDivElement>(null);
     const settled = useSettledClick(place, box);
-    const press = (choice: RunAnswer) => (event: MouseEvent<HTMLButtonElement>) => {
-        if (sending === null && settled.counts(event)) {
-            onAnswer?.(entry, choice);
-        }
-    };
 
     return (
         <div>
@@ -599,8 +568,8 @@ function Decision({
                 ref={box}
                 data-part="decision"
                 data-decision-for={entry.key}
-                className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-warning-foreground/70 bg-warning/10 px-2 py-1.5 text-xs dark:border-warning"
-                style={{ marginLeft: `max(0px, min(${spot!.left}%, calc(100% - 22rem)))` }}
+                className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-solid border-warning-foreground/70 bg-warning/10 px-2 py-1.5 text-xs dark:border-warning"
+                style={{ '--block-start': from, marginLeft: DECISION_PLACE } as CSSProperties}
             >
                 <p aria-hidden="true" className="min-w-0 flex-1">
                     <span className="font-medium">
@@ -610,31 +579,168 @@ function Decision({
                 </p>
                 {onAnswer ? (
                     <span className="flex gap-1">
-                        {(['approve', 'reject'] as const).map((given) => {
-                            const words = ANSWER_BUTTONS[given];
-                            const sent = sending === given;
-
-                            return (
-                                <Button
-                                    key={given}
-                                    size="sm"
-                                    variant={given === 'approve' ? 'default' : 'outline'}
-                                    className="h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
-                                    aria-label={sent ? `${words.sending} ${plainText(name)}…` : `${words.text} ${plainText(name)}`}
-                                    aria-disabled={sending !== null || undefined}
-                                    onPointerDown={settled.onPointerDown}
-                                    onClick={press(given)}
-                                >
-                                    {sent ? `${words.sending}…` : words.text}
-                                </Button>
-                            );
-                        })}
+                        <AnswerButtons sending={sending} settled={settled} onAnswer={(given) => onAnswer(entry, given)} name={name} size="sm" />
                     </span>
                 ) : null}
             </div>
             {error !== null ? <NotTaken title="The answer was not taken" text={error} /> : null}
         </div>
     );
+}
+
+/** A block as its lane's row draws it: its span, its place in seconds from the lanes' origin, and how it falls against the window. */
+type BlockItem = { entry: Entry; span: RunSpan | null; from: number | null; to: number | null; clip: Clip };
+
+type LaneRowProps = {
+    lane: RunLane;
+    laneIndex: number;
+    nameId: string;
+    /** Its blocks in the budget, in the lane's order: a new array only when one of them moves or changes. */
+    items: readonly BlockItem[];
+    decisions: readonly DecisionItem[];
+    /** The lane's block that holds the Tab stop, is selected, and is lit, by key; null or empty for none. */
+    tabStop: string | null;
+    selected: string | null;
+    lit: string;
+    selectable: boolean;
+    timeZone: string | undefined;
+    hasNow: boolean;
+    trackRef: (element: HTMLElement | null) => void;
+    register: (id: string, element: HTMLElement | null) => (() => void) | undefined;
+    onFocus: (id: string) => void;
+    onSelect?: (id: string) => void;
+    onAnswer?: (entry: Entry, answer: RunAnswer) => void;
+};
+
+/**
+ * A lane: its name and caption, kept in view on the left as the lanes
+ * scroll, its blocks on its track, and the decisions of its waiting
+ * blocks. Memoised: a tick draws again only a lane whose blocks moved, as
+ * a live block's does, not every lane.
+ */
+const LaneRow = memo(function RunLanesRow({
+    lane,
+    laneIndex,
+    nameId,
+    items,
+    decisions,
+    tabStop,
+    selected,
+    lit,
+    selectable,
+    timeZone,
+    hasNow,
+    trackRef,
+    register,
+    onFocus,
+    onSelect,
+    onAnswer,
+}: LaneRowProps) {
+    const name = nodeName(lane);
+    const caption = plainText(lane.caption) ? dataText(lane.caption) : '';
+    const litKeys = new Set(lit === '' ? [] : (JSON.parse(lit) as string[]));
+
+    return (
+        <div
+            role="group"
+            aria-label={plainText(name)}
+            aria-describedby={caption ? `${nameId}-caption` : undefined}
+            data-lane-id={lane.id}
+            data-lane-index={laneIndex}
+            className={cn(NAME_COLUMN, 'border-b', LINE)}
+        >
+            <div className="sticky left-0 z-[3] flex min-w-0 flex-col justify-center bg-background py-1.5 pr-3">
+                <span data-part="lane-name" title={plainText(name)} className="truncate text-sm font-medium">
+                    <Isolated>{name}</Isolated>
+                </span>
+                {caption ? (
+                    <>
+                        <span data-part="lane-caption" title={plainText(caption)} className="truncate text-xs text-muted-foreground">
+                            <Isolated>{caption}</Isolated>
+                        </span>
+                        {/* The lane's description, without bidirectional controls. */}
+                        <span id={`${nameId}-caption`} hidden>
+                            {plainText(caption)}
+                        </span>
+                    </>
+                ) : null}
+            </div>
+            <div className="min-w-0">
+                <ol ref={trackRef} role="list" className="relative h-11">
+                    {lane.blocks.length === 0 ? <li className="flex h-full items-center text-xs text-muted-foreground">Nothing yet.</li> : null}
+                    {items.map(({ entry, span, from, to, clip }) => (
+                        <Block
+                            key={entry.key}
+                            entry={entry}
+                            span={span}
+                            from={from}
+                            to={to}
+                            clip={clip}
+                            tabStop={entry.key === tabStop}
+                            selected={entry.key === selected}
+                            selectable={selectable}
+                            lit={litKeys.has(entry.key)}
+                            timeZone={timeZone}
+                            hasNow={hasNow}
+                            register={register}
+                            onFocus={onFocus}
+                            onSelect={onSelect}
+                        />
+                    ))}
+                </ol>
+                {decisions.length > 0 ? (
+                    <div className="flex flex-col gap-1 pb-2">
+                        {decisions.map((item) => (
+                            <Decision key={item.entry.key} item={item} onAnswer={onAnswer} />
+                        ))}
+                    </div>
+                ) : null}
+            </div>
+        </div>
+    );
+});
+
+/** The lanes and blocks a budget of `rows` draws: the latest blocks first, each with its lane, then lanes with none drawn, in order. */
+function budgetOf(ranked: readonly Entry[], laneCount: number, rows: number): { blocks: Set<string>; lanes: Set<number> } {
+    const blocks = new Set<string>();
+    const lanes = new Set<number>();
+    let used = 0;
+
+    for (const entry of ranked) {
+        const cost = lanes.has(entry.laneIndex) ? 1 : 2;
+
+        if (used + cost > rows) {
+            break;
+        }
+
+        used += cost;
+        blocks.add(entry.key);
+        lanes.add(entry.laneIndex);
+    }
+
+    for (let laneIndex = 0; laneIndex < laneCount && used < rows; laneIndex += 1) {
+        if (!lanes.has(laneIndex)) {
+            lanes.add(laneIndex);
+            used += 1;
+        }
+    }
+
+    return { blocks, lanes };
+}
+
+/** What "Show more" says it draws: the next 2,000, or as many as are left, of the blocks, the lanes, or both. */
+function showMoreText(blocks: number, lanes: number): string {
+    const next = Math.min(blocks + lanes, BLOCK_BUDGET);
+    const what = blocks > 0 && lanes > 0 ? 'lanes and blocks' : lanes > 0 ? (next === 1 ? 'lane' : 'lanes') : next === 1 ? 'block' : 'blocks';
+
+    return `Show ${next.toLocaleString('en-US')} more ${what}`;
+}
+
+/** How many blocks and lanes, in words: `3,000 blocks`, `8,000 lanes`, or `5 blocks and 2 lanes`. */
+function countText(blocks: number, lanes: number): string {
+    const count = (amount: number, one: string) => `${amount.toLocaleString('en-US')} ${amount === 1 ? one : `${one}s`}`;
+
+    return [blocks > 0 ? count(blocks, 'block') : null, lanes > 0 ? count(lanes, 'lane') : null].filter(Boolean).join(' and ');
 }
 
 /**
@@ -770,7 +876,31 @@ export function RunLanes({
     const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     /** The zone times are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
     const zone = resolved ?? (hydrated ? undefined : 'UTC');
-    const timeWindow = windowOf(extent, now, windowMs);
+    /*
+     | While the pointer is over the lanes, or focus is in them, the live
+     | window holds still at the moment the person came, so nothing the
+     | person aims at slides under them, and a decision's guard is not made
+     | to wait again at every tick. Live blocks still grow, cut at the
+     | window's edge, and their times still tick. Once the pointer and focus
+     | have gone, the window slides on to now.
+     */
+    const [aim, setAim] = useState<{ pointer: boolean; focus: boolean; at: number | null }>({ pointer: false, focus: false, at: null });
+    const latestNow = useRef(now);
+
+    latestNow.current = now;
+
+    const aimAt = useCallback((part: 'pointer' | 'focus', on: boolean) => {
+        setAim((current) => {
+            if (current[part] === on) {
+                return current;
+            }
+
+            const next = { ...current, [part]: on };
+
+            return { ...next, at: next.pointer || next.focus ? (current.at ?? latestNow.current) : null };
+        });
+    }, []);
+    const timeWindow = windowOf(extent, aim.at !== null && now !== null ? aim.at : now, windowMs);
     const runId = id ?? null;
     const [stored, setView] = useState(() => freshView(runId));
     let view = stored;
@@ -802,8 +932,11 @@ export function RunLanes({
         return { entries, byId, ranked };
     }, [lanes]);
     const { entries, byId, ranked } = model;
-    const shownKeys = useMemo(() => new Set(ranked.slice(0, view.shown).map((entry) => entry.key)), [ranked, view.shown]);
-    const hidden = ranked.length - shownKeys.size;
+    /* The lanes and blocks drawn: 2,000 of them together, and as many more each time more are asked for. */
+    const budget = useMemo(() => budgetOf(ranked, lanes.length, view.shown), [ranked, lanes.length, view.shown]);
+    const shownKeys = budget.blocks;
+    const hiddenBlocks = ranked.length - budget.blocks.size;
+    const hiddenLanes = lanes.length - budget.lanes.size;
 
     /* Where blocks sit, in seconds from an origin kept while the lanes do not change, so a tick moves only the window. */
     const origin = useMemo(() => timeWindow?.start ?? 0, [lanes]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -866,8 +999,8 @@ export function RunLanes({
         console.warn(
             [
                 'RunLanes:',
-                laneIds.length > 0 ? `${namedIds(laneIds)} ${laneIds.length === 1 ? 'is the id' : 'are ids'} of more than one lane.` : null,
-                blockIds.length > 0 ? `${namedIds(blockIds)} ${blockIds.length === 1 ? 'is the id' : 'are ids'} of more than one block.` : null,
+                laneIds.length > 0 ? `${nameIds(laneIds)} ${laneIds.length === 1 ? 'is the id' : 'are ids'} of more than one lane.` : null,
+                blockIds.length > 0 ? `${nameIds(blockIds)} ${blockIds.length === 1 ? 'is the id' : 'are ids'} of more than one block.` : null,
                 'Each id keeps its first lane or block, in order; the later ones are left out.',
             ]
                 .filter(Boolean)
@@ -989,14 +1122,20 @@ export function RunLanes({
         }
     };
 
-    /* "Show more": draw the next blocks back in time, say so, and take focus to the first of them drawn. */
+    /* "Show more": draw the next blocks back in time and the lanes after, say so, and take focus to the first block of them drawn. */
     const focusAfterMore = useRef<string[] | null>(null);
     const showMore = () => {
-        const more = ranked.slice(view.shown, view.shown + BLOCK_BUDGET).map((entry) => entry.key);
+        const next = budgetOf(ranked, lanes.length, view.shown + BLOCK_BUDGET);
+        const more = [...next.blocks].filter((key) => !budget.blocks.has(key));
+        const moreLanes = next.lanes.size - budget.lanes.size;
 
         focusAfterMore.current = more;
         setView((current) => ({ ...current, shown: current.shown + BLOCK_BUDGET }));
-        setTold(`${more.length} earlier ${more.length === 1 ? 'block' : 'blocks'} shown.`);
+        setTold(
+            moreLanes === 0
+                ? `${more.length.toLocaleString('en-US')} earlier ${more.length === 1 ? 'block' : 'blocks'} shown.`
+                : `${countText(more.length, moreLanes)} more shown.`,
+        );
     };
 
     useLayoutEffect(() => {
@@ -1196,6 +1335,77 @@ export function RunLanes({
     };
 
     const markerId = `${idBase}-arrow`;
+
+    /*
+     | Each drawn lane's row, kept from the last draw while none of its
+     | blocks moved or changed and none of its decisions' buttons did, so a
+     | tick draws again only a lane with a live block (see `LaneRow`).
+     */
+    const rowCache = useRef(new Map<string, { model: unknown; sig: string; items: BlockItem[]; decisions: DecisionItem[] }>());
+    const rows = lanes.flatMap((lane, laneIndex) => {
+        if (!budget.lanes.has(laneIndex)) {
+            return [];
+        }
+
+        const items: BlockItem[] = placedLanes[laneIndex].map(({ entry, span, place }) => ({
+            entry,
+            span,
+            from: place && span ? seconds(span.start) : null,
+            to: place && span ? seconds(span.end ?? span.start) : null,
+            clip: clipOf(span, place, timeWindow),
+        }));
+        const decisions: DecisionItem[] = placedLanes[laneIndex]
+            .filter(
+                (placed) =>
+                    placed.entry.block.status === 'needs-person' &&
+                    placed.place !== null &&
+                    (plainText(placed.entry.block.reason) !== '' || onAnswer !== undefined),
+            )
+            .map((placed, index) => ({
+                entry: placed.entry,
+                from: seconds(placed.span!.start),
+                place: `${runId ?? ''}|${laneIndex}|${index}`,
+                sending: answers.pending(targetOf(placed.entry, turnOf(placed.entry.key))),
+                error: answerFailure?.key === placed.entry.key ? answerFailure.text : null,
+            }));
+        const sig = JSON.stringify([
+            items.map((item) => [item.entry.key, item.from, item.to, item.clip, item.span?.end ?? null]),
+            decisions.map((item) => [item.entry.key, item.from, item.place, item.sending, item.error]),
+        ]);
+        const kept = rowCache.current.get(lane.id);
+        const row = kept !== undefined && kept.model === model && kept.sig === sig ? kept : { model, sig, items, decisions };
+
+        rowCache.current.set(lane.id, row);
+
+        const keys = new Set(items.map((item) => item.entry.key));
+        const litHere = items.filter((item) => lit.has(item.entry.key)).map((item) => item.entry.key);
+
+        return [
+            {
+                lane,
+                laneIndex,
+                items: row.items,
+                decisions: row.decisions,
+                tabStop: tabStop !== null && keys.has(tabStop) ? tabStop : null,
+                selected: selected !== null && keys.has(selected) ? selected : null,
+                lit: litHere.length > 0 ? JSON.stringify(litHere) : '',
+            },
+        ];
+    });
+    const shownLanes = new Set(rows.map((row) => row.lane.id));
+
+    for (const laneId of rowCache.current.keys()) {
+        if (!shownLanes.has(laneId)) {
+            rowCache.current.delete(laneId);
+        }
+    }
+
+    const onFocusIn = () => aimAt('focus', true);
+    const onFocusOut = (event: FocusEvent<HTMLDivElement>) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+            aimAt('focus', false);
+        }
+    };
     const bodyStyle = timeWindow
         ? ({
               '--lanes-from': seconds(timeWindow.start),
@@ -1219,8 +1429,16 @@ export function RunLanes({
             ref={frame}
             data-slot="run-lanes"
             className={cn('@container flex min-w-0 flex-col gap-3', className)}
-            onPointerEnter={settle.onPointerEnter}
-            onPointerLeave={settle.onPointerLeave}
+            onPointerEnter={() => {
+                settle.onPointerEnter();
+                aimAt('pointer', true);
+            }}
+            onPointerLeave={() => {
+                settle.onPointerLeave();
+                aimAt('pointer', false);
+            }}
+            onFocus={onFocusIn}
+            onBlur={onFocusOut}
         >
             <Summary lanes={lanes} />
             {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
@@ -1249,96 +1467,31 @@ export function RunLanes({
                             </div>
                         ) : null}
                         {lanes.length === 0 ? <p className="py-3 text-sm text-muted-foreground">No lanes yet.</p> : null}
-                        {lanes.map((lane, laneIndex) => {
-                            const nameId = `${idBase}-lane-${laneIndex}`;
-                            const caption = plainText(lane.caption) ? dataText(lane.caption) : '';
-                            const decisions = placedLanes[laneIndex].filter(
-                                (placed) =>
-                                    placed.entry.block.status === 'needs-person' &&
-                                    placed.place !== null &&
-                                    (plainText(placed.entry.block.reason) !== '' || onAnswer !== undefined),
-                            );
-
-                            return (
-                                <div
-                                    key={lane.id}
-                                    role="group"
-                                    aria-label={plainText(nodeName(lane))}
-                                    aria-describedby={caption ? `${nameId}-caption` : undefined}
-                                    data-lane-id={lane.id}
-                                    className={cn(NAME_COLUMN, 'border-b', LINE)}
-                                >
-                                    <div className="sticky left-0 z-[3] flex min-w-0 flex-col justify-center bg-background py-1.5 pr-3">
-                                        <span data-part="lane-name" title={plainText(nodeName(lane))} className="truncate text-sm font-medium">
-                                            <Isolated>{nodeName(lane)}</Isolated>
-                                        </span>
-                                        {caption ? (
-                                            <>
-                                                <span
-                                                    data-part="lane-caption"
-                                                    title={plainText(caption)}
-                                                    className="truncate text-xs text-muted-foreground"
-                                                >
-                                                    <Isolated>{caption}</Isolated>
-                                                </span>
-                                                {/* The lane's description, without bidirectional controls. */}
-                                                <span id={`${nameId}-caption`} hidden>
-                                                    {plainText(caption)}
-                                                </span>
-                                            </>
-                                        ) : null}
-                                    </div>
-                                    <div className="min-w-0">
-                                        <ol ref={trackRef(lane.id)} role="list" className="relative h-11">
-                                            {lane.blocks.length === 0 ? (
-                                                <li className="flex h-full items-center text-xs text-muted-foreground">Nothing yet.</li>
-                                            ) : null}
-                                            {placedLanes[laneIndex].map((placed) => {
-                                                const { entry, span, place } = placed;
-
-                                                return (
-                                                    <Block
-                                                        key={entry.key}
-                                                        entry={entry}
-                                                        span={span}
-                                                        from={place && span ? seconds(span.start) : null}
-                                                        to={place && span ? seconds(span.end ?? span.start) : null}
-                                                        clip={clipOf(span, place, timeWindow)}
-                                                        tabStop={entry.key === tabStop}
-                                                        selected={entry.key === selected}
-                                                        selectable={selectable}
-                                                        lit={lit.has(entry.key)}
-                                                        timeZone={zone}
-                                                        hasNow={hasNow}
-                                                        register={register}
-                                                        onFocus={setActiveId}
-                                                        onSelect={onSelect ? select : undefined}
-                                                    />
-                                                );
-                                            })}
-                                        </ol>
-                                        {decisions.length > 0 ? (
-                                            <div className="flex flex-col gap-1 pb-2">
-                                                {decisions.map((placed, index) => (
-                                                    <Decision
-                                                        key={placed.entry.key}
-                                                        placed={placed}
-                                                        place={`${runId ?? ''}|${laneIndex}|${index}`}
-                                                        sending={answers.pending(targetOf(placed.entry, turnOf(placed.entry.key)))}
-                                                        error={answerFailure?.key === placed.entry.key ? answerFailure.text : null}
-                                                        onAnswer={onAnswer ? answer : undefined}
-                                                    />
-                                                ))}
-                                            </div>
-                                        ) : null}
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        {rows.map((row) => (
+                            <LaneRow
+                                key={row.lane.id}
+                                lane={row.lane}
+                                laneIndex={row.laneIndex}
+                                nameId={`${idBase}-lane-${row.laneIndex}`}
+                                items={row.items}
+                                decisions={row.decisions}
+                                tabStop={row.tabStop}
+                                selected={row.selected}
+                                lit={row.lit}
+                                selectable={selectable}
+                                timeZone={zone}
+                                hasNow={hasNow}
+                                trackRef={trackRef(row.lane.id)}
+                                register={register}
+                                onFocus={setActiveId}
+                                onSelect={onSelect ? select : undefined}
+                                onAnswer={onAnswer ? answer : undefined}
+                            />
+                        ))}
                         {timeWindow ? (
                             <div ref={overlay} aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0', TRACKS_LEFT)}>
                                 {timeWindow.live ? (
-                                    <span data-part="now" className="absolute inset-y-0 right-0 border-r-2 border-info-line" />
+                                    <span data-part="now" className="absolute inset-y-0 right-0 border-r-2 border-solid border-info-line" />
                                 ) : null}
                                 <svg data-slot="run-lanes-handoffs" aria-hidden="true" className="absolute inset-0 h-full w-full overflow-visible">
                                     <defs>
@@ -1367,7 +1520,7 @@ export function RunLanes({
                                     </defs>
                                     {handoffs.map((handoff) => (
                                         <path
-                                            key={`${handoff.from}>${handoff.to}`}
+                                            key={JSON.stringify([handoff.from, handoff.to])}
                                             data-part="handoff"
                                             data-from={handoff.from}
                                             data-to={handoff.to}
@@ -1388,13 +1541,13 @@ export function RunLanes({
                     </div>
                 </div>
             </div>
-            {hidden > 0 ? (
+            {hiddenBlocks + hiddenLanes > 0 ? (
                 <div data-part="more" className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Button size="sm" variant="outline" onClick={showMore}>
-                        Show {Math.min(hidden, BLOCK_BUDGET).toLocaleString('en-US')} more {Math.min(hidden, BLOCK_BUDGET) === 1 ? 'block' : 'blocks'}
+                    <Button size="sm" variant="outline" className={cn('border-solid', BUTTON_FOCUS)} onClick={showMore}>
+                        {showMoreText(hiddenBlocks, hiddenLanes)}
                     </Button>
                     <span>
-                        {hidden.toLocaleString('en-US')} earlier {hidden === 1 ? 'block is' : 'blocks are'} not drawn.
+                        {countText(hiddenBlocks, hiddenLanes)} {hiddenBlocks + hiddenLanes === 1 ? 'is' : 'are'} not drawn.
                     </span>
                 </div>
             ) : null}

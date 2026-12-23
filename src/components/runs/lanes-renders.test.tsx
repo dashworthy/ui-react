@@ -9,7 +9,23 @@ import { RunLanes } from './lanes';
  | calls to `statusIcon` and `formatClockRange` count the blocks a tick
  | draws again: only the live ones should be.
  */
-const calls = vi.hoisted(() => ({ icon: 0, range: 0 }));
+const calls = vi.hoisted(() => ({ icon: 0, range: 0, lanes: 0 }));
+
+/* A lane's row names its lane as it renders: the calls to `nodeName` with a lane count the rows a tick draws again. */
+vi.mock('../../lib/runs/text', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../lib/runs/text')>();
+
+    return {
+        ...actual,
+        nodeName: (node: Parameters<typeof actual.nodeName>[0]) => {
+            if (typeof node === 'object' && node !== null && 'blocks' in node) {
+                calls.lanes += 1;
+            }
+
+            return actual.nodeName(node);
+        },
+    };
+});
 
 vi.mock('../../lib/runs/status', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../../lib/runs/status')>();
@@ -52,6 +68,7 @@ afterEach(() => {
     vi.useRealTimers();
     calls.icon = 0;
     calls.range = 0;
+    calls.lanes = 0;
 });
 
 describe('RunLanes on a tick of the clock', () => {
@@ -93,5 +110,30 @@ describe('RunLanes on a tick of the clock', () => {
         });
 
         expect(calls.icon - before.icon).toBe(1);
+    });
+});
+
+describe('RunLanes lanes on a tick of the clock', () => {
+    /* rv-rr L3: a tick redraws only what moves: the lane with a live block, not the 99 without. */
+    it('draws again only the lane with a live block', () => {
+        vi.useFakeTimers({ now: T0 + 600 * SECOND });
+
+        const lanes: RunLane[] = Array.from({ length: 100 }, (_, index) => ({
+            id: `l${index}`,
+            name: `l${index}`,
+            blocks: [index === 0 ? block('live', 'running', 0) : block(`b${index}`, 'done', index, index + 1)],
+        }));
+
+        render(<RunLanes lanes={lanes} timeZone="UTC" />);
+
+        const perRow = calls.lanes / 100;
+        const before = calls.lanes;
+
+        act(() => {
+            vi.advanceTimersByTime(SECOND);
+        });
+
+        expect(perRow).toBeGreaterThan(0);
+        expect((calls.lanes - before) / perRow).toBeLessThanOrEqual(1);
     });
 });
