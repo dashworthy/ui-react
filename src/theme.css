@@ -92,6 +92,8 @@
     --font-docs-heading: var(--docs-font-heading);
 }
 
+/* The colours, set on :host too, as the docs colours are, so a shadow root that holds this file draws them. */
+:host,
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -156,6 +158,8 @@
     --docs-font-heading: var(--font-sans);
 }
 
+/* Dark, on a .dark ancestor or on a shadow root's host with the class. */
+:host(.dark),
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);

@@ -25,3 +25,13 @@ export {
 export type { LineKind, Token as TerminalToken, TokenColour } from './components/docs/terminal';
 export { useStored, writeStored } from './lib/docs/stored';
 export { specLines } from './lib/docs/spec-lines';
+export { Callout } from './components/docs/callout';
+export type { CalloutProps, CalloutVariant } from './components/docs/callout';
+export { Step, Steps } from './components/docs/steps';
+export type { StepProps, StepsProps } from './components/docs/steps';
+export { FieldTable } from './components/docs/field-table';
+export type { FieldTableNested, FieldTableProps, FieldTableRow } from './components/docs/field-table';
+export { CommandFilter } from './components/docs/command-filter';
+export type { CommandFilterGroup, CommandFilterProps, CommandFilterRow } from './components/docs/command-filter';
+export { Term, TermCards } from './components/docs/term-cards';
+export type { TermCardsProps, TermDefinition, TermProps } from './components/docs/term-cards';

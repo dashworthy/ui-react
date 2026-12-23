@@ -6,8 +6,7 @@ import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockRange, formatClockTime, formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
 import { idText, indexRelay, useRelayArrivals, useRelayRun } from '../../lib/runs/relay';
 import type { RelayHandoff, RelayIndex, RelayStep } from '../../lib/runs/relay';
-import { SettleLayoutContext } from '../../lib/runs/settled-click';
-import type { SettleLayout } from '../../lib/runs/settled-click';
+import { SettleLayoutContext, useSettleLayout } from '../../lib/runs/settled-click';
 import { cutText, dataText, nodeName, plainText } from '../../lib/runs/text';
 import { isMomentMs, runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
@@ -433,61 +432,6 @@ function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: string; 
     return latch.failure === null ? null : { id: targetId(latch.failure.target), text: latch.failure.text };
 }
 
-/**
- * The layout the relay's guards measure their buttons from: its own box,
- * checked after each commit, when it or its list changes size, and when
- * it scrolls, so a card that grows beside a button, or an alert over the
- * relay, makes it wait again. As #26's tree gives its guards one.
- */
-function useSettleLayout(frame: { current: HTMLElement | null }, scroller: { current: HTMLElement | null }): SettleLayout {
-    const [layout] = useState(() => {
-        const checks = new Set<() => void>();
-        const value: SettleLayout = {
-            watch: (check) => {
-                checks.add(check);
-
-                return () => {
-                    checks.delete(check);
-                };
-            },
-            origin: () => frame.current,
-        };
-
-        return { value, run: () => checks.forEach((check) => check()) };
-    });
-
-    useLayoutEffect(() => layout.run());
-    useEffect(() => {
-        const along = scroller.current;
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
-        let pending = 0;
-        const onScroll = () => {
-            if (pending === 0) {
-                pending = requestAnimationFrame(() => {
-                    pending = 0;
-                    layout.run();
-                });
-            }
-        };
-
-        for (const part of [frame.current, along?.firstElementChild ?? null]) {
-            if (part !== null) {
-                observer?.observe(part);
-            }
-        }
-
-        along?.addEventListener('scroll', onScroll, { passive: true });
-
-        return () => {
-            observer?.disconnect();
-            along?.removeEventListener('scroll', onScroll);
-            cancelAnimationFrame(pending);
-        };
-    }, [layout, frame, scroller]);
-
-    return layout.value;
-}
-
 /** A row of the relay, in reading order: a gap's handoffs, a step, or the handoffs that name no step. */
 type Row =
     | { kind: 'gap'; key: string; position: number; handoffs: readonly RelayHandoff[] }
@@ -672,8 +616,13 @@ export function HandoffRelay({
         text && (placed === null || !index.positions.has(placed.id)) ? text : null;
     const answerUnplaced = unplaced(answerError, answerFailure);
     const steerUnplaced = unplaced(steerError, steerFailure);
+    /*
+     | The relay's guards measure their buttons from the viewport while the
+     | pointer is over the relay, after each of its commits and as it
+     | changes size (#26's useSettleLayout).
+     */
     const frame = useRef<HTMLDivElement>(null);
-    const layout = useSettleLayout(frame, region);
+    const settle = useSettleLayout(frame);
 
     /**
      * Gives focus back to a step when an answer or a steer moves it on and
@@ -864,8 +813,14 @@ export function HandoffRelay({
     };
 
     return (
-        <SettleLayoutContext.Provider value={layout}>
-            <div ref={frame} data-slot="handoff-relay" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
+        <SettleLayoutContext.Provider value={settle.layout}>
+            <div
+                ref={frame}
+                data-slot="handoff-relay"
+                onPointerEnter={settle.onPointerEnter}
+                onPointerLeave={settle.onPointerLeave}
+                className={cn('@container flex min-w-0 flex-col gap-3', className)}
+            >
                 {index.empty ? null : <Summary counts={index.counts} />}
                 {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
                 {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
