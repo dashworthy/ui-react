@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stylesheetFor, winner } from '../../lib/docs/cascade';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { CommandFilter } from './command-filter';
 import type { CommandFilterGroup } from './command-filter';
 import { DocsRouterProvider } from './docs-router';
@@ -342,5 +343,57 @@ describe('CommandFilter', () => {
         expect(container.querySelectorAll('li')).toHaveLength(5);
         expect(within(container).getByRole('searchbox')).toBeEnabled();
         container.remove();
+    });
+});
+
+describe('CommandFilter, in a shadow root', () => {
+    const command = (name: string) => ({ program: 'loom', command: name, args: '', href: `#${name}`, about: name, options: [] });
+    const shadowGroups: CommandFilterGroup[] = [{ name: 'Run', rows: [command('next'), command('advance'), command('status')] }];
+    const scrolled = vi.fn();
+
+    beforeEach(() => {
+        Element.prototype.scrollIntoView = function (this: Element) {
+            scrolled(this);
+        };
+    });
+
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+        scrolled.mockReset();
+        history.replaceState(null, '', '/');
+        document.body.replaceChildren();
+    });
+
+    it('moves down the list one command at a time with the down arrow, where document.activeElement is the host', () => {
+        const { shadow, mount } = inShadow();
+
+        render(<CommandFilter groups={shadowGroups} />, { container: mount });
+
+        const field = shadow.querySelector<HTMLInputElement>('input[type=search]')!;
+
+        act(() => field.focus());
+        fireEvent.keyDown(field, { key: 'ArrowDown' });
+        fireEvent.keyDown(shadow.activeElement!, { key: 'ArrowDown' });
+
+        expect(shadow.activeElement?.textContent).toContain('advance');
+
+        fireEvent.keyDown(shadow.activeElement!, { key: 'ArrowUp' });
+
+        expect(shadow.activeElement?.textContent).toContain('next');
+    });
+
+    it("scrolls to a command's section in the same root when its row is followed, where the browser finds no fragment", () => {
+        const { shadow, mount } = inShadow();
+        const section = document.createElement('h2');
+
+        section.id = 'advance';
+        shadow.append(section);
+        render(<CommandFilter groups={shadowGroups} />, { container: mount });
+
+        const advance = within(mount).getByRole('link', { name: /advance/ });
+
+        expect(fireEvent.click(advance)).toBe(false);
+        expect(scrolled).toHaveBeenCalledWith(section);
+        expect(location.hash).toBe('#advance');
     });
 });

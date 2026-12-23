@@ -148,7 +148,7 @@ function LanesFigure({
                     <span
                         key={i}
                         aria-hidden="true"
-                        className="absolute top-8 bottom-0 w-px -translate-x-1/2 bg-docs-line"
+                        className="absolute top-8 bottom-0 w-px [translate:-50%_0] bg-docs-line"
                         style={{ left: `${centre(i)}%` }}
                     />
                 ))}
@@ -240,7 +240,7 @@ function LanesFigure({
                                         }}
                                     >
                                         <ArrowRight
-                                            className="absolute -bottom-px -left-1 size-3 translate-y-[calc(50%-0.5px)] rotate-180 text-slate-500"
+                                            className="absolute -bottom-px -left-1 size-3 [translate:0_calc(50%-0.5px)] rotate-180 text-slate-500"
                                             strokeWidth={1.5}
                                         />
                                     </div>
@@ -263,7 +263,7 @@ function LanesFigure({
                                     >
                                         <ArrowRight
                                             className={cn(
-                                                'absolute top-1/2 size-3 -translate-y-1/2 text-slate-500',
+                                                'absolute top-1/2 size-3 [translate:0_-50%] text-slate-500',
                                                 rightward
                                                     ? '-right-1'
                                                     : '-left-1 rotate-180',

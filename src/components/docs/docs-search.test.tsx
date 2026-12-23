@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FOCUS } from '../../lib/docs/tokens';
 import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { DocsRouterProvider } from './docs-router';
 import { DocsSearch, docsSearchFilter } from './docs-search';
 import type { DocsSearchPage } from './docs-search';
@@ -338,7 +339,9 @@ function parts(name: string): { variants: string; utility: string } {
  * colour of its own, which takes the theme's --border.
  */
 function darkened(root: Element): string[] {
-    const colourOf = (utility: string) => /^(?:bg|text|border(?:-[xytrbl])?|outline|ring|fill|stroke|divide)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
+    // Every utility that takes a colour; ring-offset and the two-word shadows before ring and shadow, so ring-offset-x reads x.
+    const colourOf = (utility: string) =>
+        /^(?:bg|text|border(?:-[xytrbl])?|outline|ring-offset|ring|fill|stroke|divide|caret|accent|decoration|inset-shadow|drop-shadow|shadow|from|via|to)-(.+?)(?:\/\d+)?$/.exec(utility)?.[1];
     const themed = (colour: string | undefined) =>
         colour !== undefined && colorValue(colour, 'light') !== null && colorValue(colour, 'light') !== colorValue(colour, 'dark');
 
@@ -373,6 +376,49 @@ describe('the colours', () => {
 
         return screen.getByRole('dialog');
     }
+
+    it('finds each kind of class that .dark would change', () => {
+        const element = document.createElement('div');
+        const kinds = [
+            'bg-popover',
+            'text-foreground',
+            'border-input',
+            'border-b-border',
+            'outline-ring',
+            'ring-ring',
+            'ring-offset-background',
+            'fill-primary',
+            'stroke-primary',
+            'divide-border',
+            'caret-primary',
+            'accent-primary',
+            'decoration-primary',
+            'shadow-primary',
+            'inset-shadow-primary',
+            'drop-shadow-primary',
+            'from-primary',
+            'via-primary',
+            'to-primary',
+            'dark:bg-white',
+        ];
+
+        element.className = [...kinds, 'bg-docs-surface', 'text-slate-500', 'caret-docs-accent', 'ring-offset-white', 'shadow-lg', 'text-sm'].join(' ');
+
+        expect(darkened(element)).toEqual(kinds);
+    });
+
+    it('keeps the message for a query that matches nothing at 4.5:1 on the dialog', async () => {
+        const user = userEvent.setup();
+
+        render(<DocsSearch pages={pages} version="0.x" />);
+        await user.click(searchButton());
+        await user.paste('nothing like this');
+
+        const dialog = screen.getByRole('dialog');
+        const message = within(dialog).getByText('No pages or headings match.');
+
+        expect(below(4.5, [['no match', docsColor(message.className, 'text'), [docsColor(dialog.className, 'bg')]]])).toEqual([]);
+    });
 
     it('draws the button and the dialog in the docs colours, which .dark leaves light', async () => {
         expect(darkened(render(<DocsSearch pages={pages} version="0.x" />).container)).toEqual([]);
@@ -461,6 +507,53 @@ describe('the colours', () => {
         render(<DocsSearch pages={pages} version="0.x" />);
 
         expect(searchButton().closest('.not-prose')).not.toBeNull();
+    });
+});
+
+describe('in a shadow root', () => {
+    afterEach(() => document.body.replaceChildren());
+
+    /** The search in an open shadow root, as a site that holds its docs header in a web component draws it. */
+    function shadowed() {
+        const { shadow, mount } = inShadow();
+        const navigate = vi.fn();
+
+        render(
+            <DocsRouterProvider navigate={navigate}>
+                <DocsSearch pages={pages} version="0.x" />
+            </DocsRouterProvider>,
+            { container: mount },
+        );
+
+        return { shadow, navigate, user: userEvent.setup() };
+    }
+
+    it('opens its dialog inside its own shadow root, where the docs CSS and the host\'s --docs-* colours are', async () => {
+        const { shadow, user } = shadowed();
+
+        await user.click(within(shadow as unknown as HTMLElement).getByRole('button', { name: /Search docs/ }));
+
+        const dialog = shadow.querySelector('[role="dialog"]') ?? document.querySelector('[role="dialog"]');
+
+        expect(dialog).not.toBeNull();
+        expect(dialog!.getRootNode()).toBe(shadow);
+    });
+
+    it('stays open on a click inside the dialog, and goes to a result through the router', async () => {
+        const { shadow, navigate, user } = shadowed();
+
+        await user.click(within(shadow as unknown as HTMLElement).getByRole('button', { name: /Search docs/ }));
+
+        const dialog = within(shadow.querySelector<HTMLElement>('[role="dialog"]')!);
+
+        await user.click(dialog.getByRole('combobox'));
+        expect(shadow.querySelector('[role="dialog"]')).not.toBeNull();
+
+        await user.paste('gates');
+        await user.click(dialog.getAllByRole('option')[0]!);
+
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(shadow.querySelector('[role="dialog"]')).toBeNull();
     });
 });
 

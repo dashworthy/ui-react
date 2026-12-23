@@ -317,31 +317,57 @@ describe('the colours', () => {
         );
     }
 
-    /** The colours a reader sees, with what each is drawn on: the page's three backgrounds unless it has its own. */
-    function colours(): { text: ContrastPair[]; icons: ContrastPair[] } {
-        const button = marks()[0]!;
-        const buttonColour = docsColor(button.className, 'text');
-        const buttonFill = [docsColor(button.className, 'bg')];
-        const item = screen.getByText('git').closest('li')!;
+    /**
+     * The colours a reader sees, with what each is drawn on: the page's three
+     * backgrounds unless it has its own; and each element whose colour it read.
+     */
+    function colours(): { text: ContrastPair[]; icons: ContrastPair[]; read: Set<Element> } {
+        const read = new Set<Element>();
+        const colour = (element: Element, utility = 'text') => {
+            read.add(element);
+
+            return docsColor(element.getAttribute('class')!, utility);
+        };
+        const buttons = marks();
+        const items = within(screen.getByText('You need').parentElement!).getAllByRole('listitem');
+        const makes = screen.getByText('A flow.');
         const links = screen.getAllByRole('link');
+        const onButton = (button: HTMLElement) => [colour(button, 'bg')];
 
         return {
             text: [
-                ['step label', docsColor(screen.getAllByText('Step 1 of 2')[0]!.className, 'text')],
-                [`button "${button.textContent}"`, buttonColour, buttonFill],
-                ['bar label', docsColor(screen.getByText(/of 2 steps done/).className, 'text')],
-                ['intro label', docsColor(screen.getByText('You need').className, 'text'), ['white']],
-                ['intro item', docsColor(item.className, 'text'), ['white']],
-                ['intro code', docsColor(item.className, '[&_code]:text'), [docsColor(item.className, '[&_code]:bg')]],
-                ...links.map((link): ContrastPair => [`link "${link.textContent}"`, docsColor(link.className, 'text')]),
+                ...screen.getAllByText(/^Step \d of 2$/).map((label): ContrastPair => [`step label "${label.textContent}"`, colour(label)]),
+                ...buttons.map((button): ContrastPair => [`button "${button.textContent}"`, colour(button), onButton(button)]),
+                ['bar label', colour(screen.getByText(/of 2 steps done/))],
+                ['intro label "You need"', colour(screen.getByText('You need')), ['white']],
+                ...items.flatMap((item): ContrastPair[] => [
+                    [`intro item "${item.textContent}"`, colour(item), ['white']],
+                    [`intro code in "${item.textContent}"`, colour(item, '[&_code]:text'), [colour(item, '[&_code]:bg')]],
+                ]),
+                ['intro label "You will make"', colour(screen.getByText('You will make')), ['white']],
+                ['what it makes', colour(makes), ['white']],
+                ['code in what it makes', colour(makes, '[&_code]:text'), [colour(makes, '[&_code]:bg')]],
+                ...links.map((link): ContrastPair => [`link "${link.textContent}"`, colour(link)]),
             ],
             // Each icon takes the colour of the text beside it.
             icons: [
-                [`button "${button.textContent}" icon`, buttonColour, buttonFill],
-                ...links.map((link): ContrastPair => [`link "${link.textContent}" icon`, docsColor(link.className, 'text')]),
+                ...buttons.map((button): ContrastPair => [`button "${button.textContent}" icon`, colour(button), onButton(button)]),
+                ...links.map((link): ContrastPair => [`link "${link.textContent}" icon`, colour(link)]),
             ],
+            read,
         };
     }
+
+    it('reads the colour of every element of the parts that sets its own text colour', () => {
+        const { container } = render(<Parts />);
+        const { read } = colours();
+        const own = [...container.querySelectorAll('*')].filter(
+            (element) => element.tagName !== 'svg' && /(?:^|\s)text-(?:docs-|slate-|white|\[#)/.test(element.getAttribute('class') ?? ''),
+        );
+
+        expect(own.length).toBeGreaterThan(0);
+        expect(own.filter((element) => !read.has(element)).map((element) => `<${element.tagName.toLowerCase()}> ${element.textContent}`)).toEqual([]);
+    });
 
     it('keeps text at 4.5:1 and icons at 3:1, on the page, the surface and white, before and after a step is marked', () => {
         render(<Parts />);
