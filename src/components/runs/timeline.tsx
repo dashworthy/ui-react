@@ -1,15 +1,19 @@
+import { Anchor as PopoverAnchor } from '@radix-ui/react-popover';
 import { ChevronDownIcon, ChevronRightIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { FocusEvent, KeyboardEvent } from 'react';
-import { formatClockTime, formatDuration } from '../../lib/runs/format';
-import { mostUrgent, statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
-import { runsToNow, spanOf } from '../../lib/runs/time';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react';
+import { formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
+import { Isolated } from '../../lib/runs/isolated';
+import { isKnownStatus, isLive, statusBadgeVariant, statusIcon, statusLabel, statusRank } from '../../lib/runs/status';
+import { plainText } from '../../lib/runs/text';
+import { toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import {
     chooseTickStep,
     DAY,
     formatWallDate,
     majorCells,
+    MIN_WINDOW_MS,
     minorTicks,
     packLanes,
     timelineWindow,
@@ -20,20 +24,24 @@ import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { badgeVariants } from '../badge';
 import { Button } from '../button';
+import { Popover, PopoverContent } from '../popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../tooltip';
 
 export type TimelineProps = {
     /**
      * The rows, in order: a stage of the run each, its bars its visits (and
      * a gate's wait or a command's run on it), with the rows nested under it
-     * after it.
+     * after it. Row ids are unique, and so are bar ids: a later row with an
+     * id already drawn is left out, with the rows under it, and a later bar
+     * likewise, with a warning in development.
      */
     rows: readonly TimelineRow[];
     /** The grid's accessible name; `Timeline` by default. */
     label?: string;
     /**
      * Called with a bar and its row when the person selects the bar, by a
-     * click or with Enter or Space. Without it, bars are not selectable.
+     * click, a tap or with Enter or Space. Without it, bars are not
+     * selectable.
      */
     onSelect?: (bar: RunPart, row: TimelineRow) => void;
     /**
@@ -45,7 +53,9 @@ export type TimelineProps = {
     /**
      * Now, for live bars: the app's clock (its server's time, or a fixed
      * moment). Without one the timeline ticks on the viewer's clock, each
-     * second while a bar is live.
+     * second while a bar is live. A timeline drawn on a server draws a live
+     * bar as a mark at its start without one, as the server's clock is not
+     * the viewer's, and the browser grows it once the page has hydrated.
      */
     now?: RunMoment | null;
     /** The ids of the rows that start collapsed. */
@@ -53,14 +63,19 @@ export type TimelineProps = {
     /**
      * The IANA zone the axis and a bar's times are shown in: pass the
      * adapter's `timezone`. The viewer's own zone without one, and UTC for an
-     * empty zone or one the browser does not know.
+     * empty zone or one the browser does not know. A timeline drawn on a
+     * server, without one, is drawn in UTC until the page has hydrated, as
+     * the server's zone is not the viewer's.
      */
     timeZone?: string;
     className?: string;
 };
 
-/** The row panel's width, beside the time axis. */
+/** The row panel's width, beside the time axis, where the box has room: at most 40% of it. */
 export const ROW_PANEL_PX = 224;
+
+/** The share of the box the row panel takes at most, so a phone keeps most of it for the axis. */
+const ROW_PANEL_SHARE = 0.4;
 
 /** The time axis's width where the grid's box cannot be measured. */
 export const TRACK_FALLBACK_PX = 720;
@@ -80,30 +95,280 @@ const BAR_PX = 22;
 const TRACK_PAD_PX = 5;
 /** Each of the header's two rows. */
 const HEADER_ROW_PX = 24;
+/** All of the sticky header: its two rows and the 1px edge under them. A row the keys move to scrolls clear of it. */
+const HEADER_PX = 2 * HEADER_ROW_PX + 1;
 /** How far each level of rows is indented. */
 const INDENT_PX = 16;
-/**
- * Where a label sticks when its bar or header cell starts under the row
- * panel: just right of the panel, so it stays in view while the bar does.
- */
-const STICKY_LABEL_PX = ROW_PANEL_PX + 6;
+/** Where a header cell's label sticks when its cell starts under the row panel: just right of the panel. */
+const STICKY_LABEL_GAP_PX = 6;
+/** The Now marker's width: it is kept this far, halved, inside either end of the axis. */
+const NOW_MARKER_PX = 32;
 
-/** Whole class names, so Tailwind finds them in this file. */
-const BAR_COLOURS: Record<RunStatus, string> = {
-    'not-started': 'border border-dashed border-border bg-background text-muted-foreground',
-    running: 'bg-info text-info-foreground',
-    'needs-person': 'bg-warning text-warning-foreground',
-    waiting: 'border border-muted-foreground/40 bg-secondary text-secondary-foreground',
-    done: 'bg-success text-success-foreground',
-    failed: 'bg-destructive text-white',
-    stopped: 'border border-dashed border-muted-foreground/60 bg-secondary text-muted-foreground',
+/*
+ | Each bar's colours: whole class names, so Tailwind finds them in this
+ | file. Every bar has an edge of full-strength muted-foreground, 3:1 or
+ | more against the page in both themes, as some fills are not; its label
+ | stands 4.5:1 or more on its fill. A Map, as a status comes from a host's
+ | data: one the library does not know (or one named like a key of Object's
+ | own) is drawn plainly.
+ */
+const BAR_COLOURS: ReadonlyMap<string, string> = new Map([
+    ['not-started', 'border-dashed bg-background text-muted-foreground'],
+    ['running', 'bg-info text-info-foreground'],
+    ['needs-person', 'bg-warning text-warning-foreground'],
+    ['waiting', 'bg-secondary text-secondary-foreground'],
+    ['done', 'bg-success text-success-foreground'],
+    ['failed', 'bg-destructive text-white'],
+    ['stopped', 'border-dashed bg-secondary text-secondary-foreground'],
+]);
+const UNKNOWN_COLOURS = 'bg-background text-foreground';
+
+/**
+ * A focused row's or bar's outline: 3:1 or more in both themes, and apart
+ * from the selected bar's ring. Tailwind 4's outline-none sets the
+ * outline's style to none, so focus gives it a style again. A row's is
+ * drawn on a layer over the row, inside its edges, so the sticky row panel
+ * does not cover it and the sticky header does; a bar's 4px out, past the
+ * selection's ring and its offset.
+ */
+const ROW_FOCUS =
+    'relative outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:inset-0 focus-visible:after:z-[15] focus-visible:after:outline-2 focus-visible:after:outline-solid focus-visible:after:-outline-offset-2 focus-visible:after:outline-foreground';
+const BAR_FOCUS =
+    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-4 focus-visible:outline-foreground';
+
+/** A bar as the index holds it: its part, when it ran apart from now, and its place among the timeline's bars. */
+type IndexedBar = {
+    bar: RunPart;
+    start: number;
+    /** Its end; null while it is live, or when it ended without one. */
+    end: number | null;
+    live: boolean;
+    /** Its place in the timeline, depth first, for a DOM id that no data goes into. */
+    serial: number;
 };
 
-/** A bar drawn on the axis: its part, when it ran as of now, and its lane on its row. */
+/** A status and where it was found, depth first, to pick the most urgent and the first of those alike. */
+type Urgent = { status: RunStatus; rank: number; order: number };
+
+/** A row as the index holds it: where it sits, what it holds, and its bars that started. */
+type RowEntry = {
+    id: string;
+    row: TimelineRow;
+    name: string;
+    parent: string | null;
+    level: number;
+    position: number;
+    siblings: number;
+    children: string[];
+    /** How many rows are under it, at any depth. */
+    inside: number;
+    /** The most urgent status of the bars of the rows under it, or null for none. */
+    urgent: RunStatus | null;
+    /** Its bars that started, in order of start. */
+    bars: IndexedBar[];
+    /** True when one of its bars runs to now. */
+    live: boolean;
+};
+
+/** The rows of a timeline, indexed once per `rows`. */
+type RowIndex = {
+    rows: ReadonlyMap<string, RowEntry>;
+    roots: string[];
+    /** The row each bar is on, by the bar's id. */
+    barRows: ReadonlyMap<string, string>;
+    /** The rows with a bar that runs to now. */
+    liveRows: string[];
+    /** The first start of a bar, and the last end (a live bar's start), over every row; Infinity and -Infinity for none. */
+    first: number;
+    last: number;
+    /** The ids of rows, and of bars, left out as an id already used. */
+    duplicates: { rows: string[]; bars: string[] };
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** The more urgent of two, the first found of two alike. */
+const moreUrgent = (one: Urgent | null, other: Urgent | null): Urgent | null =>
+    one === null ? other : other === null ? one : other.rank < one.rank || (other.rank === one.rank && other.order < one.order) ? other : one;
+
+/**
+ * The rows indexed in one pass, depth first, with no recursion: each row's
+ * place, parent and children, its bars that started (missing bars read as
+ * none), how many rows it holds and the most urgent status among their
+ * bars. Each id keeps its first row, and each bar id its first bar; a later
+ * row with an id already used is left out, with the rows under it, and a
+ * later bar likewise.
+ */
+function indexRows(rows: readonly TimelineRow[]): RowIndex {
+    const entries = new Map<string, RowEntry>();
+    const order: RowEntry[] = [];
+    const roots: string[] = [];
+    const barRows = new Map<string, string>();
+    const liveRows: string[] = [];
+    const duplicates = { rows: [] as string[], bars: [] as string[] };
+    /** The most urgent status of each row's own bars. */
+    const own = new Map<string, Urgent | null>();
+    let serial = 0;
+    let first = Number.POSITIVE_INFINITY;
+    let last = Number.NEGATIVE_INFINITY;
+    const stack: { row: unknown; parent: string | null; level: number }[] = [];
+    const push = (list: unknown, parent: string | null, level: number) => {
+        if (Array.isArray(list)) {
+            for (let i = list.length - 1; i >= 0; i -= 1) {
+                stack.push({ row: list[i], parent, level });
+            }
+        }
+    };
+
+    push(rows, null, 1);
+
+    while (stack.length > 0) {
+        const { row, parent, level } = stack.pop()!;
+
+        if (!isObject(row) || typeof row.id !== 'string') {
+            continue;
+        }
+
+        if (entries.has(row.id)) {
+            duplicates.rows.push(row.id);
+            continue;
+        }
+
+        const bars: IndexedBar[] = [];
+        let urgent: Urgent | null = null;
+        let live = false;
+
+        for (const bar of Array.isArray(row.bars) ? (row.bars as unknown[]) : []) {
+            if (!isObject(bar) || typeof bar.id !== 'string') {
+                continue;
+            }
+
+            if (barRows.has(bar.id)) {
+                duplicates.bars.push(bar.id);
+                continue;
+            }
+
+            const part = bar as RunPart;
+
+            barRows.set(part.id, row.id);
+            urgent = moreUrgent(urgent, { status: part.status, rank: statusRank(part.status), order: order.length });
+
+            const start = toMs(part.start);
+            const ordinal = serial;
+
+            serial += 1;
+
+            if (start === null || part.status === 'not-started') {
+                continue;
+            }
+
+            const end = toMs(part.end);
+            const runs = end === null && isLive(part.status);
+
+            bars.push({ bar: part, start, end: end === null ? null : Math.max(end, start), live: runs, serial: ordinal });
+            live ||= runs;
+            first = Math.min(first, start);
+            last = Math.max(last, end === null ? start : Math.max(end, start));
+        }
+
+        bars.sort((a, b) => a.start - b.start);
+
+        const entry: RowEntry = {
+            id: row.id,
+            row: row as TimelineRow,
+            name: typeof row.name === 'string' ? row.name : String(row.name ?? ''),
+            parent,
+            level,
+            position: 1,
+            siblings: 1,
+            children: [],
+            inside: 0,
+            urgent: null,
+            bars,
+            live,
+        };
+
+        entries.set(row.id, entry);
+        order.push(entry);
+        own.set(row.id, urgent);
+
+        if (live) {
+            liveRows.push(row.id);
+        }
+
+        if (parent === null) {
+            roots.push(row.id);
+        } else {
+            entries.get(parent)!.children.push(row.id);
+        }
+
+        push(row.children, row.id, level + 1);
+    }
+
+    const number = (ids: string[]) =>
+        ids.forEach((id, index) => {
+            const entry = entries.get(id)!;
+
+            entry.position = index + 1;
+            entry.siblings = ids.length;
+        });
+
+    number(roots);
+
+    /* Last to first, so each row's own counts are in before its parent's take them up. */
+    const within = new Map<string, Urgent | null>();
+
+    for (let i = order.length - 1; i >= 0; i -= 1) {
+        const entry = order[i];
+
+        number(entry.children);
+        entry.urgent = within.get(entry.id)?.status ?? null;
+
+        if (entry.parent !== null) {
+            const parent = entries.get(entry.parent)!;
+
+            parent.inside += 1 + entry.inside;
+            within.set(
+                entry.parent,
+                moreUrgent(within.get(entry.parent) ?? null, moreUrgent(own.get(entry.id) ?? null, within.get(entry.id) ?? null)),
+            );
+        }
+    }
+
+    return { rows: entries, roots, barRows, liveRows, first, last, duplicates };
+}
+
+/** The rows shown, in reading order: depth first, a collapsed row's rows left out. */
+function shownRows(index: RowIndex, collapsed: ReadonlySet<string>): string[] {
+    const shown: string[] = [];
+    const stack: string[] = [];
+
+    for (let i = index.roots.length - 1; i >= 0; i -= 1) {
+        stack.push(index.roots[i]);
+    }
+
+    while (stack.length > 0) {
+        const id = stack.pop()!;
+        const { children } = index.rows.get(id)!;
+
+        shown.push(id);
+
+        if (!collapsed.has(id)) {
+            for (let i = children.length - 1; i >= 0; i -= 1) {
+                stack.push(children[i]);
+            }
+        }
+    }
+
+    return shown;
+}
+
+/** A bar drawn on the axis: its part, when it ran as of now, its lane on its row, and its place for a DOM id. */
 type DrawnBar = {
     bar: RunPart;
     span: RunSpan;
     lane: number;
+    serial: number;
 };
 
 /** A row's bars that can be drawn, in order of start, and how many lanes they take. */
@@ -112,43 +377,67 @@ type RowBars = {
     lanes: number;
 };
 
-/** A row shown, with where it sits in the tree. */
-type ShownRow = {
-    row: TimelineRow;
-    level: number;
-    position: number;
-    siblings: number;
-};
+/**
+ * Each row's bars in their lanes, packed once per `rows` (and again only
+ * when the least time a bar is drawn over changes). A bar takes at least
+ * `minLength` of its lane, as it is drawn at least a few pixels wide, and a
+ * live bar all of its lane from its start, as it grows into whatever comes
+ * after it; so a tick of the clock never moves a bar to another lane.
+ */
+function packRows(index: RowIndex, minLength: number): ReadonlyMap<string, RowBars> {
+    const packed = new Map<string, RowBars>();
 
-/** Every row, depth first, each before the rows under it. */
-function everyRow(rows: readonly TimelineRow[]): TimelineRow[] {
-    return rows.flatMap((row) => [row, ...everyRow(row.children ?? [])]);
-}
+    for (const [id, entry] of index.rows) {
+        const { lanes, count } = packLanes(
+            entry.bars.map((bar) => ({ start: bar.start, end: bar.live ? Number.POSITIVE_INFINITY : (bar.end ?? bar.start) })),
+            minLength,
+        );
 
-/** The rows shown, in reading order: a collapsed row's rows left out. */
-function shownRows(rows: readonly TimelineRow[], collapsed: ReadonlySet<string>, level = 1): ShownRow[] {
-    return rows.flatMap((row, index) => [
-        { row, level, position: index + 1, siblings: rows.length },
-        ...(collapsed.has(row.id) ? [] : shownRows(row.children ?? [], collapsed, level + 1)),
-    ]);
+        packed.set(id, {
+            lanes: count,
+            bars: entry.bars.map((bar, i) => ({
+                bar: bar.bar,
+                span: { start: bar.start, end: bar.live ? bar.start : bar.end, live: bar.live },
+                lane: lanes[i],
+                serial: bar.serial,
+            })),
+        });
+    }
+
+    return packed;
 }
 
 /**
- * A row's bars that started, as of `now`, in order of start, each in the
- * lane it is drawn in. With no now (see `useNow`), a live bar is drawn as a
- * mark at its start, with no running length, until the viewer's clock comes.
+ * The rows' bars as of `now`: the live rows' bars grow to now, and every
+ * other row's are the ones packed, unchanged, so a tick draws again only
+ * the live rows. With no now (see `useNow`), a live bar is drawn as a mark
+ * at its start, with no running length, until the viewer's clock comes.
  */
-function barsOf(row: TimelineRow, now: number | null): RowBars {
-    const started = row.bars
-        .map((bar) => ({ bar, span: spanOf(bar, now ?? Number.NEGATIVE_INFINITY) }))
-        .filter((drawn): drawn is { bar: RunPart; span: RunSpan } => drawn.span !== null)
-        .sort((a, b) => a.span.start - b.span.start);
-    const { lanes, count } = packLanes(
-        started.map(({ span }) => ({ start: span.start, end: span.end ?? span.start })),
-    );
+function barsAsOf(index: RowIndex, packed: ReadonlyMap<string, RowBars>, now: number | null): ReadonlyMap<string, RowBars> {
+    if (index.liveRows.length === 0 || now === null) {
+        return packed;
+    }
 
-    return { bars: started.map((drawn, index) => ({ ...drawn, lane: lanes[index] })), lanes: count };
+    const drawn = new Map(packed);
+
+    for (const id of index.liveRows) {
+        const { bars, lanes } = packed.get(id)!;
+
+        drawn.set(id, {
+            lanes,
+            bars: bars.map((drawnBar) =>
+                drawnBar.span.live
+                    ? { ...drawnBar, span: { ...drawnBar.span, end: Math.max(now, drawnBar.span.start) } }
+                    : drawnBar,
+            ),
+        });
+    }
+
+    return drawn;
 }
+
+/** How a moment is written: its time of day, and its date too on an axis that crosses midnight. */
+type MomentWriter = (ms: number) => string;
 
 /** A bar's name as a person reads it: `Edit (stage), visit 2`. */
 function barTitle(bar: RunPart): string {
@@ -161,8 +450,26 @@ function barTitle(bar: RunPart): string {
         .join(', ');
 }
 
-/** How a moment is written: its time of day, and its date too on an axis that spans days. */
-type MomentWriter = (ms: number) => string;
+/** A bar's name as `barTitle` writes it, its name and caption from the data each isolated. */
+function BarName({ bar }: { bar: RunPart }) {
+    const rest = [
+        typeof bar.visit === 'number' ? `visit ${bar.visit}` : null,
+        (bar.attempt ?? 1) > 1 ? `attempt ${bar.attempt}` : null,
+    ].filter((part): part is string => part !== null);
+
+    return (
+        <>
+            <Isolated>{bar.name}</Isolated>
+            {bar.caption ? (
+                <>
+                    {' ('}
+                    <Isolated>{bar.caption}</Isolated>)
+                </>
+            ) : null}
+            {rest.length > 0 ? `, ${rest.join(', ')}` : null}
+        </>
+    );
+}
 
 /** When a bar ran, in words: `from 2:03:07 PM to 2:05:10 PM, 2m 03s`; a live bar's length only once there is a now. */
 function timesText(span: RunSpan, moment: MomentWriter, hasNow: boolean): string {
@@ -177,21 +484,27 @@ function timesText(span: RunSpan, moment: MomentWriter, hasNow: boolean): string
         : `${from} to ${moment(span.end)}, ${formatDuration(span.end - span.start)}`;
 }
 
-/** The tooltip's lines on a bar: its name, its status, when it ran and how long, and why it failed or what it asks. */
-function BarTooltip({ drawn, moment, hasNow }: { drawn: DrawnBar; moment: MomentWriter; hasNow: boolean }) {
+/** A bar's details, in its tooltip and the popover a tap opens: its name, its status, when it ran and how long, and why it failed or what it asks. */
+function BarDetails({ drawn, moment, hasNow }: { drawn: DrawnBar; moment: MomentWriter; hasNow: boolean }) {
     const { bar, span } = drawn;
     const from = `From ${moment(span.start)}`;
     const when = span.live ? `${from}, still going` : span.end === null ? `${from}, end not known` : `${from} to ${moment(span.end)}`;
 
     return (
         <div className="flex flex-col gap-0.5">
-            <p className="font-medium">{barTitle(bar)}</p>
-            <p>{statusLabel(bar.status)}</p>
+            <p className="font-medium">
+                <BarName bar={bar} />
+            </p>
+            <p>{isKnownStatus(bar.status) ? statusLabel(bar.status) : <Isolated>{statusLabel(bar.status)}</Isolated>}</p>
             <p>{when}</p>
             {span.end !== null && (hasNow || !span.live) ? (
                 <p className="tabular-nums">{formatDuration(span.end - span.start)}</p>
             ) : null}
-            {bar.reason ? <p className="max-w-xs whitespace-normal opacity-80">{bar.reason}</p> : null}
+            {bar.reason ? (
+                <p className="max-w-xs whitespace-normal opacity-80">
+                    <Isolated>{bar.reason}</Isolated>
+                </p>
+            ) : null}
         </div>
     );
 }
@@ -205,14 +518,318 @@ function scrollFor(centre: number, contentWidth: number, trackWidth: number): nu
     return Math.max(0, centre * contentWidth - trackWidth / 2);
 }
 
+/** True outside a production build: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
+function isDevelopment(): boolean {
+    try {
+        return process.env.NODE_ENV !== 'production';
+    } catch {
+        return true;
+    }
+}
+
+const subscribeToNothing = () => () => undefined;
+
+type BarProps = {
+    drawn: DrawnBar;
+    row: TimelineRow;
+    left: number;
+    width: number;
+    tabbable: boolean;
+    /** Whether it is selected; undefined when the timeline shows no selection. */
+    selected: boolean | undefined;
+    descriptionId: string;
+    moment: MomentWriter;
+    hasNow: boolean;
+    select?: (bar: RunPart, row: TimelineRow) => void;
+    register: (key: string, element: HTMLElement | null) => void;
+    onTap: (key: string) => void;
+};
+
+/**
+ * A bar, with its tooltip. Memoised: a tick of the clock draws again only
+ * the bars that grow, as the others keep their props. Its label is not
+ * sticky: when the bar starts under the row panel, the timeline moves the
+ * label to the panel's edge itself.
+ */
+const Bar = memo(function TimelineBar({
+    drawn,
+    row,
+    left,
+    width,
+    tabbable,
+    selected,
+    descriptionId,
+    moment,
+    hasNow,
+    select,
+    register,
+    onTap,
+}: BarProps) {
+    const { bar, span, lane } = drawn;
+    const key = barKey(bar.id);
+    const ref = useCallback((element: HTMLElement | null) => register(key, element), [register, key]);
+    /** How the last press on the bar came: a tap opens its details, as a tooltip does not open on touch. */
+    const pointer = useRef<string | null>(null);
+    const Icon = statusIcon(bar.status);
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <div
+                    ref={ref}
+                    role="gridcell"
+                    data-key={key}
+                    data-bar-id={bar.id}
+                    data-status={bar.status}
+                    data-live={span.live || undefined}
+                    data-lane={lane}
+                    tabIndex={tabbable ? 0 : -1}
+                    aria-label={plainText(`${barTitle(bar)}, ${statusLabel(bar.status)}, ${timesText(span, moment, hasNow)}`)}
+                    aria-describedby={bar.reason ? descriptionId : undefined}
+                    aria-selected={selected}
+                    onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
+                        pointer.current = event.pointerType;
+                    }}
+                    onClick={() => {
+                        if (pointer.current === 'touch') {
+                            onTap(key);
+                        }
+
+                        pointer.current = null;
+                        select?.(bar, row);
+                    }}
+                    className={cn(
+                        'absolute flex items-center overflow-clip rounded-sm border border-muted-foreground text-xs font-medium whitespace-nowrap',
+                        BAR_FOCUS,
+                        BAR_COLOURS.get(bar.status) ?? UNKNOWN_COLOURS,
+                        select && 'cursor-pointer',
+                        selected && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
+                    )}
+                    style={{ left, width, top: TRACK_PAD_PX + lane * LANE_PX, height: BAR_PX }}
+                >
+                    <span aria-hidden="true" data-part="label" className="flex min-w-0 items-center gap-1 px-1.5">
+                        <Icon aria-hidden="true" className="size-3 shrink-0" />
+                        <span className="truncate">
+                            <Isolated>{bar.name}</Isolated>
+                        </span>
+                    </span>
+                    {bar.reason ? (
+                        <span id={descriptionId} className="sr-only">
+                            <Isolated>{bar.reason}</Isolated>
+                        </span>
+                    ) : null}
+                    {span.live ? (
+                        <span
+                            aria-hidden="true"
+                            data-part="live-edge"
+                            className="absolute inset-y-0 right-0 w-1 bg-background/50 motion-safe:animate-pulse"
+                        />
+                    ) : null}
+                </div>
+            </TooltipTrigger>
+            <TooltipContent side="top">
+                <BarDetails drawn={drawn} moment={moment} hasNow={hasNow} />
+            </TooltipContent>
+        </Tooltip>
+    );
+});
+
+type RowViewProps = {
+    entry: RowEntry;
+    rowBars: RowBars;
+    open: boolean;
+    /** The grid's tab stop, when it is this row or one of its bars; null otherwise. */
+    tabKey: string | null;
+    /** The selected bar's id, when it is on this row; null otherwise. */
+    selectedId: string | null;
+    selectable: boolean;
+    /** The window's start and the axis's scale: where a moment is drawn. */
+    start: number;
+    pxPerMs: number;
+    contentWidth: number;
+    panelWidth: number;
+    moment: MomentWriter;
+    hasNow: boolean;
+    idBase: string;
+    select?: (bar: RunPart, row: TimelineRow) => void;
+    register: (key: string, element: HTMLElement | null) => void;
+    focusItem: (key: string) => void;
+    toggle: (id: string) => void;
+    /** The bar on this row whose details a tap opened; null for none. */
+    tappedId: string | null;
+    onTap: (key: string) => void;
+    closeTap: () => void;
+};
+
+/**
+ * A row: its header in the row panel, and its bars on the axis. Memoised:
+ * a tick of the clock, or a move elsewhere in the grid, does not draw it
+ * again unless its own props change.
+ */
+const RowView = memo(function TimelineRowView({
+    entry,
+    rowBars,
+    open,
+    tabKey,
+    selectedId,
+    selectable,
+    start,
+    pxPerMs,
+    contentWidth,
+    panelWidth,
+    moment,
+    hasNow,
+    idBase,
+    select,
+    register,
+    focusItem,
+    toggle,
+    tappedId,
+    onTap,
+    closeTap,
+}: RowViewProps) {
+    const key = rowKey(entry.id);
+    const ref = useCallback((element: HTMLElement | null) => register(key, element), [register, key]);
+    const hasChildren = entry.children.length > 0;
+    const name = plainText(entry.name);
+    const warn = !open && entry.urgent !== null && entry.urgent !== 'done' ? entry.urgent : null;
+    const UrgentIcon = warn ? statusIcon(warn) : null;
+    const toggleLabel = open
+        ? `Collapse ${name}`
+        : `Expand ${name}, ${entry.inside} ${entry.inside === 1 ? 'row' : 'rows'} inside${warn ? `, most urgent: ${statusLabel(warn)}` : ''}`;
+    const x = (ms: number) => (ms - start) * pxPerMs;
+    const placed = rowBars.bars.map((drawn) => {
+        const left = x(drawn.span.start);
+        const width = drawn.span.end === null ? MIN_BAR_PX : Math.max(MIN_BAR_PX, x(drawn.span.end) - left);
+
+        return { drawn, left, width };
+    });
+    const tapped = tappedId === null ? undefined : placed.find(({ drawn }) => drawn.bar.id === tappedId);
+
+    return (
+        <div
+            ref={ref}
+            role="row"
+            data-key={key}
+            data-row-id={entry.id}
+            tabIndex={tabKey === key ? 0 : -1}
+            aria-label={name}
+            aria-level={entry.level}
+            aria-posinset={entry.position}
+            aria-setsize={entry.siblings}
+            aria-expanded={hasChildren ? open : undefined}
+            className={cn('group/row flex border-b last:border-b-0 hover:bg-muted/40 focus-visible:bg-accent/60', ROW_FOCUS)}
+        >
+            <div
+                role="rowheader"
+                className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-r bg-background pr-2 text-sm group-hover/row:bg-muted group-focus-visible/row:bg-accent"
+                style={{ width: panelWidth, paddingLeft: 8 + (entry.level - 1) * INDENT_PX }}
+            >
+                {hasChildren ? (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        data-part="toggle"
+                        data-status={warn ?? undefined}
+                        aria-label={toggleLabel}
+                        title={toggleLabel}
+                        /* A press leaves focus on the row, so the arrow keys go on working. */
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                            toggle(entry.id);
+                            focusItem(key);
+                        }}
+                        className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
+                    >
+                        {open ? (
+                            <ChevronDownIcon aria-hidden="true" className="size-4" />
+                        ) : (
+                            <ChevronRightIcon aria-hidden="true" className="size-4" />
+                        )}
+                        {warn && UrgentIcon ? (
+                            <span className={cn(badgeVariants({ variant: statusBadgeVariant(warn) }), 'px-1 py-0')}>
+                                <UrgentIcon aria-hidden="true" />
+                            </span>
+                        ) : null}
+                    </button>
+                ) : (
+                    <span aria-hidden="true" className="size-4 shrink-0" />
+                )}
+                <span className="truncate" title={name}>
+                    <Isolated>{entry.name}</Isolated>
+                </span>
+            </div>
+            <div
+                role="none"
+                data-part="track"
+                className="relative shrink-0"
+                style={{
+                    width: contentWidth,
+                    height: rowBars.lanes * LANE_PX + 2 * TRACK_PAD_PX - (LANE_PX - BAR_PX),
+                }}
+            >
+                {placed.map(({ drawn, left, width }) => (
+                    <Bar
+                        key={drawn.bar.id}
+                        drawn={drawn}
+                        row={entry.row}
+                        left={left}
+                        width={width}
+                        tabbable={tabKey === barKey(drawn.bar.id)}
+                        selected={selectable ? selectedId === drawn.bar.id : undefined}
+                        descriptionId={`${idBase}-reason-${drawn.serial}`}
+                        moment={moment}
+                        hasNow={hasNow}
+                        select={select}
+                        register={register}
+                        onTap={onTap}
+                    />
+                ))}
+                {tapped ? (
+                    /* Drawn only while open: an anchor over the tapped bar, and its details by it. */
+                    <Popover open onOpenChange={(next) => (next ? undefined : closeTap())}>
+                        <PopoverAnchor asChild>
+                            <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute"
+                                style={{
+                                    left: tapped.left,
+                                    width: tapped.width,
+                                    top: TRACK_PAD_PX + tapped.drawn.lane * LANE_PX,
+                                    height: BAR_PX,
+                                }}
+                            />
+                        </PopoverAnchor>
+                        <PopoverContent
+                            side="top"
+                            data-part="bar-details"
+                            aria-label={plainText(barTitle(tapped.drawn.bar))}
+                            className="w-auto max-w-xs px-3 py-1.5 text-xs"
+                            onOpenAutoFocus={(event) => event.preventDefault()}
+                        >
+                            <BarDetails drawn={tapped.drawn} moment={moment} hasNow={hasNow} />
+                        </PopoverContent>
+                    </Popover>
+                ) : null}
+            </div>
+        </div>
+    );
+});
+
 /**
  * A run over time, as a Gantt: a panel of rows beside a time axis with a
  * header of two rows, a row per stage (a group's stages and a parallel
  * stage's branches nested under it, collapsible), and on each row its bars,
  * a stage's visits, a gate's wait and a command's run, from start to end.
  * Bars that overlap on a row stack into lanes. The axis fits the run, from
- * seconds to days, and zooms; live bars grow into now, where a line is
- * drawn. A bar's tooltip, and its accessible name, give its times.
+ * seconds to years, and zooms; live bars grow into now, where a line is
+ * drawn. A bar's tooltip, its accessible name and, on a touch screen, the
+ * popover a tap opens give its times.
+ *
+ * Row ids are unique, and so are bar ids: each id is its first row's,
+ * depth first, and a later row with it is left out, with the rows under
+ * it, and named in a warning in development; a later bar with a bar id
+ * already used likewise.
  */
 export function Timeline({
     rows,
@@ -225,43 +842,83 @@ export function Timeline({
     className,
 }: TimelineProps) {
     const idBase = useId();
-    const allRows = useMemo(() => everyRow(rows), [rows]);
-    const now = useNow(
-        allRows.some((row) => row.bars.some(runsToNow)),
-        clock,
-    );
-    const drawn = useMemo(() => new Map(allRows.map((row) => [row.id, barsOf(row, now)])), [allRows, now]);
-    const parents = useMemo(() => {
-        const map = new Map<string, string | null>();
-        const visit = (row: TimelineRow, parent: string | null) => {
-            map.set(row.id, parent);
-            row.children?.forEach((child) => visit(child, row.id));
-        };
-
-        rows.forEach((row) => visit(row, null));
-
-        return map;
-    }, [rows]);
-    const barRows = useMemo(
-        () => new Map(allRows.flatMap((row) => row.bars.map((bar) => [bar.id, row.id] as const))),
-        [allRows],
-    );
-    const spans = [...drawn.values()].flatMap((row) => row.bars.map((bar) => bar.span));
-    const range = timelineWindow(spans);
-    /** The now line is drawn while a bar is live, once there is a now. */
-    const live = now !== null && spans.some((span) => span.live);
+    const index = useMemo(() => indexRows(rows), [rows]);
+    const now = useNow(index.liveRows.length > 0, clock);
+    const hasNow = now !== null;
+    const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+    const resolvedZone = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
+    /* With no zone, UTC until the page has hydrated: the server's zone is not the viewer's. */
+    const zone = resolvedZone ?? (hydrated ? undefined : 'UTC');
+    /** Live bars grow the window once there is a now, in steps (see `timelineWindow`). */
+    const growing = index.liveRows.length > 0 && now !== null;
+    const range =
+        index.first <= index.last
+            ? timelineWindow([{ start: index.first, end: growing ? Math.max(index.last, now) : index.last }], growing)
+            : null;
+    const length = range === null ? MIN_WINDOW_MS : range.end - range.start || 1;
 
     const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(defaultCollapsed));
     const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null);
     const [activeKey, setActiveKey] = useState<string | null>(null);
-    const [zoom, setZoom] = useState(1);
-    const [trackWidth, setTrackWidth] = useState(TRACK_FALLBACK_PX);
+    /** The bar whose details a tap opened. */
+    const [tappedKey, setTappedKey] = useState<string | null>(null);
+    /**
+     * How far in the axis is zoomed: a multiple of its fitted width, set
+     * when the window was `length` long. Zoomed in, a live run's window may
+     * grow; the axis then keeps its scale and grows wider, so what is in
+     * view stays where it is.
+     */
+    const [zoom, setZoom] = useState({ factor: 1, length: 0 });
+    /** The time axis's width and the row panel's, as the box last measured. */
+    const [box, setBox] = useState({ track: TRACK_FALLBACK_PX, panel: ROW_PANEL_PX });
     /** Which view's width of the axis is scrolled to: ticks are drawn only for it and its neighbours. */
     const [scrolledTo, setScrolledTo] = useState(0);
     const scroller = useRef<HTMLDivElement>(null);
     /** Where the view's middle was, as a share of the axis, before a zoom: kept in the middle after it. */
     const pendingCentre = useRef<number | null>(null);
+    /** The window's start and the axis's scale as last drawn, to keep the moment at the view's left edge there. */
+    const drawnAt = useRef<{ start: number; pxPerMs: number } | null>(null);
     const items = useRef(new Map<string, HTMLElement>());
+    /** The shown bars' stretches on the axis, and those whose label is moved to the row panel's edge. */
+    const barExtents = useRef<{ key: string; left: number; right: number }[]>([]);
+    const movedLabels = useRef(new Set<string>());
+    const warned = useRef('');
+    const latestSelect = useRef(onSelect);
+
+    useLayoutEffect(() => {
+        latestSelect.current = onSelect;
+    });
+
+    useEffect(() => {
+        const { rows: rowIds, bars: barIds } = index.duplicates;
+        const key = JSON.stringify([rowIds, barIds]);
+
+        if (rowIds.length + barIds.length === 0 || key === warned.current || !isDevelopment()) {
+            return;
+        }
+
+        warned.current = key;
+
+        const named = (ids: string[]) => {
+            const unique = [...new Set(ids)];
+
+            return `${unique.map((id) => JSON.stringify(id)).join(', ')} ${unique.length === 1 ? 'is an id' : 'are ids'}`;
+        };
+
+        console.warn(
+            [
+                'Timeline:',
+                rowIds.length > 0
+                    ? `${named(rowIds)} of more than one row. Each id keeps its first row, depth first; the later ones are left out, with the rows under them.`
+                    : null,
+                barIds.length > 0
+                    ? `${named(barIds)} of more than one bar. Each id keeps its first bar; the later ones are left out.`
+                    : null,
+            ]
+                .filter((part): part is string => part !== null)
+                .join(' '),
+        );
+    }, [index]);
 
     const hasRange = range !== null;
 
@@ -273,11 +930,12 @@ export function Timeline({
         }
 
         const measure = () => {
-            const measured = element.clientWidth - ROW_PANEL_PX;
-            const width = measured > 0 ? measured : TRACK_FALLBACK_PX;
+            const width = element.clientWidth;
+            const panel = width > 0 ? Math.min(ROW_PANEL_PX, Math.floor(width * ROW_PANEL_SHARE)) : ROW_PANEL_PX;
+            const track = width - panel > 0 ? width - panel : TRACK_FALLBACK_PX;
 
-            setTrackWidth(width);
-            setScrolledTo(Math.floor(element.scrollLeft / width));
+            setBox((current) => (current.track === track && current.panel === panel ? current : { track, panel }));
+            setScrolledTo(Math.floor(element.scrollLeft / track));
         };
 
         measure();
@@ -289,7 +947,135 @@ export function Timeline({
         return () => observer.disconnect();
     }, [hasRange]);
 
-    const contentWidth = zoom * trackWidth;
+    const trackWidth = box.track;
+    const panelWidth = box.panel;
+    const zoomFactor = zoom.factor === 1 ? 1 : zoom.factor * (length / zoom.length);
+    const contentWidth = Math.min(zoomFactor * trackWidth, Math.max(trackWidth, MAX_CONTENT_PX));
+    const pxPerMs = contentWidth / length;
+    const zoomed = contentWidth > trackWidth;
+    /** The least time a bar is drawn over at the fitted scale, the widest it is: lanes packed with it stay apart at any zoom. */
+    const minLength = (MIN_BAR_PX * length) / trackWidth;
+    const packed = useMemo(() => packRows(index, minLength), [index, minLength]);
+    const drawn = useMemo(() => barsAsOf(index, packed, now), [index, packed, now]);
+    const shown = useMemo(() => shownRows(index, collapsed), [index, collapsed]);
+    const rangeStart = range?.start ?? 0;
+    const rangeEnd = range?.end ?? 0;
+    const step = chooseTickStep(pxPerMs);
+    /*
+     | The ticks and header cells near the view: from a view's width before
+     | it to two after, so a scroll of up to a view's width needs no redraw
+     | before the next scroll event.
+     */
+    const nearStart = Math.max(rangeStart, rangeStart + ((scrolledTo - 1) * trackWidth) / pxPerMs);
+    const nearEnd = Math.min(rangeEnd, rangeStart + ((scrolledTo + 2) * trackWidth) / pxPerMs);
+    const ticks = useMemo(
+        () => (hasRange ? minorTicks(nearStart, nearEnd, step, zone) : []),
+        /* By the step's lengths: a step of years is made afresh each time. */
+        [hasRange, nearStart, nearEnd, step.ms, step.months, zone],
+    );
+    const cells = useMemo(
+        () => (hasRange ? majorCells(nearStart, nearEnd, step, zone) : []),
+        [hasRange, nearStart, nearEnd, step.ms, step.months, zone],
+    );
+    const wallDay = (ms: number) => Math.floor((ms + zoneOffset(ms, zone)) / DAY);
+    /** Times carry their date when the window crosses a midnight in the zone. */
+    const dated = hasRange && wallDay(rangeStart) !== wallDay(rangeEnd);
+    const moment = useMemo<MomentWriter>(
+        () => (ms) => {
+            const time = formatClockTime(ms, zone);
+
+            return dated ? `${formatWallDate(ms + zoneOffset(ms, zone))}, ${time}` : time;
+        },
+        [zone, dated],
+    );
+    const register = useCallback((key: string, element: HTMLElement | null) => {
+        if (element) {
+            items.current.set(key, element);
+        } else {
+            items.current.delete(key);
+        }
+    }, []);
+    const focusItem = useCallback((key: string | undefined) => {
+        if (key !== undefined) {
+            items.current.get(key)?.focus();
+        }
+    }, []);
+    const toggle = useCallback(
+        (id: string) =>
+            setCollapsed((current) => {
+                const next = new Set(current);
+
+                if (!next.delete(id)) {
+                    next.add(id);
+                }
+
+                return next;
+            }),
+        [],
+    );
+    const select = useCallback((bar: RunPart, row: TimelineRow) => {
+        setOwnSelectedId(bar.id);
+        latestSelect.current?.(bar, row);
+    }, []);
+    const onTap = useCallback((key: string) => setTappedKey(key), []);
+    const closeTap = useCallback(() => setTappedKey(null), []);
+
+    /** Moves the label of each bar that starts under the row panel, and runs on past it, to the panel's edge. */
+    const moveLabels = useCallback(() => {
+        const element = scroller.current;
+
+        if (!element) {
+            return;
+        }
+
+        const edge = element.scrollLeft;
+        const moved = new Set<string>();
+        const labelOf = (key: string) => items.current.get(key)?.querySelector<HTMLElement>(':scope > [data-part="label"]');
+
+        for (const { key, left, right } of barExtents.current) {
+            const label = left < edge && right > edge ? labelOf(key) : undefined;
+
+            if (label) {
+                label.style.transform = `translateX(${edge - left}px)`;
+                moved.add(key);
+            }
+        }
+
+        for (const key of movedLabels.current) {
+            const label = moved.has(key) ? undefined : labelOf(key);
+
+            if (label) {
+                label.style.transform = '';
+            }
+        }
+
+        movedLabels.current = moved;
+    }, []);
+
+    /*
+     | Zoomed in, a step of a live window moves its start: the view is
+     | scrolled with it, so the moment at its left edge, and all in view,
+     | stays where it was. Before the zoom's own scroll, which it leaves be.
+     */
+    useLayoutEffect(() => {
+        const element = scroller.current;
+        const before = drawnAt.current;
+
+        if (
+            element &&
+            range !== null &&
+            before !== null &&
+            zoomed &&
+            pendingCentre.current === null &&
+            (before.start !== range.start || before.pxPerMs !== pxPerMs)
+        ) {
+            const leftEdge = before.start + element.scrollLeft / before.pxPerMs;
+
+            element.scrollLeft = Math.max(0, (leftEdge - range.start) * pxPerMs);
+        }
+
+        drawnAt.current = range === null ? null : { start: range.start, pxPerMs };
+    });
 
     useLayoutEffect(() => {
         const element = scroller.current;
@@ -301,6 +1087,13 @@ export function Timeline({
         }
     }, [zoom, contentWidth, trackWidth]);
 
+    const extents: { key: string; left: number; right: number }[] = [];
+
+    useLayoutEffect(() => {
+        barExtents.current = extents;
+        moveLabels();
+    });
+
     if (range === null) {
         return (
             <div data-slot="timeline" className={cn('flex min-w-0 flex-col gap-2', className)}>
@@ -309,105 +1102,67 @@ export function Timeline({
         );
     }
 
-    const length = range.end - range.start;
-    const pxPerMs = contentWidth / length;
     const x = (ms: number) => (ms - range.start) * pxPerMs;
-    const step = chooseTickStep(pxPerMs);
-    /*
-     | The ticks and header cells near the view: from a view's width before
-     | it to two after, so a scroll of up to a view's width needs no redraw
-     | before the next scroll event.
-     */
-    const near = {
-        start: Math.max(range.start, range.start + ((scrolledTo - 1) * trackWidth) / pxPerMs),
-        end: Math.min(range.end, range.start + ((scrolledTo + 2) * trackWidth) / pxPerMs),
-    };
-    const ticks = minorTicks(near.start, near.end, step, timeZone);
-    const cells = majorCells(near.start, near.end, step, timeZone);
-    const wallDay = (ms: number) => Math.floor((ms + zoneOffset(ms, timeZone)) / DAY);
-    const dated = wallDay(range.start) !== wallDay(range.end);
-    const moment: MomentWriter = (ms) => {
-        const time = formatClockTime(ms, timeZone);
-
-        return dated ? `${formatWallDate(ms + zoneOffset(ms, timeZone))}, ${time}` : time;
-    };
     const canZoomIn = pxPerMs * 2 <= MAX_PX_PER_MS && contentWidth * 2 <= MAX_CONTENT_PX;
     const onScroll = () => {
-        const next = Math.floor(scroller.current!.scrollLeft / trackWidth);
+        const element = scroller.current!;
+        const next = Math.floor(element.scrollLeft / trackWidth);
 
         if (next !== scrolledTo) {
             setScrolledTo(next);
         }
+
+        moveLabels();
     };
 
     const zoomTo = (next: number) => {
         const element = scroller.current!;
-        const centre = next === 1 ? 0 : (element.scrollLeft + trackWidth / 2) / contentWidth;
+        const centre = next <= 1 ? 0 : (element.scrollLeft + trackWidth / 2) / contentWidth;
 
         pendingCentre.current = centre;
         // Set with the zoom, so that the ticks of where the view lands come in the same render.
-        setScrolledTo(Math.floor(scrollFor(centre, next * trackWidth, trackWidth) / trackWidth));
-        setZoom(next);
+        setScrolledTo(next <= 1 ? 0 : Math.floor(scrollFor(centre, next * trackWidth, trackWidth) / trackWidth));
+        setZoom(next <= 1 ? { factor: 1, length } : { factor: next, length });
     };
 
-    const shown = shownRows(rows, collapsed);
-    const shownIds = new Set(shown.map(({ row }) => row.id));
-    const shownKeys = new Set(
-        shown.flatMap(({ row }) => [rowKey(row.id), ...drawn.get(row.id)!.bars.map(({ bar }) => barKey(bar.id))]),
-    );
+    const shownIds = new Set(shown);
     /** The row an item belongs to: a row itself, or a bar's row. */
-    const rowOf = (key: string) => (key.startsWith('row:') ? key.slice(4) : barRows.get(key.slice(4)));
+    const rowOf = (key: string) => (key.startsWith('row:') ? key.slice(4) : index.barRows.get(key.slice(4)));
+    const isShownKey = (key: string) => {
+        const id = rowOf(key);
+
+        return id !== undefined && shownIds.has(id) && (key.startsWith('row:') || drawn.get(id)!.bars.some(({ bar }) => barKey(bar.id) === key));
+    };
     /**
      * The one tab stop: the item last focused while it is shown, else the
      * nearest row shown above it (a collapsed row that hides it), else the
-     * first row.
+     * first row. The walk up visits each row at most once.
      */
     const tabKey = (() => {
         if (activeKey !== null) {
-            if (shownKeys.has(activeKey)) {
+            if (isShownKey(activeKey)) {
                 return activeKey;
             }
 
-            for (let id: string | null | undefined = rowOf(activeKey); id !== undefined && id !== null; id = parents.get(id)) {
+            const seen = new Set<string>();
+
+            for (let id = rowOf(activeKey) ?? null; id !== null && !seen.has(id); id = index.rows.get(id)?.parent ?? null) {
+                seen.add(id);
+
                 if (shownIds.has(id)) {
                     return rowKey(id);
                 }
             }
         }
 
-        return rowKey(shown[0].row.id);
+        return rowKey(shown[0]);
     })();
-
-    const toggle = (id: string) =>
-        setCollapsed((current) => {
-            const next = new Set(current);
-
-            if (!next.delete(id)) {
-                next.add(id);
-            }
-
-            return next;
-        });
-    const select = onSelect
-        ? (bar: RunPart, row: TimelineRow) => {
-              setOwnSelectedId(bar.id);
-              onSelect(bar, row);
-          }
-        : undefined;
-    const selectable = select !== undefined || selectedId !== undefined;
+    const selectable = onSelect !== undefined || selectedId !== undefined;
     const currentSelectedId = selectedId !== undefined ? selectedId : ownSelectedId;
-    const register = (key: string) => (element: HTMLElement | null) => {
-        if (element) {
-            items.current.set(key, element);
-        } else {
-            items.current.delete(key);
-        }
-    };
-    const focus = (key: string | undefined) => {
-        if (key !== undefined) {
-            items.current.get(key)?.focus();
-        }
-    };
+    const selectedRow = currentSelectedId === null ? undefined : index.barRows.get(currentSelectedId);
+    const tabRow = rowOf(tabKey);
+    const tappedId = tappedKey === null ? null : tappedKey.slice(4);
+    const tappedRow = tappedId === null ? undefined : index.barRows.get(tappedId);
 
     const onFocus = (event: FocusEvent<HTMLDivElement>) => {
         const key = (event.target as HTMLElement).dataset.key;
@@ -436,41 +1191,45 @@ export function Timeline({
             return;
         }
 
-        const index = shown.findIndex(({ row }) => row.id === rowOf(key));
-        const { row } = shown[index];
-        const { bars } = drawn.get(row.id)!;
-        const hasChildren = (row.children?.length ?? 0) > 0;
-        const open = hasChildren && !collapsed.has(row.id);
+        const rowId = rowOf(key);
+        const place = shown.findIndex((id) => id === rowId);
+
+        if (place === -1) {
+            return;
+        }
+
+        const entry = index.rows.get(shown[place])!;
+        const { bars } = drawn.get(entry.id)!;
+        const hasChildren = entry.children.length > 0;
+        const open = hasChildren && !collapsed.has(entry.id);
 
         if (key.startsWith('row:')) {
             switch (event.key) {
                 case 'ArrowDown':
                 case 'ArrowUp': {
-                    const next = shown[index + (event.key === 'ArrowDown' ? 1 : -1)];
+                    const next = shown[place + (event.key === 'ArrowDown' ? 1 : -1)];
 
-                    focus(next ? rowKey(next.row.id) : undefined);
+                    focusItem(next !== undefined ? rowKey(next) : undefined);
                     break;
                 }
                 case 'Home':
-                    focus(rowKey(shown[0].row.id));
+                    focusItem(rowKey(shown[0]));
                     break;
                 case 'End':
-                    focus(rowKey(shown[shown.length - 1].row.id));
+                    focusItem(rowKey(shown[shown.length - 1]));
                     break;
                 case 'ArrowRight':
                     if (hasChildren && !open) {
-                        toggle(row.id);
+                        toggle(entry.id);
                     } else {
-                        focus(bars[0] ? barKey(bars[0].bar.id) : undefined);
+                        focusItem(bars[0] ? barKey(bars[0].bar.id) : undefined);
                     }
                     break;
                 case 'ArrowLeft':
                     if (open) {
-                        toggle(row.id);
+                        toggle(entry.id);
                     } else {
-                        const parent = parents.get(row.id);
-
-                        focus(parent ? rowKey(parent) : undefined);
+                        focusItem(entry.parent !== null ? rowKey(entry.parent) : undefined);
                     }
                     break;
                 case 'Enter':
@@ -478,45 +1237,50 @@ export function Timeline({
                     if (!hasChildren) {
                         return;
                     }
-                    toggle(row.id);
+                    toggle(entry.id);
                     break;
                 default:
                     return;
             }
         } else {
             const at = bars.findIndex(({ bar }) => barKey(bar.id) === key);
+
+            if (at === -1) {
+                return;
+            }
+
             const current = bars[at];
 
             switch (event.key) {
                 case 'ArrowRight':
-                    focus(bars[at + 1] ? barKey(bars[at + 1].bar.id) : undefined);
+                    focusItem(bars[at + 1] ? barKey(bars[at + 1].bar.id) : undefined);
                     break;
                 case 'ArrowLeft':
-                    focus(at > 0 ? barKey(bars[at - 1].bar.id) : rowKey(row.id));
+                    focusItem(at > 0 ? barKey(bars[at - 1].bar.id) : rowKey(entry.id));
                     break;
                 case 'Home':
-                    focus(barKey(bars[0].bar.id));
+                    focusItem(barKey(bars[0].bar.id));
                     break;
                 case 'End':
-                    focus(barKey(bars[bars.length - 1].bar.id));
+                    focusItem(barKey(bars[bars.length - 1].bar.id));
                     break;
                 case 'ArrowDown':
                 case 'ArrowUp': {
-                    const next = shown[index + (event.key === 'ArrowDown' ? 1 : -1)];
+                    const next = shown[place + (event.key === 'ArrowDown' ? 1 : -1)];
 
-                    if (next) {
-                        const nextBars = drawn.get(next.row.id)!.bars;
+                    if (next !== undefined) {
+                        const nextBars = drawn.get(next)!.bars;
 
-                        focus(nextBars.length > 0 ? barKey(nearest(nextBars, current).bar.id) : rowKey(next.row.id));
+                        focusItem(nextBars.length > 0 ? barKey(nearest(nextBars, current).bar.id) : rowKey(next));
                     }
                     break;
                 }
                 case 'Enter':
                 case ' ':
-                    if (!select) {
+                    if (!onSelect) {
                         return;
                     }
-                    select(current.bar, row);
+                    select(current.bar, entry.row);
                     break;
                 default:
                     return;
@@ -525,6 +1289,20 @@ export function Timeline({
 
         event.preventDefault();
     };
+
+    for (const id of shown) {
+        for (const { bar, span } of drawn.get(id)!.bars) {
+            const left = x(span.start);
+
+            extents.push({
+                key: barKey(bar.id),
+                left,
+                right: span.end === null ? left + MIN_BAR_PX : Math.max(left + MIN_BAR_PX, x(span.end)),
+            });
+        }
+    }
+
+    const nowLeft = growing ? x(now) : 0;
 
     return (
         <TooltipProvider delayDuration={300}>
@@ -537,8 +1315,8 @@ export function Timeline({
                         className="size-8"
                         aria-label="Zoom out"
                         title="Zoom out"
-                        disabled={zoom === 1}
-                        onClick={() => zoomTo(zoom / 2)}
+                        disabled={zoom.factor === 1}
+                        onClick={() => zoomTo(zoomFactor / 2)}
                     >
                         <ZoomOutIcon aria-hidden="true" />
                     </Button>
@@ -550,7 +1328,7 @@ export function Timeline({
                         aria-label="Zoom in"
                         title="Zoom in"
                         disabled={!canZoomIn}
-                        onClick={() => zoomTo(zoom * 2)}
+                        onClick={() => zoomTo(zoomFactor * 2)}
                     >
                         <ZoomInIcon aria-hidden="true" />
                     </Button>
@@ -560,7 +1338,7 @@ export function Timeline({
                         size="sm"
                         aria-label="Fit the whole run"
                         title="Fit the whole run"
-                        disabled={zoom === 1}
+                        disabled={zoom.factor === 1}
                         onClick={() => zoomTo(1)}
                     >
                         Fit
@@ -571,30 +1349,25 @@ export function Timeline({
                     data-slot="timeline-scroller"
                     onScroll={onScroll}
                     className="relative min-h-0 flex-1 overflow-auto rounded-md border"
+                    /* What focus scrolls into view lands clear of the sticky header and row panel. */
+                    style={{ scrollPaddingTop: HEADER_PX, scrollPaddingLeft: panelWidth }}
                 >
-                    <div
-                        data-slot="timeline-content"
-                        className="relative"
-                        style={{ width: ROW_PANEL_PX + contentWidth }}
-                    >
-                        <div
-                            data-slot="timeline-header"
-                            aria-hidden="true"
-                            className="sticky top-0 z-20 flex border-b bg-background"
-                        >
-                            <div
-                                className="sticky left-0 z-30 shrink-0 border-r bg-background"
-                                style={{ width: ROW_PANEL_PX }}
-                            />
+                    <div data-slot="timeline-content" className="relative" style={{ width: panelWidth + contentWidth }}>
+                        <div data-slot="timeline-header" aria-hidden="true" className="sticky top-0 z-20 flex border-b bg-background">
+                            <div className="sticky left-0 z-30 shrink-0 border-r bg-background" style={{ width: panelWidth }} />
                             <div className="relative shrink-0" style={{ width: contentWidth, height: 2 * HEADER_ROW_PX }}>
                                 {cells.map((cell) => (
                                     <div
-                                        key={cell.start}
+                                        key={cell.key}
                                         data-part="major"
                                         className="absolute top-0 flex overflow-clip border-l text-xs leading-6 font-medium first:border-l-0"
                                         style={{ left: x(cell.start), width: x(cell.end) - x(cell.start), height: HEADER_ROW_PX }}
                                     >
-                                        <span data-part="label" className="sticky truncate px-1.5" style={{ left: STICKY_LABEL_PX }}>
+                                        <span
+                                            data-part="label"
+                                            className="sticky truncate px-1.5"
+                                            style={{ left: panelWidth + STICKY_LABEL_GAP_PX }}
+                                        >
                                             {cell.label}
                                         </span>
                                     </div>
@@ -609,11 +1382,15 @@ export function Timeline({
                                         {tick.label}
                                     </div>
                                 ))}
-                                {live ? (
+                                {growing ? (
                                     <div
                                         data-part="now-marker"
-                                        className="absolute -translate-x-1/2 rounded-sm bg-destructive px-1 text-[10px] leading-4 font-medium text-white"
-                                        style={{ left: x(now!), top: 4 }}
+                                        className="absolute -translate-x-1/2 rounded-sm bg-destructive text-center text-[10px] leading-4 font-medium text-white"
+                                        style={{
+                                            left: Math.min(Math.max(nowLeft, NOW_MARKER_PX / 2), contentWidth - NOW_MARKER_PX / 2),
+                                            top: 4,
+                                            width: NOW_MARKER_PX,
+                                        }}
                                     >
                                         Now
                                     </div>
@@ -627,166 +1404,45 @@ export function Timeline({
                                     aria-hidden="true"
                                     data-part="gridline"
                                     className="pointer-events-none absolute inset-y-0 w-px bg-border/60"
-                                    style={{ left: ROW_PANEL_PX + x(tick.ms) }}
+                                    style={{ left: panelWidth + x(tick.ms) }}
                                 />
                             ))}
-                            {live ? (
+                            {growing ? (
                                 <div
                                     aria-hidden="true"
                                     data-part="now-line"
-                                    className="pointer-events-none absolute inset-y-0 z-[5] w-px bg-destructive"
-                                    style={{ left: ROW_PANEL_PX + x(now!) }}
+                                    className="pointer-events-none absolute inset-y-0 z-[5] w-px bg-destructive-foreground"
+                                    style={{ left: panelWidth + nowLeft }}
                                 />
                             ) : null}
                             <div role="treegrid" aria-label={label} onKeyDown={onKeyDown} onFocus={onFocus}>
-                                {shown.map(({ row, level, position, siblings }) => {
-                                    const { bars, lanes } = drawn.get(row.id)!;
-                                    const children = row.children ?? [];
-                                    const hasChildren = children.length > 0;
-                                    const open = hasChildren && !collapsed.has(row.id);
-                                    const inside = everyRow(children);
-                                    const urgent = mostUrgent(inside.flatMap((child) => child.bars.map((bar) => bar.status)));
-                                    const warn = !open && urgent !== null && urgent !== 'done' ? urgent : null;
-                                    const UrgentIcon = warn ? statusIcon(warn) : null;
-                                    const toggleLabel = open
-                                        ? `Collapse ${row.name}`
-                                        : `Expand ${row.name}, ${inside.length} ${inside.length === 1 ? 'row' : 'rows'} inside${warn ? `, most urgent: ${statusLabel(warn)}` : ''}`;
+                                {shown.map((id) => {
+                                    const entry = index.rows.get(id)!;
 
                                     return (
-                                        <div
-                                            key={row.id}
-                                            ref={register(rowKey(row.id))}
-                                            role="row"
-                                            data-key={rowKey(row.id)}
-                                            data-row-id={row.id}
-                                            tabIndex={tabKey === rowKey(row.id) ? 0 : -1}
-                                            aria-label={row.name}
-                                            aria-level={level}
-                                            aria-posinset={position}
-                                            aria-setsize={siblings}
-                                            aria-expanded={hasChildren ? open : undefined}
-                                            className="group/row flex border-b outline-none last:border-b-0 hover:bg-muted/40 focus-visible:bg-accent/60"
-                                        >
-                                            <div
-                                                role="rowheader"
-                                                className="sticky left-0 z-10 flex shrink-0 items-center gap-1 border-r bg-background pr-2 text-sm group-hover/row:bg-muted group-focus-visible/row:bg-accent"
-                                                style={{ width: ROW_PANEL_PX, paddingLeft: 8 + (level - 1) * INDENT_PX }}
-                                            >
-                                                {hasChildren ? (
-                                                    <button
-                                                        type="button"
-                                                        tabIndex={-1}
-                                                        data-part="toggle"
-                                                        data-status={warn ?? undefined}
-                                                        aria-label={toggleLabel}
-                                                        title={toggleLabel}
-                                                        onClick={() => toggle(row.id)}
-                                                        className="flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
-                                                    >
-                                                        {open ? (
-                                                            <ChevronDownIcon aria-hidden="true" className="size-4" />
-                                                        ) : (
-                                                            <ChevronRightIcon aria-hidden="true" className="size-4" />
-                                                        )}
-                                                        {warn && UrgentIcon ? (
-                                                            <span
-                                                                className={cn(
-                                                                    badgeVariants({ variant: statusBadgeVariant(warn) }),
-                                                                    'px-1 py-0',
-                                                                )}
-                                                            >
-                                                                <UrgentIcon aria-hidden="true" />
-                                                            </span>
-                                                        ) : null}
-                                                    </button>
-                                                ) : (
-                                                    <span aria-hidden="true" className="size-4 shrink-0" />
-                                                )}
-                                                <span className="truncate" title={row.name}>
-                                                    {row.name}
-                                                </span>
-                                            </div>
-                                            <div
-                                                role="none"
-                                                data-part="track"
-                                                className="relative shrink-0"
-                                                style={{
-                                                    width: contentWidth,
-                                                    height: lanes * LANE_PX + 2 * TRACK_PAD_PX - (LANE_PX - BAR_PX),
-                                                }}
-                                            >
-                                                {bars.map((drawnBar) => {
-                                                    const { bar, span, lane } = drawnBar;
-                                                    const Icon = statusIcon(bar.status);
-                                                    const key = barKey(bar.id);
-                                                    const selected = selectable && currentSelectedId === bar.id;
-                                                    const reasonId = `${idBase}-${bar.id}-reason`;
-                                                    const left = x(span.start);
-                                                    const width =
-                                                        span.end === null
-                                                            ? MIN_BAR_PX
-                                                            : Math.max(MIN_BAR_PX, x(span.end) - left);
-
-                                                    return (
-                                                        <Tooltip key={bar.id}>
-                                                            <TooltipTrigger asChild>
-                                                                <div
-                                                                    ref={register(key)}
-                                                                    role="gridcell"
-                                                                    data-key={key}
-                                                                    data-bar-id={bar.id}
-                                                                    data-status={bar.status}
-                                                                    data-live={span.live || undefined}
-                                                                    data-lane={lane}
-                                                                    tabIndex={tabKey === key ? 0 : -1}
-                                                                    aria-label={`${barTitle(bar)}, ${statusLabel(bar.status)}, ${timesText(span, moment, now !== null)}`}
-                                                                    aria-describedby={bar.reason ? reasonId : undefined}
-                                                                    aria-selected={selectable ? selected : undefined}
-                                                                    onClick={select ? () => select(bar, row) : undefined}
-                                                                    className={cn(
-                                                                        'absolute flex items-center overflow-clip rounded-sm text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                                                                        BAR_COLOURS[bar.status],
-                                                                        select && 'cursor-pointer',
-                                                                        selected && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
-                                                                    )}
-                                                                    style={{
-                                                                        left,
-                                                                        width,
-                                                                        top: TRACK_PAD_PX + lane * LANE_PX,
-                                                                        height: BAR_PX,
-                                                                    }}
-                                                                >
-                                                                    <span
-                                                                        aria-hidden="true"
-                                                                        data-part="label"
-                                                                        className="sticky flex min-w-0 items-center gap-1 px-1.5"
-                                                                        style={{ left: STICKY_LABEL_PX }}
-                                                                    >
-                                                                        <Icon aria-hidden="true" className="size-3 shrink-0" />
-                                                                        <span className="truncate">{bar.name}</span>
-                                                                    </span>
-                                                                    {bar.reason ? (
-                                                                        <span id={reasonId} className="sr-only">
-                                                                            {bar.reason}
-                                                                        </span>
-                                                                    ) : null}
-                                                                    {span.live ? (
-                                                                        <span
-                                                                            aria-hidden="true"
-                                                                            data-part="live-edge"
-                                                                            className="absolute inset-y-0 right-0 w-1 bg-background/50 motion-safe:animate-pulse"
-                                                                        />
-                                                                    ) : null}
-                                                                </div>
-                                                            </TooltipTrigger>
-                                                            <TooltipContent side="top">
-                                                                <BarTooltip drawn={drawnBar} moment={moment} hasNow={now !== null} />
-                                                            </TooltipContent>
-                                                        </Tooltip>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
+                                        <RowView
+                                            key={id}
+                                            entry={entry}
+                                            rowBars={drawn.get(id)!}
+                                            open={entry.children.length > 0 && !collapsed.has(id)}
+                                            tabKey={tabRow === id ? tabKey : null}
+                                            selectedId={selectedRow === id ? currentSelectedId : null}
+                                            selectable={selectable}
+                                            start={range.start}
+                                            pxPerMs={pxPerMs}
+                                            contentWidth={contentWidth}
+                                            panelWidth={panelWidth}
+                                            moment={moment}
+                                            hasNow={hasNow}
+                                            idBase={idBase}
+                                            select={onSelect ? select : undefined}
+                                            register={register}
+                                            focusItem={focusItem}
+                                            toggle={toggle}
+                                            tappedId={tappedRow === id ? tappedId : null}
+                                            onTap={onTap}
+                                            closeTap={closeTap}
+                                        />
                                     );
                                 })}
                             </div>

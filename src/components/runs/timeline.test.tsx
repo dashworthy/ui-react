@@ -18,10 +18,23 @@ const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
 
 /*
  | releaseTimeline(T0) runs from 13:47:00 to now, 14:00:00, as its sign-off
- | still waits: 780 seconds, with 2% of room either side, over the 720px a
- | track takes where nothing can be measured.
+ | still waits: 780 seconds. A live window is ten seconds grown by a tenth
+ | at a time, to the first length that leaves 2% of it ahead of now (801.8
+ | seconds), with 2% of room either side, over the 720px a track takes
+ | where nothing can be measured.
  */
-const RELEASE = { start: T0 - 795_600, length: 811_200 };
+const RELEASE = (() => {
+    const first = T0 - 780_000;
+    let length = 10_000;
+
+    while (length * 0.98 < 780_000) {
+        length *= 1.1;
+    }
+
+    const [start, end] = [first - length * 0.02, first + length + length * 0.02];
+
+    return { start, length: end - start };
+})();
 const px = (ms: number, window = RELEASE) => (ms * TRACK_FALLBACK_PX) / window.length;
 const x = (moment: number, window = RELEASE) => px(moment - window.start, window);
 
@@ -364,21 +377,41 @@ describe('Timeline axis', () => {
 
     /*
      | Zoomed in, a bar or an hour that started before the view's left edge
-     | slides under the row panel. Its label sticks just right of the panel
-     | while any of it shows: the bar clips (it does not scroll), so the
-     | sticky label follows the grid's scroll.
+     | slides under the row panel. An hour's label sticks just right of the
+     | panel while any of the hour shows. A bar's label is moved to the
+     | panel's edge as the grid scrolls, for the bars that run on past it
+     | only, so a tick of the clock lays out no sticky label per bar.
      */
     it('keeps the labels of a bar or a header cell that starts under the row panel in view', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 
         const labelOf = (element: Element) => element.querySelector<HTMLElement>(':scope > [data-part="label"]')!;
+        const major = document.querySelector('[data-part="major"]')!;
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+        const moved = (element: Element) => labelOf(element).style.transform;
 
-        for (const element of [bar('Draft'), document.querySelector('[data-part="major"]')!]) {
-            expect(element).toHaveClass('overflow-clip');
-            expect(element).not.toHaveClass('overflow-hidden');
-            expect(labelOf(element)).toHaveClass('sticky');
-            expect(labelOf(element).style.left).toBe(`${ROW_PANEL_PX + 6}px`);
-        }
+        expect(major).toHaveClass('overflow-clip');
+        expect(labelOf(major)).toHaveClass('sticky');
+        expect(labelOf(major).style.left).toBe(`${ROW_PANEL_PX + 6}px`);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+
+        const draft = bar('Draft');
+
+        expect(draft).toHaveClass('overflow-clip');
+        expect(labelOf(draft)).not.toHaveClass('sticky');
+
+        scroller.scrollLeft = style(draft, 'left') + 50;
+        fireEvent.scroll(scroller);
+
+        expect(parseFloat(/translateX\(([-\d.e]+)px\)/.exec(moved(draft))![1])).toBeCloseTo(50, 6);
+        expect(moved(bar('Collect'))).toBe('');
+
+        scroller.scrollLeft = 0;
+        fireEvent.scroll(scroller);
+
+        expect(moved(draft)).toBe('');
     });
 
     it('marks now in the header’s top row, clear of the tick labels', () => {
@@ -836,5 +869,483 @@ describe('Timeline keyboard', () => {
         await user.keyboard('a');
 
         expect(onKeyDown.mock.calls).toEqual([[false], [false]]);
+    });
+});
+
+/*
+ | A loop that never ends would hang the test run rather than fail it.
+ | Each read of a Map, or of a zone's offset, spends from a budget, and one
+ | past it throws, so such a loop fails the test that runs it.
+ */
+function withinBudget<T>(read: () => T, calls = 5_000_000): T {
+    let left = calls;
+    const spend = () => {
+        left -= 1;
+
+        if (left < 0) {
+            throw new Error(`More than ${calls} reads: a loop that does not end.`);
+        }
+    };
+    const get = Map.prototype.get;
+    const offset = Date.prototype.getTimezoneOffset;
+    const spies = [
+        vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key: unknown) {
+            spend();
+
+            return get.call(this, key);
+        }),
+        vi.spyOn(Date.prototype, 'getTimezoneOffset').mockImplementation(function (this: Date) {
+            spend();
+
+            return offset.call(this);
+        }),
+    ];
+
+    try {
+        return read();
+    } finally {
+        spies.forEach((spy) => spy.mockRestore());
+    }
+}
+
+const done = (id: string, from = 0, to = 10): RunPart => ({ id, name: id, status: 'done', start: at(from), end: at(to) });
+
+describe('Timeline with an id used twice', () => {
+    /*
+     | A host that uses stage names as ids may send a group and a stage in it
+     | under one id. The first row of an id is drawn, with its own bars; a
+     | later one is left out, with the rows under it, and named in a warning.
+     */
+    it('draws the first row of an id with its own bars, and warns of the later one', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const rows: TimelineRow[] = [
+            {
+                id: 'run',
+                name: 'Run',
+                bars: [done('run/1', 0, 30)],
+                children: [
+                    {
+                        id: 'deploy',
+                        name: 'Deploy (group)',
+                        bars: [done('grp', 0, 20)],
+                        children: [{ id: 'deploy', name: 'Deploy (stage)', bars: [done('stg', 5, 15)] }],
+                    },
+                ],
+            },
+        ];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+
+        expect(rowNames()).toEqual(['Run', 'Deploy (group)']);
+        expect(row('Deploy (group)').querySelector('[data-bar-id="grp"]')).toBeInTheDocument();
+        expect(document.querySelector('[data-bar-id="stg"]')).not.toBeInTheDocument();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('"deploy"'));
+    });
+
+    it('does not hang the tab stop when a row is nested under its own id', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        const rows: TimelineRow[] = [
+            {
+                id: 'F',
+                name: 'F',
+                bars: [done('f')],
+                children: [
+                    {
+                        id: 'X',
+                        name: 'X',
+                        bars: [done('x')],
+                        children: [{ id: 'Y', name: 'Y', bars: [done('y')], children: [{ id: 'X', name: 'X again', bars: [done('x2')] }] }],
+                    },
+                ],
+            },
+        ];
+
+        render(<Timeline rows={rows} now={T0} />);
+
+        withinBudget(() => {
+            act(() => row('Y').focus());
+            fireEvent.click(within(row('F')).getByRole('button'));
+        });
+
+        expect(row('F')).toHaveAttribute('tabindex', '0');
+    });
+
+    /* The row with the tab stop is collapsed away, then the next update nests a second X under Y. */
+    it('does not hang when an update nests a row under its own id while it holds the tab stop', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        const rows = (again: boolean): TimelineRow[] => [
+            {
+                id: 'F',
+                name: 'F',
+                bars: [done('f')],
+                children: [
+                    {
+                        id: 'X',
+                        name: 'X',
+                        bars: [done('x')],
+                        children: [
+                            { id: 'Y', name: 'Y', bars: [done('y')], children: again ? [{ id: 'X', name: 'X again', bars: [] }] : [] },
+                        ],
+                    },
+                ],
+            },
+        ];
+        const { rerender } = render(<Timeline rows={rows(false)} now={T0} />);
+
+        act(() => row('X').focus());
+        fireEvent.click(within(row('F')).getByRole('button'));
+
+        withinBudget(() => rerender(<Timeline rows={rows(true)} now={T0} />));
+
+        expect(row('F')).toHaveAttribute('tabindex', '0');
+    });
+
+    /* A bar id first on a shown row, then again on a row collapsed away. */
+    it('moves along the bars of a row whose bar id comes again on a row collapsed away', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        const errors: unknown[] = [];
+        const onError = (event: ErrorEvent) => {
+            errors.push(event.error);
+            event.preventDefault();
+        };
+        const rows: TimelineRow[] = [
+            { id: 'C', name: 'C', bars: [done('dup', 0, 5), done('c2', 6, 9)] },
+            { id: 'A', name: 'A', bars: [done('a')], children: [{ id: 'B', name: 'B', bars: [done('dup', 1, 2)] }] },
+        ];
+
+        window.addEventListener('error', onError);
+
+        try {
+            render(<Timeline rows={rows} now={T0} defaultCollapsed={['A']} />);
+
+            const first = within(row('C')).getAllByRole('gridcell')[0];
+
+            act(() => first.focus());
+            fireEvent.keyDown(first, { key: 'ArrowRight' });
+
+            expect(errors).toEqual([]);
+            expect((document.activeElement as HTMLElement).dataset.barId).toBe('c2');
+        } finally {
+            window.removeEventListener('error', onError);
+        }
+    });
+});
+
+describe('Timeline with rows of any shape', () => {
+    /* A group with no visits of its own, as a JSON API may send it: no bars, or bars null. */
+    it('draws a row sent without bars, or with bars null, and the rows under it', () => {
+        const rows = [
+            { id: 'g', name: 'G', children: [{ id: 's', name: 'S', bars: [done('s/1')] }] },
+            { id: 'n', name: 'N', bars: null },
+        ] as unknown as TimelineRow[];
+
+        render(<Timeline rows={rows} now={T0} />);
+
+        expect(rowNames()).toEqual(['G', 'S', 'N']);
+    });
+
+    /* A chain of groups: each row holds the next. */
+    const chain = (depth: number, live = false): TimelineRow[] => {
+        let rows: TimelineRow[] = [
+            {
+                id: `r${depth - 1}`,
+                name: `r${depth - 1}`,
+                bars: [
+                    live
+                        ? { id: `b${depth - 1}`, name: 'Leaf', status: 'running', start: at(-60) }
+                        : done(`b${depth - 1}`),
+                ],
+            },
+        ];
+
+        for (let level = depth - 2; level >= 0; level -= 1) {
+            rows = [{ id: `r${level}`, name: `r${level}`, bars: [done(`b${level}`, -60, -50)], children: rows }];
+        }
+
+        return rows;
+    };
+
+    it('draws a chain of rows 10,000 deep, collapsed at the top', () => {
+        render(<Timeline rows={chain(10_000)} defaultCollapsed={['r0']} now={T0} />);
+
+        expect(screen.getByRole('button', { name: /^Expand r0, 9999 rows inside/ })).toBeInTheDocument();
+    });
+
+    /*
+     | A tick draws again only what moved: its cost grows with the rows
+     | shown, not with how deep they nest. Four times the rows may cost about
+     | four times as much, not sixty-four.
+     */
+    it('ticks a chain 2,000 deep in a small multiple of the time a chain 500 deep takes', () => {
+        const tick = (depth: number) => {
+            const rows = chain(depth, true);
+            const { rerender, unmount } = render(<Timeline rows={rows} now={T0} timeZone="UTC" />);
+            const runs = [1, 2, 3, 4, 5].map((second) => {
+                const started = performance.now();
+
+                rerender(<Timeline rows={rows} now={T0 + second * 1_000} timeZone="UTC" />);
+
+                return performance.now() - started;
+            });
+
+            unmount();
+
+            return runs.sort((a, b) => a - b)[2];
+        };
+
+        tick(100);
+
+        expect(tick(2_000) / tick(500)).toBeLessThan(10);
+    });
+});
+
+describe('Timeline at the ends of what a Date holds', () => {
+    const FURTHEST = 8.64e15;
+    const edge = (start: number, end: number): TimelineRow[] => [
+        { id: 'r', name: 'R', bars: [{ id: 'b', name: 'B', status: 'done', start, end }] },
+    ];
+
+    it.each([undefined, 'UTC', 'America/New_York', 'Asia/Kolkata'])(
+        'draws a bar a second from either end of what a Date holds, in %s',
+        (timeZone) => {
+            withinBudget(() => {
+                const { unmount } = render(<Timeline rows={edge(FURTHEST - 1_000, FURTHEST - 500)} now={T0} timeZone={timeZone} />);
+
+                expect(document.querySelector('[data-bar-id="b"]')).toBeInTheDocument();
+                unmount();
+
+                render(<Timeline rows={edge(-FURTHEST, -FURTHEST + 500)} now={T0} timeZone={timeZone} />);
+
+                expect(document.querySelector('[data-bar-id="b"]')).toBeInTheDocument();
+            });
+        },
+    );
+
+    it('draws a live bar that runs up to the last moment a Date holds', () => {
+        const rows: TimelineRow[] = [
+            { id: 'r', name: 'R', bars: [{ id: 'b', name: 'B', status: 'running', start: FURTHEST - 10_000 }] },
+        ];
+
+        withinBudget(() => render(<Timeline rows={rows} now={FURTHEST} timeZone="UTC" />));
+
+        expect(document.querySelector('[data-bar-id="b"]')).toHaveAttribute('data-live', 'true');
+    });
+
+    /* Epoch nanoseconds, as OpenTelemetry sends a span's start, and a number far past any Date. */
+    it.each([undefined, 'UTC'])('leaves out moments in epoch nanoseconds or past what a Date holds, in %s', (timeZone) => {
+        withinBudget(() =>
+            render(
+                <Timeline
+                    rows={[
+                        { id: 'r', name: 'R', bars: [{ id: 'b', name: 'B', status: 'done', start: 1_766_412_187_000_000_000, end: 1_766_412_188_000_000_000 }] },
+                        { id: 's', name: 'S', bars: [{ id: 'c', name: 'C', status: 'done', start: 1e20, end: 1e20 + 1_000 }] },
+                    ]}
+                    now={T0}
+                    timeZone={timeZone}
+                />,
+            ),
+        );
+
+        expect(screen.getByText('Nothing to show yet.')).toBeInTheDocument();
+    });
+});
+
+describe('Timeline as the clock ticks', () => {
+    /* Most ticks move only the live bars: the window grows in steps, ahead of now. */
+    it('keeps a finished bar where it is as a live bar ticks', () => {
+        vi.useFakeTimers({ now: T0 });
+        render(<Timeline rows={releaseTimeline(T0)} timeZone="UTC" />);
+
+        const left = style(bar('Collect'), 'left');
+        const width = style(bar('Collect'), 'width');
+
+        act(() => {
+            vi.advanceTimersByTime(1_000);
+        });
+
+        expect(style(bar('Collect'), 'left')).toBe(left);
+        expect(style(bar('Collect'), 'width')).toBe(width);
+        expect(bar('Sign-off')).toHaveAccessibleName(/still going, 21s$/);
+    });
+
+    /* Zoomed in on a live run, what is in view stays where it is, a step of the window or not. */
+    it('keeps a zoomed live view on the moments in view as the clock ticks', () => {
+        vi.useFakeTimers({ now: T0 });
+        render(<Timeline rows={releaseTimeline(T0)} timeZone="UTC" />);
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+        const zoomIn = screen.getByRole('button', { name: 'Zoom in' });
+
+        fireEvent.click(zoomIn);
+        fireEvent.click(zoomIn);
+        fireEvent.click(zoomIn);
+        scroller.scrollLeft = 3_000;
+        fireEvent.scroll(scroller);
+
+        const inView = () => style(bar('Edit (stage), visit 2'), 'left') - scroller.scrollLeft;
+        const before = inView();
+
+        act(() => {
+            vi.advanceTimersByTime(3_000);
+        });
+
+        expect(inView()).toBe(before);
+
+        /* Past a step of the window: to a thousandth of a pixel, as moments of 1.8e12 ms keep about that. */
+        act(() => {
+            vi.advanceTimersByTime(30_000);
+        });
+
+        expect(inView()).toBeCloseTo(before, 3);
+    });
+});
+
+describe('Timeline’s row toggle', () => {
+    /* A click on the toggle leaves focus on the row, so the arrow keys go on working. */
+    it('keeps the arrow keys working after a click on a row’s toggle', async () => {
+        const user = userEvent.setup();
+
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        await user.click(screen.getByRole('button', { name: 'Collapse Draft' }));
+
+        expect(document.activeElement).toBe(row('Draft'));
+
+        await user.keyboard('{ArrowDown}');
+
+        expect(document.activeElement).toBe(row('Edit'));
+    });
+});
+
+describe('Timeline’s scroller', () => {
+    /*
+     | Focus scrolls a row into view: the scroller is padded by the sticky
+     | header's height, its two rows and the 1px edge under them, and by the
+     | row panel's width, so the row lands clear of both, not under them.
+     */
+    it('pads what it scrolls into view by the sticky header and the row panel', () => {
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        const scroller = document.querySelector<HTMLElement>('[data-slot="timeline-scroller"]')!;
+
+        expect(scroller.style.scrollPaddingTop).toBe('49px');
+        expect(scroller.style.scrollPaddingLeft).toBe(`${ROW_PANEL_PX}px`);
+    });
+
+    /* On a phone the row panel takes at most 40% of the box, leaving the axis the rest. */
+    it.each([320, 375])('gives the axis most of a box %ipx wide', (viewport) => {
+        const box = viewport - 32;
+
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(box);
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        const header = within(row('Collect')).getByRole('rowheader');
+        const panel = parseFloat(header.style.width);
+
+        expect(panel).toBeLessThanOrEqual(0.4 * box);
+        expect(box - panel).toBeGreaterThanOrEqual(0.5 * box);
+    });
+
+    it('keeps the Now marker inside the axis', () => {
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(343);
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
+
+        const marker = document.querySelector<HTMLElement>('[data-part="now-marker"]')!;
+        const track = style(document.querySelector<HTMLElement>('[data-slot="timeline-content"]')!, 'width') -
+            parseFloat(within(row('Collect')).getByRole('rowheader').style.width);
+        const half = parseFloat(marker.style.width) / 2;
+
+        expect(half).toBeGreaterThan(0);
+        expect(style(marker, 'left') + half).toBeLessThanOrEqual(track);
+        expect(style(marker, 'left') - half).toBeGreaterThanOrEqual(0);
+    });
+});
+
+describe('Timeline on a touch screen', () => {
+    /* A tooltip does not open on a tap: the bar's details open in a popover. */
+    it('opens a bar’s details on a tap, its reason with them', async () => {
+        const user = userEvent.setup();
+
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} timeZone="UTC" />);
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+        await user.pointer({ keys: '[TouchA]', target: bar('check-links (command), Failed') });
+
+        const details = await screen.findByRole('dialog');
+
+        expect(details).toHaveTextContent('check-links');
+        expect(details).toHaveTextContent('Failed');
+        expect(details).toHaveTextContent('From 1:55:41 PM to 1:57:03 PM');
+        expect(details).toHaveTextContent('1m 22s');
+        expect(details).toHaveTextContent('These links answered 404');
+    });
+
+    it('selects a bar on a tap as well, with onSelect', async () => {
+        const user = userEvent.setup();
+        const onSelect = vi.fn();
+
+        render(<Timeline rows={releaseTimeline(T0)} now={T0} onSelect={onSelect} />);
+
+        await user.pointer({ keys: '[TouchA]', target: bar('Collect') });
+
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(await screen.findByRole('dialog')).toHaveTextContent('Collect');
+    });
+});
+
+describe('Timeline’s ids and text from the data', () => {
+    /* An id with a space in it, named by aria-describedby, would point at other elements on the page. */
+    it('describes a bar by its own reason, whatever its id', () => {
+        render(
+            <>
+                <p id="host-note">Approved by the security team</p>
+                <Timeline
+                    rows={[
+                        {
+                            id: 'r',
+                            name: 'R',
+                            bars: [{ id: 'x host-note y', name: 'Check', status: 'failed', start: at(0), end: at(5), reason: 'Exit 1' }],
+                        },
+                    ]}
+                    now={T0}
+                />
+            </>,
+        );
+
+        expect(screen.getByRole('gridcell')).toHaveAccessibleDescription('Exit 1');
+    });
+
+    /* A right-to-left override runs to the end of what it is in, reversing the words after it. */
+    it('isolates names from the data, and keeps bidirectional controls out of titles and labels', async () => {
+        const rows: TimelineRow[] = [
+            {
+                id: 'g',
+                name: 'Gate\u202E',
+                bars: [{ id: 'g/2', name: 'Approve\u202E', caption: 'gate', visit: 2, status: 'failed', start: at(0), end: at(5) }],
+                children: [{ id: 's', name: 'S', bars: [done('s/1')] }],
+            },
+        ];
+
+        render(<Timeline rows={rows} now={T0} timeZone="UTC" defaultCollapsed={['g']} />);
+
+        const toggle = within(row('Gate')).getByRole('button');
+        const cell = screen.getByRole('gridcell');
+
+        expect(toggle.title).not.toContain('\u202E');
+        expect(toggle.getAttribute('aria-label')).not.toContain('\u202E');
+        expect(row('Gate').getAttribute('aria-label')).not.toContain('\u202E');
+        expect(cell.getAttribute('aria-label')).toBe('Approve (gate), visit 2, Failed, from 2:00:00 PM to 2:00:05 PM, 5s');
+
+        act(() => cell.focus());
+
+        const tooltip = await screen.findByRole('tooltip');
+        const isolated = [...tooltip.querySelectorAll('[dir="auto"]')].map((element) => element.textContent);
+
+        expect(isolated).toContain('Approve\u202E');
+        expect(tooltip.textContent).toContain('Approve\u202E (gate), visit 2');
     });
 });
