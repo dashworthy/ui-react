@@ -812,7 +812,8 @@ const ANNOUNCED_LENGTH = 200;
 /**
  * What the live region says of handoffs just arrived: who handed what to
  * whom, for the first three, each cut to 200 characters, then how many more
- * arrived, so one update cannot flood a screen reader.
+ * arrived, so one update cannot flood a screen reader. It is worked out
+ * once for each set of arrivals, from the data they arrived in.
  */
 function announce(index: RunIndex, arrivals: readonly string[]): string {
     const said = arrivals.flatMap((id) => {
@@ -923,7 +924,19 @@ export function RunTree({
     const zone = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     const arrivals = useHandoffArrivals(run);
     const lights = useMemo(() => lightHandoffs(index, arrivals), [index, arrivals]);
-    const announcement = useMemo(() => announce(index, arrivals), [index, arrivals]);
+    /*
+     | The live region says what arrived as it arrived. While it stays lit,
+     | an update that grows a handoff's text changes the card, not what is
+     | said, so a screen reader does not read the handoff out again.
+     */
+    const [spoken, setSpoken] = useState(() => ({ arrivals, text: announce(index, arrivals) }));
+    let announcement = spoken.text;
+
+    if (spoken.arrivals !== arrivals) {
+        announcement = announce(index, arrivals);
+        setSpoken({ arrivals, text: announcement });
+    }
+
     const warned = useRef('');
     const [stored, setView] = useState(() => freshView(run.id, defaultFolded));
     let view = stored;

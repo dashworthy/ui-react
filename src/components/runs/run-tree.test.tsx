@@ -1334,18 +1334,18 @@ describe('RunTree on a run whose ids repeat', () => {
     });
 
     it('takes a handoff in a run whose parent id repeats', () => {
-        const run = (text: string) =>
+        const run = (given: number) =>
             node('r', 'running', {
                 children: [
                     node('p', 'running', {
-                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text } })],
+                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text: 'Ready', at: at(given) } })],
                     }),
                     node('p', 'done'),
                 ],
             });
-        const { rerender } = render(<RunTree run={run('First')} now={T0} />);
+        const { rerender } = render(<RunTree run={run(1)} now={T0} />);
 
-        rerender(<RunTree run={run('Second')} now={T0} />);
+        rerender(<RunTree run={run(2)} now={T0} />);
 
         expect(card('c2')).toHaveAttribute('data-lit', 'true');
         expect(screen.getAllByRole('treeitem', { name: /^p,/ })).toHaveLength(1);
@@ -2026,5 +2026,110 @@ describe('RunTree review fixes, round 2', () => {
             'title',
             '\u2068\u05D1\u05E0\u05D9\u05D4\u2069: \u2068Ready\u2069',
         );
+    });
+});
+
+describe('RunTree handoffs as the data changes', () => {
+    const run = (id: string, handoffs: Partial<Record<string, RunNode['handoff']>> = {}) =>
+        node(id, 'running', {
+            children: [
+                node('plan', 'done', { handoff: handoffs.plan }),
+                node('build', 'running', {
+                    handoff: handoffs.build,
+                    children: [node('write', 'done', { handoff: handoffs.write }), node('check', 'running', { handoff: handoffs.check })],
+                }),
+                node('ship', 'not-started', { handoff: handoffs.ship }),
+            ],
+        });
+    const empty = (id: string) => node(id, 'running', { children: [] });
+    const litCards = (container: HTMLElement) =>
+        [...container.querySelectorAll('[data-slot="run-tree-card"][data-lit]')].map((element) =>
+            element.closest('[role="treeitem"]')!.getAttribute('data-node-id'),
+        );
+
+    /*
+     | A giver that writes its handoff as it goes sends a longer text in each
+     | update. It is one handoff: it lights and is read out once, when it
+     | first arrives, and its card shows the latest text. Half the updates
+     | come while it is still lit and half after its light has gone out.
+     */
+    it('lights and announces a handoff once while its text grows over 20 updates, and shows the latest text', () => {
+        vi.useFakeTimers();
+
+        const { container, rerender } = render(<RunTree run={run('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+        const seen: { lit: boolean; said: string }[] = [];
+        const look = () => seen.push({ lit: card('ship').hasAttribute('data-lit'), said: announcer.textContent ?? '' });
+        let text = 'Ready';
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+        look();
+
+        for (let update = 0; update < 20; update += 1) {
+            act(() => vi.advanceTimersByTime(update % 2 === 0 ? 300 : 3_000));
+            look();
+            text += ' and more';
+            rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+            look();
+        }
+
+        const lights = seen.filter(({ lit }, step) => lit && !seen[step - 1]?.lit).length;
+        const said = seen.filter(({ said: words }, step) => words !== '' && words !== seen[step - 1]?.said).map(({ said: words }) => words);
+
+        expect(lights).toBe(1);
+        expect(said).toEqual(['Handoff from plan to ship: Ready.']);
+        expect(card('ship').querySelector('[data-part="handoff"]')).toHaveTextContent(`plan: ${text}`);
+    });
+
+    /*
+     | A page often draws the run before its stages load: a root with no
+     | children. The data that fills it is the run's history, not news, and
+     | only a handoff after it lights.
+     */
+    it('lights and announces nothing for the data that fills a run drawn empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={empty('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' }, build: { from: 'plan', text: 'Go' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['build']);
+        expect(announcer).toHaveTextContent('Handoff from plan to build: Go.');
+    });
+
+    /*
+     | A page that switches to another run may draw it empty while it loads.
+     | The data that fills it is that run's history too.
+     */
+    it('lights and announces nothing for the data that fills a run switched to while empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={run('run', { ship: { from: 'plan' } })} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={empty('run-2')} now={T0} />);
+        rerender(<RunTree run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' }, plan: { from: 'build', text: 'Again' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['plan']);
+        expect(announcer).toHaveTextContent('Handoff from build to plan: Again.');
     });
 });

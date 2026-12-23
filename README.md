@@ -659,7 +659,7 @@ types in every entry, so data built for one view can be passed to another.
 | `visit`, `attempt` | `number?` | From 1. A badge shows from the second. |
 | `activity` | `string?` | One line on what it is doing, or its latest event. |
 | `reason` | `string?` | Why it failed or stopped, what it waits on, or what it asks a person. A card with one opens it in a dialog. |
-| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from`, `at` and `text`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. |
+| `handoff` | `RunHandoff?` | The last handoff it was given: `id` (none, or `null`, to tell handoffs apart by `from` and `at`), `from` (the giver's id), `text`, `at`, and the `items` passed on, for the planned handoff view. |
 | `cost`, `tokens` | `number?` | Its own work's; a card with children shows its whole branch's. |
 | `context` | `{ used, limit }?` | Its context window, in tokens. |
 | `tools` | `string[]?` | The tools it used, by name. |
@@ -738,8 +738,12 @@ scrolls sideways in its own box.
 - **Handoffs.** When a node is given a new handoff, the connectors from its giver to it light up
   for a moment, and a screen reader hears who handed what to whom: the first three that arrive
   together, each cut to 200 characters, and how many more. Handoffs already there when the tree
-  first draws do not light. One update lights at most 100 handoffs, the most recent by `at`. A
-  handoff whose giver is more than 64 steps away along the tree lights only the two cards.
+  first draws do not light, nor do those in the data that fills a run drawn empty (a root with no
+  children, as while it loads), at first or after a switch to another run. A handoff with no `id`
+  is told apart by its giver, its receiver and `at`, never by its text, so a text that grows as
+  the giver writes it updates the card without lighting it or reading it out again. One update
+  lights at most 100 handoffs, the most recent by `at`. A handoff whose giver is more than 64
+  steps away along the tree lights only the two cards.
 - **Text from the data.** Names, captions, activities, handoffs, tools and reasons are each
   isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
   not reorder the words after it. The bidirectional controls and marks are left out of tooltips
