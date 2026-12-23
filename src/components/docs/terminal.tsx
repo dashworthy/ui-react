@@ -496,7 +496,10 @@ export function outputTokens(text: string): Token[] {
                 keys.between(at, part.start);
             }
 
-            tokens.push(...part.tokens);
+            // Not push(...part.tokens): a spread puts each token on the stack, and an answer of 53,000 choices overflows it.
+            for (const token of part.tokens) {
+                tokens.push(token);
+            }
             keys.token(part.start, part.start + part.text.length, true);
             at = part.start + part.text.length;
 

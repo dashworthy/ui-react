@@ -254,11 +254,19 @@ describe('outputTokens', () => {
         ['a list of 1,700 stages', '· a (agent) '.repeat(1700)],
         ['a dashed word of 20,000 characters with no =', 'a-'.repeat(10_000)],
         ['a dotted word of 800,000 characters with numbers and run ids in it, then =', `${`${'a'.repeat(70)}-5.r-1-`.repeat(10_390)}key=1`],
+        ['a choice of 100,000 answers after loom gate', `loom gate ${'a|'.repeat(100_000)}a`],
     ])('colours a line of %s in linear time', (_, line) => {
         let tokens: Token[] = [];
 
         expect(timed(() => (tokens = outputTokens(line)))).toBeLessThan(1000);
         expect(tokens.map((token) => token.text).join('')).toBe(line);
+    });
+
+    it('colours a line with 100,000 choices without running out of stack', () => {
+        const text = `loom gate ${Array.from({ length: 100_000 }, () => 'a').join('|')} r-0001`;
+
+        expect(() => outputTokens(text)).not.toThrow();
+        expect(outputTokens(text).filter((token) => token.colour === 'subcommand')).toHaveLength(100_000);
     });
 
     it('keeps every character, in order', () => {

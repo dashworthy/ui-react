@@ -2,6 +2,7 @@ import { composeStories } from '@storybook/react-vite';
 import { compile, optimize } from '@tailwindcss/node';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import { choiceText, OutputLine, TerminalPrefix, TerminalWindow, typed } from './terminal';
@@ -144,6 +145,12 @@ describe('the prefixes', () => {
 
         expect(container.textContent).toContain('⎿');
         expect(spoken(container)).toBe('r-12 waits at plan');
+    });
+
+    it('draws an output line with a choice of 100,000 answers after loom gate without running out of stack', () => {
+        const text = `loom gate ${'a|'.repeat(100_000)}a`;
+
+        expect(() => renderToStaticMarkup(<OutputLine text={text} first />)).not.toThrow();
     });
 
     it('draws the ⎿ lead-in and the indent of later output lines in cells of the same fixed width', () => {
