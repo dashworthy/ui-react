@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -287,6 +287,124 @@ describe('in a shadow root', () => {
         await user.click(within(list!).getByRole('option', { name: /Version 1\.x/ }));
 
         expect(navigate).toHaveBeenCalledWith('/docs/1.x/gates');
+    });
+});
+
+/** Whether the element, or an element around it across shadow roots, is aria-hidden or inert. */
+function hiddenFromAssistiveTech(element: Element | null): boolean {
+    for (let node = element; node; node = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host ?? null)) {
+        if (node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('inert')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** Waits out the timers Radix moves focus in. */
+const settle = (ms = 50) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+describe.each(['light', 'shadow'] as const)('the list from the keyboard, in the %s DOM', (where) => {
+    // Four versions a reader can pick, the one being read second from the bottom, and one with no page.
+    const four: DocsVersion[] = [
+        { id: '2.x', label: '2.x', latest: true, url: '/docs/2.x/gates' },
+        { id: '1.x', label: '1.x', latest: false, url: '/docs/1.x/gates' },
+        { id: '0.x', label: '0.x', latest: false, url: '/docs/0.x/gates' },
+        { id: '0.9', label: '0.9', latest: false, url: '/docs/0.9/gates' },
+        { id: '0.1', label: '0.1', latest: false, url: null },
+    ];
+
+    afterEach(() => {
+        cleanup();
+        document.body.replaceChildren();
+    });
+
+    /** Draws the select beside a page with a link, in the document or a shadow root, and opens it with Enter on its button. */
+    async function opened() {
+        const navigate = vi.fn();
+        const tree = (
+            <DocsRouterProvider navigate={navigate}>
+                <VersionSelect version="0.x" versions={four} />
+                <main>
+                    <a href="/docs/0.x/runs">A link on the page</a>
+                </main>
+            </DocsRouterProvider>
+        );
+        let root: Document | ShadowRoot = document;
+        let scope: HTMLElement;
+
+        if (where === 'light') {
+            scope = render(tree).container;
+        } else {
+            const { shadow, mount } = inShadow();
+
+            render(tree, { container: mount });
+            root = shadow;
+            scope = mount;
+        }
+
+        const trigger = within(scope).getByRole('combobox', { name: 'Docs version' });
+
+        trigger.focus();
+        fireEvent.keyDown(trigger, { key: 'Enter' });
+        await settle();
+
+        const list = (root as ParentNode).querySelector<HTMLElement>('[role="listbox"]')!;
+        const option = (label: string) => within(list).getByRole('option', { name: new RegExp(`^Version ${label.replace('.', '\\.')}`) });
+        const press = async (key: string) => {
+            fireEvent.keyDown(root.activeElement!, { key });
+            await settle(20);
+        };
+
+        return { root, scope, navigate, trigger, list, option, press };
+    }
+
+    it('opens in the root the select is in, with focus on the version being read', async () => {
+        const { root, list, option } = await opened();
+
+        expect(list.getRootNode()).toBe(root);
+        expect(root.activeElement).toBe(option('0.x'));
+    });
+
+    it('moves up one version with ↑, and Enter goes there', async () => {
+        const { root, option, press, navigate } = await opened();
+
+        await press('ArrowUp');
+        expect(root.activeElement).toBe(option('1.x'));
+
+        await press('Enter');
+        expect(navigate).toHaveBeenCalledWith('/docs/1.x/gates');
+    });
+
+    it('moves one version at a time with ↑ and ↓, stops at the ends, and skips a version with no page', async () => {
+        const { root, option, press } = await opened();
+
+        await press('ArrowUp');
+        await press('ArrowUp');
+        expect(root.activeElement).toBe(option('2.x'));
+
+        await press('ArrowUp');
+        expect(root.activeElement).toBe(option('2.x'));
+
+        await press('ArrowDown');
+        expect(root.activeElement).toBe(option('1.x'));
+
+        await press('ArrowDown');
+        await press('ArrowDown');
+        await press('ArrowDown');
+        expect(root.activeElement).toBe(option('0.9'));
+    });
+
+    it('hides the rest of the page from assistive technology while the list is open, and not once it closes', async () => {
+        const { root, scope, trigger, press } = await opened();
+        const page = within(scope).getByRole('main', { hidden: true });
+
+        expect(hiddenFromAssistiveTech(page)).toBe(true);
+
+        await press('Escape');
+        await waitFor(() => expect(root.activeElement).toBe(trigger));
+
+        expect(hiddenFromAssistiveTech(page)).toBe(false);
     });
 });
 

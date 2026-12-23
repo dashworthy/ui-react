@@ -1,7 +1,10 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { FocusEvent, KeyboardEvent } from 'react';
 
+import { moveFocus, useHideOthers } from '../../lib/docs/shadow-focus';
+import type { FocusStep } from '../../lib/docs/shadow-focus';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { useDocsRouter } from './docs-router';
@@ -17,6 +20,9 @@ export type DocsVersion = {
     /** The same page in this version, or its first page; null when the version has no page to go to. */
     url: string | null;
 };
+
+/** The keys that move focus in the list, as Radix's do: no wrapping round, as a select does not. */
+const KEY_STEPS: Partial<Record<string, FocusStep>> = { ArrowDown: 'next', ArrowUp: 'previous', Home: 'first', End: 'last' };
 
 export type VersionSelectProps = {
     /** The id of the version being read. */
@@ -48,8 +54,36 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
         setContainer(root instanceof ShadowRoot ? root : null);
     }, []);
 
+    // The open list. In a shadow root, document.activeElement is the host, so Radix's arrow keys walk every version and
+    // stop on the last, and its aria-hidden misses the rest of the root. There, these do that work, reading the root.
+    const [list, setList] = useState<HTMLDivElement | null>(null);
+    // Radix keeps the list's node set after it closes, so the open state says when the list is there.
+    const [open, setOpen] = useState(false);
+
+    useHideOthers(container, open ? list : null);
+
+    const move = (event: KeyboardEvent<HTMLDivElement>) => {
+        const step = KEY_STEPS[event.key];
+
+        if (!container || !step) {
+            return;
+        }
+
+        // Radix's own handler, after this one, skips an event whose default is prevented.
+        event.preventDefault();
+        moveFocus([...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([data-disabled])')], container, step);
+    };
+    // When Radix cannot see focus land on the version being read, it gives the list itself focus: this hands it on.
+    const toPicked = (event: FocusEvent<HTMLDivElement>) => {
+        if (container && event.target === event.currentTarget) {
+            event.currentTarget.querySelector<HTMLElement>('[role="option"][data-state="checked"]')?.focus();
+        }
+    };
+
     return (
         <SelectPrimitive.Root
+            open={open}
+            onOpenChange={setOpen}
             value={version}
             onValueChange={(id) => {
                 const target = versions.find((v) => v.id === id);
@@ -76,6 +110,9 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
             </SelectPrimitive.Trigger>
             <SelectPrimitive.Portal container={container ?? undefined}>
                 <SelectPrimitive.Content
+                    ref={setList}
+                    onKeyDown={move}
+                    onFocus={toPicked}
                     position="popper"
                     sideOffset={4}
                     className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink [box-shadow:0_4px_6px_-1px_rgb(0_0_0/0.1),0_2px_4px_-2px_rgb(0_0_0/0.1)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"

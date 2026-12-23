@@ -859,7 +859,9 @@ technology while it is open.
 `versions`, each with the URL of the same page in that version, or `null` when it has none. A
 version with no URL is listed but cannot be picked. Picking one goes there through the router's
 `navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
-In a shadow root, the list opens inside that root, where the docs CSS is.
+In a shadow root, the list opens inside that root, where the docs CSS is, and works as it does in
+the document: focus starts on the version being read, ↑ and ↓ move one version at a time, and the
+rest of the root is hidden from assistive technology while it is open.
 
 ## Develop
 
