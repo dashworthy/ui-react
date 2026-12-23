@@ -1,12 +1,16 @@
 /**
- * Characters that draw as nothing: every default-ignorable code point (zero-width spaces and
- * joiners, the word joiner, invisible operators such as U+2061, soft hyphens, Hangul fillers,
- * variation selectors and tag characters) and every bidirectional control, which can reorder the
- * text after it. Two names that differ only by one of them look the same, so each is drawn as a
- * visible mark instead. Read by code point, so a character outside the Basic Multilingual Plane is
- * one mark, not two halves.
+ * Characters that draw as nothing, or as a gap a screen reader does not read: every default-ignorable
+ * code point (zero-width spaces and joiners, the word joiner, invisible operators such as U+2061,
+ * soft hyphens, Hangul fillers, variation selectors and tag characters), every bidirectional
+ * control, which can reorder the text after it, and every control character (C0, DEL and C1, NEL
+ * included) except tab, line feed and carriage return. Two names that differ only by one of them
+ * look or sound the same, so each is drawn as a visible mark instead. Read by code point, so a
+ * character outside the Basic Multilingual Plane is one mark, not two halves.
+ *
+ * Spaces other than U+0020, such as the narrow no-break space French puts before "!", are left
+ * alone: they draw as space, and prose uses them.
  */
-const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}]/u;
+const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
 const EMOJI = /\p{Extended_Pictographic}/u;
 const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
 const LETTER = /[\p{L}\p{M}]/u;

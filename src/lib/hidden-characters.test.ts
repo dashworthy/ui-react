@@ -108,4 +108,21 @@ describe('markHiddenCharacters', () => {
             expect(markHiddenCharacters('\u0628\u200C\u06D4')).toBe('\u0628⟨U+200C⟩\u06D4');
         });
     });
+
+    describe('control characters', () => {
+        it('marks DEL and the C0 and C1 controls, NEL included', () => {
+            expect(markHiddenCharacters('re\u007Fview')).toBe('re⟨U+007F⟩view');
+            expect(markHiddenCharacters('re\u0085view')).toBe('re⟨U+0085⟩view');
+            expect(markHiddenCharacters('re\u0001view')).toBe('re⟨U+0001⟩view');
+            expect(markHiddenCharacters('re\u0000\u001B\u009Bview')).toBe('re⟨U+0000⟩⟨U+001B⟩⟨U+009B⟩view');
+        });
+
+        it('leaves a tab, a line feed and a carriage return alone', () => {
+            expect(markHiddenCharacters('a\tb\nc\r\nd\re')).toBe('a\tb\nc\r\nd\re');
+        });
+
+        it('leaves spaces other than U+0020 alone, as they are not controls', () => {
+            expect(markHiddenCharacters('Enregistrer\u202F!\u00A0ok\u2028')).toBe('Enregistrer\u202F!\u00A0ok\u2028');
+        });
+    });
 });
