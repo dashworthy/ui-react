@@ -48,6 +48,23 @@
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
 
+    /* The code and diff views: syntax colours, line numbers, a highlighted line, and added and removed lines and words. */
+    --color-code-key: var(--code-key);
+    --color-code-string: var(--code-string);
+    --color-code-number: var(--code-number);
+    --color-code-boolean: var(--code-boolean);
+    --color-code-comment: var(--code-comment);
+    --color-code-anchor: var(--code-anchor);
+    --color-code-line-number: var(--code-line-number);
+    --color-code-highlight: var(--code-highlight);
+    --color-diff-added: var(--diff-added);
+    --color-diff-added-word: var(--diff-added-word);
+    --color-diff-removed: var(--diff-removed);
+    --color-diff-removed-word: var(--diff-removed-word);
+    --color-code-marker-error: var(--code-marker-error);
+    --color-code-marker-warning: var(--code-marker-warning);
+    --color-code-marker-info: var(--code-marker-info);
+
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
@@ -122,6 +139,22 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.87 0 0);
+    --code-key: oklch(0.47 0.16 264);
+    --code-string: oklch(0.47 0.12 150);
+    --code-number: oklch(0.49 0.12 55);
+    --code-boolean: oklch(0.48 0.17 310);
+    --code-comment: oklch(0.47 0.02 260);
+    --code-anchor: oklch(0.47 0.075 200);
+    --code-line-number: oklch(0.47 0 0);
+    --code-highlight: oklch(0.96 0.05 95);
+    --diff-added: oklch(0.965 0.035 155);
+    --diff-added-word: oklch(0.91 0.07 155);
+    --diff-removed: oklch(0.955 0.02 20);
+    --diff-removed-word: oklch(0.9 0.05 20);
+    /* A message's bar by its severity, and a hidden character's border: 3:1 or more on every code and diff background. */
+    --code-marker-error: oklch(0.55 0.22 27);
+    --code-marker-warning: oklch(0.56 0.12 62);
+    --code-marker-info: oklch(0.52 0.2 262);
 }
 
 /*
@@ -179,6 +212,21 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(0.269 0 0);
     --sidebar-ring: oklch(0.439 0 0);
+    --code-key: oklch(0.79 0.1 264);
+    --code-string: oklch(0.8 0.13 150);
+    --code-number: oklch(0.8 0.12 65);
+    --code-boolean: oklch(0.79 0.13 310);
+    --code-comment: oklch(0.72 0.02 260);
+    --code-anchor: oklch(0.8 0.09 200);
+    --code-line-number: oklch(0.708 0 0);
+    --code-highlight: oklch(0.26 0.04 95);
+    --diff-added: oklch(0.24 0.04 150);
+    --diff-added-word: oklch(0.32 0.07 150);
+    --diff-removed: oklch(0.24 0.04 25);
+    --diff-removed-word: oklch(0.32 0.07 25);
+    --code-marker-error: oklch(0.7 0.19 22);
+    --code-marker-warning: oklch(0.78 0.16 70);
+    --code-marker-info: oklch(0.72 0.14 260);
 }
 
 @layer base {
