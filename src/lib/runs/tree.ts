@@ -12,6 +12,18 @@ import type { RunNode, RunStatus } from './types';
  | out with what is under it. A node that holds itself ends that way too.
  */
 
+/**
+ * How deep a view draws a run open, in levels under the node it is drawn
+ * from: a node this many levels under it, or deeper, is folded, and does
+ * not open in place. React commits nested elements by recursion of its
+ * own, so a chain drawn open overflows the stack, however a view walks its
+ * data, a few hundred levels down: past about 500 in Chromium, where the
+ * tab can crash, and 460 in jsdom. 64 is well under that, and deeper than a
+ * reader follows. The run tree opens a branch that deep from there, drawn
+ * from its card.
+ */
+export const FOLD_DEPTH = 64;
+
 const NO_CHILDREN: readonly RunNode[] = [];
 
 /** A node's children as the data holds them: its array, or none. */
@@ -19,9 +31,19 @@ function childrenOf(node: RunNode): readonly RunNode[] {
     return Array.isArray(node.children) ? node.children : NO_CHILDREN;
 }
 
-/** True for something a run's data can hold as a node: an object. */
+/**
+ * True for something a run's data can hold as a node: an object with an id,
+ * a string or a number. An entry of `children` that is not one (null, a
+ * string, `{}`, an array) is left out, as a node with an id given twice is.
+ */
 function isNode(node: unknown): node is RunNode {
-    return typeof node === 'object' && node !== null;
+    if (typeof node !== 'object' || node === null || Array.isArray(node)) {
+        return false;
+    }
+
+    const { id } = node as { id?: unknown };
+
+    return typeof id === 'string' || typeof id === 'number';
 }
 
 /**
@@ -321,38 +343,51 @@ export function runsLive(root: RunNode): boolean {
 /**
  * The ids along the tree from `fromId` to `toId`, both included: up to their
  * nearest shared ancestor and down again. Null when either is not in the
- * index. It walks the index's parents, so it takes as many steps as the two
- * sit deep.
+ * index, or when the path takes more than `longest` steps (one step from a
+ * node to its parent or a child). It climbs the index by depth, the deeper
+ * of the two first until they are level, then both until they meet, so it
+ * takes as many steps as the path is long, and stops once it is longer
+ * than `longest`: a parent to its child is one step, however deep the two.
  */
-export function pathBetween(index: RunIndex, fromId: string, toId: string): string[] | null {
-    if (!index.nodes.has(fromId) || !index.nodes.has(toId)) {
+export function pathBetween(
+    index: RunIndex,
+    fromId: string,
+    toId: string,
+    longest: number = Number.POSITIVE_INFINITY,
+): string[] | null {
+    let from = index.nodes.get(fromId);
+    let to = index.nodes.get(toId);
+
+    if (from === undefined || to === undefined || Math.abs(from.depth - to.depth) > longest) {
         return null;
     }
 
-    const parentOf = (id: string) => index.nodes.get(id)!.parent;
-    const over = new Set<string>();
-
-    for (let id: string | null = toId; id !== null; id = parentOf(id)) {
-        over.add(id);
-    }
-
     const up: string[] = [];
-    let shared: string | null = null;
-
-    for (let id: string | null = fromId; id !== null; id = parentOf(id)) {
-        up.push(id);
-
-        if (over.has(id)) {
-            shared = id;
-            break;
-        }
-    }
-
     const down: string[] = [];
+    const parentOf = (entry: RunIndexEntry) => index.nodes.get(entry.parent!)!;
 
-    for (let id: string | null = toId; id !== null && id !== shared; id = parentOf(id)) {
-        down.push(id);
+    while (from.depth > to.depth) {
+        up.push(from.node.id);
+        from = parentOf(from);
     }
+
+    while (to.depth > from.depth) {
+        down.push(to.node.id);
+        to = parentOf(to);
+    }
+
+    while (from !== to) {
+        if (up.length + down.length + 2 > longest) {
+            return null;
+        }
+
+        up.push(from.node.id);
+        down.push(to.node.id);
+        from = parentOf(from);
+        to = parentOf(to);
+    }
+
+    up.push(from.node.id);
 
     return up.concat(down.reverse());
 }

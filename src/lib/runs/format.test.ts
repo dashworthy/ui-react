@@ -103,7 +103,8 @@ describe('formatClockTime', () => {
      | The zone is a host prop, and may come from server data. Formatters are
      | kept by the zone each resolves to, so a zone spelt many ways keeps
      | one, and a zone the browser does not know is never kept: its UTC
-     | fallback is kept as UTC.
+     | fallback is kept as UTC. (A spelling is remembered apart, in a map of
+     | 32: see the next tests.)
      */
     it('keeps formatters by the zone they resolve to, and none for a zone it does not know', async () => {
         vi.resetModules();
@@ -117,13 +118,69 @@ describe('formatClockTime', () => {
             written = ['America/New_York', 'america/new_york', 'AMERICA/NEW_YORK', 'Nowhere/1', 'Nowhere/2', ''].map(
                 (zone) => fresh.formatClockTime(moment, zone),
             );
-            keys = set.mock.calls.map(([key]) => key);
+            keys = set.mock.calls.filter(([, value]) => value instanceof Intl.DateTimeFormat).map(([key]) => key);
         } finally {
             set.mockRestore();
         }
 
         expect(written).toEqual(['2:03:07 PM', '2:03:07 PM', '2:03:07 PM', '7:03:07 PM', '7:03:07 PM', '7:03:07 PM']);
         expect([...new Set(keys)].sort()).toEqual(['America/New_York', 'UTC']);
+    });
+
+    /*
+     | A zone spelt another way than it resolves to (`US/Eastern`, or
+     | `america/new_york`) is remembered by its spelling too, so writing it
+     | again makes no formatter. Only the last 32 spellings are kept.
+     */
+    it('makes one formatter for a zone spelt another way, however often it is written', async () => {
+        vi.resetModules();
+
+        const fresh = await import('./format');
+        const made = vi.spyOn(Intl, 'DateTimeFormat');
+        const counts: number[] = [];
+
+        try {
+            for (const zone of ['US/Eastern', 'america/new_york']) {
+                made.mockClear();
+
+                for (let call = 0; call < 100; call += 1) {
+                    expect(fresh.formatClockTime(moment, zone)).toBe('2:03:07 PM');
+                }
+
+                counts.push(made.mock.calls.length);
+            }
+        } finally {
+            made.mockRestore();
+        }
+
+        expect(counts).toEqual([1, 1]);
+    });
+
+    it('remembers only the last 32 spellings of a zone', async () => {
+        vi.resetModules();
+
+        const fresh = await import('./format');
+        /* 40 spellings of America/New_York, each its own mix of capitals. */
+        const spellings = Array.from({ length: 40 }, (_, n) =>
+            [...'america/new_york'].map((letter, i) => (i < 6 && (n >> i) & 1 ? letter.toUpperCase() : letter)).join(''),
+        );
+        const made = vi.spyOn(Intl, 'DateTimeFormat');
+        let first: number;
+        let last: number;
+
+        try {
+            spellings.forEach((zone) => fresh.formatClockTime(moment, zone));
+            made.mockClear();
+            fresh.formatClockTime(moment, spellings[39]);
+            last = made.mock.calls.length;
+            fresh.formatClockTime(moment, spellings[0]);
+            first = made.mock.calls.length - last;
+        } finally {
+            made.mockRestore();
+        }
+
+        expect(new Set(spellings).size).toBe(40);
+        expect([last, first]).toEqual([0, 1]);
     });
 });
 

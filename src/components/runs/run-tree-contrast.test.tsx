@@ -190,22 +190,26 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
     });
 
     /*
-     | A card's own buttons, its fold and its status, take the card's focus
-     | outline. In Tailwind 4, outline-none sets the outline's style to none,
-     | and outline-2 then reads that style, so a button that hides its
-     | outline at rest gives it a style again on focus, or none is drawn.
+     | A card's own buttons, its fold, its status, and Stop or Retry, take
+     | the card's focus outline. In Tailwind 4, outline-none sets the
+     | outline's style to none, and outline-2 then reads that style, so a
+     | button that hides its outline at rest gives it a style again on
+     | focus, or none is drawn.
      */
-    it('outlines a focused fold or status button at 3:1 or more, with a style to draw it in', () => {
+    it('outlines a focused fold, status, Stop or Retry button at 3:1 or more, with a style to draw it in', () => {
         const run = node('run', 'running', {
             children: [
                 node('gate', 'needs-person', { reason: 'Ship it?' }),
                 node('build', 'failed', { children: [node('write', 'failed')] }),
+                node('halt', 'stopped'),
             ],
         });
 
         render(<RunTree run={run} now={T0} onAnswer={() => undefined} onSteer={() => undefined} />);
 
-        const buttons = [...document.querySelectorAll<HTMLElement>('[data-part="fold"], [data-part="reason"]')];
+        const buttons = [
+            ...document.querySelectorAll<HTMLElement>('[data-part="fold"], [data-part="reason"], [data-part="steer"] button'),
+        ];
         const faults = buttons.flatMap((button) => {
             const classes = [...button.classList];
             const focus = classes.filter((name) => name.startsWith('focus-visible:')).map((name) => name.slice('focus-visible:'.length));
@@ -221,8 +225,12 @@ describe.each(['light', 'dark'] as const)('RunTree’s lines in %s', (mode) => {
             ].filter((fault): fault is string => fault !== null);
         });
 
-        /* The run's and build's folds, and the gate's, build's and write's statuses. */
-        expect(buttons.length).toBe(5);
+        /*
+         | The run's and build's folds; the gate's, build's and write's
+         | statuses; Stop on the run and the gate; Retry on build, write and
+         | halt.
+         */
+        expect(buttons.length).toBe(10);
         expect(faults).toEqual([]);
     });
 

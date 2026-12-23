@@ -123,18 +123,20 @@ import { data } from '@/routes/grids/users';
 
 const body = { page: 1, per_page: 25, ...filters.toPayload(), ...sorts.toPayload() };
 const { status, response, refetch } = useVisualizationData<GridDataResponse>(data.url(), body);
-// response.data holds the rows, keyed by field: row.column_Name
+const rows = response?.data ?? []; // response is null until the first success; row.column_Name
 ```
 
 - `useVisualizationData` posts through the host's `UiAdapter`, so the request goes out the way
-  the app sends its others: an Inertia app's adapter sends the XSRF token and asks for JSON. A 422
-  or a 423 comes back as an outcome, not an exception. It posts again when the body's contents or
-  the url change, and keeps the last response on screen while the next one loads.
+  the app sends its others: an Inertia app's adapter sends the XSRF token and asks for JSON. A
+  failed request is a `status`, never an exception. It posts again when the body's contents or the url change, and keeps the last
+  successful response on screen while the next one loads and after one fails.
 - `status` is `loading`, `ready`, `failed` or `locked`. `locked` is a 423: the endpoint needs the
-  person to confirm their password first.
-- For a single request outside this cycle, such as an export, call `request(route, body)` on the
-  adapter from `useUiAdapter()`. It answers `ok`, `invalid` (a 422, with the messages), `locked`
-  or `failed`, and never throws.
+  person to confirm their password first. Every other failure, a 422 included, is `failed`, and
+  the hook drops the server's validation messages: it cannot tell you which filter was wrong.
+- Only `request(route, body)` on the adapter from `useUiAdapter()` gives you the messages. It
+  answers `ok`, `invalid` (a 422, with the messages), `locked` or `failed`, and never throws. Use
+  it for a request whose 422 you must show, and for a single request outside the hook's cycle,
+  such as an export.
 - Do not call `fetch` yourself. A web route refuses a POST without the XSRF token (419), and
   without `Accept: application/json` a validation failure is a redirect, not a 422.
 
