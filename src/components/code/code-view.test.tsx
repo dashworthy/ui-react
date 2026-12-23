@@ -555,13 +555,48 @@ describe('CodeView and what a text can hide', () => {
         expect(took).toBeLessThan(5000);
     });
 
+    it('shows a line\'s errors first, then its warnings and notes, so an error after 100 notes is drawn, and names what the row past them counts', () => {
+        const notes = Array.from({ length: 100 }, (_, index) => ({ line: 2, severity: 'info' as const, message: `style hint ${index}` }));
+        const markers = [...notes, { line: 2, severity: 'error' as const, message: 'auto_approve skips the human review' }, { line: 2, severity: 'warning' as const, message: 'timeout is 0' }];
+        const { container } = render(<CodeView code={FLOW} label="flow" markers={markers} />);
+        const kinds = [...container.querySelectorAll('tr[data-marker]')].map((row) => row.getAttribute('data-marker'));
+
+        expect(screen.getByText('auto_approve skips the human review')).toBeVisible();
+        expect(kinds).toEqual(['error', 'warning', ...Array<string>(98).fill('info'), 'more']);
+        expect(rows().filter((row) => row.startsWith('marker|')).slice(0, 3)).toEqual([
+            'marker|Error: auto_approve skips the human review',
+            'marker|Warning: timeout is 0',
+            'marker|Note: style hint 0',
+        ]);
+        expect(rows().at(-3)).toBe('marker|2 more messages on line 2: 2 notes');
+    });
+
+    it('names what the row past 100 messages counts, outside the code and in a view with no lines', () => {
+        const markers = [
+            ...Array.from({ length: 100 }, (_, index) => ({ line: 99, severity: 'warning' as const, message: `late ${index}` })),
+            { line: 99, severity: 'error' as const, message: 'auto_approve skips the human review' },
+            { line: 99, severity: 'info' as const, message: 'note' },
+            { line: 99, severity: 'warning' as const, message: 'one more warning' },
+        ];
+        const { unmount } = render(<CodeView code={FLOW} label="flow" markers={markers} />);
+
+        expect(screen.getByText(/auto_approve skips the human review/)).toBeVisible();
+        expect(rows().at(-1)).toBe('marker|3 more messages outside the code: 2 warnings, 1 note');
+        unmount();
+
+        render(<CodeView code="" label="flow" markers={markers} />);
+
+        expect(screen.getByText(/auto_approve skips the human review/)).toBeVisible();
+        expect(screen.getByText('3 more messages: 2 warnings, 1 note')).toBeVisible();
+    });
+
     it('shows 100 of 40,000 messages on one line, then says how many more, in linear time', () => {
         const markers = Array.from({ length: 40_000 }, (_, index) => ({ line: 1, severity: 'error' as const, message: `bad key ${index}` }));
         let container!: HTMLElement;
         const took = cpu(() => ({ container } = render(<CodeView code={FLOW} label="flow" markers={markers} />)));
 
         expect(container.querySelectorAll('tr[data-marker]')).toHaveLength(101);
-        expect(rows()[101]).toBe('marker|39,900 more messages on line 1');
+        expect(rows()[101]).toBe('marker|39,900 more messages on line 1: 39,900 errors');
         expect(container.querySelectorAll('*').length).toBeLessThan(1500);
         expect(took).toBeLessThan(5000);
     });

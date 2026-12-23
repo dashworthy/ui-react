@@ -263,8 +263,10 @@ import { CodeView } from '@dashworthy/ui-react/code';
 - A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A line
   that is not a whole number counts as the whole number below it (2.7 is line 2). A marker outside
   the code, before line 1 or past the last line, is shown after the last line, on its own, with the
-  line it points to, such as "Line 40 (past the end)". At most 100 messages show under one line,
-  then one row counts the rest.
+  line it points to, such as "Line 40 (past the end)". A line's messages show errors first, then
+  warnings, then notes, each in the order given. At most 100 show under one line, then one row
+  counts the rest and names their severities, such as "3 more messages on line 4: 1 error, 2
+  notes", so a note can never push an error out of view.
 - `copyable` (default `true`) shows Copy. The button shows "Copied" or "Couldn't copy", and a
   screen reader hears which. When the clipboard refuses the code, a read-only box under the header
   holds the real code, selected, to copy by hand.

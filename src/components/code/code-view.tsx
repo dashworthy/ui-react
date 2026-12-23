@@ -44,6 +44,31 @@ const SEVERITY_ORDER: CodeMarkerSeverity[] = ['error', 'warning', 'info'];
 /** At most this many messages show under one line (or after the code); one more row counts the rest. */
 export const MAX_MESSAGES_PER_LINE = 100;
 
+const SEVERITY_RANK: Record<CodeMarkerSeverity, number> = { error: 0, warning: 1, info: 2 };
+
+/** A line's messages, errors first, then warnings, then notes, each in the order given: the cap then cuts the least severe. */
+const bySeverity = (markers: CodeMarker[]) => [...markers].sort((a, b) => (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3));
+
+/** The messages past the cap, by severity: "1 error, 2 notes". */
+function severities(markers: CodeMarker[]): string {
+    const words: Record<CodeMarkerSeverity, [string, string]> = { error: ['error', 'errors'], warning: ['warning', 'warnings'], info: ['note', 'notes'] };
+
+    return SEVERITY_ORDER.map((level) => {
+        const count = markers.filter((marker) => marker.severity === level).length;
+
+        return count > 0 ? `${count.toLocaleString('en-US')} ${words[level][count === 1 ? 0 : 1]}` : '';
+    })
+        .filter(Boolean)
+        .join(', ');
+}
+
+/** What the row past the cap says: "2 more messages on line 4: 1 error, 1 note". */
+function moreMessages(hidden: CodeMarker[], where?: string): string {
+    const count = `${hidden.length.toLocaleString('en-US')} more ${hidden.length === 1 ? 'message' : 'messages'}`;
+
+    return `${where ? `${count} ${where}` : count}: ${severities(hidden)}`;
+}
+
 const SEVERITY: Record<CodeMarkerSeverity, { word: string; Icon: typeof CircleX; className: string }> = {
     // The bar, not the faint tint, is what sets a message apart from the panel: 3:1 or more in both themes.
     error: { word: 'Error', Icon: CircleX, className: 'border-code-marker-error bg-code-marker-error/10' },
@@ -85,29 +110,29 @@ function MarkerRow({ marker, place, wrap }: { marker: CodeMarker; place?: string
     );
 }
 
-/** The row that stands for the messages past MAX_MESSAGES_PER_LINE on one line, or after the code. */
-function MoreMessagesRow({ count, where }: { count: number; where: string }) {
+/** The row that stands for the messages past MAX_MESSAGES_PER_LINE on one line, or after the code, and names their severities. */
+function MoreMessagesRow({ hidden, where }: { hidden: CodeMarker[]; where: string }) {
     return (
         <tr data-marker="more" className="select-none">
             <td />
-            <td className="py-1 pr-4 font-sans text-code-line-number">
-                {count.toLocaleString('en-US')} more messages {where}
-            </td>
+            <td className="py-1 pr-4 font-sans text-code-line-number">{moreMessages(hidden, where)}</td>
         </tr>
     );
 }
 
 /**
- * A line's messages as rows, at most MAX_MESSAGES_PER_LINE of them, then one row that counts the
- * rest. Messages outside the code say where they point, so none reads as one on the last line.
+ * A line's messages as rows, errors first, at most MAX_MESSAGES_PER_LINE of them, then one row
+ * that counts the rest by severity. Messages outside the code say where they point, so none reads
+ * as one on the last line.
  */
 function markerRows(markers: CodeMarker[], wrap: boolean, where: string, key: string, outside = false) {
-    const rows = markers
+    const sorted = bySeverity(markers);
+    const rows = sorted
         .slice(0, MAX_MESSAGES_PER_LINE)
         .map((marker, index) => <MarkerRow key={`${key}-${index}`} marker={marker} place={outside ? placeOutside(marker) : undefined} wrap={wrap} />);
 
-    if (markers.length > MAX_MESSAGES_PER_LINE) {
-        rows.push(<MoreMessagesRow key={`${key}-more`} count={markers.length - MAX_MESSAGES_PER_LINE} where={where} />);
+    if (sorted.length > MAX_MESSAGES_PER_LINE) {
+        rows.push(<MoreMessagesRow key={`${key}-more`} hidden={sorted.slice(MAX_MESSAGES_PER_LINE)} where={where} />);
     }
 
     return rows;
@@ -293,11 +318,13 @@ export function CodeView({
                 {lines.length === 0 ? (
                     <div className="px-3 py-2">
                         <p className="text-code-line-number">No lines.</p>
-                        {(markers ?? []).slice(0, MAX_MESSAGES_PER_LINE).map((marker, index) => (
-                            <MarkerNote key={index} marker={marker} className="mt-1" />
-                        ))}
+                        {bySeverity(markers ?? [])
+                            .slice(0, MAX_MESSAGES_PER_LINE)
+                            .map((marker, index) => (
+                                <MarkerNote key={index} marker={marker} className="mt-1" />
+                            ))}
                         {(markers?.length ?? 0) > MAX_MESSAGES_PER_LINE && (
-                            <p className="mt-1 font-sans text-code-line-number">{(markers!.length - MAX_MESSAGES_PER_LINE).toLocaleString('en-US')} more messages</p>
+                            <p className="mt-1 font-sans text-code-line-number">{moreMessages(bySeverity(markers!).slice(MAX_MESSAGES_PER_LINE))}</p>
                         )}
                     </div>
                 ) : (
