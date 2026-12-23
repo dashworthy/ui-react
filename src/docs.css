@@ -6,82 +6,96 @@
  *   @import '@dashworthy/ui-react/theme.css';
  *   @import '@dashworthy/ui-react/docs.css';
  *
- * Then give an article `prose docs-prose`. The docs components mark
- * themselves `not-prose`, and turn the styles back on for content they hold,
- * such as a step's code block.
+ * Then give an article `prose docs-prose`.
+ *
+ * Nothing turns the article styles back on inside `not-prose`: every rule,
+ * Typography's and these, skips a not-prose element and all it holds. So a
+ * component that holds article content, such as a step whose body is text
+ * and code, keeps `not-prose` off its container, resets its own list and
+ * padding with utilities, and puts `not-prose` only on the parts that must
+ * not get article styles, such as its marker or a terminal.
+ *
+ * docs-prose is a utility, in the utilities layer like .prose. Tailwind
+ * sorts utilities by the first CSS property in which they differ, in its
+ * property order, so docs-prose comes after .prose, which it overrides, and
+ * before a writer's own classes, such as mt-0 on a heading, which win. That
+ * holds while margin-top is the first property both set: write margins as
+ * mt-* and mb-*, not my-*. docs-css.test.ts checks the order. No rule
+ * reaches into a not-prose element.
  */
 
 @plugin '@tailwindcss/typography';
 
-.docs-prose {
+@utility docs-prose {
     --tw-prose-body: var(--docs-body);
     --tw-prose-headings: var(--docs-ink);
     --tw-prose-lead: var(--docs-body);
     --tw-prose-links: var(--docs-accent);
     --tw-prose-bold: var(--docs-ink);
-    --tw-prose-counters: #8898aa;
+    --tw-prose-counters: #64748b;
     --tw-prose-bullets: #c1c9d2;
     --tw-prose-hr: var(--docs-line);
     --tw-prose-quotes: var(--docs-ink);
     --tw-prose-quote-borders: var(--docs-accent);
-    --tw-prose-captions: #8898aa;
+    --tw-prose-captions: #64748b;
     --tw-prose-code: var(--docs-ink);
     --tw-prose-th-borders: var(--docs-line);
     --tw-prose-td-borders: #eef2f7;
-}
 
-.docs-prose :where(h2) {
-    @apply mt-12 mb-4 scroll-mt-24 font-docs-heading text-[26px] font-medium tracking-[-0.025em];
-}
+    & :where(h2):not(:where(.not-prose, .not-prose *)) {
+        @apply mt-12 mb-4 scroll-mt-24 font-docs-heading text-[26px] font-medium tracking-[-0.025em];
+    }
 
-.docs-prose :where(h3) {
-    @apply mt-8 mb-3 scroll-mt-24 font-docs-heading text-lg font-medium tracking-[-0.015em];
-}
+    & :where(h3):not(:where(.not-prose, .not-prose *)) {
+        @apply mt-8 mb-3 scroll-mt-24 font-docs-heading text-lg font-medium tracking-[-0.015em];
+    }
 
-.docs-prose :where(a) {
-    @apply font-medium no-underline hover:underline;
-}
+    /* Underlined at all times: the accent alone is too close to the body text to mark a link. */
+    & :where(a):not(:where(.not-prose, .not-prose *)) {
+        @apply font-medium underline decoration-docs-accent/40 underline-offset-2 hover:decoration-docs-accent;
+    }
 
-.docs-prose :where(:not(pre) > code) {
-    @apply rounded-[2px] bg-[#f1f2f4] px-[2px] py-[1px] font-mono text-[0.9em] font-normal text-docs-ink;
-}
+    & :where(:not(pre) > code):not(:where(.not-prose, .not-prose *)) {
+        @apply rounded-[2px] bg-[#f1f2f4] px-[2px] py-[1px] font-mono text-[0.9em] font-normal text-docs-ink;
+    }
 
-.docs-prose :where(td code, th code) {
-    @apply bg-transparent p-0;
-}
+    & :where(td code, th code):not(:where(.not-prose, .not-prose *)) {
+        @apply bg-transparent p-0;
+    }
 
-.docs-prose :where(a code) {
-    color: inherit;
-}
+    & :where(a code):not(:where(.not-prose, .not-prose *)) {
+        color: inherit;
+    }
 
-.docs-prose :where(:not(pre) > code)::before,
-.docs-prose :where(:not(pre) > code)::after {
-    content: none;
-}
+    & :where(:not(pre) > code):not(:where(.not-prose, .not-prose *))::before,
+    & :where(:not(pre) > code):not(:where(.not-prose, .not-prose *))::after {
+        content: none;
+    }
 
-.docs-prose :where(blockquote) {
-    @apply border-l-2 bg-white py-1 pr-4 font-normal not-italic;
-}
+    & :where(blockquote):not(:where(.not-prose, .not-prose *)) {
+        @apply border-l-2 bg-white py-1 pr-4 font-normal not-italic;
+    }
 
-.docs-prose :where(blockquote p)::before,
-.docs-prose :where(blockquote p)::after {
-    content: none;
-}
+    & :where(blockquote p):not(:where(.not-prose, .not-prose *))::before,
+    & :where(blockquote p):not(:where(.not-prose, .not-prose *))::after {
+        content: none;
+    }
 
-/* A table scrolls sideways inside its own frame: wrap it in div.table-wrap. */
-.docs-prose .table-wrap {
-    @apply my-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
-}
+    /* A table scrolls sideways inside its own frame: wrap it in div.table-wrap. */
+    & :where(.table-wrap):not(:where(.not-prose, .not-prose *)) {
+        @apply mt-6 mb-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
+    }
 
-.docs-prose .table-wrap table {
-    @apply my-0 text-sm;
-}
+    & :where(.table-wrap table):not(:where(.not-prose, .not-prose *)) {
+        @apply mt-0 mb-0 text-sm;
+    }
 
-.docs-prose .table-wrap th {
-    @apply bg-docs-surface px-4 py-2.5;
-}
+    & :where(.table-wrap th):not(:where(.not-prose, .not-prose *)) {
+        @apply bg-docs-surface px-4 py-2.5;
+    }
 
-.docs-prose .table-wrap td {
-    @apply px-4 py-2.5 align-top;
-    overflow-wrap: anywhere;
+    & :where(.table-wrap td):not(:where(.not-prose, .not-prose *)) {
+        @apply px-4 py-2.5 align-top;
+        overflow-wrap: anywhere;
+    }
 }

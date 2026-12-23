@@ -114,7 +114,7 @@ describe('the tutorial rail', () => {
         // Each step shows its number, and its title without it.
         expect(entry('1-write-the-flow')).toHaveTextContent('1Write the flow');
 
-        act(() => screen.getAllByRole('button', { name: 'Mark as done' })[0]!.click());
+        act(() => screen.getByRole('button', { name: 'Mark as done, step 1' }).click());
 
         expect(rail()).toHaveTextContent('1 of 2 steps done');
         expect(within(rail()).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
