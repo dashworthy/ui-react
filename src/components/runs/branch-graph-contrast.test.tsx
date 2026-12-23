@@ -93,12 +93,19 @@ const NOW = T0 + 60_000;
 describe.each(['light', 'dark'] as const)('BranchGraph in %s', (mode) => {
     const page = srgb(colorValue('background', mode)!);
     const onPage = (name: string) => ratio(laid(name, mode, page), page);
+    /** What an item is filled with: its own colour over the page, and a step's tint over that. */
+    const fillOf = (item: Element) => {
+        const base = laid(nameOf(item, 'bg', mode), mode, page);
+        const fill = item.querySelector('[data-part="fill"]');
+
+        return fill === null ? base : laid(nameOf(fill, 'bg', mode), mode, base);
+    };
 
     it('draws every line of every track at 3:1 or more, plain or strong', () => {
         const { container } = render(<BranchGraph run={run} now={NOW} selectedId="failed" />);
         const lines = [...container.querySelectorAll('[data-part$="-line"]')].filter((line) => line.getAttribute('data-part') !== 'grid-line');
 
-        expect(new Set(lines.map((line) => line.getAttribute('data-part')))).toEqual(new Set(['track-line', 'lead-line', 'fork-line', 'join-line']));
+        expect(new Set(lines.map((line) => line.getAttribute('data-part')))).toEqual(new Set(['track-line', 'fork-line', 'join-line']));
         expect(lines.some((line) => line.hasAttribute('data-strong'))).toBe(true);
 
         for (const line of lines) {
@@ -143,7 +150,7 @@ describe.each(['light', 'dark'] as const)('BranchGraph in %s', (mode) => {
 
         for (const edge of edges) {
             const owner = edge.closest('[data-item-id]')!;
-            const tint = laid(nameOf(owner, 'bg', mode), mode, page);
+            const tint = fillOf(owner);
 
             expect(ratio(laid(nameOf(edge, 'bg', mode), mode, tint), tint)).toBeGreaterThanOrEqual(AT_LEAST.line);
         }
@@ -153,7 +160,7 @@ describe.each(['light', 'dark'] as const)('BranchGraph in %s', (mode) => {
         const { container } = render(<BranchGraph run={run} now={NOW} />);
 
         for (const item of container.querySelectorAll('[data-item-id][data-drawn="true"]')) {
-            const fill = laid(nameOf(item, 'bg', mode), mode, page);
+            const fill = fillOf(item);
 
             expect(ratio(laid(nameOf(item, 'text', mode), mode, fill), fill)).toBeGreaterThanOrEqual(AT_LEAST.text);
         }

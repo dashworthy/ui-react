@@ -46,9 +46,9 @@ export type BranchItem = {
 };
 
 /**
- * A stretch of a lane: the run's own, or a branch's, from the moment its
- * fork began to the moment it joined back (its end), or to now while it is
- * live.
+ * A stretch of a lane: the run's own, or a branch's, from the moment the
+ * branch started, when it leaves its parent's lane, to the moment it joined
+ * back (its end), or to now while it is live.
  */
 export type BranchTrack = {
     index: number;
@@ -66,8 +66,6 @@ export type BranchTrack = {
     lane: number | null;
     /** What its owner's time is made of, with all under it. */
     parts: SpanParts;
-    /** When its fork began, in epoch milliseconds: where it leaves its parent's lane. Null for the run's. */
-    from: number | null;
 };
 
 /** A run laid out as lanes over time. */
@@ -93,9 +91,7 @@ const LANE_GAP_SHARE = 0.02;
 /** A stretch of a lane taken by a track, in epoch milliseconds; `hi` is infinite while it is live. */
 type Taken = { lo: number; hi: number };
 
-type Lane = { maxHi: number; taken: Taken[] };
-
-/** The stretch a track takes on its lane, from its fork to its end, or null when it has not started. */
+/** The stretch a track takes on its lane, from its start to its end, or null when it has not started. */
 function takenBy(track: BranchTrack): Taken | null {
     const span = spanAt(track.parts, Number.NEGATIVE_INFINITY);
 
@@ -103,14 +99,7 @@ function takenBy(track: BranchTrack): Taken | null {
         return null;
     }
 
-    return {
-        lo: track.from === null ? span.start : Math.min(track.from, span.start),
-        hi: track.parts.live ? Number.POSITIVE_INFINITY : (span.end ?? span.start),
-    };
-}
-
-function fits(lane: Lane, want: Taken, gap: number): boolean {
-    return want.lo > lane.maxHi + gap || lane.taken.every((taken) => want.lo > taken.hi + gap || want.hi + gap < taken.lo);
+    return { lo: span.start, hi: track.parts.live ? Number.POSITIVE_INFINITY : (span.end ?? span.start) };
 }
 
 function emptyExtent(): LanesExtent {
@@ -138,15 +127,14 @@ function addToExtent(extent: LanesExtent, node: RunNode): void {
 /**
  * A run laid out as lanes over time. The run is the first track, on lane 0.
  * Each child of a parallel stage (`parallel: true`) with children is a
- * branch: a track of its own, which leaves its parent's lane when the fork
- * begins and joins it again when the branch ends. A node with children
- * that run one after another is a group: a bracket over them on its own
- * track. A track takes the first lane below its parent's that is free from
- * its fork to its end (to now while live), and a fiftieth of the run's
- * time either side, so a lane is taken again once its branch has joined
- * and the graph is only as tall as the most branches at once; a fork's
- * branches take lanes in order, each below the one before. A branch that
- * has not started takes no lane. The first node of each id is kept, an id
+ * branch: a track of its own, which leaves its parent's lane when the
+ * branch starts and joins it again when the branch ends. A node with
+ * children that run one after another is a group: a bracket over them on
+ * its own track. A track takes the first lane below its parent's on which
+ * everything ended a fiftieth of the run's time before it starts, and holds
+ * it to its end (to now while live), so a lane is taken again once its
+ * branch has joined, and the graph is only as tall as the most branches at
+ * once. A branch that has not started takes no lane. The first node of each id is kept, an id
  * and its number being one; a later one is left out, with what is under
  * it, and named in `duplicates`.
  */
@@ -193,7 +181,6 @@ export function layoutBranches(root: RunNode): BranchLayout {
                 siblings: parent === null ? 1 : 0,
                 lane: null,
                 parts: entry.span,
-                from: parent === null ? null : parent.parts.start,
             });
         } else {
             track = parent.track;
@@ -229,8 +216,8 @@ export function layoutBranches(root: RunNode): BranchLayout {
         }
     }
 
-    const lanes = placeTracks(tracks, extent);
-    const bracketRows = lanes.map(() => 0);
+    const laneCount = placeTracks(tracks, extent);
+    const bracketRows: number[] = Array.from({ length: laneCount }, () => 0);
 
     for (const item of items) {
         const lane = tracks[item.track].lane;
@@ -240,28 +227,29 @@ export function layoutBranches(root: RunNode): BranchLayout {
         }
     }
 
-    return { items, byKey, tracks, laneCount: lanes.length, bracketRows, extent, counts: index.counts, duplicates };
+    return { items, byKey, tracks, laneCount, bracketRows, extent, counts: index.counts, duplicates };
 }
 
 /**
  * Gives each track its lane (see `layoutBranches`), in order, so a parent
- * has its lane before its branches look below it. A fork's next branch
- * looks from below the lane its last branch took, as those lanes are taken
- * from the fork's moment on: a fork of thousands of branches is laid out
- * in one pass down the lanes, not one per branch.
+ * has its lane before its branches look below it, and says how many lanes
+ * there are. A lane is free for a branch once everything on it ended a
+ * fiftieth of the run's time before the branch starts: the lanes keep only
+ * when each is next free, so a fork of thousands of branches is laid out in
+ * one quick pass down them for each branch.
  */
-function placeTracks(tracks: BranchTrack[], extent: LanesExtent): Lane[] {
-    const lanes: Lane[] = [];
+function placeTracks(tracks: BranchTrack[], extent: LanesExtent): number {
+    /* When each lane is next free: the end of the last stretch taken on it, infinite while that is live. */
+    const freeAt: number[] = [];
     const end = Math.max(extent.lastEnded, extent.lastLive);
     const gap = extent.first === Number.POSITIVE_INFINITY ? 1 : Math.max(1, (end - extent.first) * LANE_GAP_SHARE);
-    const lastOfFork = new Map<string, number>();
 
     for (const track of tracks) {
         const want = takenBy(track);
 
         if (track.parent === null) {
             track.lane = 0;
-            lanes[0] = { maxHi: want?.hi ?? Number.NEGATIVE_INFINITY, taken: want === null ? [] : [want] };
+            freeAt[0] = want?.hi ?? Number.NEGATIVE_INFINITY;
             continue;
         }
 
@@ -269,24 +257,17 @@ function placeTracks(tracks: BranchTrack[], extent: LanesExtent): Lane[] {
             continue;
         }
 
-        const parentLane = tracks[track.parent].lane ?? 0;
-        let lane = Math.max(parentLane, lastOfFork.get(track.fork!) ?? parentLane) + 1;
+        let lane = (tracks[track.parent].lane ?? 0) + 1;
 
-        while (lane < lanes.length && !fits(lanes[lane], want, gap)) {
+        while (lane < freeAt.length && !(want.lo > freeAt[lane] + gap)) {
             lane += 1;
         }
 
-        if (lane === lanes.length) {
-            lanes.push({ maxHi: Number.NEGATIVE_INFINITY, taken: [] });
-        }
-
-        lanes[lane].taken.push(want);
-        lanes[lane].maxHi = Math.max(lanes[lane].maxHi, want.hi);
+        freeAt[lane] = Math.max(freeAt[lane] ?? Number.NEGATIVE_INFINITY, want.hi);
         track.lane = lane;
-        lastOfFork.set(track.fork!, lane);
     }
 
-    return lanes;
+    return freeAt.length;
 }
 
 /**

@@ -82,6 +82,9 @@ const BRACKET_PX = 20;
 /** A live view leaves out an axis tick this near its right edge, where the Now label sits. */
 const NOW_LABEL_ROOM = 6;
 
+/** Half an axis label's width, in pixels: a label nearer an edge than this would be cut, and is left out (6% before the axis is measured). */
+const TICK_HALF = 34;
+
 /** The graph's grid and axis lines: 3:1 or more against the page in both themes, with a style of their own, so they draw in a shadow root. */
 const LINE = 'border-solid border-muted-foreground/80';
 
@@ -109,16 +112,21 @@ const PLACE_STYLE: CSSProperties = {
  | Whole class names, so Tailwind finds them in this file. Maps, not
  | objects: a status comes from a host's data, and one the library does not
  | know (a newer server's, or `__proto__`) finds none and is drawn plainly.
+ | A step's tint is laid on a fill inside it, over the page's colour, so the
+ | lines under the step do not show through a tint that lets light through.
  */
 const TINTS: ReadonlyMap<string, string> = new Map([
-    ['not-started', 'border-dashed bg-muted/40'],
+    ['not-started', 'bg-muted/40'],
     ['running', 'bg-info/10'],
     ['needs-person', 'bg-warning/20'],
     ['waiting', 'bg-muted'],
     ['done', 'bg-card'],
     ['failed', 'bg-destructive/10'],
-    ['stopped', 'border-dashed bg-muted/40'],
+    ['stopped', 'bg-muted/40'],
 ]);
+
+/* A step not started or stopped has a dashed edge. */
+const DASHED: ReadonlySet<string> = new Set(['not-started', 'stopped']);
 
 /* A live step's growing edge: 3:1 or more against its tint in both themes. Only live statuses grow. */
 const GROWING_EDGES: ReadonlyMap<string, string> = new Map([
@@ -274,11 +282,12 @@ function describeItem(
 type Axis = { step: number; ticks: number[] };
 
 /** The time axis over the lanes, for sighted people: each item says its own times in words. */
-function AxisRow({ timeWindow, axis, timeZone }: { timeWindow: LanesWindow; axis: Axis; timeZone?: string }) {
+function AxisRow({ timeWindow, axis, timeZone, width }: { timeWindow: LanesWindow; axis: Axis; timeZone?: string; width: number }) {
     const length = timeWindow.end - timeWindow.start;
+    const room = width > 0 ? Math.min(50, (TICK_HALF / width) * 100) : NOW_LABEL_ROOM;
     const shown = axis.ticks
         .map((tick) => ({ tick, left: ((tick - timeWindow.start) / length) * 100 }))
-        .filter(({ left }) => !timeWindow.live || left <= 100 - NOW_LABEL_ROOM);
+        .filter(({ left }) => left >= room && left <= 100 - (timeWindow.live ? Math.max(room, NOW_LABEL_ROOM) : room));
 
     return (
         <div data-slot="branch-graph-axis" aria-hidden="true" className={cn('relative h-6 border-b border-solid', LINE)}>
@@ -442,7 +451,12 @@ const Item = memo(function BranchGraphItem({
                     ? 'rounded-t-sm border-x-2 border-t-2 border-b-0 border-solid border-muted-foreground bg-background text-foreground'
                     : kind === 'fork'
                       ? cn('rounded-md border border-l-4 border-dashed border-muted-foreground bg-background text-foreground [border-left-style:solid]', statusAccentClass(node.status))
-                      : cn('rounded-md border border-l-4 border-solid border-r-muted-foreground text-card-foreground', statusAccentClass(node.status), tintOf(node.status), BLOCK_SHADOW),
+                      : cn(
+                            'rounded-md border border-l-4 border-solid border-r-muted-foreground bg-background text-card-foreground',
+                            statusAccentClass(node.status),
+                            DASHED.has(node.status) && 'border-dashed',
+                            BLOCK_SHADOW,
+                        ),
                 clippedStart && (group ? 'rounded-tl-none border-l-0' : 'rounded-l-none border-l-0'),
                 clippedEnd && (group ? 'rounded-tr-none border-r-0' : 'rounded-r-none'),
                 onSelect && 'cursor-pointer',
@@ -451,7 +465,8 @@ const Item = memo(function BranchGraphItem({
         >
             <div
                 title={`${isolate(plainText(name))}. ${description.title}`}
-                className={cn('flex h-full min-w-0 items-center', group ? 'gap-0.5 px-1' : 'gap-1 px-1.5')}
+                data-part={kind === 'step' ? 'fill' : undefined}
+                className={cn('flex h-full min-w-0 items-center', group ? 'gap-0.5 px-1' : 'gap-1 px-1.5', kind === 'step' && tintOf(node.status))}
             >
                 {clippedStart ? <ChevronLeftIcon aria-hidden="true" data-part="started-earlier" className="-ml-1 size-3.5 shrink-0" /> : null}
                 {kind === 'fork' ? <SplitIcon aria-hidden="true" data-part="fork-mark" className="size-3.5 shrink-0 rotate-90" /> : null}
@@ -469,10 +484,10 @@ const Item = memo(function BranchGraphItem({
     );
 });
 
-/** A line of a track: along its lane (`track`, `lead`), or across lanes where it forks or joins (`fork`, `join`). */
+/** A line of a track: along its lane (`track`), or across lanes where it forks or joins (`fork`, `join`). */
 type LineSpec = {
     key: string;
-    part: 'track-line' | 'lead-line' | 'fork-line' | 'join-line';
+    part: 'track-line' | 'fork-line' | 'join-line';
     /** The key of the node whose track it is. */
     track: string;
     /** Its start and end in seconds from the graph's origin; a line across lanes has one moment. */
@@ -485,9 +500,9 @@ type LineSpec = {
 };
 
 /**
- * A line of the graph: a track along its lane, a dashed lead from a fork to
- * a branch that started after it, or the fork and join lines that leave a
- * lane and come back to it. Placed by time as items are, and memoised on
+ * A line of the graph: a track along its lane, or the fork and join lines
+ * that leave a lane where a branch starts and come back to it where it
+ * ends. Placed by time as items are, and memoised on
  * its own values, so a tick draws again only the lines that grow into now.
  */
 const Line = memo(function BranchGraphLine({ part, track, from, to, top, height, strong }: Omit<LineSpec, 'key'>) {
@@ -506,7 +521,7 @@ const Line = memo(function BranchGraphLine({ part, track, from, to, top, height,
             className={cn(
                 'absolute',
                 across ? 'w-0 border-l-2 [translate:-1px_0]' : 'h-0 border-t-2 [translate:0_-1px]',
-                part === 'lead-line' ? 'border-dashed' : 'border-solid',
+                'border-solid',
                 strong ? 'z-[1] border-foreground' : 'border-muted-foreground',
             )}
         />
@@ -896,12 +911,8 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
 
             const parent = track.parent === null ? undefined : lanes.tops.get(tracks[track.parent].lane ?? -1);
 
-            if (track.from !== null && parent !== undefined) {
-                if (track.from < span.start) {
-                    add('lead-line', track.from, span.start, at.line);
-                }
-
-                add('fork-line', track.from, track.from, parent.line, at.line - parent.line);
+            if (parent !== undefined) {
+                add('fork-line', span.start, span.start, parent.line, at.line - parent.line);
 
                 if (!span.live && span.end !== null) {
                     add('join-line', span.end, span.end, parent.line, at.line - parent.line);
@@ -1038,8 +1049,8 @@ export function BranchGraph({ run, now: clock, onSelect, selectedId, label = 'Br
             {items.length === 0 ? <p className="text-sm text-muted-foreground">Nothing to draw yet.</p> : null}
             {items.length > 0 && !hasDrawn ? <p className="text-sm text-muted-foreground">Nothing has started yet.</p> : null}
             <div ref={scroller} data-slot="branch-graph-scroller" className="overflow-x-auto pb-2">
-                <div className="min-w-[36rem] pr-6">
-                    {timeWindow && axis && hasDrawn ? <AxisRow timeWindow={timeWindow} axis={axis} timeZone={zone} /> : null}
+                <div className={cn('pr-6', hasDrawn && 'min-w-[36rem]')}>
+                    {timeWindow && axis && hasDrawn ? <AxisRow timeWindow={timeWindow} axis={axis} timeZone={zone} width={width} /> : null}
                     <div
                         ref={body}
                         role="group"

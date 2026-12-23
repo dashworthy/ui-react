@@ -126,15 +126,12 @@ describe('BranchGraph layout', () => {
         expect(linesOf('unit', 'join-line')).toHaveLength(0);
     });
 
-    it('draws a dashed lead from the fork to a branch that started after it', () => {
+    it('forks a branch off its parent’s lane where the branch starts, inside its fork’s time', () => {
         render(<BranchGraph run={release()} now={T0} timeZone="UTC" />);
 
-        const [lead] = linesOf('preview', 'lead-line');
-
-        expect(lead.className).toContain('border-dashed');
-        expect(placeOf(lead).left).toBeCloseTo((320 / 420) * 100, 5);
-        expect(placeOf(lead).width).toBeCloseTo((5 / 420) * 100, 5);
-        expect(linesOf('unit', 'lead-line')).toHaveLength(0);
+        // The checks fork at -100 s; the preview starts 5 s into it.
+        expect(placeOf(linesOf('unit', 'fork-line')[0]).left).toBeCloseTo((320 / 420) * 100, 5);
+        expect(placeOf(linesOf('preview', 'fork-line')[0]).left).toBeCloseTo((325 / 420) * 100, 5);
     });
 
     it('draws a line along each track, from its start to its end, or to now while it is live', () => {
@@ -146,6 +143,26 @@ describe('BranchGraph layout', () => {
         expect(placeOf(trunk)).toEqual({ left: 0, width: 100 });
         expect(placeOf(unit).left).toBeCloseTo((320 / 420) * 100, 5);
         expect(placeOf(unit).left + placeOf(unit).width).toBeCloseTo(100, 5);
+    });
+
+    it('draws a step’s tint over the page’s colour, so the lines under it do not show through', () => {
+        render(<BranchGraph run={release()} now={T0} timeZone="UTC" />);
+
+        for (const id of ['links', 'unit', 'preview', 'plan']) {
+            expect(itemOf(id)).toHaveClass('bg-background');
+            expect(itemOf(id).querySelector('[data-part="fill"]')!.className).toMatch(/\bbg-(?:destructive\/10|info\/10|warning\/20|card)\b/);
+        }
+    });
+
+    it('writes no axis time where its label would be cut at either edge', () => {
+        // Two minutes on the minute: the axis has ticks at both ends.
+        render(<BranchGraph run={group('run', 'done', 0, 120, node('a', 'done', 0, 120))} now={T0 + 300 * SECOND} timeZone="UTC" />);
+
+        const lefts = [...document.querySelectorAll<HTMLElement>('[data-part="tick"]')].map((tick) => Number.parseFloat(tick.style.left));
+
+        expect(lefts.length).toBeGreaterThan(0);
+        // Before the graph is measured, a label keeps 6% of the width from each edge.
+        expect(lefts.every((left) => left >= 6 && left <= 94)).toBe(true);
     });
 
     it('lists a step not yet started for a screen reader, and does not draw it', () => {
@@ -527,7 +544,7 @@ describe('BranchGraph data', () => {
         render(<BranchGraph run={group('run', 'done', 0, 10, node('a', 'paused' as RunStatus, 0, 10))} now={T0} timeZone="UTC" />);
 
         expect(itemOf('a').querySelector('.sr-only')).toHaveTextContent('paused.');
-        expect(itemOf('a')).toHaveClass('bg-card');
+        expect(itemOf('a').querySelector('[data-part="fill"]')).toHaveClass('bg-card');
     });
 });
 

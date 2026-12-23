@@ -67,8 +67,6 @@ describe('layoutBranches', () => {
             ['lint', 0, 'verify', 0, 2, 1],
             ['tests', 0, 'verify', 1, 2, 2],
         ]);
-        expect(layout.tracks[1].from).toBe(T0 + 10 * SECOND);
-        expect(layout.tracks[2].from).toBe(T0 + 10 * SECOND);
         expect(itemOf(layout, 'tests')).toMatchObject({ kind: 'step', track: 2, depth: 0, parent: 'verify' });
         expect(layout.laneCount).toBe(3);
         expect(layout.bracketRows).toEqual([1, 0, 0]);
@@ -116,6 +114,15 @@ describe('layoutBranches', () => {
         );
 
         expect(['a', 'b', 'c'].map((key) => laneOf(layout, key))).toEqual([1, 2, 1]);
+    });
+
+    it('takes back a lane for a fan-out’s later items, each holding its lane from its own start', () => {
+        // Six items, two at a time: each pair starts once the pair before has ended.
+        const items = [0, 0, 30, 30, 60, 60].map((start, i) => node(`i${i}`, 'done', start, start + 20));
+        const layout = layoutBranches(fork('run', 'done', 0, 80, ...items));
+
+        expect(items.map((item) => laneOf(layout, item.id))).toEqual([1, 2, 1, 2, 1, 2]);
+        expect(layout.laneCount).toBe(3);
     });
 
     it('keeps a live branch’s lane to now, so a later fork does not take it', () => {

@@ -107,8 +107,8 @@ describe('BranchGraph on a tick of the clock', () => {
 
         render(<BranchGraph run={run} timeZone="UTC" />);
 
-        // The run's line; b's line, fork and join; c's lead, line and fork.
-        expect(calls.lines).toBe(7);
+        // The run's line; b's line, fork and join; c's line and fork.
+        expect(calls.lines).toBe(6);
 
         const before = calls.lines;
 
