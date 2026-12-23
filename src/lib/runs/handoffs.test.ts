@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOFF_LIGHT_MS, handoffKey, lightHandoffs, useHandoffArrivals } from './handoffs';
-import { indexRun } from './tree';
+import { FOLD_DEPTH, indexRun, pathBetween } from './tree';
 import type { RunHandoff, RunNode, RunStatus } from './types';
 
 const node = (id: string, extra: Partial<RunNode> = {}, status: RunStatus = 'done'): RunNode => ({
@@ -143,6 +143,93 @@ describe('lightHandoffs', () => {
         const lights = lightHandoffs(indexRun(tree()), []);
 
         expect(lights.cards.size + lights.drops.size + lights.stubs.size + lights.buses.size).toBe(0);
+    });
+});
+
+/*
+ | One update can hand work to every node of a deep run. Lighting climbs
+ | the index by depth, so a path costs its own length, and one update
+ | lights at most 100 handoffs, and the whole way only for a path no longer
+ | than FOLD_DEPTH: past that, a tree draws neither end with the other.
+ */
+describe('lightHandoffs on a run deep or wide', () => {
+    /** A chain `depth` nodes under its root, `n0`, each handed work by the node `giver` names. */
+    const chain = (depth: number, giver: (level: number) => string | undefined = () => undefined): RunNode => {
+        let current = node(`n${depth}`, { handoff: { from: giver(depth) } });
+
+        for (let level = depth - 1; level >= 0; level -= 1) {
+            current = node(`n${level}`, { handoff: level === 0 ? undefined : { from: giver(level) }, children: [current] });
+        }
+
+        return current;
+    };
+    const ids = (depth: number) => Array.from({ length: depth }, (_, i) => `n${i + 1}`);
+
+    /** Counts the index's lookups while `work` runs, and stops it past `most`. */
+    const lookups = (most: number, work: () => void): number => {
+        const get = Map.prototype.get;
+        let count = 0;
+        const guard = vi.spyOn(Map.prototype, 'get').mockImplementation(function (this: Map<unknown, unknown>, key) {
+            if (++count > most) {
+                throw new Error(`Over ${most} lookups`);
+            }
+
+            return get.call(this, key);
+        });
+
+        try {
+            work();
+        } finally {
+            guard.mockRestore();
+        }
+
+        return count;
+    };
+
+    it('climbs by depth, so each parent hands to its child in a step or two', () => {
+        const index = indexRun(chain(16_000));
+
+        expect(lookups(8 * 16_000, () => ids(16_000).forEach((id, i) => pathBetween(index, `n${i}`, id)))).toBeLessThanOrEqual(
+            8 * 16_000,
+        );
+        expect(pathBetween(index, 'n100', 'n101')).toEqual(['n100', 'n101']);
+    });
+
+    it.each([
+        ['each from its parent', (level: number) => `n${level - 1}`],
+        ['each from the root', () => 'n0'],
+    ])('lights every handoff of a chain 16,000 deep, %s, in time linear in its depth', (_case, giver) => {
+        const index = indexRun(chain(16_000, giver));
+
+        expect(lookups(8 * 16_000, () => lightHandoffs(index, ids(16_000)))).toBeLessThanOrEqual(8 * 16_000);
+
+        const started = performance.now();
+
+        lightHandoffs(index, ids(16_000));
+        expect(performance.now() - started).toBeLessThan(200);
+    });
+
+    it('lights at most the 100 most recent arrivals', () => {
+        const at = (i: number) => new Date(Date.UTC(2026, 11, 22, 14, 0, (i * 37) % 150)).toISOString();
+        const run = node('run', {
+            children: Array.from({ length: 150 }, (_, i) => node(`c${i}`, { handoff: { from: 'run', at: at(i) } })),
+        });
+        const lights = lightHandoffs(indexRun(run), run.children!.map((child) => child.id));
+        const latest = run.children!.filter((_, i) => (i * 37) % 150 >= 50).map((child) => child.id);
+
+        expect(lights.cards.size).toBe(100);
+        expect([...lights.cards].sort()).toEqual(latest.sort());
+    });
+
+    it('lights only the two end cards of a path longer than FOLD_DEPTH, and the whole way of one no longer', () => {
+        const run = (from: string) => chain(200, (level) => (level === 150 ? from : undefined));
+        const long = lightHandoffs(indexRun(run('n85')), ['n150']);
+        const near = lightHandoffs(indexRun(run('n86')), ['n150']);
+
+        expect([...long.cards].sort()).toEqual(['n150', 'n85']);
+        expect(long.drops.size + long.stubs.size + long.buses.size).toBe(0);
+        expect([...near.cards]).toEqual(['n150']);
+        expect(near.drops.size).toBe(FOLD_DEPTH);
     });
 });
 
