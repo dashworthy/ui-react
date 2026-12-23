@@ -28,7 +28,9 @@ type Story = StoryObj<typeof meta>;
  * A crew of four workers 12 minutes into a release, a lane each: the
  * planner hands the outline to the writer, the writer the draft to the
  * checker, whose failed links go back to the writer, and the reviewer's
- * sign-off grows into now, waiting on a person.
+ * sign-off grows into now, waiting on a person. With no onAnswer, as from
+ * a host that does not answer gates, the sign-off's decision shows what it
+ * asks and nothing to press.
  */
 export const Live: Story = {};
 
@@ -41,9 +43,6 @@ export const Live: Story = {};
 export const SeveralRuns: Story = {
     args: { lanes: projectLanes(now), windowMs: HALF_HOUR },
 };
-
-/** A waiting block carries its decision; with no onAnswer, as from a host that does not answer gates, it shows what it asks and nothing to press. */
-export const WaitingWithoutAnswers: Story = {};
 
 /** An app that answers: Approve and Reject show in the decision, and focus goes back to the block once pressed. */
 export const WaitingWithAnswers: Story = {
@@ -61,9 +60,10 @@ export const WaitingWithAnswers: Story = {
 /** The release published: every block ended, the window ends at the last of them, and nothing ticks. */
 export const Finished: Story = { args: { lanes: finishedCrewLanes(now) } };
 
-/** No lanes yet, and a lane with nothing in it yet. */
+/** No lanes yet. */
 export const Empty: Story = { args: { lanes: [] } };
 
+/** A lane with nothing in it yet. */
 export const LaneWithNothingYet: Story = {
     args: { lanes: [{ id: 'idle', name: 'Idle worker', caption: 'waiting for work', blocks: [] }] },
 };
@@ -74,11 +74,11 @@ export const ManyLanes: Story = { args: { lanes: manyLanes(now, 20), windowMs: H
 /** Names longer than their lane's column or their block are cut, and given whole in a tooltip. */
 export const LongNames: Story = { args: { lanes: longNameLanes(now) } };
 
-/** In a narrow box the lanes keep their width and scroll sideways. */
+/** In a narrow box, up to 24rem, the lanes keep their width and scroll sideways, opening at now, the lane names kept in view. */
 export const Narrow: Story = {
     decorators: [
         (Story) => (
-            <div className="w-96 rounded-lg border p-3">
+            <div className="w-full max-w-96 rounded-lg border p-3">
                 <Story />
             </div>
         ),
