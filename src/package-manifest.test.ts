@@ -44,6 +44,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the problems entry to its built files', () => {
+        expect(manifest.exports['./problems']).toEqual({
+            types: './dist/problems.d.ts',
+            import: './dist/problems.js',
+        });
+    });
+
     it('maps the run-tree entry to its built files', () => {
         expect(manifest.exports['./run-tree']).toEqual({
             types: './dist/run-tree.d.ts',

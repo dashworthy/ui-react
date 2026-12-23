@@ -1,12 +1,22 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as api from './docs';
 
 describe('the docs entry', () => {
+    it('names every export, so no module adds to it unseen', () => {
+        // `export * from` would make public whatever a module later exports, such as an internal helper.
+        expect(readFileSync(resolve(__dirname, 'docs.ts'), 'utf8')).not.toMatch(/^export \*/m);
+    });
+
     it('exports exactly the public values', () => {
         expect(Object.keys(api).sort()).toEqual(
             [
+                'Callout',
+                'CommandFilter',
                 'DocsLink',
                 'DocsRouterProvider',
+                'FieldTable',
                 'FigureFrame',
                 'OUTPUT_LEAD',
                 'OutputLine',
@@ -19,6 +29,8 @@ describe('the docs entry', () => {
                 'lineStyle',
                 'outputTokens',
                 'specLines',
+                'Step',
+                'Steps',
                 'useDocsRouter',
                 'useStored',
                 'writeStored',

@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { SAMPLE_PEOPLE } from '../../sample-people';
 import { useRetainedSelection } from './use-retained-selection';
 
 const page1 = [
@@ -45,7 +46,7 @@ describe('useRetainedSelection', () => {
             { initialProps: { rows: page1 } },
         );
         const refetched = [
-            { column_id: 1, column_name: 'Ada Lovelace' },
+            { column_id: 1, column_name: SAMPLE_PEOPLE[0] },
             page1[1],
         ];
 
