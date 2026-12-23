@@ -65,7 +65,7 @@ export function ToolbarIconButton({
                     aria-label={label}
                     className={cn(
                         destructive &&
-                            'text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:ring-destructive/20',
+                            'text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:[--button-ring:--alpha(var(--color-destructive)/20%)]',
                     )}
                     disabled={disabled}
                     onClick={onClick}
@@ -140,6 +140,8 @@ function ToolbarItemView({
 }
 
 type ToolbarProps = {
+    /** Free-form content rendered first in the start (left) group, before startItems, such as a search box. */
+    lead?: React.ReactNode;
     /** Config items rendered in the start (left) group. */
     startItems?: ToolbarItem[];
     /** Config items rendered in the end (right) group. */
@@ -152,6 +154,7 @@ type ToolbarProps = {
 };
 
 export function Toolbar({
+    lead,
     startItems = [],
     endItems = [],
     start,
@@ -170,6 +173,7 @@ export function Toolbar({
                     data-slot="toolbar-start"
                     className="flex min-w-0 flex-wrap items-center gap-2"
                 >
+                    {lead}
                     {startItems.map((item) => (
                         <ToolbarItemView
                             key={item.label}

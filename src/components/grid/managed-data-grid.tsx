@@ -5,8 +5,10 @@ import {
 } from '@tanstack/react-table';
 import type { ColumnDef, ColumnPinningState } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus, SlidersHorizontal } from 'lucide-react';
-import { SortOperator } from '../../headless';
+import { FilterOperator, SortOperator } from '../../headless';
 import {
+    createContext,
+    useContext,
     useEffect,
     useEffectEvent,
     useImperativeHandle,
@@ -33,10 +35,13 @@ import type {
     ColumnFilterSet,
     GridColumnSchema,
     GridPrimaryAction,
+    GridQuickFilter,
     GridRequestFilterSet,
     GridRow,
     GridSchema,
+    GridSearch,
     GridToolbarItem,
+    RowMenuItem,
 } from '../../lib/grid/types';
 import { useGridData } from '../../lib/grid/use-grid-data';
 import { useGridTableState } from '../../lib/grid/use-grid-table-state';
@@ -52,8 +57,13 @@ import {
     columnFilterIn,
     floatingValueIn,
     isFilteredElsewhere,
+    quickFilterChoice,
+    searchSetIndex,
+    searchTextIn,
     withColumnFilter,
     withFloatingValue,
+    withQuickFilter,
+    withSearchText,
 } from '../../lib/grid/filter-set-ownership';
 import { Button } from '../button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../sheet';
@@ -65,8 +75,16 @@ import type { FloatingRangeValue } from './floating-filter-sidebar';
 import { GridColumnsMenu } from './grid-columns-menu';
 import { GridFiltersToggle } from './grid-filters-toggle';
 import { GridPager } from './grid-pager';
+import { GridQuickFilterChips } from './grid-quick-filter';
+import { GridSearchInput } from './grid-search';
 import { GridSelectionCount } from './grid-selection-count';
-import { CELL_INSET, GridTableBody, SELECT_COLUMN_ID } from './grid-table-body';
+import { GridRowMenu } from './grid-row-menu';
+import {
+    CELL_INSET,
+    GridTableBody,
+    ROW_MENU_COLUMN_ID,
+    SELECT_COLUMN_ID,
+} from './grid-table-body';
 import { GridViewPicker } from './grid-view-picker';
 
 /**
@@ -146,7 +164,49 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     baseFilterSets?: GridRequestFilterSet[];
     /** Receives the grid's handle, to reload its rows and deselect rows (see `ManagedDataGridHandle`). */
     ref?: Ref<ManagedDataGridHandle>;
+    /**
+     * A quick search box, first on a page grid's toolbar. What is typed is
+     * one OR set in the grid's filter list, `contains` the text on each of
+     * `fields`, so a saved view keeps it and applying the view shows it
+     * again. An embedded grid has no toolbar, and so no search.
+     */
+    search?: GridSearch;
+    /**
+     * Chips on a page grid's toolbar, after the search, one pressed at a
+     * time, each setting `field`'s filter to its own (`null`, such as All,
+     * clears it). A chip's filter is the field's column set, the one its
+     * popover edits, so a saved view keeps it, and the chip pressed is the
+     * option whose filter that set is: none when the popover set another.
+     */
+    quickFilter?: GridQuickFilter;
+    /**
+     * The items of each row's ⋯ menu, in a last column pinned right, asked
+     * for when that row's menu opens. Each runs with the row. A click or a
+     * key in the menu never opens the row (`onRowClick`) or selects it.
+     */
+    rowActions?: (row: Row) => RowMenuItem<Row>[];
+    /**
+     * What a row's ⋯ button is named for, "Actions for <label>", such as the
+     * person's name. Without it, or when it gives no text or blank text, the
+     * row's key.
+     */
+    rowLabel?: (row: Row) => string;
 };
+
+/** The row menu's items and label, which its cells read: the columns stay the same while the page's functions change. */
+const RowMenuContext = createContext<{
+    items: (row: GridRow) => RowMenuItem<GridRow>[];
+    label: (row: GridRow) => string;
+} | null>(null);
+
+/** A row's ⋯ button, from the grid's row menu. */
+function RowMenuCell({ row }: { row: GridRow }) {
+    const menu = useContext(RowMenuContext);
+
+    return menu ? (
+        <GridRowMenu row={row} label={menu.label(row)} items={menu.items} />
+    ) : null;
+}
 
 const NO_BASE_FILTER_SETS: GridRequestFilterSet[] = [];
 
@@ -156,6 +216,7 @@ const DEFAULT_PAGE_SIZE = 50;
 function initialPinning(
     schema: GridSchema,
     isSelectable: boolean,
+    hasRowMenu: boolean,
 ): ColumnPinningState {
     return {
         left: [
@@ -164,9 +225,12 @@ function initialPinning(
                 .filter((c) => c.pin === 'left')
                 .map((c) => c.field),
         ],
-        right: schema.columns
-            .filter((c) => c.pin === 'right')
-            .map((c) => c.field),
+        right: [
+            ...schema.columns
+                .filter((c) => c.pin === 'right')
+                .map((c) => c.field),
+            ...(hasRowMenu ? [ROW_MENU_COLUMN_ID] : []),
+        ],
     };
 }
 
@@ -195,6 +259,10 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     selectable = false,
     views,
     ref,
+    search,
+    quickFilter: givenQuickFilter,
+    rowActions,
+    rowLabel,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -217,10 +285,47 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [baseFilterKey],
     );
 
+    // The search's fields, each once, in the page's order; none without a search, or on an embedded grid.
+    const searchKey = JSON.stringify(
+        isEmbedded || !search ? [] : [...new Set(search.fields)],
+    );
+    const searchFields = useMemo<string[]>(
+        () => JSON.parse(searchKey),
+        [searchKey],
+    );
+
+    const quickFilter = isEmbedded ? undefined : givenQuickFilter;
+    // The field and operators of the quick filter's chips, as one key: the page may hand a fresh but equal object each render.
+    const chipKey = JSON.stringify(
+        quickFilter
+            ? [
+                  quickFilter.field,
+                  quickFilter.options.flatMap((option) =>
+                      option.filter ? [option.filter.operator] : [],
+                  ),
+              ]
+            : null,
+    );
+
+    // The operators the page sends beyond a field's type, which a view applied keeps.
+    const addedOperators = useMemo(() => {
+        const added = new Map<string, FilterOperator[]>(
+            searchFields.map((field) => [field, [FilterOperator.Contains]]),
+        );
+        const chips = JSON.parse(chipKey) as [string, FilterOperator[]] | null;
+
+        if (chips) {
+            added.set(chips[0], [...(added.get(chips[0]) ?? []), ...chips[1]]);
+        }
+
+        return added;
+    }, [searchFields, chipKey]);
+
     const tableState = useGridTableState({
         schema: activeSchema,
         pageSize: pageSizeOfPage,
         baseFilterKey,
+        addedOperators,
     });
     const {
         sorting,
@@ -233,15 +338,22 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         page,
     } = tableState;
 
+    // The quick search's own set, which no column popover takes.
+    const searchIndex = searchSetIndex(filterSets, searchFields);
+
     // The column popovers and the floating sidebar each show the one set they own (see filter-set-ownership).
     const columnFilters = useMemo(
         () =>
             activeSchema.columns.flatMap((column) => {
-                const value = columnFilterIn(filterSets, column.field);
+                const value = columnFilterIn(
+                    filterSets,
+                    column.field,
+                    searchIndex,
+                );
 
                 return value ? [{ id: column.field, value }] : [];
             }),
-        [activeSchema, filterSets],
+        [activeSchema, filterSets, searchIndex],
     );
     const floatingValues = useMemo(
         () =>
@@ -255,8 +367,10 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [activeSchema, filterSets],
     );
 
-    const [columnPinning] = useState<ColumnPinningState>(() =>
-        initialPinning(activeSchema, isSelectable),
+    const hasRowMenu = rowActions !== undefined;
+    const columnPinning = useMemo(
+        () => initialPinning(activeSchema, isSelectable, hasRowMenu),
+        [activeSchema, isSelectable, hasRowMenu],
     );
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -339,9 +453,21 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     // Date and time cells are shown in the host's timezone.
     const { timezone } = useUiAdapter();
     const columns = useMemo<ColumnDef<GridRow>[]>(() => {
-        const columnDefs = schemaToColumnDefs(activeSchema, {
+        const schemaColumns = schemaToColumnDefs(activeSchema, {
             timeZone: timezone,
         });
+        const columnDefs: ColumnDef<GridRow>[] = hasRowMenu
+            ? [
+                  ...schemaColumns,
+                  {
+                      id: ROW_MENU_COLUMN_ID,
+                      enableSorting: false,
+                      enableHiding: false,
+                      header: () => <span className="sr-only">Actions</span>,
+                      cell: ({ row }) => <RowMenuCell row={row.original} />,
+                  },
+              ]
+            : schemaColumns;
 
         if (!isSelectable) {
             return columnDefs;
@@ -374,7 +500,25 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         };
 
         return [selectColumn, ...columnDefs];
-    }, [activeSchema, isSelectable, timezone]);
+    }, [activeSchema, isSelectable, timezone, hasRowMenu]);
+
+    const rowMenu = useMemo(
+        () =>
+            rowActions
+                ? {
+                      items: rowActions as (row: GridRow) => RowMenuItem<GridRow>[],
+                      // A label that is not text, or is blank, gives way to the row's key, so a host's bad value never throws.
+                      label: (row: GridRow) => {
+                          const given: unknown = rowLabel?.(row as Row);
+
+                          return typeof given === 'string' && given.trim() !== ''
+                              ? given
+                              : String(row[keyField] ?? '');
+                      },
+                  }
+                : null,
+        [rowActions, rowLabel, keyField],
+    );
 
     const table = useReactTable<GridRow>({
         data: rows,
@@ -406,9 +550,11 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                 [
                     ...activeSchema.columns.map((column) => column.field),
                     ...activeSchema.floating_filters.map((filter) => filter.field),
-                ].filter((field) => isFilteredElsewhere(filterSets, field)),
+                ].filter((field) =>
+                    isFilteredElsewhere(filterSets, field, searchIndex),
+                ),
             ),
-        [activeSchema, filterSets],
+        [activeSchema, filterSets, searchIndex],
     );
     const advancedCount = filterSets.length + sorting.length;
 
@@ -435,9 +581,50 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
             ),
         );
 
+    const searchBox =
+        search && searchFields.length > 0 ? (
+            <GridSearchInput
+                label={search.label}
+                placeholder={search.placeholder}
+                value={searchTextIn(filterSets, searchFields)}
+                onSearch={(text) =>
+                    setFilterSets((sets) =>
+                        withSearchText(sets, searchFields, text),
+                    )
+                }
+            />
+        ) : null;
+
+    const chips = quickFilter ? (
+        <GridQuickFilterChips
+            quickFilter={quickFilter}
+            pressed={quickFilterChoice(filterSets, quickFilter, searchIndex)}
+            onPick={(index) => {
+                const option = quickFilter.options[index];
+
+                setFilterSets((sets) =>
+                    withQuickFilter(
+                        sets,
+                        quickFilter.field,
+                        option.filter,
+                        searchSetIndex(sets, searchFields),
+                    ),
+                );
+            }}
+        />
+    ) : null;
+
     // Only a page has a toolbar row; an embedded grid builds none.
     const toolbar = isEmbedded ? null : (
         <Toolbar
+            lead={
+                searchBox || chips ? (
+                    <>
+                        {searchBox}
+                        {chips}
+                    </>
+                ) : undefined
+            }
             startItems={[
                 ...(primaryAction && primaryAction.visible !== false
                     ? [
@@ -613,6 +800,10 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                                                                                         .column
                                                                                         .id,
                                                                                     value,
+                                                                                    searchSetIndex(
+                                                                                        sets,
+                                                                                        searchFields,
+                                                                                    ),
                                                                                 ),
                                                                         )
                                                                     }
@@ -625,12 +816,14 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                                     </TableRow>
                                 ))}
                             </TableHeader>
-                            <GridTableBody
-                                table={table}
-                                status={bodyStatus}
-                                onRetry={() => void refetch()}
-                                onRowClick={onRowClick}
-                            />
+                            <RowMenuContext.Provider value={rowMenu}>
+                                <GridTableBody
+                                    table={table}
+                                    status={bodyStatus}
+                                    onRetry={() => void refetch()}
+                                    onRowClick={onRowClick}
+                                />
+                            </RowMenuContext.Provider>
                         </Table>
                     </div>
                 </div>

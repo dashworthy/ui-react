@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { tableStateOf, viewStateOf } from './datagrid-views';
 import type { DatagridView, GridViewState } from './datagrid-views';
 import type { GridSchema } from './types';
-import type { FilterSetPayload } from '../../headless';
+import type { FilterOperator, FilterSetPayload } from '../../headless';
 
 type Options = {
     schema: GridSchema;
@@ -11,6 +11,11 @@ type Options = {
     pageSize: number;
     /** The caller's base filter sets, serialized: part of the query. */
     baseFilterKey: string;
+    /**
+     * Operators the page sends on a field beyond its type's own (its quick
+     * search's and quick filter's), which a view applied keeps.
+     */
+    addedOperators?: ReadonlyMap<string, readonly FilterOperator[]>;
 };
 
 /**
@@ -29,6 +34,7 @@ export function useGridTableState({
     schema,
     pageSize,
     baseFilterKey,
+    addedOperators,
 }: Options) {
     const [opening] = useState(() => {
         const state = tableStateOf(schema, null, pageSize);
@@ -71,7 +77,7 @@ export function useGridTableState({
 
     /** Lays a view (null: the page's own setup) over the grid and answers the state it then shows. */
     const applyView = (view: DatagridView | null): GridViewState => {
-        const next = tableStateOf(schema, view, pageSize);
+        const next = tableStateOf(schema, view, pageSize, addedOperators);
 
         setSorting(next.sorting);
         setColumnVisibility(next.columnVisibility);

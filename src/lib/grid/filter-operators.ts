@@ -45,3 +45,15 @@ export function defaultOperatorFor(type: ColumnType): FilterOperator {
 
     return ops[0];
 }
+
+/**
+ * The operators an editor lists for a condition: its field's, and the
+ * condition's own when the field's type does not offer it (as a quick
+ * filter's `notIn` on a chip column), so the condition never shows blank.
+ */
+export function operatorsFor(
+    offered: readonly FilterOperator[],
+    current: FilterOperator | null | undefined,
+): FilterOperator[] {
+    return current && !offered.includes(current) ? [...offered, current] : [...offered];
+}

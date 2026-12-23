@@ -161,6 +161,7 @@ const LABELS = [
     'Accepted At', // chart-days.test.ts: a date range's field
     'Filter Name', // column-filter.test.tsx, managed-data-grid.advanced.test.tsx: a column's filter button
     'Filter Role', // managed-data-grid.advanced.test.tsx: a column's filter button
+    'Filter Status', // managed-data-grid.quick-filter.test.tsx: a column's filter button
     'Remove Name', // filter-sort-builder.test.tsx: a sort's remove button
     'Move Logins', // filter-sort-builder.test.tsx: a sort's move button
     'Match Any', // filter-set-editor.test.tsx: a filter set's match option
@@ -198,13 +199,13 @@ const LABELS = [
     'From Dec', // run-tree.test.tsx: a time's title, from a date in December
     'North America', // run-fixtures.ts: a region in a sample gate's question
     // The lanes' labels, each the lanes' own word and a sample stage's name
-    'Approve Sign', // lanes.test.tsx, lanes.stories.tsx: the Approve button of a stage named Sign-off
+    'Approve Sign', // lanes.test.tsx, lanes.stories.tsx, run-timeline.test.tsx, run-timeline-gates.test.tsx: the Approve button of a stage named Sign-off
     'Approving Sign', // lanes.stories.tsx: that button once pressed
-    'Reject Sign', // lanes.test.tsx: the Reject button of a stage named Sign-off
+    'Reject Sign', // lanes.test.tsx, run-timeline.test.tsx, run-timeline-gates.test.tsx: the Reject button of a stage named Sign-off
     // The handoff relay's labels, each the relay's own word and a sample step's name
     'Retry Collect', // handoff-relay.test.tsx: the Retry button of a step named Collect
     'Retry Publish', // handoff-relay.test.tsx: the Retry button of a step named Publish
-    'Retry Draft', // handoff-relay.test.tsx: the Retry button of a step named Draft
+    'Retry Draft', // handoff-relay.test.tsx, run-timeline.test.tsx: the Retry button of a step named Draft
     'Retry Agent', // handoff-relay.test.tsx: the Retry button of a step named Agent
     'Retry Build', // handoff-relay.test.tsx: the Retry button of a step named Build
     'Retrying Build', // handoff-relay.test.tsx: that button while its retry waits
@@ -218,6 +219,23 @@ const LABELS = [
     'Expand Verify', // timeline.test.tsx: the button that opens the rows of a group named Verify
     'New York', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
     'Lord Howe', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
+    // The run timeline's labels, each a button's word and a sample step's name, or a sample HTTP status ('Approve Sign',
+    // 'Reject Sign' and 'Retry Draft' are above)
+    'Approve Deploy', // run-timeline-gates.test.tsx: a gate's Approve on a step named Deploy
+    'Reject Deploy', // run-timeline-gates.test.tsx: a gate's Reject on a step named Deploy
+    'Approve Staging', // run-timeline-gates.test.tsx: a gate's Approve on a step named Staging
+    'Approve Production', // run-timeline-gates.test.tsx: a gate's Approve on a step named Production
+    'Approve Ship', // run-timeline.test.tsx, run-timeline-gates.test.tsx: a gate's Approve on a step named Ship
+    'Approve Late', // run-timeline-gates.test.tsx: a gate's Approve on a step named Late
+    'Approve Gate', // run-timeline-gates.test.tsx: a gate's Approve on a step named Gate
+    'Bad Gateway', // run-timeline.stories.tsx: the HTTP status in a sample load error
+    // The inbox's labels, each the inbox's own word and a sample run's name
+    'Approve Ship', // inbox.test.tsx, inbox.stories.tsx: the Approve button of a run named "Ship 4.2 to staging"
+    'Approving Ship', // inbox.test.tsx, inbox.stories.tsx: that button once pressed
+    'Reject Ship', // inbox.test.tsx: the Reject button of that run
+    'Retry Migrate', // inbox.test.tsx, inbox.stories.tsx: the Retry button of a run named "Migrate the billing tables"
+    'Retrying Migrate', // inbox.test.tsx, inbox.stories.tsx: that button while its retry waits
+    'Stopping Release', // inbox.test.tsx: the Stop button of a run named "Release notes for 4.2", once pressed
     // The crew's labels, each the crew's own word and a sample member's name
     'Retry Chart', // crew.test.tsx: the Retry button of a member named Chart
     'Retrying Chart', // crew.test.tsx: that button while its retry waits
