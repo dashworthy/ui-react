@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import { Button } from './button';
@@ -39,8 +40,47 @@ export const WithLimits: Story = {
     args: { minLength: 10, maxLength: 280, placeholder: 'What changed, and why publish it now?' },
 };
 
+/** As an Inertia host does: a refused send fills the errors bag, whose message shows in place of the dialog's own. */
 export const HostError: Story = {
-    args: { error: 'The reason may not be greater than 255 characters.' },
+    render: (args) => {
+        const [error, setError] = useState<string | null>(null);
+
+        return (
+            <ReasonDialog
+                {...args}
+                error={error}
+                onConfirm={() => {
+                    setError('The reason must be at least 20 characters.');
+
+                    return Promise.reject({ status: 422 });
+                }}
+            />
+        );
+    },
+    play: async () => {
+        const dialog = within(await within(document.body).findByRole('dialog'));
+
+        await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Too short');
+        await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
+        await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('at least 20 characters'));
+    },
+};
+
+const LONG_REASON = Array.from(
+    { length: 60 },
+    (_, index) => `Line ${index + 1} of a reason pasted from the incident notes.`,
+).join('\n');
+
+/** Sixty pasted lines: the field stops growing and scrolls, and the title and buttons stay on screen. */
+export const LongReason: Story = {
+    play: async () => {
+        const dialog = within(await within(document.body).findByRole('dialog'));
+        const field = dialog.getByRole('textbox', { name: 'Reason' });
+
+        await userEvent.click(field);
+        await userEvent.paste(LONG_REASON);
+        await expect(field).toHaveValue(LONG_REASON);
+    },
 };
 
 export const EmptyReason: Story = {

@@ -40,7 +40,14 @@ export const LONG_REASON_VERSIONS: VersionItem[] = [
     { number: 3, author: 'Chen Wei', savedAt: '2026-12-22T09:00:00Z', reason: 'Line one of the reason.\nLine two, after a break.\n\nA new paragraph.' },
 ];
 
-/** `count` versions, newest last, one a day back from the stories' now. */
+/** The newest version `manyVersions` makes, saved a day before the stories' now. */
+export const MANY_NEWEST = 50;
+
+/**
+ * Versions `from` to `from + count - 1`, newest last. Version n is saved
+ * `MANY_NEWEST + 1 - n` days before the stories' now, whichever call makes
+ * it, so the older versions a story loads later have earlier times.
+ */
 export function manyVersions(count: number, from = 1): VersionItem[] {
     return Array.from({ length: count }, (_, index) => {
         const number = from + index;
@@ -48,7 +55,7 @@ export function manyVersions(count: number, from = 1): VersionItem[] {
         return {
             number,
             author: ['Ann Okafor', 'Bo Lindqvist', 'Chen Wei'][number % 3],
-            savedAt: new Date(STORY_NOW.getTime() - (count + from - number) * 86_400_000).toISOString(),
+            savedAt: new Date(STORY_NOW.getTime() - (MANY_NEWEST + 1 - number) * 86_400_000).toISOString(),
             reason: `Change ${number} to the flow`,
             runCount: number % 4,
         };

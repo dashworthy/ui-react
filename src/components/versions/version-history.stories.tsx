@@ -7,6 +7,7 @@ import {
     FLOW_VERSIONS,
     LONG_REASON_VERSIONS,
     PROMPT_VERSIONS,
+    MANY_NEWEST,
     STORY_NOW,
     manyVersions,
 } from './version-fixtures';
@@ -59,7 +60,7 @@ export const LongReasons: Story = {
 /** Twenty versions, with more to load; each load adds ten older ones. */
 export const ManyVersions: Story = {
     render: (args) => {
-        const [versions, setVersions] = useState(() => manyVersions(20, 31));
+        const [versions, setVersions] = useState(() => manyVersions(20, MANY_NEWEST - 19));
 
         return (
             <VersionHistory
@@ -69,7 +70,7 @@ export const ManyVersions: Story = {
                 onView={fn()}
                 onPublish={fn(slow)}
                 onRollback={fn(slow)}
-                hasMore={versions.length < 50}
+                hasMore={versions.length < MANY_NEWEST}
                 onLoadMore={async () => {
                     await slow();
                     setVersions((current) => [...manyVersions(10, current[0].number - 10), ...current]);
@@ -102,6 +103,23 @@ export const PublishRefused: Story = {
         await userEvent.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Ready for the team');
         await userEvent.click(within(dialog).getByRole('button', { name: 'Publish version 5' }));
         await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('route to a stage'));
+    },
+};
+
+/** A load the host refuses: its message shows by the button, which stays to try again. */
+export const LoadMoreFails: Story = {
+    args: {
+        versions: FLOW_VERSIONS.slice(2),
+        published: 3,
+        hasMore: true,
+        onView: fn(),
+        onLoadMore: fn(() => Promise.reject(new Error('The server is busy. Try again in a minute.'))),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await userEvent.click(canvas.getByRole('button', { name: 'Load more versions' }));
+        await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('The server is busy'));
     },
 };
 
