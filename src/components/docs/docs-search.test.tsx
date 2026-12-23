@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -554,6 +554,147 @@ describe('in a shadow root', () => {
 
         expect(navigate).toHaveBeenCalledTimes(1);
         expect(shadow.querySelector('[role="dialog"]')).toBeNull();
+    });
+});
+
+/** Whether the element, or an element around it across shadow roots, is aria-hidden or inert. */
+function hiddenFromAssistiveTech(element: Element | null): boolean {
+    for (let node = element; node; node = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host ?? null)) {
+        if (node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('inert')) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+describe.each(['light', 'shadow'] as const)('the dialog as a modal, in the %s DOM', (where) => {
+    afterEach(() => {
+        cleanup();
+        document.body.replaceChildren();
+    });
+
+    /** The search beside a page with a link, in the document or in an open shadow root. */
+    function drawn() {
+        const tree = (
+            <DocsRouterProvider navigate={vi.fn()}>
+                <DocsSearch pages={pages} version="0.x" />
+                <main>
+                    <a href="/docs/0.x/runs">A link on the page</a>
+                </main>
+            </DocsRouterProvider>
+        );
+
+        if (where === 'light') {
+            return { root: document as Document | ShadowRoot, scope: render(tree).container };
+        }
+
+        const { shadow, mount } = inShadow();
+
+        render(tree, { container: mount });
+
+        return { root: shadow as Document | ShadowRoot, scope: mount };
+    }
+
+    /** Opens the search as `how` says, and gives its dialog, read where it opened: in the root the search is in. */
+    async function opened(how: 'click' | 'Enter' | '⌘K' = 'click') {
+        const user = userEvent.setup();
+        const { root, scope } = drawn();
+        const button = within(scope).getByRole('button', { name: /Search docs/ });
+
+        if (how === 'click') {
+            await user.click(button);
+        } else if (how === 'Enter') {
+            button.focus();
+            await user.keyboard('{Enter}');
+        } else {
+            within(scope).getByRole('link', { name: 'A link on the page' }).focus();
+            await user.keyboard('{Meta>}k{/Meta}');
+        }
+
+        const dialog = (root as ParentNode).querySelector<HTMLElement>('[role="dialog"]')!;
+
+        return { root, scope, user, button, dialog, box: within(dialog).getByRole('combobox'), close: within(dialog).getByRole('button', { name: 'Close' }) };
+    }
+
+    it.each(['click', 'Enter', '⌘K'] as const)('puts focus in the search box when it opens with a %s', async (how) => {
+        const { root, dialog, box } = await opened(how);
+
+        expect(dialog.getRootNode()).toBe(root);
+        expect(root.activeElement).toBe(box);
+    });
+
+    it('lets the reader type a query as soon as it opens', async () => {
+        const { user, box } = await opened('Enter');
+
+        await user.keyboard('runs');
+
+        expect(box).toHaveValue('runs');
+    });
+
+    it('keeps Tab in the dialog: Tab on Close goes to the search box, and Shift+Tab on the search box to Close', async () => {
+        const { root, box, close } = await opened();
+
+        close.focus();
+        fireEvent.keyDown(close, { key: 'Tab' });
+
+        expect(root.activeElement).toBe(box);
+
+        fireEvent.keyDown(box, { key: 'Tab', shiftKey: true });
+
+        expect(root.activeElement).toBe(close);
+    });
+
+    it('hides the rest of the page from assistive technology while it is open, and not once it closes', async () => {
+        const { scope, user, button, root } = await opened();
+        const page = within(scope).getByRole('main', { hidden: true });
+
+        expect(hiddenFromAssistiveTech(page)).toBe(true);
+
+        await user.keyboard('{Escape}');
+        await waitFor(() => expect(root.activeElement).toBe(button));
+
+        expect(hiddenFromAssistiveTech(page)).toBe(false);
+    });
+
+    /** A touch event at a height on the screen, with the one finger a browser reports; jsdom has no Touch. */
+    function touch(type: 'touchstart' | 'touchmove', clientY: number) {
+        const event = new Event(type, { bubbles: true, composed: true, cancelable: true });
+        const finger = [{ clientX: 0, clientY }];
+
+        Object.defineProperties(event, { touches: { value: finger }, changedTouches: { value: finger } });
+
+        return event;
+    }
+
+    it.each([
+        ['wheel', (item: Element) => {
+            const wheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, composed: true, cancelable: true });
+
+            item.dispatchEvent(wheel);
+
+            return wheel;
+        }],
+        ['touch swipe', (item: Element) => {
+            // A finger moving up the screen scrolls the list down.
+            item.dispatchEvent(touch('touchstart', 300));
+
+            const move = touch('touchmove', 200);
+
+            item.dispatchEvent(move);
+
+            return move;
+        }],
+    ])('lets a %s scroll a results list that overflows', async (_kind, scroll) => {
+        const { dialog } = await opened();
+        const list = dialog.querySelector<HTMLElement>('[cmdk-list]')!;
+
+        // jsdom has no layout: give the list the overflow a browser gives it, 3480px of results in 420px.
+        list.style.overflowY = 'auto';
+        Object.defineProperty(list, 'scrollHeight', { value: 3480, configurable: true });
+        Object.defineProperty(list, 'clientHeight', { value: 420, configurable: true });
+
+        expect(scroll(list.querySelector('[cmdk-item]')!).defaultPrevented).toBe(false);
     });
 });
 
