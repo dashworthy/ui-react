@@ -81,9 +81,13 @@ export function Connector({
     );
 }
 
-/** A connector's label: small mono, in brackets, on the figure's background. */
+/**
+ * A connector's label: small mono, in brackets, on the figure's background,
+ * centred on its point. The translate is an arbitrary property: Tailwind's
+ * -translate-x-1/2 reads --tw-translate-y, which a shadow root never sets.
+ */
 export const edgeLabel =
-    'absolute -translate-x-1/2 -translate-y-1/2 bg-docs-surface px-1 font-mono text-[10.5px] whitespace-nowrap text-docs-accent';
+    'absolute [translate:-50%_-50%] bg-docs-surface px-1 font-mono text-[10.5px] whitespace-nowrap text-docs-accent';
 
 /** A node's box classes, by kind. */
 export function nodeClasses(kind: NodeKind): string {
