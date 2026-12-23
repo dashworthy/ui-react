@@ -1,7 +1,7 @@
 import { UnfoldVertical } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
-import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
+import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-markers';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
 import type { DiffLine, FoldedRow, LineEnding, PairedRow, ShownRow, WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';

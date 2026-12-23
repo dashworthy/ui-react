@@ -12,8 +12,8 @@ import {
     markerSpoken,
     markerText,
     markerTitle,
-} from '../../lib/code/hidden-characters';
-import type { HiddenMarker, HiddenRun, KeyRanges } from '../../lib/code/hidden-characters';
+} from '../../lib/code/hidden-markers';
+import type { HiddenMarker, HiddenRun, KeyRanges } from '../../lib/code/hidden-markers';
 import { tokenizePlain } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken, CodeTokenKind } from '../../lib/code/tokens';
 import { tokenizeYaml } from '../../lib/code/yaml-tokens';

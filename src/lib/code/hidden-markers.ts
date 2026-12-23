@@ -1,18 +1,24 @@
+import { HIDDEN_CHARACTER, isHiddenAt } from '../hidden-characters';
+
 /**
- * Characters that change how text reads without showing themselves: bidirectional controls, which
- * can reorder what follows them (so a changed `run:` line can look like another); zero-width,
- * default-ignorable and control characters, which draw as nothing (tag characters can spell a
- * whole instruction that no one sees); a lone carriage return, which YAML reads as a line break;
- * the line and paragraph separators and NEL, where some YAML parsers break a line too; and spaces
- * other than the plain one, which look like it but are not one to YAML or a shell (so a `#` after
- * one does not start a comment). The code and diff views draw each as a labelled marker instead.
- *
- * The set comes from Unicode properties, not a list: every default-ignorable code point, control
- * character (except tab and line feed), line or paragraph separator, space separator other than
- * U+0020, and interlinear annotation character, and the Braille pattern blank, which draws as a
- * space. A carriage return counts only when no line feed follows it.
+ * The markers the code and diff views draw for characters that change how text reads without
+ * showing themselves, built on the shared rule in `src/lib/hidden-characters.ts`: what it marks
+ * (default-ignorable, bidirectional and control characters, with its rules for joiners and
+ * selectors in words and emoji), a code view marks too. A code view adds what suits code and not
+ * prose, here and not in the shared rule:
+ * - a lone carriage return, which YAML reads as a line break;
+ * - the line and paragraph separators, where some YAML parsers break a line too;
+ * - spaces other than the plain one, which look like it but are not one to YAML or a shell (so a
+ *   `#` after one does not start a comment), and the Braille pattern blank, which draws as a space;
+ * - the interlinear annotation characters;
+ * - runs of whitespace wide enough to push the rest of a line out of view;
+ * - every joiner inside a YAML key, anchor or alias.
+ * It also gives each marker a name, and spends the views' budgets of markers.
  */
-const CANDIDATES = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Zl}\p{Zp}\u{FFF9}-\u{FFFB}\u{2800}]|(?! )\p{Zs}/gu;
+const ADDED = /[\r\p{Zl}\p{Zp}\u{FFF9}-\u{FFFB}\u{2800}]|(?! )\p{Zs}/u;
+
+/** The characters a code view may mark: the shared rule's, then its own additions. */
+const CANDIDATES = new RegExp(`${HIDDEN_CHARACTER.source}|${ADDED.source}`, 'gu');
 
 /** A run of spaces and tabs at least this many columns wide, with text after it on its line, is drawn as one marker. */
 export const MIN_WHITESPACE_COLUMNS = 40;
@@ -36,40 +42,9 @@ const BLANK_MARK = '(?:(?!\\p{Default_Ignorable_Code_Point})\\p{M})';
  */
 const BLANKS = `[ \\t](?<![ \\t]${BLANK_MARK}*[ \\t])${BLANK_MARK}*(?:[ \\t]${BLANK_MARK}*){${Math.ceil(MIN_WHITESPACE_COLUMNS / TAB_SIZE) - 1},}(?=[^ \\t\\r\\n])(?!${BLANK_MARK})`;
 
-/** What the views draw as markers: the hidden characters, and runs of whitespace that may be wide enough. Blanks come first, as a tab is also a candidate. */
+/** What the views draw as markers: the hidden characters, and runs of whitespace that may be wide enough. Blanks come first. */
 const MARKED = new RegExp(`${BLANKS}|${CANDIDATES.source}`, 'gu');
-const EMOJI = /\p{Extended_Pictographic}/u;
-const EMOJI_MODIFIER = /\p{Emoji_Modifier}/u;
-const LETTER = /[\p{L}\p{M}]/u;
 const MARK = /\p{M}/u;
-const ARABIC = /\p{Script=Arabic}/u;
-const ARABIC_EXTENDED = /\p{Script_Extensions=Arabic}/u;
-const MALAYALAM = /\p{Script=Malayalam}/u;
-const KEYCAP_BASE = /[0-9#*]/;
-
-/**
- * The scripts whose words use a zero-width joiner or non-joiner to choose how letters join or form
- * conjuncts. A joiner is left alone only between two letters (or marks) of one of these scripts,
- * never next to Latin, Greek, Cyrillic or a common character such as a digit or punctuation.
- */
-const JOINING_SCRIPTS = [
-    'Arabic',
-    'Syriac',
-    'Nko',
-    'Mongolian',
-    'Devanagari',
-    'Bengali',
-    'Gurmukhi',
-    'Gujarati',
-    'Oriya',
-    'Tamil',
-    'Telugu',
-    'Kannada',
-    'Malayalam',
-    'Sinhala',
-    'Myanmar',
-    'Khmer',
-].map((script) => new RegExp(`\\p{Script=${script}}`, 'u'));
 
 const SPACE = 0x20;
 const TAB = 0x09;
@@ -77,10 +52,6 @@ const LINE_FEED = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const ZWNJ = 0x200c;
 const ZWJ = 0x200d;
-const VS15 = 0xfe0e;
-const VS16 = 0xfe0f;
-const KEYCAP = 0x20e3;
-const MALAYALAM_VIRAMA = 0x0d4d;
 const TAGS_START = 0xe0000;
 const TAGS_END = 0xe007f;
 
@@ -253,129 +224,22 @@ export function columnsAfter(text: string, column = 0): { column: number; widest
     return { column, widest };
 }
 const isTag = (code: number) => code >= TAGS_START && code <= TAGS_END;
-const test = (pattern: RegExp, code: number | undefined) => code !== undefined && pattern.test(String.fromCodePoint(code));
-
-/** The code point that ends just before `index`, or undefined at the start. */
-function codePointBefore(text: string, index: number): number | undefined {
-    if (index === 0) {
-        return undefined;
-    }
-
-    const low = text.charCodeAt(index - 1);
-
-    if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
-        const high = text.charCodeAt(index - 2);
-
-        if (high >= 0xd800 && high <= 0xdbff) {
-            return text.codePointAt(index - 2);
-        }
-    }
-
-    return low;
-}
-
-/** Whether `index` comes right after an emoji: a pictograph, with any skin tone or variation selector after it. */
-function afterEmoji(text: string, index: number): boolean {
-    let at = index;
-
-    for (let step = 0; step < 4; step++) {
-        const before = codePointBefore(text, at);
-
-        if (before === undefined) {
-            return false;
-        }
-
-        if (before === VS15 || before === VS16 || test(EMOJI_MODIFIER, before)) {
-            at -= before > 0xffff ? 2 : 1;
-            continue;
-        }
-
-        return test(EMOJI, before);
-    }
-
-    return false;
-}
-
-/** Whether two code points are letters or marks of one joining script. */
-function sameJoiningScript(before: number | undefined, after: number | undefined): boolean {
-    if (!test(LETTER, before) || !test(LETTER, after)) {
-        return false;
-    }
-
-    return JOINING_SCRIPTS.some((script) => test(script, before) && test(script, after));
-}
-
-/** Whether `index` comes right after an Arabic letter and one or more of its harakat (or other marks of the script, such as a hamza above). */
-function afterArabicHaraka(text: string, index: number): boolean {
-    let at = index;
-    let marks = 0;
-
-    for (let step = 0; step < 4; step++) {
-        const before = codePointBefore(text, at);
-
-        if (test(MARK, before) && test(ARABIC_EXTENDED, before)) {
-            marks++;
-            at -= before! > 0xffff ? 2 : 1;
-            continue;
-        }
-
-        return marks > 0 && test(LETTER, before) && test(ARABIC, before);
-    }
-
-    return false;
-}
-
 /**
- * Whether a candidate character at `index` is drawn as a marker. Joiners and variation selectors
- * that are part of an emoji, or of a word in a script that needs them, are left as they are; a
- * joiner inside a YAML key (`inKey`) never is, as a key is an identifier and a joiner changes it.
+ * Whether a candidate character at `index` is drawn as a marker. A lone CR is, and a CR before a line
+ * feed is not; a joiner inside a YAML key (`inKey`) always is, as a key is an identifier and a joiner
+ * changes it. Any other character of the shared rule is drawn as it decides (it leaves joiners and
+ * selectors in a word or an emoji alone), and the code view's other additions always are.
  */
 function isHidden(text: string, index: number, code: number, inKey: (index: number) => boolean): boolean {
-    if (code === TAB || code === LINE_FEED) {
-        return false;
-    }
-
     if (code === CARRIAGE_RETURN) {
         return text.charCodeAt(index + 1) !== LINE_FEED;
     }
 
-    if (code === ZWJ || code === ZWNJ) {
-        if (inKey(index)) {
-            return true;
-        }
-
-        const before = codePointBefore(text, index);
-        const after = text.codePointAt(index + 1);
-
-        if (sameJoiningScript(before, after)) {
-            return false;
-        }
-
-        // An old-style Malayalam chillu: a consonant, a virama and a joiner at the end of a word.
-        if (code === ZWJ && before === MALAYALAM_VIRAMA && test(MALAYALAM, codePointBefore(text, index - 1)) && !test(LETTER, after)) {
-            return false;
-        }
-
-        // A non-joiner after an Arabic letter and its haraka keeps the next letter from joining it.
-        if (code === ZWNJ && test(LETTER, after) && test(ARABIC, after) && afterArabicHaraka(text, index)) {
-            return false;
-        }
-
-        // A zero-width joiner between two emoji makes one emoji of them, such as a family.
-        return !(code === ZWJ && test(EMOJI, after) && afterEmoji(text, index));
+    if ((code === ZWJ || code === ZWNJ) && inKey(index)) {
+        return true;
     }
 
-    if (code === VS15 || code === VS16) {
-        const before = codePointBefore(text, index);
-
-        if (test(EMOJI, before)) {
-            return false;
-        }
-
-        return !(code === VS16 && test(KEYCAP_BASE, before) && text.codePointAt(index + 1) === KEYCAP);
-    }
-
-    return true;
+    return HIDDEN_CHARACTER.test(String.fromCodePoint(code)) ? isHiddenAt(text, index) : true;
 }
 
 /** The whole of the ASCII a run of tag characters spells. */

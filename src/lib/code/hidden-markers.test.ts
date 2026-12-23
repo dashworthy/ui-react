@@ -12,7 +12,8 @@ import {
     markerTitle,
     planMarkers,
     splitHidden,
-} from './hidden-characters';
+} from './hidden-markers';
+import { markHiddenCharacters } from '../hidden-characters';
 
 /** A text spelled in Unicode tag characters (U+E0020 to U+E007E), which draw as nothing. */
 const tags = (text: string) => [...text].map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)!)).join('');
@@ -470,5 +471,50 @@ describe('hidden characters: marks in whitespace, whole payloads past a budget, 
         const shown = splitHidden(separated).filter((part) => !part.marker).map((part) => part.text).join('');
         expect(shown).toContain('a: 1\nb: 2\nc: 3\nd: 4');
         expect(splitHidden(separated).find((part) => part.marker?.kind === 'more')!.marker).toEqual({ kind: 'more', count: 3 });
+    });
+});
+
+describe('hidden markers on the shared rule, with what a code view adds', () => {
+    // Texts with none of the code view's additions: there the views mark exactly what the shared rule marks.
+    const shared = [
+        'plain text',
+        're\u200Bview',
+        'a\u0001b\u007F',
+        'next\u0085line',
+        '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+        '\u{1F469}\u200D\u{1F4BB}',
+        '\u{1F44D}\u200Dx',
+        '\u2764\uFE0F and 1\uFE0F\u20E3',
+        'requires_appro\u200Cval',
+        '\u0D15\u0D4D\u200D \u0D35\u0D28\u0D4D\u0D28\u0D41',
+        // A Malayalam ZWJ after a virama on a mark, not a letter: the shared rule marks it.
+        '\u0D15\u0D02\u0D4D\u200D ',
+        // A ZWNJ after an Arabic letter with four harakat: the shared rule reads up to seven, and leaves it alone.
+        '\u0628\u064E\u0651\u064B\u0652\u200C\u0628',
+        // A ZWNJ before a tatweel, which is common to several scripts, is marked.
+        '\u0628\u064E\u200C\u0640',
+    ];
+
+    const escaped = (text: string) => text.replace(/[^\x20-\x7e]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    it.each(shared.map((text) => [escaped(text), text]))('marks what the shared rule marks in "%s"', (_, text) => {
+        expect(hasHiddenCharacters(text)).toBe(markHiddenCharacters(text) !== text);
+    });
+
+    it('marks a Malayalam joiner after a virama on a mark, and leaves a non-joiner after four harakat alone, as the shared rule decides', () => {
+        expect(firstHiddenMarker('\u0D15\u0D02\u0D4D\u200D ')).toEqual({ kind: 'character', code: 'U+200D', name: 'zero width joiner', count: 1 });
+        expect(hasHiddenCharacters('\u0628\u064E\u0651\u064B\u0652\u200C\u0628')).toBe(false);
+    });
+
+    it('adds what suits code and not prose: other spaces, line separators, annotation characters, the Braille blank, a lone CR, wide whitespace and joiners in keys', () => {
+        for (const text of ['a\u00A0#', 'Il est l\u00E0\u202F!', 'a: 1\u2028b: 2', 'a\u2029b', 'a\uFFF9b', 'a\u2800b', 'a: 1\rb: 2', `a${' '.repeat(40)}b`]) {
+            expect(markHiddenCharacters(text), text).toBe(text);
+            expect(hasHiddenCharacters(text), text).toBe(true);
+        }
+
+        const key = '\u092E\u0902\u200D\u091C\u0942\u0930\u0940';
+        expect(hasHiddenCharacters(key)).toBe(false);
+        expect(hasHiddenCharacters(key, [[0, key.length]])).toBe(true);
+        expect(hasHiddenCharacters('a\r\nb')).toBe(false);
     });
 });

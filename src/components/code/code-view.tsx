@@ -1,7 +1,7 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
-import { MAX_MARKERS_PER_TEXT, MAX_MARKERS_PER_VIEW, firstHiddenMarker, planMarkers } from '../../lib/code/hidden-characters';
+import { MAX_MARKERS_PER_TEXT, MAX_MARKERS_PER_VIEW, firstHiddenMarker, planMarkers } from '../../lib/code/hidden-markers';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
