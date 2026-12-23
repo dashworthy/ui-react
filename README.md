@@ -305,6 +305,12 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   Pressing the pressed chip goes back to that option. The chip pressed follows the field's filter:
   when the popover sets a filter no chip names, no chip is pressed. The chips are one Tab stop,
   and the arrow keys, Home and End move between them.
+- **`initialState.quickFilter`** names, by its label, the chip pressed when the grid opens, such
+  as `initialState={{ pageSize: 25, quickFilter: 'Active' }}`. It is the page's own setup: the
+  first request carries its filter, the person can still press All or another chip, the view
+  picker's Default goes back to it, and the grid opens with no unsaved changes. A saved view that
+  sets its own filters wins over it, `[]` included, which shows every row. A view whose filters
+  are null keeps it. A label no option bears, or an embedded grid, presses no chip.
 - A chip's filter that a text box cannot hold, such as `in [null]` or `notIn [null]`, goes through
   the column's popover and Advanced unchanged: each lists the chip's operator even when the
   column's type does not offer it, shows the value in words (`(none)` for null), and keeps it as
@@ -316,6 +322,12 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   `rowActions(row)` gives when it opens, and each item's `run` gets the row. A `destructive` item
   takes the destructive colour, set off by a separator. A click or a key in the menu never opens
   the row (`onRowClick`) or selects it.
+- A **`disabled`** item stays in its place, in muted words, and the arrow keys still reach it, as
+  a menu's disabled items do (`aria-disabled`). No click, Enter or Space runs it, and the menu
+  stays open. Its `disabledReason`, when given, shows in a tooltip beside it while the pointer
+  or the focus is on it, opened in the menu's root, and is the item's accessible description. A
+  click leaves the reason showing, and Escape closes the menu as on any item. The item's focus
+  outline is drawn at full strength, so it still meets 3:1.
 
 The search and the chip are filters in the grid's one list, so a saved view keeps them with the
 other filters, applying the view shows the text and presses the chip again, and changing either
@@ -354,6 +366,10 @@ your page's words and its add button. The grid adds no words of its own to it.
   slot back once the new rows arrive.
 - `baseFilterSets` do not count. They are the page's own scope, which the person cannot see or
   clear, so the slot's words are the page's to choose for that scope.
+- Nor does the chip pressed at start (`initialState.quickFilter`), which is the page's own setup:
+  under it the slot shows, and under any other chip "No results." does. A page that opens on a
+  chip words its slot for that chip, such as "No active workers", since the other chips may
+  still hold rows.
 - Loading, a failed request and a locked one keep their own states: skeleton rows, the failure
   with Retry, and the confirm prompt. The slot never shows before the rows have answered.
 - The slot fills one cell across every column, under the header. The pointer does not tint it,
@@ -372,6 +388,12 @@ your page's words and its add button. The grid adds no words of its own to it.
 | `chip` | A badge in the value's severity: `meta.severity[value]`, else `meta.default_severity`, else `secondary` |
 | `date`, `datetime`, `time` | Formatted, in the adapter's `timezone` for moments |
 | any, when null | An em dash |
+| any, when empty, with `meta.empty_text` | That text, muted, such as "No price" |
+
+A column's `meta.empty_text` is what its empty cells show: null, undefined or an empty string.
+The text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, striped, hovered
+or selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value such as 0 or false is not empty. Without `empty_text`, or with one that
+is blank or not text, a null cell shows the em dash, as before.
 
 Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
 `-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and

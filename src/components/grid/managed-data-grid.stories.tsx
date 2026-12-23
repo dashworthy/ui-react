@@ -527,6 +527,80 @@ export const RowMenuOpen: Story = {
     },
 };
 
+const ROLE_REASON = 'Only an owner can change a role';
+
+/** A member's items when changing the role is not this person's to do. */
+const memberActionsWithDisabled = (): RowMenuItem[] => [
+    { label: 'Send invite', icon: <Mail />, run: sendInvite },
+    { label: 'Change role', icon: <UserCog />, disabled: true, disabledReason: ROLE_REASON, run: changeRole },
+    { label: 'Remove', icon: <Trash2 />, destructive: true, run: removeMember },
+];
+
+/** A disabled item: in its place and reached by the keyboard, it runs nothing and says why in a tooltip. */
+export const RowMenuDisabledItem: Story = {
+    args: { ...membersArgs, rowActions: memberActionsWithDisabled },
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        await userEvent.click(await within(canvasElement).findByRole('button', { name: `Actions for ${NAMES[0]}` }));
+
+        const item = await within(document.body).findByRole('menuitem', { name: 'Change role' });
+
+        await userEvent.hover(item);
+        await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent(ROLE_REASON);
+        await expect(item).toHaveAttribute('aria-disabled', 'true');
+    },
+};
+
+/** A page that opens on its Admin chip: the first rows are the admins, and All shows the rest. */
+export const ChipPressedAtStart: Story = {
+    args: { ...membersArgs, initialState: { quickFilter: 'Admin' } },
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findByText(NAMES[0]);
+        await expect(within(canvas.getByRole('toolbar', { name: 'Role' })).getByRole('button', { name: 'Admin' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await expect(canvas.queryByText(NAMES[1])).not.toBeInTheDocument();
+    },
+};
+
+const PLANS_DATA_URL = '/grids/plans/data';
+
+/** Plans whose price is empty until it is set: the price column says so in muted words. */
+const plansSchema: GridSchema = {
+    visualization_key: 'grids.plans',
+    columns: [
+        { field: 'column_id', header: 'Id', type: 'number', pin: 'none', is_row_key: true, is_sortable: true, is_filterable: false, is_hidden: true, meta: {} },
+        { field: 'column_name', header: 'Plan', type: 'text', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: {} },
+        { field: 'column_price', header: 'Price', type: 'number', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: { empty_text: 'No price' } },
+        { field: 'column_seats', header: 'Seats', type: 'number', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: {} },
+    ],
+    floating_filters: [],
+    default_sorts: [],
+};
+
+const plans: GridRow[] = [
+    { column_id: 1, column_name: 'Starter', column_price: 0, column_seats: 3 },
+    { column_id: 2, column_name: 'Team', column_price: 24, column_seats: 25 },
+    { column_id: 3, column_name: 'Studio', column_price: null, column_seats: null },
+    { column_id: 4, column_name: 'Enterprise', column_price: null, column_seats: 500 },
+];
+
+/** A column's `meta.empty_text` in its empty cells; a column without one keeps the em dash, and 0 is a price. */
+export const EmptyCellText: Story = {
+    args: { schema: plansSchema, schemaUrl: undefined, dataUrl: PLANS_DATA_URL },
+    parameters: adapter({ [PLANS_DATA_URL]: pageOf(plans) }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(await canvas.findAllByText('No price')).toHaveLength(2);
+        await expect(canvas.getByText('—')).toBeInTheDocument();
+    },
+};
+
 /** A saved view applied: its search is back in the box and its chip is pressed. */
 export const SavedViewApplied: Story = {
     args: membersArgs,
