@@ -648,6 +648,11 @@ The filter reads each row's text from the page, so a row needs no text of its ow
 another table of the page in place when you give it `nested`: define that table's rows once, and
 use them for both. An open table stays with its row as the rows change, by the row's `id`.
 
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
 ## Develop
 
 ```bash
