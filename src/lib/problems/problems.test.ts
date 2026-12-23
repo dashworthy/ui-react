@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countProblems, groupProblems, problemLineMarkers, problemsFromErrors, problemsSummary, severityOf } from './problems';
-import type { Problem, ProblemLocation, ProblemTarget } from './types';
+import type { Problem, ProblemErrorBag, ProblemLocation, ProblemTarget } from './types';
 
 const review: ProblemTarget = { id: 'stages.0', kind: 'Stage', label: 'review' };
 const deploy: ProblemTarget = { id: 'stages.1', kind: 'Stage', label: 'deploy' };
@@ -63,6 +63,75 @@ describe('problemsFromErrors', () => {
 
         expect(ids).toEqual(['["x",0]', '["x",1]', '["x#0",0]', '["x#1",0]', '["[\\"x\\",0]",0]']);
         expect(new Set(ids).size).toBe(5);
+    });
+
+    describe('a bag that is not flat, or holds what is not a message', () => {
+        const none = () => null;
+        const nest = (depth: number, leaf: unknown) => {
+            let bag: unknown = leaf;
+
+            for (let level = 0; level < depth; level += 1) bag = { a: bag };
+
+            return bag as ProblemErrorBag;
+        };
+
+        it('walks a named error bag into dotted paths, as Inertia nests it', () => {
+            const paths: string[] = [];
+
+            expect(
+                problemsFromErrors({ createFlow: { name: 'Required.' } }, (path) => {
+                    paths.push(path);
+
+                    return null;
+                }),
+            ).toEqual([{ id: '["createFlow.name",0]', path: 'createFlow.name', severity: 'error', message: 'Required.' }]);
+            expect(paths).toEqual(['createFlow.name']);
+        });
+
+        it('keeps the bag’s order through the nesting', () => {
+            const bag = { a: 'A.', b: { c: 'C.', d: ['D1.', 'D2.'], e: { f: 'F.' } }, g: 'G.' };
+
+            expect(problemsFromErrors(bag, none).map((problem) => [problem.path, problem.message])).toEqual([
+                ['a', 'A.'],
+                ['b.c', 'C.'],
+                ['b.d', 'D1.'],
+                ['b.d', 'D2.'],
+                ['b.e.f', 'F.'],
+                ['g', 'G.'],
+            ]);
+        });
+
+        it('keeps only messages that are text, and never throws on another value', () => {
+            const bag = { a: 5, b: true, c: null, d: ['x', null, 3, '', { y: 'z' }], e: undefined, f: new Date(0), g: new Map([['h', 'i']]) };
+
+            expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none).map((problem) => [problem.path, problem.message])).toEqual([['d', 'x']]);
+        });
+
+        it('gives nothing, and does not throw, for a bag that is not an object', () => {
+            for (const bag of [null, undefined, 5, 'Required.', ['Required.']]) {
+                expect(problemsFromErrors(bag as unknown as ProblemErrorBag, none)).toEqual([]);
+            }
+        });
+
+        it('walks 32 levels deep and no deeper, and does not throw on a bag 10,000 deep', () => {
+            expect(problemsFromErrors(nest(31, { m: 'Deep.' }), none).map((problem) => problem.path.split('.').length)).toEqual([32]);
+            expect(problemsFromErrors(nest(32, { m: 'Too deep.' }), none)).toEqual([]);
+            expect(() => problemsFromErrors(nest(10_000, { m: 'Far too deep.' }), none)).not.toThrow();
+        });
+
+        it('walks an object it meets again, as in a cycle, only once', () => {
+            const bag: Record<string, unknown> = { m: 'M.' };
+            const child: Record<string, unknown> = { n: 'N.', back: bag };
+
+            bag.self = bag;
+            bag.child = child;
+
+            expect(problemsFromErrors(bag as ProblemErrorBag, none).map((problem) => problem.path)).toEqual(['m', 'child.n']);
+        });
+
+        it('gives each message its own id when a flat and a nested path are the same', () => {
+            expect(problemsFromErrors({ 'a.b': 'X.', a: { b: 'Y.' } }, none).map((problem) => problem.id)).toEqual(['["a.b",0]', '["a.b",1]']);
+        });
     });
 
     it('takes the severity the resolver gives, and error otherwise', () => {

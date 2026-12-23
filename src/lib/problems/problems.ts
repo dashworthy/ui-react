@@ -18,29 +18,85 @@ export function severityOf(problem: Pick<Problem, 'severity'>): ProblemSeverity 
     return problem.severity === 'warning' ? 'warning' : 'error';
 }
 
+/** How deep `problemsFromErrors` walks a nested bag, in path segments; a message deeper than this is left out. */
+const MAX_DEPTH = 32;
+
+const isPlainObject = (value: unknown): value is Readonly<Record<string, unknown>> => {
+    if (typeof value !== 'object' || value === null) return false;
+
+    const prototype = Object.getPrototypeOf(value);
+
+    return prototype === Object.prototype || prototype === null;
+};
+
 /**
- * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. `resolve` says
- * where each path is; a path it does not know (it answers `null` or `undefined`) gives a problem
- * about the whole, so no error is dropped. A path with several messages gives a problem for each.
- * Each problem's id is its path and its place among the path's messages, as JSON: `["name",0]`.
+ * Turns an error bag, such as Inertia's `errors`, into problems, in the bag's order. A named error
+ * bag's nesting, `{ createFlow: { name: '…' } }`, is walked into dotted paths, `createFlow.name`,
+ * up to 32 levels deep. Only messages that are text are kept; any other value is skipped.
+ *
+ * `resolve` says where each path is; a path it does not know (it answers `null` or `undefined`)
+ * gives a problem about the whole, so no error is dropped. A path with several messages gives a
+ * problem for each. Each problem's id is its path and its place among the path's messages, as
+ * JSON: `["name",0]`.
  */
 export function problemsFromErrors(
     errors: ProblemErrorBag,
     resolve: (path: string) => ProblemLocation | null | undefined,
 ): Problem[] {
-    return Object.entries(errors).flatMap(([path, value]) => {
-        const messages = (typeof value === 'string' ? [value] : (value ?? [])).filter((message) => message !== '');
+    const problems: Problem[] = [];
+    const places = new Map<string, number>();
+    const walked = new Set<object>();
+    // An explicit stack, not recursion, so no depth of bag can overflow the call stack. Each bag's
+    // entries go on in reverse, so they come off in its order.
+    const stack: { path: string; value: unknown; depth: number }[] = [];
+    const walk = (bag: Readonly<Record<string, unknown>>, prefix: string, depth: number) => {
+        const entries = Object.entries(bag);
+
+        walked.add(bag);
+
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+            const [key, value] = entries[index];
+
+            stack.push({ path: prefix === '' ? key : `${prefix}.${key}`, value, depth });
+        }
+    };
+
+    if (isPlainObject(errors)) walk(errors, '', 1);
+
+    while (stack.length > 0) {
+        const { path, value, depth } = stack.pop()!;
+
+        if (isPlainObject(value)) {
+            // An object met again, as in a cycle, is not walked twice.
+            if (depth < MAX_DEPTH && !walked.has(value)) walk(value, path, depth + 1);
+            continue;
+        }
+
+        const messages = (typeof value === 'string' ? [value] : Array.isArray(value) ? value : []).filter(
+            (message): message is string => typeof message === 'string' && message !== '',
+        );
+
+        if (messages.length === 0) continue;
+
         const { severity, ...location } = resolve(path) ?? {};
 
-        return messages.map((message, index) => ({
-            // JSON, so that no other path and place can give the same id, as `${path}#${index}` could.
-            id: JSON.stringify([path, index]),
-            path,
-            severity: severityOf({ severity }),
-            message,
-            ...location,
-        }));
-    });
+        for (const message of messages) {
+            // The place among the messages at this path so far, as a flat and a nested path can be the same.
+            const place = places.get(path) ?? 0;
+
+            places.set(path, place + 1);
+            problems.push({
+                // JSON, so that no other path and place can give the same id, as `${path}#${place}` could.
+                id: JSON.stringify([path, place]),
+                path,
+                severity: severityOf({ severity }),
+                message,
+                ...location,
+            });
+        }
+    }
+
+    return problems;
 }
 
 /**

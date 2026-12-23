@@ -36,8 +36,11 @@ export type ProblemLocation = Pick<Problem, 'target' | 'field' | 'line'> & {
     severity?: ProblemSeverity;
 };
 
-/** An error bag as Inertia hands it to a page: each dotted path to its message, or its messages. */
-export type ProblemErrorBag = Record<string, string | readonly string[] | undefined>;
+/**
+ * An error bag as Inertia hands it to a page: each dotted path to its message, or its messages. A
+ * named error bag nests a level, `{ createFlow: { name: '…' } }`, which is walked to `createFlow.name`.
+ */
+export type ProblemErrorBag = { readonly [path: string]: string | readonly string[] | ProblemErrorBag | null | undefined };
 
 /** A text view's marker on a line: the shape `problemLineMarkers` gives. */
 export type ProblemLineMarker = {

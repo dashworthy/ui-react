@@ -259,9 +259,11 @@ A `Problem` is `{ severity, message }`, with what else you have:
 | `path` | `string?` | The error bag's path it came from. |
 | `id` | `string?` | Your own key for it. It need not be unique: the list keys its rows by their place. `problemsFromErrors` gives `["<path>",<n>]`. |
 
-- **From an error bag.** `problemsFromErrors(errors, resolve)` takes a flat bag of dotted paths
-  to messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and
-  gives a problem per message, in the bag's order. Your `resolve(path)` answers
+- **From an error bag.** `problemsFromErrors(errors, resolve)` takes a bag of dotted paths to
+  messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and gives a
+  problem per message, in the bag's order. A named error bag is walked into dotted paths
+  (`{ createFlow: { name: '…' } }` gives `createFlow.name`), up to 32 levels deep. Only messages
+  that are text are kept; any other value is skipped. Your `resolve(path)` answers
   `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
   that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
   otherwise.
