@@ -8,12 +8,12 @@ import { idText, indexRelay, useRelayArrivals, useRelayRun } from '../../lib/run
 import type { RelayHandoff, RelayIndex, RelayStep } from '../../lib/runs/relay';
 import { SettleLayoutContext, useSettleLayout } from '../../lib/runs/settled-click';
 import { cutText, dataText, nodeName, plainText } from '../../lib/runs/text';
+import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { isMomentMs, runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import {
-    FOCUS_OUTLINE,
     HandoffCard,
     handoffName,
     RelayMomentContext,
@@ -21,7 +21,7 @@ import {
     RelayStepCard,
 } from './handoff-relay-cards';
 import { CARD_BUDGET } from './run-tree';
-import { NotTaken } from './run-tree-reason';
+import { BUTTON_FOCUS, NotTaken } from './run-tree-reason';
 
 /** What the person selected: a step, or a handoff between two. */
 export type HandoffRelaySelection = { type: 'step'; step: RunPart } | { type: 'handoff'; handoff: RunHandoff };
@@ -98,36 +98,9 @@ export const RelayCardBudgetContext = createContext(RELAY_CARD_BUDGET);
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
 
-/** True outside a production build, as #26's tree reads it: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
-function isDevelopment(): boolean {
-    try {
-        return process.env.NODE_ENV !== 'production';
-    } catch {
-        return true;
-    }
-}
-
-/** How many of the ids given twice the development warning names, as #26's does. */
-const DUPLICATES_NAMED = 20;
-
-/** The controls and the bidirectional characters, which the warning writes as escapes. */
-const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
-
-/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
-function quotedId(id: string): string {
-    const escaped = id
-        .replace(/["\\]/g, '\\$&')
-        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
-
-    return `"${escaped}"`;
-}
-
-/** The warning's sentence for the ids of one kind given twice: the first 20, and how many more. */
+/** The warning's sentence for the ids of one kind given twice: the first 20 (#26's `nameIds`), and how many more. */
 function duplicatesSaid(ids: readonly string[], kind: 'step' | 'handoff'): string {
-    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
-    const more = ids.length - named.length;
-
-    return `${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is the id' : 'are ids'} of more than one ${kind}.`;
+    return `${nameIds(ids)} ${ids.length === 1 ? 'is the id' : 'are ids'} of more than one ${kind}.`;
 }
 
 /** The bar over the relay: how many steps and handoffs, how many items passed on, and how many were lost. */
@@ -830,7 +803,7 @@ export function HandoffRelay({
                         role="region"
                         aria-label={label}
                         tabIndex={0}
-                        className={cn('relative overflow-x-auto rounded-md pb-4', FOCUS_OUTLINE)}
+                        className={cn('relative overflow-x-auto rounded-md pb-4', BUTTON_FOCUS)}
                     >
                         <RelayClock live={live} clock={clock} zone={zone}>
                             <ol
@@ -847,7 +820,7 @@ export function HandoffRelay({
                                 onClick={showMore}
                                 className={cn(
                                     'mt-2 ml-1 cursor-pointer rounded-sm text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
-                                    FOCUS_OUTLINE,
+                                    BUTTON_FOCUS,
                                 )}
                             >
                                 Show {written(Math.min(budget, hidden))} more of {written(hidden)}

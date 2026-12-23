@@ -20,19 +20,10 @@ import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunPart, RunSteer } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
-import { NotTaken, opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import { BUTTON_FOCUS, NotTaken, opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 /** Items of one kind shown before a "Show more" button. */
 const ITEMS_SHOWN = 5;
-
-/**
- * A focused title or button's outline, as the run tree draws its own: the
- * foreground's colour, 3:1 or more in both themes, and an outline, not a
- * ring, so it stands apart from a selected card's ring. Tailwind's
- * `outline-none` sets no style, so the focused one sets its own.
- */
-export const FOCUS_OUTLINE =
-    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
 
 /**
  * Now, for a live step's time: null while there is none (see `useNow`).
@@ -111,7 +102,7 @@ function Title({
             aria-describedby={describedBy}
             aria-pressed={selected}
             onClick={select}
-            className={cn('cursor-pointer rounded-sm text-left hover:underline', FOCUS_OUTLINE, className)}
+            className={cn('cursor-pointer rounded-sm text-left hover:underline', BUTTON_FOCUS, className)}
         >
             {children}
         </button>
@@ -280,7 +271,7 @@ export const RelayStepCard = memo(function RelayStepCard({
             onClick={selectOnClick(select)}
             className={cn(
                 'relative w-full rounded-lg border border-l-4 bg-card p-3 text-left text-sm text-card-foreground shadow-xs',
-                FOCUS_OUTLINE,
+                BUTTON_FOCUS,
                 statusAccentClass(step.status),
                 muted && 'border-dashed bg-muted/40 shadow-none',
                 select && 'cursor-pointer',
@@ -414,7 +405,7 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                         tabIndex={index === ITEMS_SHOWN ? -1 : undefined}
                         data-part="item"
                         data-lost={item.lost ? 'true' : undefined}
-                        className={cn('text-xs', index === ITEMS_SHOWN && FOCUS_OUTLINE)}
+                        className={cn('text-xs', index === ITEMS_SHOWN && BUTTON_FOCUS)}
                     >
                         <span
                             data-part="label"
@@ -448,7 +439,7 @@ function ItemGroup({ group }: { group: HandoffItemGroup }) {
                     }}
                     className={cn(
                         'mt-1 ml-4 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground',
-                        FOCUS_OUTLINE,
+                        BUTTON_FOCUS,
                     )}
                 >
                     Show {count(more, group.kind).replace(/^(\d+) /, '$1 more ')}
@@ -521,7 +512,7 @@ export const HandoffCard = memo(function HandoffCard({
             onClick={selectOnClick(select)}
             className={cn(
                 'w-full rounded-lg border bg-card p-3 text-left text-sm text-card-foreground shadow-xs transition-[box-shadow]',
-                FOCUS_OUTLINE,
+                BUTTON_FOCUS,
                 select && 'cursor-pointer',
                 selected && 'ring-2 ring-primary',
                 lit && 'inset-ring-2 inset-ring-info-line',
