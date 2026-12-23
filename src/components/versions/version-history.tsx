@@ -6,6 +6,7 @@ import { formatDateCell, momentMs } from '../../lib/grid/cell-format';
 import { rejectionMessage } from '../../lib/rejection-message';
 import { cn } from '../../lib/utils';
 import { relativeTime, useMinuteClock } from '../../lib/versions/relative-time';
+import { visibleText } from '../../lib/visible-text';
 import { Badge } from '../badge';
 import { Button } from '../button';
 import { Checkbox } from '../checkbox';
@@ -406,7 +407,7 @@ export function VersionHistory({
                                     <When at={version.savedAt} now={nowMs} timeZone={timezone} />
                                     {version.runCount !== undefined && ` · ${runs(version.runCount)}`}
                                 </p>
-                                {version.reason.trim() !== '' && (
+                                {visibleText(version.reason) !== '' && (
                                     <p className="text-sm break-words whitespace-pre-wrap">
                                         <bdi>{version.reason}</bdi>
                                     </p>
@@ -484,7 +485,7 @@ export function VersionHistory({
                                             by <bdi>{move.by}</bdi>
                                             <When at={move.at} now={nowMs} timeZone={timezone} />
                                         </span>
-                                        {move.reason.trim() !== '' && (
+                                        {visibleText(move.reason) !== '' && (
                                             <span className="break-words whitespace-pre-wrap">
                                                 <bdi>{move.reason}</bdi>
                                             </span>

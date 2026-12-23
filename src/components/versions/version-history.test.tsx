@@ -559,7 +559,7 @@ describe('VersionHistory', () => {
     });
 
     it('shows each version label as a number, whatever the host passes', () => {
-        const flip = '‮';
+        const flip = '\u202E';
         renderHistory({
             published: 1,
             pointerLog: [
@@ -642,7 +642,7 @@ describe('VersionHistory', () => {
     });
 
     it('keeps each author, mover and reason from reordering the text around it', () => {
-        const flip = '‮';
+        const flip = '\u202E';
         renderHistory({
             versions: [{ ...v1, author: `Mallory${flip}`, reason: `Fixes it${flip}` }],
             published: 1,
@@ -657,5 +657,85 @@ describe('VersionHistory', () => {
         expect(isolated.filter((text) => text === `Mallory${flip}`)).toHaveLength(2);
         // What follows a name is outside it: who and when stay in order.
         expect(item(1).querySelector('bdi')?.nextSibling?.textContent).toMatch(/^ · /);
+    });
+
+    it("keeps an abandoned publish's late 422 out of a roll back that only its own pointer check refused", async () => {
+        let refuse!: (reason: unknown) => void;
+        const props = {
+            published: 2,
+            onPublish: vi.fn(() => new Promise<void>((_, fail) => (refuse = fail))),
+            onRollback: vi.fn(),
+        };
+        const { user, rerender } = renderHistory(props);
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Short');
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        await user.click(screen.getByRole('button', { name: 'Roll back to version 1' }));
+        const dialog = screen.getByRole('dialog', { name: 'Roll back to version 1' });
+        await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'Version 2 broke the gate on every run');
+        // The pointer moves, so the dialog's own check refuses: the dialog has sent, but the host has not.
+        rerender({ ...props, published: 3 });
+        await user.click(within(dialog).getByRole('button', { name: 'Roll back to version 1' }));
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent('The published version is now version 3.');
+
+        // The abandoned publish's 422 comes late, and the host fills its errors bag from it.
+        rerender({ ...props, published: 3, reasonError: 'The reason must be at least 20 characters.' });
+        await act(async () => refuse({ status: 422 }));
+
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('The published version is now version 3.');
+        expect(props.onRollback).not.toHaveBeenCalled();
+    });
+
+    describe('with the delay a browser puts between events', () => {
+        // `delay: null` runs a double-click's two clicks before the first send settles, which hides
+        // a second click that lands on Confirm once the pointer refusal has enabled it again.
+
+        it('sends nothing on the second click of a double-click that the pointer refusal answered', async () => {
+            const onPublish = vi.fn();
+            const { user: setupUser, rerender } = renderHistory({ published: 2, onPublish });
+            const user = userEvent.setup();
+
+            await setupUser.click(screen.getByRole('button', { name: 'Publish version 3' }));
+            const dialog = screen.getByRole('dialog', { name: 'Publish version 3' });
+            await setupUser.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+            rerender({ published: 1, onPublish });
+
+            await user.dblClick(within(dialog).getByRole('button', { name: 'Publish version 3' }));
+
+            expect(onPublish).not.toHaveBeenCalled();
+            expect(within(dialog).getByRole('alert')).toHaveTextContent('The published version is now version 1.');
+        });
+
+        it('publishes once on a single click', async () => {
+            const onPublish = vi.fn(() => Promise.resolve());
+            const { user: setupUser } = renderHistory({ published: 2, onPublish });
+            const user = userEvent.setup();
+
+            await setupUser.click(screen.getByRole('button', { name: 'Publish version 3' }));
+            await setupUser.type(screen.getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+            await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Publish version 3' }));
+
+            expect(onPublish).toHaveBeenCalledTimes(1);
+            expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now', sentFrom(2));
+            await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        });
+    });
+
+    it('draws no reason, for a version or a move, made only of invisible characters', () => {
+        const invisible = '\u200B\u2060\u3164'.repeat(7);
+
+        renderHistory({
+            versions: [{ number: 1, author: 'Ann', savedAt: 'not a time', reason: invisible }],
+            published: 1,
+            pointerLog: [{ kind: 'publish', from: null, to: 1, by: 'Ann', at: 'not a time', reason: invisible }],
+        });
+
+        expect(item(1).textContent).toBe('Version 1PublishedSaved by Ann');
+        expect(screen.getByRole('region', { name: 'Publishing history' }).textContent).toBe(
+            'Publishing historyPublished version 1by Ann',
+        );
     });
 });
