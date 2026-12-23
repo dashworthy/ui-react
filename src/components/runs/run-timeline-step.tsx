@@ -2,7 +2,6 @@ import {
     BotIcon,
     ChevronRightIcon,
     ChevronsDownIcon,
-    CircleAlertIcon,
     CircleCheckIcon,
     CircleXIcon,
     CornerDownRightIcon,
@@ -38,10 +37,9 @@ import { isMomentMs, spanMs } from '../../lib/runs/time';
 import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
 import type { RunAnswer, RunStatus, RunSteer, RunTimelineStep, SequenceParticipantKind } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
-import { Alert, AlertTitle } from '../alert';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { SteerButtons, useHandBackFocus } from './run-tree-reason';
+import { NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
 
 /**
  * The moment the timeline's times are written as of. Each time reads it
@@ -90,8 +88,10 @@ export type TimelineContextValue = {
     more: (list: string) => void;
     /** The depth over the drawing's first level: 0 for the run, else one less than the step it is drawn from. */
     base: number;
-    /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`). */
-    answer?: (gate: string, step: RunTimelineStep, answer: RunAnswer) => void;
+    /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`), `key` its step's entry's. */
+    answer?: (gate: string, key: string, step: RunTimelineStep, answer: RunAnswer) => void;
+    /** How many times a step answered has moved on since, by its entry's key, for its gate's identity (see `TimelineView.turns`). */
+    turnOf: (key: string) => number;
     /** The answer sent to a gate that still waits on the host, or null (see `useActionLatch`). */
     sentAnswer: (gate: string) => RunAnswer | null;
     /** The host's message on the last answer sent, and the gate it was for; null for none. */
@@ -448,19 +448,6 @@ function Handoff({ handoff }: { handoff: StepTexts['handoff'] }) {
     );
 }
 
-/** Why an answer, or a steer, was not taken: the host's message, beside the gate or the step it was for. */
-export function NotTaken({ title, text }: { title: string; text: string }) {
-    return (
-        <Alert variant="destructive" data-part="not-taken" className="mt-2">
-            <CircleAlertIcon aria-hidden="true" />
-            <AlertTitle>{title}</AlertTitle>
-            <div className="col-start-2 text-foreground [overflow-wrap:anywhere]">
-                <Isolated>{text}</Isolated>
-            </div>
-        </Alert>
-    );
-}
-
 /** The words on an answer's button, as it waits to be pressed and once it is being sent. */
 const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
     approve: { text: 'Approve', sending: 'Approving…' },
@@ -471,7 +458,8 @@ const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
  * Approve and Reject on a waiting gate. The first press sends its answer,
  * and both buttons then say what is being sent and take no other, until
  * the app passes a new `answerError` or the gate moves on (another visit,
- * attempt or run: `gate`, its identity, changes). The timeline holds what
+ * attempt or run, or its step's status changed since the press: `gate`,
+ * its identity, changes). The timeline holds what
  * was sent, so these buttons drawn again for the same gate (its question or
  * its step's name changed) still wait. Its step keys it by all of these and
  * the run, so a new gate, another run's, or a renamed step's has buttons of
@@ -482,12 +470,14 @@ const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
 function GateAnswers({
     step,
     stepName,
+    entryKey,
     gate,
     place,
     handBack,
 }: {
     step: RunTimelineStep;
     stepName: string;
+    entryKey: string;
     gate: string;
     place: string;
     handBack: () => void;
@@ -503,7 +493,7 @@ function GateAnswers({
 
     const press = (given: RunAnswer) => (event: MouseEvent<HTMLButtonElement>) => {
         if (settled.counts(event)) {
-            answer?.(gate, step, given);
+            answer?.(gate, entryKey, step, given);
         }
     };
 
@@ -591,7 +581,7 @@ function Gate({
     place: string;
     handBack: () => void;
 }) {
-    const { answer, runId } = useTimeline();
+    const { answer, runId, turnOf } = useTimeline();
     const history = useContext(HistoryContext);
     const question = gate.question ? (
         <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -621,7 +611,8 @@ function Gate({
                         key={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, gate.question, stepName])}
                         step={step}
                         stepName={stepName}
-                        gate={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1])}
+                        entryKey={entryKey}
+                        gate={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, turnOf(entryKey)])}
                         place={place}
                         handBack={handBack}
                     />

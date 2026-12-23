@@ -504,6 +504,59 @@ describe('RunTimeline buttons that moved on the screen', () => {
     });
 });
 
+describe('RunTimeline buttons that a scroll moved', () => {
+    /*
+     | As the run tree's (#26): the guards measure from the timeline's own
+     | box, so a scroll of its steps moves every button in them, as an
+     | alert that goes in over them does, while a scroll of the page does
+     | not. Inside the scroller, the list and its buttons go up together.
+     */
+    const gates = () =>
+        run([
+            node('staging', 'needs-person', { name: 'Staging', start: at(10), gate: { question: 'Deploy 4.2 to staging?' } }),
+            node('prod', 'needs-person', { name: 'Production', start: at(20), gate: { question: 'Deploy 4.2 to production?' } }),
+        ]);
+    const scroller = () => document.querySelector<HTMLElement>('[data-slot="run-timeline-scroller"]')!;
+    const aFrameGoes = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    let scrolled = 0;
+
+    beforeEach(() => {
+        scrolled = 0;
+        placeOnScreen((element) => {
+            const inScroller = element.closest('[data-slot="run-timeline-scroller"] > ol') !== null;
+
+            return (element.closest('[data-step-id="staging"]') === null ? 0 : 100) - (inScroller ? scrolled : 0);
+        });
+    });
+
+    it('waits again when the timeline’s steps scroll a gate to where the pointer is', async () => {
+        const onAnswer = vi.fn();
+
+        render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
+        settle();
+        scrolled = 80;
+        fireEvent.scroll(scroller());
+        await aFrameGoes();
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+
+        expect(onAnswer).not.toHaveBeenCalled();
+    });
+
+    it('takes a press half a second after the scroll, as it learns of the scroll as it happens', async () => {
+        const onAnswer = vi.fn();
+
+        render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
+        settle();
+        scrolled = 80;
+        fireEvent.scroll(scroller());
+        await aFrameGoes();
+        settle();
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+
+        expect(answered(onAnswer)).toEqual([['Staging', 'approve']]);
+    });
+});
+
 describe('RunTimeline across a switch of run', () => {
     const gateRun = (id: string, name = 'Deploy') =>
         node(id, 'running', {
@@ -628,6 +681,37 @@ describe('RunTimeline answers that come back', () => {
         await userEvent.click(approve());
 
         expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    /*
+     | As the run tree's latches (#26): a gate whose step moves on and comes
+     | back to wait where it was, with no new attempt or visit, takes a
+     | press again.
+     */
+    it('takes an answer again once its step has moved on and come back to wait', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const { rerender } = render(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} />);
+
+        settle();
+        await userEvent.click(approve());
+        rerender(<RunTimeline run={{ ...shown }} now={T0} onAnswer={onAnswer} />);
+
+        expect(approve()).toHaveAttribute('aria-disabled', 'true');
+
+        rerender(<RunTimeline run={run([node('sign-off', 'running', { name: 'Sign-off', start: at(0) })])} now={T0} onAnswer={onAnswer} />);
+        rerender(<RunTimeline run={waiting()} now={T0} onAnswer={onAnswer} />);
+
+        expect(approve()).not.toHaveAttribute('aria-disabled');
+        expect(approve()).toHaveTextContent('Approve');
+
+        settle();
+        await userEvent.click(approve());
+
+        expect(answered(onAnswer)).toEqual([
+            ['Sign-off', 'approve'],
+            ['Sign-off', 'approve'],
+        ]);
     });
 
     it('takes an answer again once the app passes a new answerError, and shows it beside the gate', async () => {

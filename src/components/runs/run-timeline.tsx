@@ -25,12 +25,12 @@ import {
     Moment,
     MoreSteps,
     NOTHING_OPEN,
-    NotTaken,
     Started,
     StepItem,
     TimelineContext,
 } from './run-timeline-step';
 import type { OpenKind, OpenSets, TimelineClock, TimelineContextValue } from './run-timeline-step';
+import { NotTaken } from './run-tree-reason';
 
 export type RunTimelineProps = {
     /**
@@ -67,7 +67,8 @@ export type RunTimelineProps = {
      * Answers a gate that waits. Approve and Reject show on it only when this
      * is given. A gate takes one answer: after a press its buttons say what is
      * being sent, and take no other until the app passes a new `answerError`,
-     * or the gate moves on to another visit or attempt, or another run comes.
+     * or the gate moves on to another visit or attempt, or its step's status
+     * changes (it went on, and may come back to wait), or another run comes.
      * A new run object for the same gate does not count, nor does a change to
      * `error`, to the step's reason or to the question.
      */
@@ -189,6 +190,14 @@ type TimelineView = {
     drawnFrom: string | null;
     /** How many more of a list the reader asked to draw, past the budget, by `listKey`. */
     more: ReadonlyMap<string, number>;
+    /**
+     * How many times each step a gate's answer was sent to has moved on (its
+     * status changed) since, by key, with its status as last seen: a gate's
+     * identity holds it, so a step that comes back to wait where it was,
+     * with no new attempt or visit, takes an answer again, as the run
+     * tree's latches do. Only the steps answered are followed.
+     */
+    turns: ReadonlyMap<string, { status: unknown; turn: number }>;
     /** What a screen reader was told of the last changes. */
     heard: string;
     /**
@@ -227,6 +236,7 @@ function freshView(index: TimelineIndex | null, defaultExpanded: readonly string
         opened: new Set(index?.autoOpen),
         drawnFrom: null,
         more: new Map(),
+        turns: new Map(),
         heard: '',
         unheard: null,
         ownSelectedKey: null,
@@ -263,6 +273,17 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
               };
 
     const steps = changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps;
+    let turns: Map<string, { status: unknown; turn: number }> | null = null;
+
+    for (const [key, was] of view.turns) {
+        const status = index.entries.get(key)?.step.status;
+
+        if (status !== was.status) {
+            turns ??= new Map(view.turns);
+            turns.set(key, { status, turn: was.turn + 1 });
+        }
+    }
+
     const isDeep = (key: string) => (index.entries.get(key)?.depth ?? 0) >= FOLD_DEPTH && !view.ownSteps.has(key);
     const kept = [...steps].some(isDeep) ? new Set([...steps].filter((key) => !isDeep(key))) : steps;
 
@@ -271,6 +292,7 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
         index,
         steps: kept,
         opened: newlyOpening.length > 0 ? new Set([...view.opened, ...newlyOpening]) : view.opened,
+        turns: turns ?? view.turns,
         unheard,
     };
 }
@@ -514,11 +536,15 @@ export function RunTimeline({
 
     /*
      | Where the guards of the buttons that answer or steer measure from, and
-     | what tells them the layout may have moved: each commit here, and each
+     | what tells them the layout may have moved: each commit here, each
      | change of size of the timeline or its list (a failure opened in full,
-     | a time that wraps).
+     | a time that wraps), and a scroll of its steps. They measure from the
+     | timeline's own box, over its scroller, as the run tree's do: an alert
+     | that goes in over the steps, or a scroll of them, moves every button,
+     | while a scroll of the page does not.
      */
     const root = useRef<HTMLDivElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLOListElement>(null);
     const [layout] = useState(() => {
         const checks = new Set<() => void>();
@@ -530,7 +556,7 @@ export function RunTimeline({
                     checks.delete(check);
                 };
             },
-            origin: () => list.current,
+            origin: () => root.current,
         };
 
         return { value, run: () => checks.forEach((check) => check()) };
@@ -544,11 +570,16 @@ export function RunTimeline({
     }, []);
     const sendAnswer = answers.send;
     const answer = useCallback(
-        (gate: string, step: RunTimelineStep, given: RunAnswer) => {
+        (gate: string, key: string, step: RunTimelineStep, given: RunAnswer) => {
+            setView((current) =>
+                current.turns.has(key) ? current : { ...current, turns: new Map(current.turns).set(key, { status: step.status, turn: 0 }) },
+            );
             sendAnswer(gate, given, () => latest.current.onAnswer?.(step, given));
         },
         [sendAnswer],
     );
+    const turns = view.turns;
+    const turnOf = useCallback((key: string) => turns.get(key)?.turn ?? 0, [turns]);
     const steer = useCallback((key: string, step: RunTimelineStep, given: RunSteer) => {
         setLastSteered({ run: latest.current.runId, step: key });
         latest.current.onSteer?.(step, given);
@@ -630,6 +661,7 @@ export function RunTimeline({
             more,
             base,
             answer: answering ? answer : undefined,
+            turnOf,
             sentAnswer: answers.pending,
             answerError: answers.failure,
             steer: steers ? steer : undefined,
@@ -651,6 +683,7 @@ export function RunTimeline({
             base,
             answering,
             answer,
+            turnOf,
             answers.pending,
             answers.failure,
             steers,
@@ -729,19 +762,31 @@ export function RunTimeline({
     });
 
     useEffect(() => {
-        if (typeof ResizeObserver === 'undefined') {
-            return;
-        }
-
-        const observer = new ResizeObserver(() => layout.run());
+        const along = scroller.current;
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
+        let pending = 0;
+        const onScroll = () => {
+            if (pending === 0) {
+                pending = requestAnimationFrame(() => {
+                    pending = 0;
+                    layout.run();
+                });
+            }
+        };
 
         for (const part of [root.current, list.current]) {
             if (part !== null) {
-                observer.observe(part);
+                observer?.observe(part);
             }
         }
 
-        return () => observer.disconnect();
+        along?.addEventListener('scroll', onScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            along?.removeEventListener('scroll', onScroll);
+            cancelAnimationFrame(pending);
+        };
     }, [layout, listId, hasSteps]);
 
     return (
@@ -773,7 +818,7 @@ export function RunTimeline({
                     {showsLoading ? <Loading /> : null}
                     {index !== null && drawnFrom !== null ? <LevelsAbove index={index} from={drawnFrom} openFrom={openFrom} /> : null}
                     {run !== null && index !== null && hasSteps ? (
-                        <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
+                        <div ref={scroller} data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
                             <HistoryContext.Provider value={drawnFrom?.history ?? false}>
                                 <ol
                                     key={listId}
