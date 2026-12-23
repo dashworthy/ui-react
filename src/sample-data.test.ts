@@ -197,6 +197,10 @@ const LABELS = [
     'Stop Sign', // run-tree.test.tsx: the Stop button of a stage named Sign-off
     'From Dec', // run-tree.test.tsx: a time's title, from a date in December
     'North America', // run-fixtures.ts: a region in a sample gate's question
+    // The lanes' labels, each the lanes' own word and a sample stage's name
+    'Approve Sign', // lanes.test.tsx, lanes.stories.tsx: the Approve button of a stage named Sign-off
+    'Approving Sign', // lanes.stories.tsx: that button once pressed
+    'Reject Sign', // lanes.test.tsx: the Reject button of a stage named Sign-off
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family

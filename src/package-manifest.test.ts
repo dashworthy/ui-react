@@ -70,6 +70,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the lanes entry to its built files', () => {
+        expect(manifest.exports['./lanes']).toEqual({
+            types: './dist/lanes.d.ts',
+            import: './dist/lanes.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -115,6 +122,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/versions.ts');
         expect(built).toContain('src/run-tree.ts');
         expect(built).toContain('src/time-split.ts');
+        expect(built).toContain('src/lanes.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });

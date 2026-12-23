@@ -1157,8 +1157,8 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree` and the `./time-split` split are built so far. The planned views, each its
-own entry taking the same shapes, are `./timeline` (a Gantt), `./lanes`, `./handoff`, `./sequence`,
+one app's. `./run-tree`, `./time-split` and `./lanes` are built so far. The planned views, each
+its own entry taking the same shapes, are `./timeline` (a Gantt), `./handoff`, `./sequence`,
 `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its data holds, and
 shows answer and steering buttons only when the app passes their callbacks.
 
@@ -1458,6 +1458,104 @@ const slices: TimeSlice[] = [
   { id: 'working', name: 'Working', kind: 'working', ms: 136_000 },
 ];
 ```
+
+### Lanes
+
+```tsx
+import { RunLanes } from '@dashworthy/ui-react/lanes';
+
+<RunLanes lanes={lanes} windowMs={30 * 60 * 1000} onSelect={(block) => openVisit(block.id)} />;
+```
+
+A live timeline of work, one lane per worker (or one per run). Each lane is a `RunLane`, with an
+`id`, a `name`, an optional `caption` and its `blocks`, each a `RunPart` placed by its `start` and
+`end`. A live block has no end yet, so it grows into now, and the window moves on with the clock
+while anything is live. A block's `handoff.from` names the block, in any lane, that handed it work;
+a line is drawn from that block, at the handoff's `at` within its time (or at its end, or the
+receiver's start if that is earlier, without one), to the start of this one, between lanes or
+along one. A giver still live, such as a lead that keeps running while it hands work on, hands it
+on at that moment, not at now.
+
+| Prop | |
+| --- | --- |
+| `lanes` | The `RunLane`s, top to bottom. Ids are meant to be unique: the first lane of an id, and the first block of an id across every lane, are drawn, and a later one is left out. An entry that is not an object with an id is left out, and `blocks` that is not a list is none. |
+| `id` | The run, or set of runs, the lanes show. Lanes with another `id` are drawn afresh: their handoffs are history, not news, and nothing stays selected. |
+| `windowMs` | How much time shows, ending at now while anything is live and at the last end otherwise, held to a second at least and 366 days at most. Without it, all of the lanes' time shows, 366 days of it at most. |
+| `onSelect` | Called with a block and its lane when it is clicked, or on Enter or Space. Without it, blocks are not selectable. |
+| `selectedId` | The selected block's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `onAnswer` | Shows Approve and Reject in a waiting block's decision, called with the block, the answer and its lane. A gate takes one answer: see Decisions below. |
+| `answerError` | Why the last answer sent was not taken: the host's message, shown under the decision it was for, or over the lanes when nothing was sent. A value set or changed after a press lets that gate take an answer again. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the axis and a block's start and end are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. A block dates its start and end when they fall on different days there. |
+| `label` | The lanes' accessible name; `Lanes` by default. |
+
+- **The window.** It ends at now while anything is live, and a minute past now at most, as a
+  viewer's clock may lag the server's; a moment past what a `Date` holds is no moment. A block that
+  began before the window is drawn from its edge with a mark (‹), and says when it began; one
+  wholly outside it is not drawn, but stays in its lane's list for a screen reader, which hears
+  that it fell before the time shown. The axis takes a round step that fits the window, from a
+  second to a week, then calendar months and years, with a tick for each 64 px of its width and 24
+  at most; its hours fall on the hour, its days at midnight and its months on the first, in
+  `timeZone`. It labels the right edge Now while anything is live.
+- **Decisions.** A block that needs a person carries its decision under it: what it asks (its
+  `reason`), with the run views' Approve and Reject only when the app passes `onAnswer`. A pointer's
+  click counts only once the buttons have stood half a second where they are: after the decision
+  appears, moves up in its lane, or moves under the pointer. A key press counts at once, but not a
+  key held down past its repeat. Once one is
+  pressed, focus goes back to the block, and both say "Approving…" or "Rejecting…" and take no
+  other until the app passes a new `answerError`, the gate moves on (its status changes, or it comes
+  to another visit or attempt), or another run comes.
+- **Handoffs.** When a block is given a new handoff, its line lights up and the block shows an
+  inset ring for a moment, and a screen reader hears who handed what to whom: the first three that
+  arrive together, each cut to 200 characters, and how many more. Arrivals within a second are
+  told together. A handoff is told apart by its giver and moment, not its words, so one whose text
+  grows is not news again. Handoffs already there when the lanes first draw do not light, nor do
+  those of the first data after lanes drawn empty (while loading), nor those of lanes with another
+  `id`. Every block also says in words who handed it work, and from which lane.
+- **Summary.** A bar over the lanes counts them and the blocks running, needing a person and
+  failed; a screen reader hears a count change, but not a live block's time as it ticks.
+- **Many lanes and blocks.** At most 2,000 lanes and blocks are drawn together, the latest blocks
+  first, each with its lane, then the lanes with none drawn, as the run tree draws at most 2,000
+  cards. A "Show more" button draws the next 2,000 back in time, tells a screen reader how many it
+  added, and takes focus to the first block of them drawn. A tick draws again only what moves: the
+  lanes with a live block, and their live blocks. The rest are placed by time through CSS
+  variables, so only the window's change.
+- **Held still while aimed at.** While the pointer is over the lanes, or focus is in them, the live
+  window holds still where it was when the person came, so a block or a decision does not slide
+  under the pointer; live blocks still grow, cut at the window's edge, and their times still tick.
+  Once the pointer and focus have gone, the window slides on to now.
+- **Phones and narrow boxes.** The lanes scroll sideways in their own box, which opens at its
+  latest time (at now, while live). The lane names stay in view on the left as the lanes scroll,
+  in a narrower column in a box under 32rem. The grid sits behind blocks and buttons.
+- **Colour.** Handoff lines and their arrowheads, the now line, the grid, the lanes' edges, the
+  end of each block and a live block's growing edge are 3:1 or more against what they are drawn
+  on, in light and dark, and text is 4.5:1 or more. Every border has a style of its own, and the
+  selection, a block's shadow and its lit ring and the axis labels' shifts are written with values
+  of their own, so they draw in a shadow root as well.
+- **Text from the data.** Lane and block names, captions and what a block asks are each isolated
+  (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does not reorder
+  the words after it, and the bidirectional controls and marks are left out of tooltips, labels and
+  what a screen reader hears. A block's tooltip sets each part of the host's text apart between
+  U+2068 and U+2069. Text that is not a string is drawn as the run tree draws it: a number as
+  itself, anything else as none, and a block or lane with no name by its id.
+- **Repeated ids.** In development, the lanes warn once for each set of ids given twice, naming the
+  first 20 lane ids and block ids, their controls written as escapes.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
+  block is drawn as a mark at its start, with no running length and no now line, and without
+  `timeZone` the axis and the times are written in UTC, until the page has hydrated; then the
+  browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Keyboard.** The lanes are one Tab stop. On a block, Left and Right move along its lane, Home
+  and End go to its first and last block, Up and Down go to the block in the lane above or below
+  that shares the most time with it, and Enter or Space selects. Space never scrolls the page from
+  a block, selectable or not. Tab goes on to a decision's buttons. A focused block has an outline
+  of its own, apart from a selected block's ring.
+- **Motion.** Nothing pulses on a loop: a live block shows it is live by growing into now, a step
+  each second, by the now line and by its status. A running block's icon spins only where the
+  person has not asked for reduced motion.
+
+A host can show a project's runs in flight this way: a lane per run, its stage visits as blocks
+handing on along the lane, a gate waiting as `needs-person` with its question as the `reason`, the
+last half hour as the window, and no `onAnswer` when it does not answer gates.
 
 ## Develop
 

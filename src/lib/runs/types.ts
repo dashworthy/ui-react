@@ -1,12 +1,12 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. Two views are built so far: ./run-tree, which takes `RunNode`
- * and the types it holds, and ./time-split, which takes `TimeSlice`s. The
- * other views are planned, and each type below names the planned view it is
- * for: ./timeline (a Gantt), ./lanes, ./handoff and ./sequence are planned,
- * and so are ./branch-graph, ./crew, ./fleet and ./inbox, which take
- * `RunNode` too.
+ * data holds. Three views are built so far: ./run-tree, which takes `RunNode`
+ * and the types it holds, ./time-split, which takes `TimeSlice`s, and ./lanes,
+ * which takes `RunLane`s. The other views are planned, and each type below
+ * names the planned view it is for: ./timeline (a Gantt), ./handoff and
+ * ./sequence are planned, and so are ./branch-graph, ./crew, ./fleet and
+ * ./inbox, which take `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -146,12 +146,12 @@ export type RunSteer =
     | { type: 'retry' }
     | { type: 'message'; text: string };
 
-/* ./lanes, planned ---------------------------------------------------------- */
+/* ./lanes ------------------------------------------------------------------ */
 
 /**
- * A lane, for the planned lanes view: one worker (or run) with its blocks over time. A block's
- * `handoff.from` names the block, in any lane, that handed it work; the view
- * draws that handoff between the two lanes.
+ * A lane, for ./lanes: one worker (or run) with its blocks over time. A
+ * block's `handoff.from` names the block, in any lane, that handed it work;
+ * the view draws that handoff between the two lanes.
  */
 export type RunLane = {
     id: string;

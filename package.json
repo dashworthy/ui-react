@@ -61,6 +61,10 @@
     "./time-split": {
       "types": "./dist/time-split.d.ts",
       "import": "./dist/time-split.js"
+    },
+    "./lanes": {
+      "types": "./dist/lanes.d.ts",
+      "import": "./dist/lanes.js"
     }
   },
   "files": [
