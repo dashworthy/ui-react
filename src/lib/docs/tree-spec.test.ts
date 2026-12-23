@@ -54,6 +54,42 @@ describe('parseTree', () => {
         expect(parseTree('loom/\n\tflows/')).toBeNull();
     });
 
+    it('reads CRLF line endings and spaces at the end of a line', () => {
+        const rows = [
+            { depth: 0, name: 'loom/' },
+            { depth: 1, name: 'flows/', note: 'one file a flow' },
+        ];
+
+        expect(parseTree('loom/ \n  flows/')?.rows).toEqual([rows[0], { depth: 1, name: 'flows/' }]);
+        expect(parseTree('loom/\r\n  flows/  # one file a flow  \r\n')?.rows).toEqual(rows);
+    });
+
+    it('skips # comment lines', () => {
+        expect(parseTree('# the project\nloom/\n  # its flows\n  flows/')?.rows).toEqual([
+            { depth: 0, name: 'loom/' },
+            { depth: 1, name: 'flows/' },
+        ]);
+    });
+
+    it('reads a bare caption: as no caption, and keeps the next line a row', () => {
+        expect(parseTree('caption:\nloom/')).toEqual({ caption: null, rows: [{ depth: 0, name: 'loom/' }] });
+    });
+
+    it('reads long hostile specs in time that grows with their length', () => {
+        const hostile = {
+            'blank lines and no caption': `${'\n'.repeat(20_000)}loom/`,
+            "' #' notes before a lone CR": `${'a #'.repeat(16_000)}\rx`,
+            'spaces inside a name': `a${' '.repeat(20_000)}b`,
+        };
+
+        for (const [name, code] of Object.entries(hostile)) {
+            const start = performance.now();
+            parseTree(code);
+
+            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+        }
+    });
+
     it('gives back null for a spec with no rows', () => {
         expect(parseTree('')).toBeNull();
         expect(parseTree('caption: an empty folder\n\n')).toBeNull();

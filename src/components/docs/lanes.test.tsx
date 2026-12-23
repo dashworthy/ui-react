@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseLanes } from '../../lib/docs/lanes-spec';
 import { Lanes } from './lanes';
 
@@ -22,11 +23,10 @@ describe('Lanes', () => {
     it('draws a column head for each lane in a figure with its caption', () => {
         render(<Lanes source={agentRun} />);
 
-        const figure = screen.getByRole('figure', { name: 'Who does what, in turn' });
-
-        expect(
-            within(figure).getByText('[ fig. 1 — your coding agent drives the run, one stage at a time ]'),
-        ).toBeInTheDocument();
+        // A figure with a caption is named by it.
+        const figure = screen.getByRole('figure', {
+            name: '[ fig. 1 — your coding agent drives the run, one stage at a time ]',
+        });
 
         for (const lane of ['You', 'Your coding agent', 'Loom']) {
             expect(within(figure).getByText(lane)).toHaveClass('bg-docs-ink', 'text-white');
@@ -126,18 +126,18 @@ describe('Lanes', () => {
     });
 
     it('offers a replay where it can play', () => {
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                observe() {}
-                disconnect() {}
-            },
-        );
+        stubIntersectionObserver();
 
         render(<Lanes source={agentRun} />);
 
+        const first = () => (screen.getAllByRole('listitem')[0].firstElementChild as HTMLElement).style.opacity;
+
         expect(screen.getByRole('button', { name: 'Play the figure again' })).toBeInTheDocument();
-        // Hidden until it plays.
-        expect((screen.getAllByRole('listitem')[0].firstElementChild as HTMLElement).style.opacity).toBe('0');
+        // Drawn whole until the observer finds it out of view, then hidden until it plays.
+        expect(first()).toBe('1');
+
+        lastObserver().report({ ratio: 0 });
+
+        expect(first()).toBe('0');
     });
 });

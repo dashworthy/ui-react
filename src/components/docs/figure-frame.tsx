@@ -1,8 +1,13 @@
+import { useId } from 'react';
 import type { ReactNode, Ref } from 'react';
+
+import { RADII, SPACE } from '../../lib/docs/tokens';
+import { cn } from '../../lib/utils';
 
 /**
  * The frame of a docs figure, such as a diagram or a titled code block: a
- * light box with a bracketed caption, `[ fig. … ]`, over its content.
+ * light box with a bracketed caption, `[ fig. … ]`, over its content. The
+ * caption names the figure; without one, `label` does.
  */
 export function FigureFrame({
     caption,
@@ -14,7 +19,7 @@ export function FigureFrame({
 }: {
     /** The caption, or null for none. */
     caption: string | null;
-    /** The figure's accessible name. */
+    /** The figure's accessible name when it has no caption. */
     label: string;
     /** Show the caption as it is, without `fig.` in front. */
     plain?: boolean;
@@ -23,15 +28,22 @@ export function FigureFrame({
     figureRef?: Ref<HTMLElement>;
     children: ReactNode;
 }) {
+    const captionId = useId();
+
     return (
         <figure
             ref={figureRef}
-            className="group/figure not-prose relative my-8 rounded-[2px] border border-docs-line bg-docs-surface px-3 py-5 sm:px-6"
-            aria-label={label}
+            className={cn(
+                'group/figure not-prose relative border border-docs-line bg-docs-surface px-3 py-5 sm:px-6',
+                RADII.box,
+                SPACE.figure,
+            )}
+            aria-labelledby={caption !== null ? captionId : undefined}
+            aria-label={caption === null ? label : undefined}
         >
             {caption !== null && (
-                <figcaption className="mb-5 text-center font-mono text-[11px] text-slate-500">
-                    [ {plain || /^fig\b/.test(caption) ? caption : `fig. ${caption}`} ]
+                <figcaption id={captionId} className="mb-5 text-center font-mono text-[11px] text-slate-500">
+                    [ {plain || /^fig\b/i.test(caption) ? caption : `fig. ${caption}`} ]
                 </figcaption>
             )}
             {onReplay && (
@@ -40,7 +52,7 @@ export function FigureFrame({
                     onClick={onReplay}
                     aria-label="Play the figure again"
                     title="Play again"
-                    className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-400 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-docs-accent"
+                    className="absolute top-3 right-3 flex size-6 items-center justify-center rounded-[2px] font-mono text-[13px] text-slate-500 opacity-0 transition-opacity group-hover/figure:opacity-100 hover:text-docs-accent focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-docs-accent"
                 >
                     ↻
                 </button>
