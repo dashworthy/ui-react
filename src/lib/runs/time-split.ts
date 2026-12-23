@@ -23,51 +23,70 @@ export function sliceMs(slice: TimeSlice, now: number | null): number {
 
 /**
  * Splits `whole` units (a hundred per cent, a strip's ticks) among parts in
- * proportion to their weights, so the parts always sum to the whole: each
- * part takes the whole units of its exact share, and the units rounding
- * leaves over go to the largest fractions, the earlier part first on a tie
- * (largest remainder). A part with any weight then gets at least one unit,
- * taken from the largest part, so no time spent reads as none, when there
- * are units enough for every such part. A negative or unreadable weight
- * counts as none; with no weight at all, or no units, every part gets none.
+ * proportion to their weights, by largest remainder over their true shares:
+ * each part takes the whole units of its exact share, and the units
+ * rounding leaves over go to the largest fractions, the earlier part first
+ * on a tie. There is no minimum: a part under half a unit takes none (a
+ * view writes it `<1%` and draws it no tick), and nothing is taken from a
+ * larger part to give it one. So a larger part never takes fewer units than
+ * a smaller one.
+ *
+ * The units handed out are the rounded share of the parts that take any:
+ * the whole, unless the parts under half a unit hold half a unit or more
+ * together, which no other part is inflated to cover.
+ *
+ * The weights are scaled by the largest first, so weights too large to sum
+ * still split. A negative or unreadable weight counts as none; with no
+ * weight at all, or no units, every part gets none.
  */
 export function apportion(weights: readonly number[], whole: number): number[] {
-    const counted = weights.map((weight) => (Number.isFinite(weight) && weight > 0 ? weight : 0));
-    const total = counted.reduce((sum, weight) => sum + weight, 0);
     const units = Number.isFinite(whole) ? Math.max(Math.floor(whole), 0) : 0;
+    const counted = weights.map((weight) => (Number.isFinite(weight) && weight > 0 ? weight : 0));
+    let largest = 0;
 
-    if (total === 0 || units === 0) {
+    // A loop, not a spread into Math.max, which overflows the stack on a run of very many parts.
+    for (const weight of counted) {
+        if (weight > largest) {
+            largest = weight;
+        }
+    }
+
+    if (largest === 0 || units === 0) {
         return counted.map(() => 0);
     }
 
-    const exact = counted.map((weight) => (weight / total) * units);
+    let total = 0;
+
+    for (const weight of counted) {
+        total += weight / largest;
+    }
+
+    const exact = counted.map((weight) => (weight / largest / total) * units);
     const parts = exact.map(Math.floor);
-    let left = units - parts.reduce((sum, part) => sum + part, 0);
+    const taking: number[] = [];
+    let held = 0;
+    let given = 0;
 
-    const byFraction = exact
-        .map((share, index) => ({ index, fraction: share - Math.floor(share) }))
-        .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    exact.forEach((share, index) => {
+        if (share >= 0.5) {
+            taking.push(index);
+            held += share;
+            given += parts[index]!;
+        }
+    });
 
-    for (const { index } of byFraction) {
-        if (left === 0) {
+    const fraction = (index: number) => exact[index]! - parts[index]!;
+    let left = Math.min(Math.round(held), units) - given;
+
+    taking.sort((a, b) => fraction(b) - fraction(a) || a - b);
+
+    for (const index of taking) {
+        if (left <= 0) {
             break;
         }
 
         parts[index] += 1;
         left -= 1;
-    }
-
-    const weighted = counted.filter((weight) => weight > 0).length;
-
-    if (weighted <= units) {
-        counted.forEach((weight, index) => {
-            if (weight > 0 && parts[index] === 0) {
-                const largest = parts.indexOf(Math.max(...parts));
-
-                parts[largest] -= 1;
-                parts[index] = 1;
-            }
-        });
     }
 
     return parts;
