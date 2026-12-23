@@ -138,6 +138,15 @@ describe('problemsFromErrors', () => {
         expect(problemsFromErrors({ 'stages.1': 'deploy is never reached.' }, resolve)[0].severity).toBe('warning');
     });
 
+    it('takes only the target, field, line and severity from the resolver, so its other keys cannot replace the bag’s', () => {
+        const wider = { target: review, field: 'Name', line: 2, severity: 'warning', message: undefined, id: 'x', path: 'p', extra: true };
+
+        expect(problemsFromErrors({ a: 'Real.' }, () => wider as unknown as ProblemLocation)).toEqual([
+            { id: '["a",0]', path: 'a', severity: 'warning', message: 'Real.', target: review, field: 'Name', line: 2 },
+        ]);
+        expect(problemsFromErrors({ a: 'Real.' }, () => ({ message: 'Other.' }) as unknown as ProblemLocation)[0].message).toBe('Real.');
+    });
+
     it('takes a level the resolver gives that it does not know as an error', () => {
         expect(problemsFromErrors({ a: 'A.' }, () => ({ severity: 'notice' }) as unknown as ProblemLocation)[0].severity).toBe('error');
     });

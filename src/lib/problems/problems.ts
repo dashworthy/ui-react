@@ -78,7 +78,8 @@ export function problemsFromErrors(
 
         if (messages.length === 0) continue;
 
-        const { severity, ...location } = resolve(path) ?? {};
+        // Only these four, so a resolver that answers a wider object cannot replace the message, id or path.
+        const { target, field, line, severity } = resolve(path) ?? {};
 
         for (const message of messages) {
             // The place among the messages at this path so far, as a flat and a nested path can be the same.
@@ -91,7 +92,9 @@ export function problemsFromErrors(
                 path,
                 severity: severityOf({ severity }),
                 message,
-                ...location,
+                ...(target === undefined ? {} : { target }),
+                ...(field === undefined ? {} : { field }),
+                ...(line === undefined ? {} : { line }),
             });
         }
     }
