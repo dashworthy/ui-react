@@ -47,8 +47,10 @@ const bar = (name: string) => screen.getByRole('gridcell', { name: new RegExp(`^
 /** The text of each header part named `part`: `tick` for the bottom row, `major` for the top. */
 const labels = (part: string) =>
     [...document.querySelectorAll<HTMLElement>(`[data-part="${part}"]`)].map((element) => element.textContent);
-// jsdom 29 and later rounds a length it serialises to four decimals, as a browser does, so a position read back
-// from `style` is within 0.0001 of the one drawn; the comparisons below allow 0.0005, not 0.0000005.
+// jsdom 29 and later serialises a length to six significant digits, as a browser does, so a position read
+// back from `style` is off by up to five parts in a million of the one drawn. `near` allows two in 100,000.
+const near = (actual: number, expected: number) =>
+    expect(Math.abs(actual - expected) / Math.max(1, Math.abs(expected))).toBeLessThan(2e-5);
 const style = (element: HTMLElement, property: 'left' | 'width' | 'top' | 'height') =>
     parseFloat(element.style[property]);
 
@@ -124,8 +126,8 @@ describe('Timeline bars', () => {
 
         const collect = bar('Collect');
 
-        expect(style(collect, 'left')).toBeCloseTo(x(T0 - 780_000), 3);
-        expect(style(collect, 'width')).toBeCloseTo(px(72_000), 3);
+        near(style(collect, 'left'), x(T0 - 780_000));
+        near(style(collect, 'width'), px(72_000));
         expect(collect).toHaveAttribute('data-status', 'done');
     });
 
@@ -216,7 +218,7 @@ describe('Timeline bars', () => {
 
         expect(signOff).toHaveAccessibleName('Sign-off (stage), Needs you, from 1:59:40 PM, still going, 20s');
         expect(signOff).toHaveAttribute('data-live', 'true');
-        expect(style(signOff, 'left') + style(signOff, 'width')).toBeCloseTo(x(T0), 3);
+        near(style(signOff, 'left') + style(signOff, 'width'), x(T0));
     });
 
     it('grows a live bar into now as the clock ticks, and keeps it there', () => {
@@ -233,16 +235,13 @@ describe('Timeline bars', () => {
         const nowLine = document.querySelector<HTMLElement>('[data-part="now-line"]')!;
 
         expect(signOff).toHaveAccessibleName(/still going, 25s$/);
-        expect(style(signOff, 'left') + style(signOff, 'width')).toBeCloseTo(style(nowLine, 'left') - ROW_PANEL_PX, 3);
+        near(style(signOff, 'left') + style(signOff, 'width'), style(nowLine, 'left') - ROW_PANEL_PX);
     });
 
     it('shows the now line only while a bar is live', () => {
         const { rerender } = render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 
-        expect(style(document.querySelector<HTMLElement>('[data-part="now-line"]')!, 'left')).toBeCloseTo(
-            ROW_PANEL_PX + x(T0),
-            3,
-        );
+        near(style(document.querySelector<HTMLElement>('[data-part="now-line"]')!, 'left'), ROW_PANEL_PX + x(T0));
 
         rerender(<Timeline rows={finishedTimeline(T0)} now={T0} />);
 
@@ -340,10 +339,7 @@ describe('Timeline axis', () => {
 
         expect(labels('tick')).toEqual(['1:48', '1:50', '1:52', '1:54', '1:56', '1:58', '2:00']);
         expect(labels('major')).toEqual(['Dec 22, 1 PM', 'Dec 22, 2 PM']);
-        expect(style(document.querySelector<HTMLElement>('[data-part="tick"]')!, 'left')).toBeCloseTo(
-            x(T0 - 720_000),
-            3,
-        );
+        near(style(document.querySelector<HTMLElement>('[data-part="tick"]')!, 'left'), x(T0 - 720_000));
     });
 
     it('labels the axis in the zone given', () => {
@@ -408,7 +404,7 @@ describe('Timeline axis', () => {
         scroller.scrollLeft = style(draft, 'left') + 50;
         fireEvent.scroll(scroller);
 
-        expect(parseFloat(/translateX\(([-\d.e]+)px\)/.exec(moved(draft))![1])).toBeCloseTo(50, 3);
+        near(parseFloat(/translateX\(([-\d.e]+)px\)/.exec(moved(draft))![1]), 50);
         expect(moved(bar('Collect'))).toBe('');
 
         scroller.scrollLeft = 0;
@@ -422,7 +418,7 @@ describe('Timeline axis', () => {
 
         const marker = document.querySelector<HTMLElement>('[data-part="now-marker"]')!;
 
-        expect(style(marker, 'left')).toBeCloseTo(x(T0), 3);
+        near(style(marker, 'left'), x(T0));
         expect(style(marker, 'top')).toBe(4);
     });
 });
@@ -446,7 +442,7 @@ describe('Timeline zoom', () => {
         fireEvent.click(zoomIn);
 
         expect(contentWidth()).toBe(4 * TRACK_FALLBACK_PX);
-        expect(style(bar('Collect'), 'width')).toBeCloseTo(4 * px(72_000), 3);
+        near(style(bar('Collect'), 'width'), 4 * px(72_000));
         expect(labels('tick').slice(0, 2)).toEqual([':00', ':30']);
 
         fireEvent.click(zoomOut);
@@ -525,11 +521,11 @@ describe('Timeline zoom', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
 
         // The middle was 200 + 360 = 560px in at 1440px wide; at 2880px it is 1120px in.
-        expect(scroller.scrollLeft).toBeCloseTo(1_120 - TRACK_FALLBACK_PX / 2, 3);
+        near(scroller.scrollLeft, 1_120 - TRACK_FALLBACK_PX / 2);
 
         fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
 
-        expect(scroller.scrollLeft).toBeCloseTo(200, 3);
+        near(scroller.scrollLeft, 200);
 
         fireEvent.click(screen.getByRole('button', { name: 'Fit the whole run' }));
 
@@ -542,7 +538,7 @@ describe('Timeline zoom', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} />);
 
         expect(contentWidth()).toBe(1_000);
-        expect(style(bar('Collect'), 'width')).toBeCloseTo((72_000 * 1_000) / RELEASE.length, 3);
+        near(style(bar('Collect'), 'width'), (72_000 * 1_000) / RELEASE.length);
     });
 
     it('measures again when the grid’s box changes size', () => {
@@ -645,7 +641,7 @@ describe('Timeline collapsing', () => {
     it('keeps the bars of collapsed rows in the window, so collapsing does not rescale', () => {
         render(<Timeline rows={releaseTimeline(T0)} now={T0} defaultCollapsed={['draft', 'verify']} />);
 
-        expect(style(bar('Collect'), 'width')).toBeCloseTo(px(72_000), 3);
+        near(style(bar('Collect'), 'width'), px(72_000));
     });
 
     it('does not take a row’s button as a tab stop', () => {
@@ -1196,12 +1192,12 @@ describe('Timeline as the clock ticks', () => {
 
         expect(inView()).toBe(before);
 
-        /* Past a step of the window: to a thousandth of a pixel, as moments of 1.8e12 ms keep about that. */
+        /* Past a step of the window: the view holds to the six significant digits jsdom keeps of a length. */
         act(() => {
             vi.advanceTimersByTime(30_000);
         });
 
-        expect(inView()).toBeCloseTo(before, 2);
+        near(inView(), before);
     });
 });
 

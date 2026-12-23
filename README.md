@@ -2598,6 +2598,10 @@ npm run storybook   # http://127.0.0.1:6006
 npm test            # typecheck, tests (every story renders), build, Storybook build
 ```
 
+Developing needs Node 22.22.2 or later on 22, or 24.15.0 or later on 24 (jsdom 31's floor; Node 23 and 25 do
+not meet it). `devEngines` in `package.json` makes `npm ci` stop on any other Node, and `.nvmrc` names 24.15.0.
+Only development runs these packages; an app that installs the package gets `dist/` and needs none of this.
+
 Stories live next to their components (`*.stories.tsx`). Storybook supplies a fake adapter
 (`.storybook/fake-adapter.ts`); a story sets its server's answers under `parameters.adapter`.
 
