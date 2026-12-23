@@ -31,8 +31,13 @@ function properties(css: string): Record<string, string> {
     return Object.fromEntries([...css.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
 }
 
-/** The custom properties of theme.css's `:root` block. */
-const root = properties(themeCss.slice(themeCss.indexOf(':root {'), themeCss.indexOf('}', themeCss.indexOf(':root {'))));
+/** The custom properties theme.css sets on `:root`, in every block whose selectors include it, such as `:root, :host`. */
+const root: Record<string, string> = Object.assign(
+    {},
+    ...[...themeCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}@;]+)\{([^{}]*)\}/g)]
+        .filter((block) => block[1].split(',').map((selector) => selector.trim()).includes(':root'))
+        .map((block) => properties(block[2])),
+);
 const tailwind = properties(tailwindCss);
 const prose = properties(docsCss);
 
@@ -482,7 +487,7 @@ describe('the terminal colours', () => {
         expect(tabs.length).toBeGreaterThan(1);
         expect(selected).toHaveLength(1);
         expect(tabs.filter((tab) => tab.getAttribute('aria-selected') === 'false')).toHaveLength(tabs.length - 1);
-        expect(selected[0]).toHaveClass('border-b-2');
+        expect(selected[0]).toHaveClass('[border-bottom-style:solid]', '[border-bottom-width:2px]');
         expect(below(3, [['selected tab underline', borderColour(selected[0].className), 'docs-terminal-bar', bar]])).toEqual([]);
         expect(below(4.5, tabs.map((tab) => [`tab ${tab.textContent}`, textColour(tab.className), 'docs-terminal-bar', bar] as [string, string, string, string]))).toEqual([]);
     });

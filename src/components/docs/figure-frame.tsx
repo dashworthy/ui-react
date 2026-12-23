@@ -36,7 +36,8 @@ export function FigureFrame({
         <figure
             ref={figureRef}
             className={cn(
-                'group/figure not-prose relative border border-docs-line bg-docs-surface px-3 py-5 sm:px-6',
+                // Each border sets its own style and width, not Tailwind's border, which reads --tw-border-style: a shadow root never sets it.
+                'group/figure not-prose relative border-solid [border-width:1px] border-docs-line bg-docs-surface px-3 py-5 sm:px-6',
                 RADII.box,
                 SPACE.figure,
             )}

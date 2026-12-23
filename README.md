@@ -290,7 +290,9 @@ parts that must not get article styles.
 ### Colours
 
 The docs components are drawn light, in their own colours from the theme. Set any of them in your
-own stylesheet's `:root` to restyle every component, such as the accent for a site's brand:
+own stylesheet's `:root` to restyle every component, such as the accent for a site's brand. The
+theme sets them on `:host` too, so a shadow root that holds the CSS has them; there, set yours on
+the host element:
 
 | Token | Default | Used for |
 | --- | --- | --- |

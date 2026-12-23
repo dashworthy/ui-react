@@ -44,7 +44,7 @@ export const lineStyle: Record<
     s: { line: 'text-amber-300', mark: 'text-amber-400', prefix: '⏺ ' },
     y: { line: 'text-amber-200', mark: 'text-amber-400', prefix: 'you $ ' },
     q: {
-        line: 'my-1 rounded-[10px] border border-white/10 px-3.5 py-3 text-zinc-100',
+        line: 'my-1 rounded-[10px] border-solid [border-width:1px] border-white/10 px-3.5 py-3 text-zinc-100',
         mark: 'text-sky-400',
         prefix: '',
     },
@@ -128,7 +128,8 @@ export function TerminalWindow({
         >
             <div
                 className={cn(
-                    'relative flex items-center gap-2 border-b border-white/[.06] bg-docs-terminal-bar px-3.5',
+                    // A border sets its own style and width: Tailwind's border-b reads --tw-border-style, which a shadow root never sets.
+                    'relative flex items-center gap-2 [border-bottom-style:solid] [border-bottom-width:1px] border-white/[.06] bg-docs-terminal-bar px-3.5',
                     inFlow ? 'py-1.5' : 'py-3',
                 )}
             >

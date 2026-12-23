@@ -119,12 +119,17 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.87 0 0);
+}
 
-    /*
-     * The docs components' colours. They are drawn light, so .dark leaves
-     * them as they are. Override them in your own :root, such as
-     * --docs-accent for a site's brand colour.
-     */
+/*
+ * The docs components' colours. They are drawn light, so .dark leaves them
+ * as they are. Override them in your own :root, such as --docs-accent for a
+ * site's brand colour. They are set on :host too, as Tailwind sets its theme,
+ * so a shadow root that holds this CSS has them; there, override them on the
+ * host element.
+ */
+:root,
+:host {
     --docs-ink: #0a2540;
     --docs-body: #425466;
     --docs-accent: #4f46e5;

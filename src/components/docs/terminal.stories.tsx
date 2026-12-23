@@ -94,8 +94,8 @@ function PackageTabs({ id, selected, onSelect }: { id: string; selected: number;
                     onKeyDown={move}
                     className={cn(
                         n === selected
-                            ? 'border-b-2 border-sky-400 py-1 text-xs text-white'
-                            : 'border-b-2 border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200',
+                            ? '[border-bottom-style:solid] [border-bottom-width:2px] border-sky-400 py-1 text-xs text-white'
+                            : '[border-bottom-style:solid] [border-bottom-width:2px] border-transparent py-1 text-xs text-zinc-400 hover:text-zinc-200',
                         FOCUS.ring,
                     )}
                 >
@@ -143,7 +143,7 @@ function InstallWindow(props: ComponentProps<typeof TerminalWindow>) {
 export const WithTabsAndActions: Story = {
     args: {
         actions: (
-            <button type="button" className={cn('h-7 rounded-[2px] border border-white/15 px-2.5 text-xs text-slate-300', FOCUS.ring)}>
+            <button type="button" className={cn('h-7 rounded-[2px] border-solid [border-width:1px] border-white/15 px-2.5 text-xs text-slate-300', FOCUS.ring)}>
                 Copy
             </button>
         ),

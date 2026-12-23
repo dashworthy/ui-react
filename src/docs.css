@@ -89,8 +89,11 @@
         content: none;
     }
 
+    /* The rule's border sets its own style: border-l-2 would read --tw-border-style, which a shadow root never sets. */
     & :where(blockquote):not(:where(.not-prose, .not-prose *)) {
-        @apply border-l-2 bg-white py-1 pr-4 font-normal not-italic;
+        @apply bg-white py-1 pr-4 font-normal not-italic;
+        border-left-style: solid;
+        border-left-width: 2px;
     }
 
     & :where(blockquote p):not(:where(.not-prose, .not-prose *))::before,
@@ -102,12 +105,14 @@
      * A table scrolls sideways inside its own frame: wrap it in div.table-wrap.
      * Give the frame tabindex="0", role="region" and an aria-label, so a
      * keyboard can reach it and scroll it; it is outlined while it has focus.
-     * The outline reads no --tw-* variable, so it shows in a shadow root too,
-     * which does not register Tailwind's @property rules: outline-2 would set
-     * outline-style to var(--tw-outline-style).
+     * Its border and outline read no --tw-* variable, so they show in a shadow
+     * root too, which does not register Tailwind's @property rules: border and
+     * outline-2 would set their style to var(--tw-border-style) and
+     * var(--tw-outline-style).
      */
     & :where(.table-wrap):not(:where(.not-prose, .not-prose *)) {
-        @apply mt-6 mb-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
+        @apply mt-6 mb-6 overflow-x-auto rounded-[2px] border-solid border-docs-line bg-white;
+        border-width: 1px;
     }
 
     & :where(.table-wrap):not(:where(.not-prose, .not-prose *)):focus-visible {
