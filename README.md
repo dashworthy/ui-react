@@ -1061,9 +1061,13 @@ node: give each step and each handoff an id of its own.
   reads from left to right; one from outside the relay sits right before the step it went to.
   Those that name no step of the relay go in one "Unknown step" column at the end. Its card names
   both ends it knows. "No steps yet" shows only when there are no steps and no handoffs.
-- **Items.** A card shows the first five items of each kind and the rest on request, with focus
-  on the first item the button shows. A bar over the relay counts its steps, its handoffs, the
-  items passed on and those lost.
+- **Items.** A card shows the first five items of each kind, and 200 more on each press of "Show
+  more", which stays while more remain, with focus on the first item each press shows. A bar over
+  the relay counts its steps, its handoffs, the items passed on and those lost.
+- **Shadow roots.** Every border and outline has a style of its own, and the shadows, the lit
+  ring and the fade are written out, so the relay draws in a shadow root that holds the CSS, as
+  the run tree does. A selected card has a 2 px outline in the primary colour; a card that "Show
+  more" moves focus to has its own outline, 4 px further out.
 - **Size.** The relay draws at most 2,000 cards (steps and handoffs, in reading order), then a
   "Show more" button that draws 2,000 more, says what it added and moves focus to the first. A
   tick draws only the live steps' times.
