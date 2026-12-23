@@ -501,6 +501,19 @@ describe('the terminal colours', () => {
         }
     });
 
+    it("draws the story's tabpanel focus inside its edge, from no Tailwind variable that only an @property rule sets, so it shows in a shadow root", async () => {
+        const { WithTabsAndActions } = composeStories(terminalStories);
+
+        render(<WithTabsAndActions />);
+
+        const panel = screen.getByRole('tabpanel');
+        const css = optimize(await build(panel.className.split(/\s+/))).code;
+
+        expect(await focusTailwindReads(panel.className)).toEqual([]);
+        // The window clips what draws outside it, and the panel fills the window, so its focus is inset.
+        expect(css).toMatch(/:focus-visible[^{}]*\{[^}]*box-shadow:\s*inset\b/);
+    });
+
     it('keeps the title at 4.5:1 on the bar', () => {
         render(
             <TerminalWindow title="zsh" label="A terminal">
