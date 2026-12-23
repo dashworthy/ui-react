@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { flushSync } from 'react-dom';
+
+import { watchScrollIn, whenPrinting } from './scroll-in';
 
 /*
  * The scroll-in of the docs' figures: a flow, a folder tree or lanes plays
- * once, when 40% of it is in view, once per page load, and again on replay.
- * It gives back the time since the play began; a figure draws each part
- * from that time. Before any play, after it, on the server and for a reader
- * who prefers reduced motion, the time is END and the figure is drawn whole,
- * as it is without animation. Every part keeps its place from the start:
- * only opacity, transforms and strokes change, so nothing moves the page.
+ * once, when 40% of it is in view (or as much as fits, for one taller than
+ * 2.5 viewports), once per page load, and again on replay. It gives back the
+ * time since the play began; a figure draws each part from that time.
+ * Before any play, after it, on the server, for a reader who prefers reduced
+ * motion, for a figure already in view when the page draws it and for a
+ * page being printed, the time is END and the figure is drawn whole, as it
+ * is without animation. Every part keeps its place from the start: only
+ * opacity, transforms and strokes change, so nothing moves the page.
  */
 
 /** The time at which every part is drawn: the figure as it is when still. */
@@ -63,22 +68,22 @@ export function useScrollIn(
         }
 
         setCanPlay(true);
-        // Hidden until it plays; the server and the first render drew it whole.
-        setTime(0);
 
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (entries.some((entry) => entry.isIntersecting)) {
-                    observer.disconnect();
-                    play();
-                }
-            },
-            { threshold: 0.4 },
-        );
-        observer.observe(element);
+        // Drawn whole, as the server drew it, until the observer finds it
+        // out of view: then hidden until it plays.
+        const stopWatching = watchScrollIn(element, {
+            hide: () => setTime(0),
+            play,
+        });
+        const stopPrinting = whenPrinting(() => {
+            stopWatching();
+            window.cancelAnimationFrame(frame.current ?? 0);
+            flushSync(() => setTime(END));
+        });
 
         return () => {
-            observer.disconnect();
+            stopWatching();
+            stopPrinting();
             window.cancelAnimationFrame(frame.current ?? 0);
         };
     }, [ref, play]);
@@ -90,6 +95,11 @@ export function useScrollIn(
 export function progress(time: number, start: number, length: number): number {
     if (time === END) {
         return 1;
+    }
+
+    // A part that takes no time is done once it starts.
+    if (length <= 0) {
+        return time >= start ? 1 : 0;
     }
 
     return Math.min(1, Math.max(0, (time - start) / length));

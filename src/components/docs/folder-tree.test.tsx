@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseTree } from '../../lib/docs/tree-spec';
 import { FolderTree } from './folder-tree';
 
@@ -28,9 +29,8 @@ describe('FolderTree', () => {
     it('draws each row in a figure with its caption', () => {
         render(<FolderTree source={loomFolder} />);
 
-        const figure = screen.getByRole('figure', { name: 'A folder tree' });
-
-        expect(within(figure).getByText('[ fig. 2 — the .loom folder ]')).toBeInTheDocument();
+        // A figure with a caption is named by it.
+        const figure = screen.getByRole('figure', { name: '[ fig. 2 — the .loom folder ]' });
 
         for (const name of ['.loom/', '.gitignore', 'store/', 'runs/', 'r-0001/', 'run.json', 'output/']) {
             expect(within(figure).getByText(name)).toBeInTheDocument();
@@ -92,18 +92,16 @@ describe('FolderTree', () => {
     });
 
     it('offers a replay where it can play', () => {
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                observe() {}
-                disconnect() {}
-            },
-        );
+        stubIntersectionObserver();
 
         render(<FolderTree source={loomFolder} />);
 
         expect(screen.getByRole('button', { name: 'Play the figure again' })).toBeInTheDocument();
-        // Hidden until it plays.
+        // Drawn whole until the observer finds it out of view, then hidden until it plays.
+        expect(row('runs/').style.opacity).toBe('1');
+
+        lastObserver().report({ ratio: 0 });
+
         expect(row('runs/').style.opacity).toBe('0');
     });
 });
