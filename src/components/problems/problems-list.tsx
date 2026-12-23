@@ -85,12 +85,11 @@ function Data({ children }: { children: string }) {
 }
 
 /**
- * Announces `summary` once each time it changes after the first draw: an unchanged count is never
- * read out again, however often the list draws. The first summary, on the first render or at
- * hydration, is only noted, so a page that loads with problems is not talked over.
+ * Announces `summary`, with `announce`, once each time it changes after the first draw: an unchanged
+ * count is never read out again, however often the list draws. The first summary, on the first
+ * render or at hydration, is only noted, so a page that loads with problems is not talked over.
  */
-function useAnnouncement(summary: string) {
-    const [announcement, setAnnouncement] = useState('');
+function useAnnouncement(summary: string, announce: (text: string) => void) {
     const last = useRef<string | null>(null);
 
     useEffect(() => {
@@ -101,10 +100,8 @@ function useAnnouncement(summary: string) {
 
         if (last.current === summary) return;
         last.current = summary;
-        setAnnouncement(summary);
-    }, [summary]);
-
-    return announcement;
+        announce(summary);
+    }, [summary, announce]);
 }
 
 /**
@@ -135,7 +132,10 @@ export function ProblemsList({
     const [focusRow, setFocusRow] = useState<number | null>(null);
     const listRef = useRef<HTMLUListElement>(null);
     const summary = problemsSummary(counts);
-    const announcement = useAnnouncement(summary);
+    // What the status region says last: a new count, or how many a press of Show more left shown.
+    const [announcement, setAnnouncement] = useState('');
+
+    useAnnouncement(summary, setAnnouncement);
     const [localOpen, setLocalOpen] = useState(defaultOpen);
     const isOpen = open ?? localOpen;
     const Heading = `h${headingLevel}` as const;
@@ -148,9 +148,11 @@ export function ProblemsList({
         onOpenChange?.(next);
     };
 
-    // Focus stays on the button while it stays; when it goes, focus goes to the first row it drew.
+    // Focus stays on the button while it stays, and the status region says how many are now shown,
+    // as the button's name does not change; when it goes, focus goes to the first row it drew.
     const showMore = () => {
         if (limit + PAGE >= counts.total) setFocusRow(limit);
+        else setAnnouncement(`${limit + PAGE} of ${counts.total} shown`);
         setLimit(limit + PAGE);
     };
 

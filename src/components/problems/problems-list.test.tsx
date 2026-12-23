@@ -383,8 +383,31 @@ describe('ProblemsList', () => {
             expect(drawn()).toBe(1000);
             expect(more).toHaveFocus();
             expect(more).toHaveTextContent('Show 500 more');
-            expect(screen.getByText('1000 of 10000 shown')).toBeInTheDocument();
+            expect(screen.getByText('1000 of 10000 shown', { selector: 'span' })).toBeInTheDocument();
             expect(screen.getByRole('heading', { name: '10000 problems: 7500 errors, 2500 warnings' })).toBeInTheDocument();
+        });
+
+        it('says how many are shown after a press that keeps the button, and still says a new count', async () => {
+            const { rerender } = render(<ProblemsList problems={many(10_000)} />);
+
+            expect(drawn()).toBe(500);
+            expect(screen.getByRole('status').textContent).toBe('');
+
+            const more = showMore('Show 500 more');
+
+            more.focus();
+            await user().keyboard('{Enter}');
+
+            expect(more).toHaveFocus();
+            expect(screen.getByRole('status')).toHaveTextContent('1000 of 10000 shown');
+
+            await user().keyboard('{Enter}');
+
+            expect(screen.getByRole('status')).toHaveTextContent('1500 of 10000 shown');
+
+            rerender(<ProblemsList problems={many(9_000)} />);
+
+            expect(screen.getByRole('status')).toHaveTextContent('9000 problems: 6750 errors, 2250 warnings');
         });
 
         it('offers only as many more as are left, and when none are left sends focus to the first new row', async () => {
