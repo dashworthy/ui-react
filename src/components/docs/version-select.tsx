@@ -1,7 +1,7 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
 
-import { FOCUS_OUTLINE } from '../../lib/docs/focus';
+import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { useDocsRouter } from './docs-router';
 
@@ -50,8 +50,8 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
             <SelectPrimitive.Trigger
                 aria-label="Docs version"
                 className={cn(
-                    'not-prose flex h-9 w-full items-center justify-between gap-2 rounded-[2px] border border-docs-line bg-white px-3 text-sm whitespace-nowrap text-docs-ink focus-visible:outline-offset-2',
-                    FOCUS_OUTLINE,
+                    'not-prose flex h-9 w-full items-center justify-between gap-2 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm whitespace-nowrap text-docs-ink',
+                    FOCUS.ring,
                     className,
                 )}
             >
@@ -65,7 +65,7 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
                 <SelectPrimitive.Content
                     position="popper"
                     sideOffset={4}
-                    className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border border-docs-line bg-white text-docs-ink shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                    className="not-prose relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-x-hidden overflow-y-auto rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white text-docs-ink shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
                 >
                     <SelectPrimitive.Viewport className="p-1">
                         {versions.map((v) => (
@@ -73,7 +73,7 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
                                 key={v.id}
                                 value={v.id}
                                 disabled={!v.url}
-                                className="relative flex w-full cursor-default items-center gap-2 rounded-[2px] py-1.5 pr-8 pl-2 text-sm text-docs-ink outline-none select-none data-[disabled]:text-slate-500 data-[highlighted]:bg-docs-surface data-[highlighted]:outline-2 data-[highlighted]:-outline-offset-2 data-[highlighted]:outline-solid data-[highlighted]:outline-docs-accent"
+                                className="relative flex w-full cursor-default items-center gap-2 rounded-[2px] py-1.5 pr-8 pl-2 text-sm text-docs-ink outline-none select-none data-[disabled]:text-slate-500 data-[highlighted]:bg-docs-surface data-[highlighted]:outline-solid data-[highlighted]:[outline-width:2px] data-[highlighted]:-outline-offset-2 data-[highlighted]:outline-docs-accent"
                             >
                                 <SelectPrimitive.ItemText>{`Version ${v.label}`}</SelectPrimitive.ItemText>
                                 {v.latest && (
