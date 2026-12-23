@@ -4,6 +4,7 @@ import { applySavedSettings, visibilityDiff } from './saved-state';
 import type {
     ColumnVisibility,
     GridRequestBody,
+    GridRequestFilterSet,
     GridSchema,
 } from './types';
 import type { Route } from '../../adapter';
@@ -186,7 +187,7 @@ export function viewStateOf(
 export function requestOf(
     state: GridViewState,
     page: number,
-    base: GridRequestBody['filter_sets'],
+    base: GridRequestFilterSet[],
 ): GridRequestBody {
     return {
         per_page: state.page_size,

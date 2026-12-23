@@ -1,11 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
+import { SAMPLE_PEOPLE } from '../sample-people';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table';
 
 const rows = [
-    { name: 'Ada Lovelace', role: 'Owner', status: 'Active' },
-    { name: 'Alan Turing', role: 'Admin', status: 'Active' },
-    { name: 'Grace Hopper', role: 'Member', status: 'Invited' },
+    { name: SAMPLE_PEOPLE[0], role: 'Owner', status: 'Active' },
+    { name: SAMPLE_PEOPLE[1], role: 'Admin', status: 'Active' },
+    { name: SAMPLE_PEOPLE[2], role: 'Member', status: 'Invited' },
 ];
 
 const meta = {

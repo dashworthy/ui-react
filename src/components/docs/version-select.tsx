@@ -1,5 +1,6 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
@@ -30,11 +31,22 @@ export type VersionSelectProps = {
  * with no page to go to is listed but cannot be picked. Picking one goes
  * there through the host's router, which follows only web pages. The
  * button names the version being read, on the server too, and the select is
- * drawn light, in the docs colours.
+ * drawn light, in the docs colours. In a shadow root, the list opens inside
+ * it, where the docs CSS is.
  */
 export function VersionSelect({ version, versions, className }: VersionSelectProps) {
     const { navigate } = useDocsRouter();
     const current = versions.find((v) => v.id === version);
+    const trigger = useRef<HTMLButtonElement>(null);
+    // The shadow root the select is in, if it is in one: the list opens there, where the docs CSS and the host's
+    // --docs-* colours are, not in document.body.
+    const [container, setContainer] = useState<ShadowRoot | null>(null);
+
+    useEffect(() => {
+        const root = trigger.current?.getRootNode();
+
+        setContainer(root instanceof ShadowRoot ? root : null);
+    }, []);
 
     return (
         <SelectPrimitive.Root
@@ -48,6 +60,7 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
             }}
         >
             <SelectPrimitive.Trigger
+                ref={trigger}
                 aria-label="Docs version"
                 className={cn(
                     'not-prose flex h-9 w-full items-center justify-between gap-2 rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-3 text-sm whitespace-nowrap text-docs-ink',
@@ -61,7 +74,7 @@ export function VersionSelect({ version, versions, className }: VersionSelectPro
                     <ChevronDown aria-hidden="true" className="size-4 flex-none text-slate-500" />
                 </SelectPrimitive.Icon>
             </SelectPrimitive.Trigger>
-            <SelectPrimitive.Portal>
+            <SelectPrimitive.Portal container={container ?? undefined}>
                 <SelectPrimitive.Content
                     position="popper"
                     sideOffset={4}
