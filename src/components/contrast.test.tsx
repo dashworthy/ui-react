@@ -1,68 +1,276 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { contrast, stateColor } from '../test-contrast';
-import type { ThemeMode } from '../test-contrast';
+import { modeColor, over, paint, ratio, stateColor } from '../test-contrast';
+import type { Rgb, ThemeMode } from '../test-contrast';
 import { renderWithAdapter } from '../test-support';
+import { Checkbox } from './checkbox';
+import { FilterValueInput } from './grid/filter-value-input';
 import { Input } from './input';
+import { InputOTP, InputOTPGroup, InputOTPSlot } from './input-otp';
+import { Select, SelectTrigger, SelectValue } from './select';
+import { SidebarInput } from './sidebar';
 import { Textarea } from './textarea';
 import { VersionHistory } from './versions/version-history';
 
-// WCAG 1.4.11: the boundary of a field, and a focus indicator, need 3:1 against what is next to them.
+// WCAG 1.4.11: a control's boundary, and a focus indicator, need 3:1 against what is next to them.
 const MODES: ThemeMode[] = ['light', 'dark'];
 const NON_TEXT = 3;
+const TEXT = 4.5;
+// The OTP slot is no form element: it is disabled through its container, which holds the disabled input.
+const OTP_DISABLED = '[[data-input-otp-container]:has(input:disabled)_&]:';
+// A field with the readonly attribute; `read-only:` would also fill a file input, which is never editable.
+const READ_ONLY = '[&[readonly]]:';
 
 const classesOf = (element: Element) => element.className.split(/\s+/);
+const page = (mode: ThemeMode) => paint('background', mode).rgb;
 
-/** The border colour of each state of a field, in a theme mode. */
-function fieldBorders(classes: readonly string[], mode: ThemeMode) {
-    const invalid =
-        (mode === 'dark' ? stateColor(classes, 'dark:aria-invalid:', 'border') : null) ??
-        stateColor(classes, 'aria-invalid:', 'border');
+/** The first colour the classes set for a property, trying each variant in turn, then the plain one. */
+function first(classes: readonly string[], variants: readonly string[], property: string, mode: ThemeMode) {
+    for (const variant of [...variants, '']) {
+        const name = modeColor(classes, variant, property, mode);
+
+        if (name !== null) {
+            return name;
+        }
+    }
+
+    return null;
+}
+
+/** The opacity a state's class sets on the element, or on the container that dims it. */
+function opacity(classes: readonly string[], variants: readonly string[]) {
+    for (const variant of variants) {
+        const found = classes.find((name) => name.startsWith(`${variant}opacity-`));
+
+        if (found !== undefined) {
+            return Number(found.slice(`${variant}opacity-`.length)) / 100;
+        }
+    }
+
+    return 1;
+}
+
+/** A control's border and fill as drawn in one state, laid over the page. */
+function drawn(classes: readonly string[], variants: readonly string[], mode: ThemeMode, dimmers: readonly string[] = []) {
+    const behind = page(mode);
+    const borderName = first(classes, variants, 'border', mode);
+
+    if (borderName === null) {
+        throw new Error(`No border colour for ${variants.join(' ') || 'rest'} in ${mode}.`);
+    }
+
+    const fillName = first(classes, variants, 'bg', mode);
+    const fill = fillName === null ? null : paint(fillName, mode);
+    const border = paint(borderName, mode);
+    const filled: Rgb = fill === null ? behind : over(fill.rgb, fill.alpha, behind);
+    const alpha = opacity([...classes, ...dimmers], variants);
 
     return {
-        rest: stateColor(classes, '', 'border'),
-        focus: stateColor(classes, 'focus-visible:', 'border') ?? stateColor(classes, '', 'border'),
-        invalid,
+        borderName,
+        fillName,
+        border: over(over(border.rgb, border.alpha, filled), alpha, behind),
+        fill: over(filled, alpha, behind),
+    };
+}
+
+/** Expects a state's border to reach 3:1 against the page and against the control's own fill. */
+function expectBoundary(label: string, classes: readonly string[], variants: readonly string[], dimmers: readonly string[] = []) {
+    for (const mode of MODES) {
+        const state = drawn(classes, variants, mode, dimmers);
+        const against = `${label} (${state.borderName} on ${state.fillName ?? 'the page'}) in ${mode}`;
+
+        expect(ratio(state.border, page(mode)), `${against}, against the page`).toBeGreaterThanOrEqual(NON_TEXT);
+        expect(ratio(state.border, state.fill), `${against}, against its fill`).toBeGreaterThanOrEqual(NON_TEXT);
+    }
+}
+
+/** Expects a focused invalid control to draw a solid ring with 3:1 against the page. */
+function expectFocusedInvalidRing(label: string, classes: readonly string[]) {
+    expect(classes.some((name) => /^focus-visible:ring-(\[\d+px\]|\d)/.test(name)), `${label}'s focus ring width`).toBe(true);
+
+    for (const mode of MODES) {
+        const ring = modeColor(classes, 'aria-invalid:focus-visible:', 'ring', mode);
+
+        expect(ring, `${label}'s focused invalid ring in ${mode}`).not.toBeNull();
+
+        const { rgb, alpha } = paint(ring as string, mode);
+
+        expect(alpha, `${label}'s focused invalid ring (${ring}) in ${mode} is solid`).toBe(1);
+        expect(ratio(rgb, page(mode)), `${label}'s focused invalid ring (${ring}) in ${mode}`).toBeGreaterThanOrEqual(NON_TEXT);
+    }
+}
+
+const FIELDS = {
+    Input: () => {
+        render(<Input aria-label="Title" />);
+
+        return screen.getByRole('textbox', { name: 'Title' });
+    },
+    Textarea: () => {
+        render(<Textarea aria-label="Reason" />);
+
+        return screen.getByRole('textbox', { name: 'Reason' });
+    },
+    SidebarInput: () => {
+        render(<SidebarInput aria-label="Search" />);
+
+        return screen.getByRole('textbox', { name: 'Search' });
+    },
+};
+
+const CONTROLS = {
+    ...FIELDS,
+    SelectTrigger: () => {
+        render(
+            <Select>
+                <SelectTrigger aria-label="Kind">
+                    <SelectValue placeholder="Kind" />
+                </SelectTrigger>
+            </Select>,
+        );
+
+        return screen.getByRole('combobox', { name: 'Kind' });
+    },
+    Checkbox: () => {
+        render(<Checkbox aria-label="Pick" />);
+
+        return screen.getByRole('checkbox', { name: 'Pick' });
+    },
+};
+
+type ControlName = keyof typeof CONTROLS;
+
+/** The colour names of a control's states, to compare one control with another. */
+function stateNames(classes: readonly string[], mode: ThemeMode) {
+    return {
+        rest: first(classes, [], 'border', mode),
+        focus: first(classes, ['focus-visible:'], 'border', mode),
+        invalid: first(classes, ['aria-invalid:'], 'border', mode),
+        focusedInvalidRing: modeColor(classes, 'aria-invalid:focus-visible:', 'ring', mode),
+        disabledBorder: first(classes, ['disabled:'], 'border', mode),
+        disabledFill: first(classes, ['disabled:'], 'bg', mode),
     };
 }
 
 describe('Non-text contrast', () => {
-    const fields = {
-        Input: () => {
-            render(<Input aria-label="Title" />);
+    it.each(Object.keys(CONTROLS) as ControlName[])(
+        "gives %s's border 3:1 at rest, focused, invalid and disabled, and a solid ring when focused and invalid, in light and dark",
+        (name) => {
+            const classes = classesOf(CONTROLS[name]());
 
-            return classesOf(screen.getByRole('textbox', { name: 'Title' }));
+            expectBoundary(`${name} at rest`, classes, []);
+            expectBoundary(`${name} focused`, classes, ['focus-visible:']);
+            expectBoundary(`${name} invalid`, classes, ['aria-invalid:']);
+            // The invalid border comes after the focus border in the CSS, so a focused invalid control keeps it.
+            expectBoundary(`${name} focused and invalid`, classes, ['aria-invalid:']);
+            expectFocusedInvalidRing(name, classes);
+            expectBoundary(`${name} disabled`, classes, ['disabled:']);
         },
-        Textarea: () => {
-            render(<Textarea aria-label="Reason" />);
+    );
 
-            return classesOf(screen.getByRole('textbox', { name: 'Reason' }));
-        },
-    };
+    it('draws every control with the same border in each state, in light and dark', () => {
+        const names = (Object.keys(CONTROLS) as ControlName[]).map((name) => {
+            const classes = classesOf(CONTROLS[name]());
 
-    it('gives Input and Textarea the same border in every state and theme', () => {
-        const input = fields.Input();
-        const textarea = fields.Textarea();
+            cleanup();
 
-        for (const mode of MODES) {
-            expect(fieldBorders(textarea, mode)).toEqual(fieldBorders(input, mode));
+            return { name, light: stateNames(classes, 'light'), dark: stateNames(classes, 'dark') };
+        });
+
+        for (const { name, light, dark } of names.slice(1)) {
+            expect({ name, light, dark }).toEqual({ name, light: names[0].light, dark: names[0].dark });
         }
     });
 
-    it.each(Object.keys(fields) as (keyof typeof fields)[])(
-        "gives %s's border 3:1 against the page at rest, focused and invalid, in light and dark",
+    it.each(Object.keys(FIELDS) as (keyof typeof FIELDS)[])(
+        'fills %s when it is read-only, keeping its text readable and its border 3:1',
         (name) => {
-            const classes = fields[name]();
+            const classes = classesOf(FIELDS[name]());
 
             for (const mode of MODES) {
-                for (const [state, color] of Object.entries(fieldBorders(classes, mode))) {
-                    expect(color, `${name}'s ${state} border in ${mode}`).not.toBeNull();
-                    expect(
-                        contrast(color as string, 'background', mode),
-                        `${name}'s ${state} border (${color}) in ${mode}`,
-                    ).toBeGreaterThanOrEqual(NON_TEXT);
-                }
+                const fill = modeColor(classes, READ_ONLY, 'bg', mode);
+
+                expect(fill, `${name}'s read-only fill in ${mode}`).not.toBeNull();
+                expect(
+                    ratio(paint('foreground', mode).rgb, over(paint(fill as string, mode).rgb, paint(fill as string, mode).alpha, page(mode))),
+                    `${name}'s text on its read-only fill in ${mode}`,
+                ).toBeGreaterThanOrEqual(TEXT);
             }
+
+            expectBoundary(`${name} read-only`, classes, [READ_ONLY]);
+        },
+    );
+
+    it("gives an InputOTP slot's border 3:1 at rest and disabled, in light and dark", () => {
+        const { container } = render(
+            <InputOTP maxLength={2} disabled>
+                <InputOTPGroup>
+                    <InputOTPSlot index={0} />
+                    <InputOTPSlot index={1} />
+                </InputOTPGroup>
+            </InputOTP>,
+        );
+
+        const slot = container.querySelector('[data-slot="input-otp-slot"]');
+        const box = container.querySelector('[data-input-otp-container]');
+
+        expect(slot, 'the OTP slot').not.toBeNull();
+
+        const classes = classesOf(slot as Element);
+        // The container dims what it holds when its input is disabled.
+        const dimmers = classesOf(box as Element).map((name) => name.replace(/^has-\[:disabled\]:/, OTP_DISABLED));
+
+        expectBoundary('An OTP slot at rest', classes, []);
+        expectBoundary('An OTP slot disabled', classes, [OTP_DISABLED], dimmers);
+
+        const input = classesOf(CONTROLS.Input());
+
+        for (const mode of MODES) {
+            expect(first(classes, [], 'border', mode), `the OTP slot's border in ${mode}`).toBe(
+                stateNames(input, mode).rest,
+            );
+        }
+    });
+
+    it('gives the compare checkboxes 3:1, unpicked and enabled, and unpicked and disabled once two are picked', async () => {
+        const user = userEvent.setup({ delay: null });
+
+        renderWithAdapter(
+            <VersionHistory
+                versions={[1, 2, 3].map((number) => ({ number, author: 'Ann', savedAt: '2026-12-20T10:00:00Z', reason: '' }))}
+                onCompare={() => {}}
+                now={new Date(Date.UTC(2026, 11, 22, 15))}
+            />,
+        );
+
+        expectBoundary('An unpicked compare checkbox', classesOf(screen.getByRole('checkbox', { name: 'Compare version 1' })), []);
+
+        await user.click(screen.getByRole('checkbox', { name: 'Compare version 3' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Compare version 2' }));
+        const blocked = screen.getByRole('checkbox', { name: 'Compare version 1' });
+
+        expect(blocked).toBeDisabled();
+        expectBoundary('A disabled compare checkbox', classesOf(blocked), ['disabled:']);
+    });
+
+    it.each([false, true])(
+        "draws a grid filter row's Select and Input with one border that reaches 3:1 (row disabled: %s)",
+        (disabled) => {
+            render(<FilterValueInput type="floating" raw="" disabled={disabled} onChange={() => {}} onSubmit={() => {}} />);
+
+            const select = classesOf(screen.getByRole('combobox', { name: 'Date kind' }));
+            const input = classesOf(screen.getByLabelText('Filter value'));
+            const variants = disabled ? ['disabled:'] : [];
+
+            for (const mode of MODES) {
+                expect(first(select, variants, 'border', mode), `the row's borders in ${mode}`).toBe(
+                    first(input, variants, 'border', mode),
+                );
+            }
+
+            expectBoundary("A filter row's Select", select, variants);
+            expectBoundary("A filter row's Input", input, variants);
         },
     );
 
@@ -84,7 +292,7 @@ describe('Non-text contrast', () => {
         expect(classes).not.toContain('outline-none');
 
         for (const mode of MODES) {
-            expect(contrast(color as string, 'background', mode), `the row's outline in ${mode}`).toBeGreaterThanOrEqual(
+            expect(ratio(paint(color as string, mode).rgb, page(mode)), `the row's outline in ${mode}`).toBeGreaterThanOrEqual(
                 NON_TEXT,
             );
         }
