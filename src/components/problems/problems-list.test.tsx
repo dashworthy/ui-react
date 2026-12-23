@@ -545,6 +545,35 @@ describe('ProblemsList', () => {
         });
     });
 
+    describe('entries from JSON', () => {
+        it('leaves out an entry that is not a problem, and counts and draws the rest', () => {
+            // eslint-disable-next-line no-sparse-arrays
+            const entries = [null, undefined, 5, 'Not a problem.', , { severity: 'error', message: 'A.' }, { severity: 'warning', message: 'B.', target: name }];
+
+            expect(() => render(<ProblemsList problems={entries as unknown as Problem[]} onSelect={vi.fn()} />)).not.toThrow();
+            expect(screen.getByRole('heading', { name: '2 problems: 1 error, 1 warning' })).toBeInTheDocument();
+            expect(screen.getByText('A.')).toBeInTheDocument();
+            expect(screen.getByText('B.')).toBeInTheDocument();
+            expect(screen.queryByText('Not a problem.')).not.toBeInTheDocument();
+        });
+
+        it('draws a problem whose id is not text or a number', () => {
+            const odd = JSON.parse('{"toString":0}');
+            const entries = [
+                { id: odd, severity: 'error', message: 'A.', target: name },
+                { id: [odd], severity: 'error', message: 'B.' },
+                { id: Object.create(null), severity: 'warning', message: 'C.' },
+                { id: 7, severity: 'warning', message: 'D.' },
+            ];
+
+            expect(() => render(<ProblemsList problems={entries as unknown as Problem[]} onSelect={vi.fn()} />)).not.toThrow();
+
+            for (const message of ['A.', 'B.', 'C.', 'D.']) {
+                expect(screen.getByText(message)).toBeInTheDocument();
+            }
+        });
+    });
+
     describe('a severity it does not know', () => {
         const levels: [string, unknown][] = [
             ['info', 'info'],

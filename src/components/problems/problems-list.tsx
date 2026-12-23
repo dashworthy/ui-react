@@ -1,6 +1,6 @@
 import { ChevronDown, CircleX, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { countProblems, groupProblems, lineOf, problemsSummary, severityOf } from '../../lib/problems/problems';
+import { countProblems, groupProblems, isProblem, lineOf, problemsSummary, severityOf } from '../../lib/problems/problems';
 import type { Problem, ProblemGroup, ProblemSeverity, ProblemTarget } from '../../lib/problems/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
@@ -68,6 +68,9 @@ function firstRows(groups: readonly ProblemGroup[], limit: number): (ProblemGrou
 /** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
+/** A row's key: its place, then its id when that is text or a number. Any other id, such as an object from JSON, is left out. */
+const rowKey = (index: number, id: unknown) => `${index}:${typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)) ? id : ''}`;
+
 /**
  * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with
  * its bidi controls and zero-width characters shown as marks. A span with `dir="auto"` and
@@ -122,8 +125,10 @@ export function ProblemsList({
     className,
 }: ProblemsListProps) {
     const headingId = useId();
-    const counts = useMemo(() => countProblems(problems), [problems]);
-    const groups = useMemo(() => groupProblems(problems), [problems]);
+    // Entries that are not problems, such as null or a hole, are left out of the count and the rows alike.
+    const entries = useMemo(() => problems.filter(isProblem), [problems]);
+    const counts = useMemo(() => countProblems(entries), [entries]);
+    const groups = useMemo(() => groupProblems(entries), [entries]);
     const [limit, setLimit] = useState(PAGE);
     const shown = useMemo(() => firstRows(groups, limit), [groups, limit]);
     const drawn = Math.min(limit, counts.total);
@@ -266,7 +271,7 @@ function ProblemGroupItem({
                     // The place first, so a host's id can neither equal another row's key nor repeat
                     // one; the rows hold no state of their own.
                     <li
-                        key={`${index}:${problem.id ?? ''}`}
+                        key={rowKey(index, problem.id)}
                         data-row={first + index}
                         tabIndex={first + index === focusRow && !(target && onSelect) ? -1 : undefined}
                         className={first + index === focusRow ? cn('rounded-md', FOCUS) : undefined}

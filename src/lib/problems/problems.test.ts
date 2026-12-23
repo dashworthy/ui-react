@@ -297,6 +297,32 @@ describe('problemLineMarkers', () => {
         expect(problemLineMarkers([{ severity: 'error', message: 'نمی\u200Cشود', line: 2 }])[0].message).toBe('نمی\u200Cشود');
     });
 
+    it('builds a message from text only, and gives no marker for a problem with neither', () => {
+        const odd = JSON.parse('{"toString":0}');
+        const entries = [
+            { severity: 'error', message: 'A.', field: odd, line: 2 },
+            { severity: 'error', message: { text: 'x' }, field: 7, line: 3 },
+            { severity: 'error', message: 'B.', field: [], line: 4 },
+            { severity: 'error', message: odd, field: NaN, line: 5 },
+            { severity: 'error', line: 6 },
+            { severity: 'error', message: 8, field: 'Count', line: 7 },
+        ];
+
+        expect(problemLineMarkers(entries as unknown as Problem[])).toEqual([
+            { line: 2, severity: 'error', message: 'A.' },
+            { line: 3, severity: 'error', message: '7' },
+            { line: 4, severity: 'error', message: 'B.' },
+            { line: 7, severity: 'error', message: 'Count: 8' },
+        ]);
+    });
+
+    it('leaves out an entry that is not a problem', () => {
+        // eslint-disable-next-line no-sparse-arrays
+        const entries = [null, undefined, 5, 'm', , { severity: 'warning', message: 'm', line: 2 }];
+
+        expect(problemLineMarkers(entries as unknown as Problem[])).toEqual([{ line: 2, severity: 'warning', message: 'm' }]);
+    });
+
     it('marks a line whose problem has a level it does not know as an error', () => {
         expect(problemLineMarkers([{ severity: 'notice', message: 'm', line: 2 } as unknown as Problem])[0].severity).toBe('error');
     });

@@ -11,6 +11,14 @@ import type {
 } from './types';
 
 /**
+ * Whether an entry of a host's list is a problem at all: an object. Problems that arrive as JSON, or from a map that
+ * returns null for a row it skips, can hold null, numbers, strings or holes; the list and the line markers leave those out.
+ */
+export function isProblem(value: unknown): value is Problem {
+    return typeof value === 'object' && value !== null;
+}
+
+/**
  * A problem's severity as the list shows and counts it: `warning` only when it says so, and
  * `error` for any other level or none (problems that arrive as JSON are not checked by the
  * types), the safe side, as an error stops a save.
@@ -157,24 +165,20 @@ export function lineOf(problem: Pick<Problem, 'line'>): number | undefined {
     return Number.isSafeInteger(line) && line! >= 1 ? line : undefined;
 }
 
+/** A piece of a problem's text: a string, or a finite number as its digits; anything else from JSON or a cast is ''. */
+const textOf = (value: unknown): string => (typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '');
+
 /**
  * The line markers for the problems that have a line, a whole number from 1, in their order, each message led by its
  * field: the `{ line, severity, message }` a text view marks its lines with. Each message goes through
  * markHiddenCharacters, as the list's text does, so it shows the characters that draw as nothing and is at most 500
- * characters long.
+ * characters long. A field or message that is not text counts as none, and a problem with neither gives no marker.
  */
 export function problemLineMarkers(problems: readonly Problem[]): ProblemLineMarker[] {
-    return problems.flatMap((problem) => {
+    return problems.filter(isProblem).flatMap((problem) => {
         const line = lineOf(problem);
+        const message = [textOf(problem.field), textOf(problem.message)].filter(Boolean).join(': ');
 
-        return line === undefined
-            ? []
-            : [
-                  {
-                      line,
-                      severity: severityOf(problem),
-                      message: markHiddenCharacters(problem.field ? `${problem.field}: ${problem.message}` : problem.message),
-                  },
-              ];
+        return line === undefined || message === '' ? [] : [{ line, severity: severityOf(problem), message: markHiddenCharacters(message) }];
     });
 }
