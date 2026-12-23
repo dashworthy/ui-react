@@ -102,13 +102,17 @@
      * A table scrolls sideways inside its own frame: wrap it in div.table-wrap.
      * Give the frame tabindex="0", role="region" and an aria-label, so a
      * keyboard can reach it and scroll it; it is outlined while it has focus.
+     * The outline reads no --tw-* variable, so it shows in a shadow root too,
+     * which does not register Tailwind's @property rules: outline-2 would set
+     * outline-style to var(--tw-outline-style).
      */
     & :where(.table-wrap):not(:where(.not-prose, .not-prose *)) {
         @apply mt-6 mb-6 overflow-x-auto rounded-[2px] border border-docs-line bg-white;
     }
 
     & :where(.table-wrap):not(:where(.not-prose, .not-prose *)):focus-visible {
-        @apply outline-2 outline-offset-2 outline-docs-accent;
+        @apply outline-offset-2 outline-solid outline-docs-accent;
+        outline-width: 2px;
     }
 
     & :where(.table-wrap table):not(:where(.not-prose, .not-prose *)) {

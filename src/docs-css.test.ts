@@ -113,6 +113,18 @@ describe('docs.css', () => {
         expect(focus[0]?.body).toMatch(/outline-color:\s*var\(--color-docs-accent\)/);
     });
 
+    it("draws a table frame's focus solid, from no Tailwind variable that only an @property rule sets, so it shows in a shadow root", async () => {
+        const focus = rules(await build(ARTICLE)).filter(
+            (rule) => rule.selector.startsWith('.docs-prose :where(.table-wrap)') && rule.selector.includes(':focus-visible'),
+        );
+        const declarations = focus.flatMap((rule) => rule.body.split(';').map((declaration) => declaration.trim()));
+
+        expect(focus).toHaveLength(1);
+        expect(declarations).toContain('outline-style: solid');
+        // A stylesheet in a shadow root does not register Tailwind's @property rules, so a --tw-* variable with no fallback has no value there.
+        expect(declarations.filter((declaration) => /var\(\s*--tw-[\w-]+\s*\)/.test(declaration))).toEqual([]);
+    });
+
     it('paints the terminal from the --docs-terminal tokens, so a site can set its own', async () => {
         const all = rules(await build(['bg-docs-terminal', 'bg-docs-terminal-bar']));
         const body = (selector: string) => all.find((rule) => rule.selector === selector)?.body ?? '';

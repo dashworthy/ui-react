@@ -160,9 +160,17 @@ function borderColour(classes: string): string {
 /**
  * The colour a `focus-visible:` utility of a kind sets, such as
  * `focus-visible:outline-docs-accent` or `focus-visible:ring-white`, or null.
+ * A ring may also be a box-shadow of its own, such as
+ * `focus-visible:[box-shadow:0_0_0_2px_#fff]`.
  */
 function focusColour(classes: string, kind: 'outline' | 'ring'): string | null {
     for (const name of classes.split(/\s+/)) {
+        const shadow = kind === 'ring' ? /^focus-visible:\[box-shadow:0_0_0_\d+px_#([0-9a-f]{3}|[0-9a-f]{6})\]$/i.exec(name)?.[1] : undefined;
+
+        if (shadow !== undefined) {
+            return `#${shadow.length === 3 ? [...shadow].map((digit) => digit + digit).join('') : shadow}`;
+        }
+
         const value = new RegExp(`^focus-visible:${kind}-(.+)$`).exec(name)?.[1];
 
         if (value === undefined) {
@@ -228,6 +236,23 @@ async function focusOutlineStyles(classes: string): Promise<string[]> {
 
     return [...css.matchAll(/[^{}]*:focus-visible[^{}]*\{([^}]*)\}/g)].flatMap((rule) =>
         [...rule[1].matchAll(/(?:--tw-)?outline-style:\s*[^;]+/g)].map((declaration) => declaration[0].trim()),
+    );
+}
+
+/**
+ * The declarations of the `:focus-visible` rules Tailwind builds for a class
+ * list that read a `--tw-*` variable with no fallback. Only Tailwind's
+ * @property rules give those variables a value, and a stylesheet in a shadow
+ * root does not register them, so there such a declaration draws nothing.
+ */
+async function focusTailwindReads(classes: string): Promise<string[]> {
+    const css = optimize(await build(classes.split(/\s+/))).code;
+
+    return [...css.matchAll(/[^{}]*:focus-visible[^{}]*\{([^}]*)\}/g)].flatMap((rule) =>
+        rule[1]
+            .split(';')
+            .map((declaration) => declaration.trim())
+            .filter((declaration) => /var\(\s*--tw-[\w-]+\s*\)/.test(declaration)),
     );
 }
 
@@ -385,6 +410,10 @@ describe('the docs focus style', () => {
 
         expect(focusMisses(FOCUS.ring)).toEqual([]);
         expect(styles.some((style) => /solid$/.test(style)), styles.join('; ')).toBe(true);
+    });
+
+    it('reads no Tailwind variable that only an @property rule sets, so its ring and outline both draw in a shadow root', async () => {
+        expect(await focusTailwindReads(FOCUS.ring)).toEqual([]);
     });
 });
 

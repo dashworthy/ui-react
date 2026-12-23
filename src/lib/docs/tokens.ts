@@ -37,12 +37,14 @@ export const COLOURS = {
  * The focus of a docs control, on any surface: a 2px white ring at its edge,
  * inside a 2px solid docs-accent outline. On a light surface the outline
  * stands out, at 3:1 or more; on the dark terminal, where the accent is under
- * 3:1, the white ring does, and the accent is 3:1 or more on it. The outline
- * is solid in its own right, not only through Tailwind's @property default,
- * which a shadow root ignores.
+ * 3:1, the white ring does, and the accent is 3:1 or more on it. Both draw in
+ * a shadow root too. A stylesheet there does not register Tailwind's
+ * @property rules, so a `--tw-*` variable has no value there. So the ring is
+ * a box-shadow of its own, not ring-2, and the outline's width is set alone,
+ * not with outline-2, whose outline-style is `var(--tw-outline-style)`.
  */
 export const FOCUS = {
-    ring: 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-docs-accent focus-visible:ring-2 focus-visible:ring-white',
+    ring: 'focus-visible:[outline-width:2px] focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-docs-accent focus-visible:[box-shadow:0_0_0_2px_#fff]',
 } as const;
 
 /** Corner radii: sharp boxes everywhere, rounder only for terminals. */
