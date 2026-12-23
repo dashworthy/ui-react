@@ -9,6 +9,8 @@ vi.mock('tsup', () => ({ defineConfig: (options: unknown) => options }));
 
 interface Manifest {
     exports: Record<string, unknown>;
+    scripts?: Record<string, string>;
+    publishConfig?: Record<string, string>;
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
@@ -59,5 +61,16 @@ describe('package manifest', () => {
 
         expect(built).toContain('src/headless.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
+    });
+});
+
+describe('publishing', () => {
+    it('publishes to GitHub Packages', () => {
+        expect(manifest.publishConfig?.registry).toBe('https://npm.pkg.github.com');
+    });
+
+    // A publish from a machine checks the commit, the tag and the dist-tag before the tests run.
+    it('runs the release guard first, before the tests, on npm publish', () => {
+        expect(manifest.scripts?.prepublishOnly).toBe('node scripts/release-guard.mjs && npm test');
     });
 });

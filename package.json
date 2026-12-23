@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsup",
     "prepare": "npm run build",
-    "prepublishOnly": "npm test",
+    "prepublishOnly": "node scripts/release-guard.mjs && npm test",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
     "test:watch": "vitest",
