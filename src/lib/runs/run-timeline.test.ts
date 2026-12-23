@@ -147,14 +147,14 @@ describe('gateOf', () => {
     it('gives an answered gate’s question, answer, who answered, when and why', () => {
         const gate = gateOf(
             step('sign-off', 'done', {
-                gate: { question: 'Publish 4.2?', answer: 'approve', by: 'Dana', at: at(90), reason: 'Reads well.' },
+                gate: { question: 'Publish 4.2?', answer: 'approve', by: 'Release lead', at: at(90), reason: 'Reads well.' },
             }),
         );
 
         expect(gate).toEqual({
             question: 'Publish 4.2?',
             answer: 'approve',
-            by: 'Dana',
+            by: 'Release lead',
             at: T0 + 90_000,
             reason: 'Reads well.',
             waiting: false,
@@ -265,10 +265,10 @@ describe('describeChanges', () => {
 
     it('says who answered a gate, and how', () => {
         const before = run([step('sign-off', 'needs-person', { reason: 'Publish?' })]);
-        const after = run([step('sign-off', 'done', { gate: { answer: 'approve', by: 'Dana' } })]);
+        const after = run([step('sign-off', 'done', { gate: { answer: 'approve', by: 'Release lead' } })]);
         const rejected = run([step('sign-off', 'failed', { gate: { answer: 'reject' } })]);
 
-        expect(describeChanges(stepStates(before), stepStates(after))).toBe('sign-off: Approved by Dana.');
+        expect(describeChanges(stepStates(before), stepStates(after))).toBe('sign-off: Approved by Release lead.');
         expect(describeChanges(stepStates(before), stepStates(rejected))).toBe('sign-off: Rejected.');
     });
 

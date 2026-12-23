@@ -390,7 +390,7 @@ describe('RunTimeline gates', () => {
 
         expect(gate).not.toHaveAttribute('data-waiting');
         expect(within(gate).getByText('Approved')).toBeInTheDocument();
-        expect(gate).toHaveTextContent('by Dana Reyes');
+        expect(gate).toHaveTextContent('by Release lead');
         expect(gate).toHaveTextContent('4m ago · 1:56:00 PM');
         expect(gate).toHaveTextContent('Publish the release notes for 4.2 to the changelog?');
         expect(gate).toHaveTextContent('Reads well. The dead links are gone.');
@@ -527,7 +527,7 @@ describe('RunTimeline live updates', () => {
             children: [
                 ...before.children!.map((child) =>
                     child.id === 'sign-off'
-                        ? { ...child, status: 'done' as const, end: at(5), gate: { answer: 'approve' as const, by: 'Dana' } }
+                        ? { ...child, status: 'done' as const, end: at(5), gate: { answer: 'approve' as const, by: 'Release lead' } }
                         : child,
                 ),
                 node('publish', 'running', { name: 'Publish', start: at(5) }),
@@ -539,7 +539,7 @@ describe('RunTimeline live updates', () => {
         expect(idsIn(screen.getByRole('list', { name: 'Release notes for 4.2' })).at(-1)).toBe('publish');
         expect(step('outline')).toBeInTheDocument();
         expect(queryStep('check-links-1')).toBeNull();
-        expect(announcer()).toHaveTextContent('Sign-off: Approved by Dana. Publish: Running.');
+        expect(announcer()).toHaveTextContent('Sign-off: Approved by Release lead. Publish: Running.');
     });
 
     it('announces a step’s change of status politely', () => {

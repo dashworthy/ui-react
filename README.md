@@ -403,7 +403,7 @@ const steps: RunTimelineStep[] = [
   // A gate, answered.
   { id: 'sign-off/1', name: 'Sign-off', caption: 'gate', status: 'done',
     start: '2026-12-22T14:06:00Z', end: '2026-12-22T14:09:00Z',
-    gate: { question: 'Publish the release notes for 4.2?', answer: 'approve', by: 'Dana Reyes',
+    gate: { question: 'Publish the release notes for 4.2?', answer: 'approve', by: 'Release lead',
       at: '2026-12-22T14:09:00Z', reason: 'Checked the links myself.' } },
 ];
 ```

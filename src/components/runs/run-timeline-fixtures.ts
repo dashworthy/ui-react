@@ -65,12 +65,12 @@ export function finishedTimeline(now: number): RunTimelineStep {
             child.id === 'sign-off'
                 ? {
                       ...child,
-                      by: { name: 'Dana Reyes', kind: 'person' },
+                      by: { name: 'Release lead', kind: 'person' },
                       activity: null,
                       gate: {
                           question: signOff.reason,
                           answer: 'approve',
-                          by: 'Dana Reyes',
+                          by: 'Release lead',
                           at: child.end,
                           reason: 'Reads well. The dead links are gone.',
                       },
