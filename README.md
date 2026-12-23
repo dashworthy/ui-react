@@ -1386,16 +1386,15 @@ import { BranchGraph } from '@dashworthy/ui-react/branch-graph';
 
 A run drawn as lanes over time, forking and joining back. It takes the same `RunNode` tree as the
 run tree. The run is the top lane. Each child of a parallel stage (`parallel: true`) is a branch,
-with a lane of its own: a fork line leaves the parent's lane when the parallel stage starts, and a
-join line comes back to it when the branch ends. A branch that started after its fork has a
-dashed lead from the fork to its start. Children that run one after another stay on their
-parent's lane. Once a branch has joined back, a later branch can take its lane again, so the
+with a lane of its own: a fork line leaves the parent's lane when the branch starts, inside the
+parallel stage's time, and a join line comes back to it when the branch ends. Children that run
+one after another stay on their parent's lane. Once a branch has joined back, a later branch can take its lane again, so the
 graph is only as tall as the most branches running at once.
 
 - **A step**, a node with no children, is a block from its start to its end, with its status's
   colour, icon and name. A live step grows into now.
 - **A fork**, a parallel stage with branches, is a dashed block on its parent's lane. Its branches
-  leave from its start.
+  leave from inside it, each when it starts, so a fan-out's queued items leave as each begins.
 - **A group**, a node whose children run one after another (the run itself, a group stage, or a
   branch with its commands), is a bracket over its steps. A lane has a row of brackets for each
   level of groups, 3 at most. A group nested deeper is listed for a screen reader but not drawn,
@@ -1415,11 +1414,10 @@ graph is only as tall as the most branches running at once.
   anything in it is live (366 days at most, as in `./lanes`). The axis is the lanes' axis: a round
   step that fits, with a tick for each 64 px. While the run is live, a now line is drawn at the
   right edge. There is no playback and no zoom: the graph shows the run as it is now.
-- **Lanes.** A branch takes the first lane below its parent's that is free from its fork to its
-  end, and for a fiftieth of the run's time on each side, so two branches never seem to be one. A
-  fork's branches take lanes in order, each below the one before. A live branch keeps its lane to
-  now. A branch that has not started takes no lane and is listed for a screen reader. A fork
-  inside a branch takes lanes below that branch.
+- **Lanes.** A branch takes the first lane below its parent's on which everything ended a
+  fiftieth of the run's time before the branch starts, so two branches never seem to be one, and
+  holds it to its end. A live branch keeps its lane to now. A branch that has not started takes no
+  lane and is listed for a screen reader. A fork inside a branch takes lanes below that branch.
 - **Words.** Each track is a list with a name: the run's name, or a branch's name and its place,
   as in "Links, branch 2 of 3 of Verify". Each item says in words what it is (a fork and how many
   branches, a group and how many steps), its status, its times, its visit and attempt, its
