@@ -28,7 +28,8 @@
       "@dashworthy/ui-react/diff": ["./src/diff.ts"],
       "@dashworthy/ui-react/run-tree": ["./src/run-tree.ts"],
       "@dashworthy/ui-react/time-split": ["./src/time-split.ts"],
-      "@dashworthy/ui-react/timeline": ["./src/timeline.ts"]
+      "@dashworthy/ui-react/timeline": ["./src/timeline.ts"],
+      "@dashworthy/ui-react/crew": ["./src/crew.ts"]
     }
   },
   "include": ["src", "scripts"]

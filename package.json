@@ -77,6 +77,10 @@
     "./timeline": {
       "types": "./dist/timeline.d.ts",
       "import": "./dist/timeline.js"
+    },
+    "./crew": {
+      "types": "./dist/crew.d.ts",
+      "import": "./dist/crew.js"
     }
   },
   "files": [
