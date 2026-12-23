@@ -65,7 +65,7 @@ export function ToolbarIconButton({
                     aria-label={label}
                     className={cn(
                         destructive &&
-                            'text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:ring-destructive/20',
+                            'text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:[--button-ring:--alpha(var(--color-destructive)/20%)]',
                     )}
                     disabled={disabled}
                     onClick={onClick}

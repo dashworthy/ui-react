@@ -192,26 +192,31 @@ describe('RunTimeline in a shadow root', () => {
 
 /*
  | The timeline draws the shared Badge (its visit, attempt and Answered
- | badges, in the outline variant) and Button (Try again, in the outline
- | variant), and every run view is held to the same bar. Each variant's
- | border has a style of its own, so it shows in a shadow root. Their
- | focus rings and shadows are not checked here: those are 0.x's.
+ | badges) and Button (Try again), and every run view is held to the same
+ | bar, so each variant of both draws all it draws in a shadow root: its
+ | border with a style of its own, and its focus ring, its aria-invalid
+ | ring and its shadow from no Tailwind variable that only an @property
+ | rule sets. Each variant's classes, with the base, as `cn` merges them.
  */
-describe('Badge and Button borders in a shadow root', () => {
-    const borderFaults = async (classes: string) => {
+describe('Badge and Button in a shadow root', () => {
+    const faults = async (classes: string) => {
         const list = cn(classes).split(/\s+/).filter(Boolean);
 
-        return shadowFaults(await build(list), [list]).filter((fault) => /border-[\w-]*style/.test(fault));
+        return shadowFaults(await build(list), [list]);
     };
 
     it.each(['default', 'secondary', 'destructive', 'outline', 'success', 'info', 'warning', 'contrast'] as const)(
-        'draws the %s badge’s border with a style of its own',
+        'draws the %s badge from no variable a shadow root leaves unset',
         async (variant) => {
-            expect(await borderFaults(badgeVariants({ variant }))).toEqual([]);
+            expect(await faults(badgeVariants({ variant }))).toEqual([]);
         },
     );
 
-    it.each(['default', 'destructive', 'outline', 'secondary', 'ghost', 'link'] as const)('draws the %s button’s border, if it has one, with a style of its own', async (variant) => {
-        expect(await borderFaults(buttonVariants({ variant }))).toEqual([]);
+    it.each(
+        (['default', 'destructive', 'outline', 'secondary', 'ghost', 'link'] as const).flatMap((variant) =>
+            (['default', 'sm', 'lg', 'icon'] as const).map((size) => [variant, size] as const),
+        ),
+    )('draws the %s button, at size %s, from no variable a shadow root leaves unset', async (variant, size) => {
+        expect(await faults(buttonVariants({ variant, size }))).toEqual([]);
     });
 });
