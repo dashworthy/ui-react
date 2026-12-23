@@ -623,16 +623,18 @@ describe('CommandCard examples and the server', () => {
     it('renders on the server and hydrates without a mismatch, in either mode', async () => {
         const usage = await serverThenHydrate(card(USAGE, EXAMPLE));
 
-        expect(usage.problems).toEqual([]);
-        usage.unmount();
+        expect([...usage.errors, ...usage.recovered]).toEqual([]);
+        act(() => usage.root.unmount());
+        usage.container.remove();
 
         window.localStorage.setItem(COMMAND_MODE_KEY, 'build');
         resetStored();
 
         const build = await serverThenHydrate(card(USAGE, EXAMPLE));
 
-        expect(build.problems).toEqual([]);
+        expect([...build.errors, ...build.recovered]).toEqual([]);
         expect(build.container).toHaveTextContent('loom start --title <title>');
-        build.unmount();
+        act(() => build.root.unmount());
+        build.container.remove();
     });
 });
