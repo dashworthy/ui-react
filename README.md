@@ -779,6 +779,19 @@ other `href` goes through the host's router. Those in-page links work inside a s
 where a browser finds no fragment: the row scrolls to its section in the same root, and puts the
 hash in the address.
 
+### Glossary terms
+
+Put `TermCards` around the article, with the glossary and the address of its page. In the
+article, `<Term name="gate">gates</Term>` is a bold link to the glossary, underlined with dots, and
+hovering or focusing it opens the word's card. The card sits right after its term in the page, so
+Tab goes on from the term into the card's links. A word the glossary does not have is bold only.
+
+```tsx
+<TermCards terms={glossary} glossary="/docs/getting-started#words-youll-see">
+  <article className="prose docs-prose">{page}</article>
+</TermCards>
+```
+
 ## Develop
 
 ```bash

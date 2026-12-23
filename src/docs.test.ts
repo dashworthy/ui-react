@@ -22,6 +22,8 @@ describe('the docs entry', () => {
                 'OutputLine',
                 'TERMINAL_PALETTE',
                 'TERMINAL_TOKEN_CLASSES',
+                'Term',
+                'TermCards',
                 'TerminalPrefix',
                 'TerminalWindow',
                 'choiceClass',
