@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { composeStories } from '@storybook/react-vite';
 import { compile, optimize } from '@tailwindcss/node';
 import { act, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
@@ -17,6 +18,7 @@ import {
     TutorialProvider,
     useProgress,
 } from './tutorial';
+import * as stories from './tutorial.stories';
 
 const KEY = progressKey('0.x', 'getting-started');
 
@@ -219,6 +221,22 @@ describe('PageFooter', () => {
 
         rerender(<PageFooter />);
         expect(container).toBeEmptyDOMElement();
+    });
+});
+
+describe('the stories', () => {
+    it.each(Object.entries(composeStories(stories)))('%s draws its subject', (_name, Story) => {
+        const { container } = render(<Story />);
+
+        expect(container.textContent!.trim()).not.toBe('');
+    });
+
+    it('shows a page without footer links ending at its last paragraph', () => {
+        const { FooterWithoutLinks } = composeStories(stories);
+        const { container } = render(<FooterWithoutLinks />);
+
+        expect(container.querySelector('article p')).not.toBeNull();
+        expect(screen.queryAllByRole('link')).toHaveLength(0);
     });
 });
 
