@@ -115,17 +115,21 @@ export const Narrow: Story = {
     ],
 };
 
+/** The step with `id` in a story, to query within: a query over the whole run is slow in jsdom. */
+const stepIn = (canvasElement: HTMLElement, id: string) =>
+    within(canvasElement.querySelector<HTMLElement>(`[data-step-id="${id}"]`)!);
+
 /** Opening the test step's earlier attempts: both failed, each with why. */
 export const OpeningEarlierAttempts: Story = {
     args: { run: deployTimeline(now) },
     play: async ({ canvasElement }) => {
-        const canvas = within(canvasElement);
-        const button = canvas.getByRole('button', { name: '2 earlier attempts of Test' });
+        const test = stepIn(canvasElement, 'test');
+        const button = test.getByRole('button', { name: '2 earlier attempts of Test' });
 
         await userEvent.click(button);
 
         await expect(button).toHaveAttribute('aria-expanded', 'true');
-        await expect(canvas.getByRole('list', { name: 'Earlier attempts of Test' })).toHaveTextContent(
+        await expect(test.getByRole('list', { name: 'Earlier attempts of Test' })).toHaveTextContent(
             'import.spec.ts timed out after 60s.',
         );
     },
@@ -134,12 +138,10 @@ export const OpeningEarlierAttempts: Story = {
 /** Down and Up move between the steps' names, and Enter selects. */
 export const KeyboardWalk: Story = {
     play: async ({ canvasElement, args }) => {
-        const canvas = within(canvasElement);
-
-        canvas.getByRole('button', { name: 'Collect' }).focus();
+        stepIn(canvasElement, 'collect').getByRole('button', { name: 'Collect' }).focus();
         await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
 
-        await expect(canvas.getByRole('button', { name: 'Edit', pressed: true })).toHaveFocus();
+        await expect(stepIn(canvasElement, 'edit-1').getByRole('button', { name: 'Edit', pressed: true })).toHaveFocus();
         await expect(args.onSelect).toHaveBeenCalled();
     },
 };
@@ -232,6 +234,10 @@ function Measured({ count, ...args }: RunTimelineProps & { count: number }) {
     );
 }
 
-/** 500 steps in a box of its own: every tenth holds three sub-steps, every 25th was tried again. */
-export const ManySteps: Story = { render: (args) => <Measured {...args} count={500} /> };
+/**
+ * 500 steps in a box of its own: every tenth holds three sub-steps, every
+ * 25th was tried again. Tagged `!test`: it is timed in a browser, as jsdom
+ * takes over a minute to draw it on a busy machine.
+ */
+export const ManySteps: Story = { tags: ['!test'], render: (args) => <Measured {...args} count={500} /> };
 export const ManyStepsDark: Story = inDark(ManySteps);

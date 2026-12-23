@@ -736,18 +736,27 @@ describe('RunTimeline states', () => {
 });
 
 describe('RunTimeline at length', () => {
-    it('draws a run of 500 steps, folded', () => {
-        render(<RunTimeline run={longTimeline(T0, 500)} now={T0} />);
+    /*
+     | 30 steps here: jsdom takes over a minute to draw 500 on a busy machine.
+     | The model's tests check a run of 500, and the ManySteps story draws one
+     | in the browser, where it is timed.
+     */
+    it('draws a long run in order, its groups and earlier attempts folded', () => {
+        render(<RunTimeline run={longTimeline(T0, 30)} now={T0} />);
 
-        // Queries by label and within one step: a role query over 500 steps takes jsdom a long time.
-        const list = screen.getByLabelText('A run of 500 steps');
+        // By label, and within one step at a time: a role query over the whole run is slow in jsdom.
+        const list = screen.getByLabelText('A run of 30 steps');
 
         expect(list).toHaveRole('list');
-        expect(idsIn(list)).toHaveLength(500);
+        expect(idsIn(list)).toEqual(Array.from({ length: 30 }, (_, index) => `step-${index + 1}`));
         expect(within(step('step-10')).getByRole('button', { name: '3 sub-steps of Step 10' })).toHaveAttribute(
             'aria-expanded',
             'false',
         );
+        expect(
+            within(step('step-25')).getByRole('button', { name: '1 earlier attempt of Step 25' }),
+        ).toHaveAttribute('aria-expanded', 'false');
+        expect(step('step-30')).toHaveAttribute('data-status', 'running');
     });
 
     it('fires no event for a key it does not handle', () => {

@@ -285,3 +285,53 @@ describe('describeChanges', () => {
         expect(describeChanges(stepStates(before), stepStates(after))).toBe('test: Running, attempt 2 of 3.');
     });
 });
+
+/*
+ | A run of 500 steps, checked here in the model: the view draws one in the
+ | browser (the ManySteps story, timed in Chromium), as jsdom takes too long
+ | over that many elements on a busy machine.
+ */
+describe('a run of 500 steps', () => {
+    const COUNT = 500;
+    /** Step n started 4 s after the one before; the last runs; every tenth holds three parts. */
+    const steps = Array.from({ length: COUNT }, (_, index): RunTimelineStep => {
+        const number = index + 1;
+
+        return step(`step-${number}`, number === COUNT ? 'running' : 'done', {
+            start: at(index * 4),
+            ...(number === COUNT ? {} : { end: at(index * 4 + 4) }),
+            ...(number % 10 === 0
+                ? { children: [1, 2, 3].map((part) => step(`step-${number}-${part}`, 'done', { start: at(index * 4) })) }
+                : {}),
+        });
+    });
+    const inOrder = steps.map((each) => each.id);
+    const run = (children: RunTimelineStep[]) => step('Run 81', 'running', { start: at(0), children });
+
+    it('orders them by start, whatever order they come in, the steps not started last', () => {
+        // 7 has no factor in common with 500, so stepping by it visits each step once, out of order.
+        const shuffled = steps.map((_, index) => steps[(index * 7) % COUNT]);
+        const queued = [step('report', 'not-started'), step('archive', 'not-started')];
+
+        expect(ids(orderSteps([...queued, ...shuffled]))).toEqual([...inOrder, 'report', 'archive']);
+    });
+
+    it('marks every step but the last as passed while the run goes on, and all once it ends', () => {
+        expect(passedSteps(steps, false)).toEqual([...Array<boolean>(COUNT - 1).fill(true), false]);
+        expect(passedSteps(steps, true)).toEqual(Array<boolean>(COUNT).fill(true));
+    });
+
+    it('holds a state for the run, each step and each part', () => {
+        expect(stepStates(run(steps)).size).toBe(1 + COUNT + (COUNT / 10) * 3);
+    });
+
+    it('says only what changed when a step ends and the next arrives', () => {
+        const after = run([
+            ...steps.slice(0, -1),
+            { ...steps[COUNT - 1], status: 'done', end: at(COUNT * 4) },
+            step('step-501', 'running', { start: at(COUNT * 4) }),
+        ]);
+
+        expect(describeChanges(stepStates(run(steps)), stepStates(after))).toBe('step-500: Done. step-501: Running.');
+    });
+});
