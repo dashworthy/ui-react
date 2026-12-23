@@ -177,6 +177,37 @@ describe('docs.css', () => {
         expect(reads.map((rule) => rule.selector)).toEqual([]);
     });
 
+    it("draws every shadow and outline of the docs components from no Tailwind variable that only an @property rule sets, so they show in a shadow root", async () => {
+        // Every `shadow-*` utility, `shadow-sm` and `shadow-[…]` alike, is a box-shadow of var(--tw-inset-shadow), var(--tw-ring-shadow)
+        // and the rest, with no fallback; `outline` and `outline-2` read var(--tw-outline-style). A shadow root registers no @property
+        // rule, so each of those variables has no value there, and the whole declaration draws nothing. `[box-shadow:…]` and
+        // `outline-solid` set their values themselves.
+        const reads = (css: string) => {
+            // The variables only an @property rule gives a value; not those a rule sets itself, such as .prose's --tw-prose-*.
+            const registered = new Set([...css.matchAll(/@property\s+(--[\w-]+)/g)].map((match) => match[1]));
+
+            return rules(css).flatMap((rule) =>
+                rule.body
+                    .split(';')
+                    .map((declaration) => declaration.trim())
+                    .filter(
+                        (declaration) =>
+                            /^(box-shadow|outline-style)\s*:/.test(declaration) &&
+                            [...declaration.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].some((match) => registered.has(match[1])),
+                    )
+                    .map((declaration) => `${rule.selector} { ${declaration.split(':')[0]} }`),
+            );
+        };
+
+        // The check finds each kind it is for.
+        expect(reads(await build(['shadow-sm', 'shadow-[0_1px_0_#000]', 'outline-2', '[box-shadow:0_1px_0_#000]', 'outline-solid']))).toEqual([
+            '.shadow-\\[0_1px_0_\\#000\\] { box-shadow }',
+            '.shadow-sm { box-shadow }',
+            '.outline-2 { outline-style }',
+        ]);
+        expect(reads(await build(docsCandidates()))).toEqual([]);
+    });
+
     it('paints the terminal from the --docs-terminal tokens, so a site can set its own', async () => {
         const all = rules(await build(['bg-docs-terminal', 'bg-docs-terminal-bar']));
         const body = (selector: string) => all.find((rule) => rule.selector === selector)?.body ?? '';
