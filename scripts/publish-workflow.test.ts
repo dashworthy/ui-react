@@ -18,6 +18,7 @@ interface Job {
     needs?: string | string[];
     permissions?: Record<string, string>;
     concurrency?: { group: string; 'cancel-in-progress': boolean };
+    outputs?: Record<string, string>;
     steps: Step[];
 }
 
@@ -30,8 +31,13 @@ interface Workflow {
 
 const workflow = parse(readFileSync(resolve(__dirname, '../.github/workflows/publish.yml'), 'utf8')) as Workflow;
 const { build, publish } = workflow.jobs;
+const checkLatest = workflow.jobs['check-latest'];
 const moveLatest = workflow.jobs['move-latest'];
 const writeJobs = Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.packages === 'write');
+
+// The job's token, by either of its names.
+const TOKEN = /secrets\.GITHUB_TOKEN|github\.token/;
+const holdsToken = (step: Step) => Object.values(step.env ?? {}).some((value) => TOKEN.test(value)) || Object.values(step.with ?? {}).some((value) => TOKEN.test(String(value)));
 
 function indexOf(job: Job, match: (step: Step) => boolean): number {
     const index = job.steps.findIndex(match);
@@ -67,17 +73,18 @@ describe('the publish workflow', () => {
         }
     });
 
-    // GitHub keeps one job waiting per group, so the lock sits only on the two short jobs that read and write dist-tags.
+    // GitHub keeps one job waiting per group, so the lock sits only on the two short jobs that write dist-tags.
     it('puts the publish lock on the publish and move-latest jobs alone, without cancelling a running job', () => {
         for (const job of [publish, moveLatest]) {
             expect(job.concurrency).toEqual({ group: 'publish', 'cancel-in-progress': false });
         }
 
         expect(build).not.toHaveProperty('concurrency');
+        expect(checkLatest).not.toHaveProperty('concurrency');
     });
 
-    it('never sets up Node, installs, tests or builds in a job with the write token', () => {
-        for (const [name, job] of writeJobs) {
+    it('never sets up Node, installs, tests or builds outside the build job', () => {
+        for (const [name, job] of Object.entries(workflow.jobs).filter(([jobName]) => jobName !== 'build')) {
             for (const step of job.steps) {
                 expect(step.uses ?? '', `${name}: ${step.name}`).not.toMatch(/^actions\/setup-node@/);
                 expect(step.run ?? '', `${name}: ${step.name}`).not.toMatch(/\bnpm (ci|install|i|test|run|pack|exec)\b|\bnpx\b/);
@@ -85,20 +92,32 @@ describe('the publish workflow', () => {
         }
     });
 
-    it('checks out the release commit in each write job, with full history, no stored credentials, and only scripts/ and package.json', () => {
-        for (const [name, job] of writeJobs) {
-            const checkouts = job.steps.filter(uses('actions/checkout'));
+    it.each([
+        // The publish job checks every file in the tarball outside dist/ against git.
+        ['publish', '/scripts/\n/package.json\n/README.md\n/LICENSE.md\n/src/theme.css\n'],
+        ['check-latest', '/scripts/\n/package.json\n'],
+        ['move-latest', '/scripts/\n/package.json\n'],
+    ])('checks out the release commit first in the %s job, with full history, no stored credentials, and only what it reads', (name, sparse) => {
+        const job = workflow.jobs[name];
+        const checkouts = job.steps.filter(uses('actions/checkout'));
 
-            expect(checkouts, name).toHaveLength(1);
-            expect(checkouts[0].with, name).toEqual({
-                ref: '${{ github.sha }}',
-                'fetch-depth': 0,
-                'persist-credentials': false,
-                'sparse-checkout': '/scripts/\n/package.json\n',
-                'sparse-checkout-cone-mode': false,
-            });
-            expect(job.steps.indexOf(checkouts[0]), name).toBe(0);
-        }
+        expect(checkouts).toHaveLength(1);
+        expect(checkouts[0].with).toEqual({
+            ref: '${{ github.sha }}',
+            'fetch-depth': 0,
+            'persist-credentials': false,
+            'sparse-checkout': sparse,
+            'sparse-checkout-cone-mode': false,
+        });
+        expect(job.steps.indexOf(checkouts[0])).toBe(0);
+    });
+
+    it("checks out in the publish job each file the release reads from git, and those are the files npm packs from outside dist/", () => {
+        const sparse = String(publish.steps.find(uses('actions/checkout'))?.with?.['sparse-checkout']).trim().split('\n');
+        const manifest = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { files: string[] };
+        const packed = manifest.files.filter((file) => file !== 'dist');
+
+        expect(sparse).toEqual(['/scripts/', '/package.json', '/README.md', '/LICENSE.md', ...packed.map((file) => `/${file}`)]);
     });
 
     it('publishes through the release guard, from an absolute folder, and never runs npm publish itself', () => {
@@ -115,14 +134,35 @@ describe('the publish workflow', () => {
         }
     });
 
-    it('hands the write token to one step in each write job, the one that runs the release guard', () => {
-        for (const [name, job] of writeJobs) {
-            const holders = job.steps.filter((step) => Object.values(step.env ?? {}).some((value) => value.includes('secrets.GITHUB_TOKEN')));
+    it('hands the token to one step in each job but the build, the one that runs the release guard', () => {
+        for (const [name, job] of Object.entries(workflow.jobs).filter(([jobName]) => jobName !== 'build')) {
+            const holders = job.steps.filter(holdsToken);
 
             expect(holders, name).toHaveLength(1);
-            expect(holders[0].run, name).toMatch(/^node scripts\/release-guard\.mjs (publish|move-latest)\b/);
-            expect(holders[0].env?.NODE_AUTH_TOKEN, name).toBe('${{ secrets.GITHUB_TOKEN }}');
+            expect(holders[0].run, name).toMatch(/^node scripts\/release-guard\.mjs (publish|check-latest|move-latest)\b/);
         }
+    });
+
+    it('gives the publish step exactly the release, the first-publish switch and the write token', () => {
+        const step = publish.steps[indexOf(publish, runs(/release-guard\.mjs publish/))];
+
+        expect(step.env).toEqual({
+            RELEASE_TAG: '${{ github.event.release.tag_name }}',
+            RELEASE_PRERELEASE: '${{ github.event.release.prerelease }}',
+            RELEASE_FIRST_PUBLISH: '${{ vars.RELEASE_FIRST_PUBLISH }}',
+            NODE_AUTH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
+        });
+    });
+
+    it('gives the move-latest step exactly the release and the write token, and the check-latest step the release and the token to read', () => {
+        expect(moveLatest.steps[indexOf(moveLatest, runs(/release-guard\.mjs move-latest/))].env).toEqual({
+            RELEASE_TAG: '${{ github.event.release.tag_name }}',
+            NODE_AUTH_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
+        });
+        expect(checkLatest.steps[indexOf(checkLatest, runs(/release-guard\.mjs check-latest/))].env).toEqual({
+            RELEASE_TAG: '${{ github.event.release.tag_name }}',
+            PACKAGES_READ_TOKEN: '${{ secrets.GITHUB_TOKEN }}',
+        });
     });
 
     it('reads the registry and runs the release guard before npm ci, in the build job', () => {
@@ -135,7 +175,7 @@ describe('the publish workflow', () => {
     });
 
     it("hands the build job's read token to the registry read alone, before npm ci", () => {
-        const holders = build.steps.filter((step) => Object.values(step.env ?? {}).some((value) => value.includes('secrets.')));
+        const holders = build.steps.filter((step) => holdsToken(step) || Object.values(step.env ?? {}).some((value) => value.includes('secrets.')));
 
         expect(holders.map((step) => step.run)).toEqual(['node scripts/release-guard.mjs registry >> "$GITHUB_OUTPUT"']);
         expect(holders[0].env?.PACKAGES_READ_TOKEN).toBe('${{ secrets.GITHUB_TOKEN }}');
@@ -144,10 +184,19 @@ describe('the publish workflow', () => {
     it('checks the working tree again after the tests, before it packs', () => {
         const tests = indexOf(build, runs(/^npm test$/));
         const clean = indexOf(build, runs(/release-guard\.mjs clean/));
-        const pack = indexOf(build, runs(/^npm pack\b/));
+        const pack = indexOf(build, runs(/\bnpm pack\b/));
 
         expect(tests).toBeLessThan(clean);
         expect(clean).toBeLessThan(pack);
+    });
+
+    // npm pack does not make its --pack-destination folder. scripts/workflow-steps.test.ts runs the step.
+    it('packs into a folder the Pack step makes in the runner temp folder, and uploads that folder for 7 days', () => {
+        const pack = build.steps[indexOf(build, runs(/\bnpm pack\b/))];
+        const upload = build.steps[indexOf(build, uses('actions/upload-artifact'))];
+
+        expect(pack.run?.trim().split('\n')).toEqual(['mkdir "$RUNNER_TEMP/release"', 'npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/release"']);
+        expect(upload.with).toEqual({ name: 'release', path: '${{ runner.temp }}/release/', 'if-no-files-found': 'error', 'retention-days': 7 });
     });
 
     it('checks out the build without stored credentials', () => {
@@ -178,9 +227,19 @@ describe('the publish workflow', () => {
         }
     });
 
-    it('runs build and publish on published, and move-latest on released', () => {
+    it('runs build and publish on published, and check-latest on released', () => {
         expect(build.if).toBe("github.event.action == 'published'");
         expect(publish.needs).toBe('build');
-        expect(moveLatest.if).toBe("github.event.action == 'released'");
+        expect(publish).not.toHaveProperty('if');
+        expect(checkLatest.if).toBe("github.event.action == 'released'");
+    });
+
+    // Every stable release sends released, so a move-latest job that holds the lock only when it moves latest.
+    it('runs move-latest, and takes the lock, only when check-latest says latest moves', () => {
+        expect(checkLatest.permissions).toEqual({ contents: 'read', packages: 'read' });
+        expect(checkLatest.outputs).toEqual({ move: '${{ steps.check.outputs.move }}' });
+        expect(checkLatest.steps.find((step) => step.id === 'check')?.run).toBe('node scripts/release-guard.mjs check-latest >> "$GITHUB_OUTPUT"');
+        expect(moveLatest.needs).toBe('check-latest');
+        expect(moveLatest.if).toBe("needs.check-latest.outputs.move == 'true'");
     });
 });
