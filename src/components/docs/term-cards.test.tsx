@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -145,6 +147,27 @@ describe('TermCards', () => {
 
         expect(card).not.toBeInTheDocument();
         expect(term('gate')).not.toHaveAttribute('aria-describedby');
+    });
+
+    it('opens the card of a term that had focus before the cards were ready, as when a reader tabs to it before the page hydrates', async () => {
+        // The server's HTML is in the page, and has focus, before React hydrates it and the cards listen for focus.
+        const container = document.createElement('div');
+
+        container.innerHTML = renderToString(<Page />);
+        document.body.append(container);
+        container.querySelector<HTMLAnchorElement>('a[data-term="gate"]')!.focus();
+
+        let root: Root | undefined;
+
+        await act(async () => {
+            root = hydrateRoot(container, <Page />);
+        });
+
+        expect(term('gate')).toHaveFocus();
+        expect(cardOf('gate')).toHaveTextContent('A stop where a person approves or rejects.');
+
+        act(() => root!.unmount());
+        container.remove();
     });
 
     it('shows a meaning with code, and no page link for a term with no page', () => {

@@ -244,6 +244,13 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
         article.addEventListener('focusout', onFocusOut);
         document.addEventListener('keydown', onKeyDown);
 
+        // A term that had focus before the listeners were in, as when a reader tabs to it before the page hydrates, opens its card now.
+        const focused = termOf(document.activeElement);
+
+        if (focused && article.contains(focused)) {
+            show(focused);
+        }
+
         return () => {
             document.removeEventListener('keydown', onKeyDown);
             article.removeEventListener('pointerover', onOver);
