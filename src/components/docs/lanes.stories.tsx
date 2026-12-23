@@ -73,7 +73,7 @@ export const SkipsALane: Story = {
     },
 };
 
-/** A call from a lane to itself is text beside the lane, with no arrow. */
+/** A call from a lane to itself is a loop arrow on the lane, with its text beside it. */
 export const ToItself: Story = {
     args: {
         source: [
@@ -87,13 +87,18 @@ export const ToItself: Story = {
     },
 };
 
-/** Without `commands`, a label that is a command is plain text, unless it is marked with backticks. */
+/**
+ * Without `commands`, a label is plain text: each command is marked with
+ * backticks, so the commands show in mono as with `commands`, and the answers
+ * in the body font.
+ */
 export const WithoutCommands: Story = {
     args: {
         commands: [],
         source: [
             'lanes: agent=Your coding agent | loom=Loom',
-            'agent -> loom: loom next r-0001',
+            'agent -> loom: `loom next r-0001`',
+            'loom -> agent: the stage, its prompt and its routes',
             'agent -> loom: `loom advance r-0001 --to review`',
         ].join('\n'),
     },

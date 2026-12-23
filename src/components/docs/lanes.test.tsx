@@ -1,3 +1,4 @@
+import { composeStories } from '@storybook/react-vite';
 import { act, render, screen, within } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -7,6 +8,9 @@ import { below, colourOf, compileDocsCss, onDocsBackgrounds, rulesFor } from '..
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseLanes } from '../../lib/docs/lanes-spec';
 import { Lanes } from './lanes';
+import * as stories from './lanes.stories';
+
+const { WithoutCommands } = composeStories(stories);
 
 const agentRun = [
     'caption: fig. 1 — your coding agent drives the run, one stage at a time',
@@ -60,11 +64,34 @@ describe('Lanes', () => {
         const arrow = (step: HTMLElement) => step.querySelector('svg') as SVGElement;
 
         // Three lanes: centres at 16.7%, 50% and 83.3%.
-        expect(label(toAgent).style.marginLeft).toMatch(/^16\.66/);
-        expect(label(toAgent).style.width).toMatch(/^33\.33/);
+        expect(label(toAgent).style.marginLeft).toMatch(/^calc\(16\.66/);
+        expect(label(toAgent).style.width).toMatch(/^calc\(33\.33/);
         expect(arrow(toAgent)).toHaveClass('-right-1');
-        expect(label(fromLoom).style.marginLeft).toBe('50%');
+        expect(label(fromLoom).style.marginLeft).toMatch(/^calc\(50%/);
         expect(arrow(fromLoom)).toHaveClass('-left-1', 'rotate-180');
+    });
+
+    it("keeps a call's label clear of the lifelines at its ends, which its background would break", () => {
+        render(<Lanes source={agentRun} />);
+
+        const [toAgent, , fromLoom] = within(screen.getByRole('list')).getAllByRole('listitem');
+        const label = (step: HTMLElement) => step.firstElementChild as HTMLElement;
+
+        // 6px clear of the lifeline at each end: the label's background hides the lifelines it crosses.
+        expect(label(toAgent).style.marginLeft).toBe('calc(16.6667% + 6px)');
+        expect(label(toAgent).style.width).toBe('calc(33.3333% - 12px)');
+        expect(label(fromLoom).style.marginLeft).toBe('calc(50% + 6px)');
+        expect(label(fromLoom).style.width).toBe('calc(33.3333% - 12px)');
+    });
+
+    it("lines each lane's head up with its lifeline, with no gap between the heads' columns", async () => {
+        render(<Lanes source={agentRun} />);
+
+        // The lifelines stand at each column's centre in percent, which a gap between the columns would move off.
+        const row = screen.getByText('Loom').closest('.grid') as HTMLElement;
+        const rules = await compileDocsCss(row.className.split(' '));
+
+        expect(rulesFor(row, rules).filter((rule) => /(^|[;{\s])(column-)?gap\s*:/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
     });
 
     it('draws a note in its lane, in the accent colour', () => {
@@ -76,14 +103,26 @@ describe('Lanes', () => {
         expect(note.style.gridColumn).toBe('2');
     });
 
-    it('draws a call from a lane to itself as text beside its lane, with no arrow', () => {
-        render(<Lanes source={'lanes: a=r-0001 | b=r-0002\na -> a: plan, build, then open-pr'} />);
+    it('draws a call from a lane to itself as a loop arrow on its lane, with its text beside it', () => {
+        render(<Lanes source={'lanes: a=r-0001 | b=r-0002\na -> a: plan, build, then open-pr\nb -> b: waits'} />);
 
-        const step = screen.getByRole('listitem');
+        const [first, last] = screen.getAllByRole('listitem');
+        const label = (step: HTMLElement) => step.firstElementChild as HTMLElement;
+        const loop = first.lastElementChild as HTMLElement;
+        const head = loop.querySelector('svg') as SVGElement;
 
-        expect(step.querySelector('svg')).toBeNull();
-        expect((step.firstElementChild as HTMLElement).style.textAlign).toBe('left');
-        expect(step).toHaveTextContent('r-0001, to itself: plan, build, then open-pr');
+        // The loop leaves the lane's lifeline, at 25%, and its head points back at it.
+        expect(loop).toHaveAttribute('aria-hidden', 'true');
+        expect(loop.style.left).toBe('25%');
+        expect(head).toHaveClass('rotate-180');
+        expect(below(3, [...onDocsBackgrounds('loop', colourOf(loop.className, 'border')), ...onDocsBackgrounds('loop head', colourOf(head.getAttribute('class') ?? '', 'text'))])).toEqual([]);
+        // The text, beside the loop, stops short of the next lifeline, or of the figure's edge.
+        expect(label(first).style.textAlign).toBe('left');
+        expect(label(first).style.marginLeft).toBe('calc(25% + 28px)');
+        expect(label(first).style.width).toBe('calc(50% - 34px)');
+        expect(label(last).style.marginLeft).toBe('calc(75% + 28px)');
+        expect(label(last).style.width).toBe('calc(25% - 28px)');
+        expect(first).toHaveTextContent('r-0001, to itself: plan, build, then open-pr');
     });
 
     it('marks code in backticks, and keeps its hyphens from breaking', () => {
@@ -191,6 +230,15 @@ describe('Lanes', () => {
         expect(screen.getByText('loom next r\u20110001 \u2011\u2011json', { selector: 'code' })).toBeInTheDocument();
         // A word that only starts with a command's name is not a command.
         expect(screen.getByText('loomed').tagName).toBe('DIV');
+    });
+
+    it('shows each command in the WithoutCommands story in mono, marked with backticks', () => {
+        render(<WithoutCommands />);
+
+        const calls = within(screen.getByRole('list')).getAllByRole('listitem').filter((step) => /: loom /.test(step.textContent ?? ''));
+
+        expect(calls.length).toBeGreaterThan(1);
+        expect(calls.map((step) => step.querySelector('code')?.textContent ?? 'not code')).toEqual(calls.map((step) => (step.textContent ?? '').replace(/^.*?: /, '').replaceAll('-', '\u2011')));
     });
 
     it('takes a spec the host read itself', () => {
