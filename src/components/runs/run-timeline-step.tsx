@@ -358,7 +358,7 @@ function Failure({ text }: { text: string }) {
                     aria-expanded={open}
                     aria-controls={id}
                     onClick={() => setOpen((current) => !current)}
-                    className="mt-0.5 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className="mt-0.5 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
                 >
                     Show all
                 </button>
@@ -625,7 +625,7 @@ function Disclosure({
             aria-controls={open ? controls : undefined}
             aria-label={shown === null ? label : `${label}, most urgent: ${statusLabel(shown)}`}
             onClick={onToggle}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
         >
             <ChevronRightIcon
                 aria-hidden="true"
@@ -721,7 +721,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
             data-status={step.status}
             aria-current={selected ? 'true' : undefined}
             className={cn(
-                'relative grid gap-x-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                'relative grid gap-x-3 rounded-md outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-0 focus-visible:outline-foreground',
                 small ? 'grid-cols-[1.25rem_minmax(0,1fr)]' : 'grid-cols-[1.5rem_minmax(0,1fr)]',
                 passed === null ? 'pb-0' : small ? 'pb-3' : 'pb-5',
                 fadesIn && 'motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1',
@@ -748,7 +748,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedId
                                 title={titleText}
                                 onClick={() => select(step)}
                                 className={cn(
-                                    'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                                    'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground',
                                     ahead && 'text-muted-foreground',
                                 )}
                             >

@@ -454,7 +454,7 @@ export function RunTimeline({
                 ) : null}
                 {showsLoading ? <Loading /> : null}
                 {run !== null && hasSteps ? (
-                    <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-1">
+                    <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
                         <ol role="list" aria-label={plainText(label ?? run.name)} onKeyDown={onKeyDown} className="flex flex-col">
                             {tops.map((top, position) => (
                                 <StepItem
