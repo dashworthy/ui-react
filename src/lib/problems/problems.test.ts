@@ -96,8 +96,31 @@ describe('groupProblems', () => {
     });
 
     it('gives each group a key that stays the same when its problems change', () => {
-        expect(groupProblems(problems).map((group) => group.key)).toEqual(['target:stages.0.routes.0', 'whole', 'target:stages.0']);
-        expect(groupProblems([{ severity: 'error', message: 'X', target: route }])[0].key).toBe('target:stages.0.routes.0');
+        expect(groupProblems(problems).map((group) => group.key)).toEqual(['target:["Route","stages.0.routes.0"]', 'whole', 'target:["Stage","stages.0"]']);
+        expect(groupProblems([{ severity: 'error', message: 'X', target: route }])[0].key).toBe('target:["Route","stages.0.routes.0"]');
+    });
+
+    it('groups by the kind and the id, so a node and an edge with one id stay apart', () => {
+        const node: ProblemTarget = { id: '7', kind: 'Node', label: 'Start' };
+        const edge: ProblemTarget = { id: '7', kind: 'Edge', label: 'Start → End' };
+        const groups = groupProblems([
+            { severity: 'error', message: 'A', target: node },
+            { severity: 'error', message: 'B', target: edge },
+            { severity: 'error', message: 'C', target: { id: '7', label: 'Seven' } },
+            { severity: 'error', message: 'D', target: node },
+        ]);
+
+        expect(groups.map((group) => group.target?.kind ?? null)).toEqual(['Node', 'Edge', null]);
+        expect(groups.map((group) => group.problems.map((problem) => problem.message))).toEqual([['A', 'D'], ['B'], ['C']]);
+    });
+
+    it('keeps two groups apart when a colon in a kind would join their kind and id the same', () => {
+        expect(
+            groupProblems([
+                { severity: 'error', message: 'A', target: { id: 'b:c', kind: 'a', label: 'one' } },
+                { severity: 'error', message: 'B', target: { id: 'c', kind: 'a:b', label: 'two' } },
+            ]),
+        ).toHaveLength(2);
     });
 
     it('gives no groups for no problems', () => {

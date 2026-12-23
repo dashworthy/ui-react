@@ -3,10 +3,10 @@ export type ProblemSeverity = 'error' | 'warning';
 
 /**
  * The element a problem is about, as the host names it: a node, an edge, a field of a form.
- * Problems with the same `id` are listed together.
+ * Problems with the same `kind` and `id` are listed together.
  */
 export type ProblemTarget = {
-    /** Unique among the targets; what `onSelect` gives back so the host can select or focus it. */
+    /** Unique among the targets of its kind; what `onSelect` gives back so the host can select or focus it. */
     id: string;
     /** What the element is, shown before its label: `Stage`, `Route`, `Field`. */
     kind?: string;
@@ -48,7 +48,7 @@ export type ProblemLineMarker = {
 
 /** The problems about one element, or about the whole when `target` is undefined. */
 export type ProblemGroup = {
-    /** Stable while the element has problems: `target:<id>`, or `whole`. */
+    /** Stable while the element has problems: `target:["<kind>","<id>"]`, or `whole`. */
     key: string;
     target?: ProblemTarget;
     problems: Problem[];

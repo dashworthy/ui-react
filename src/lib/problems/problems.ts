@@ -6,6 +6,7 @@ import type {
     ProblemLineMarker,
     ProblemLocation,
     ProblemSeverity,
+    ProblemTarget,
 } from './types';
 
 /**
@@ -43,7 +44,13 @@ export function problemsFromErrors(
 }
 
 /**
- * Groups problems by the element each is about, in the order each element first appears, so the
+ * A group's key: the target's kind and id, as JSON so that a colon in one cannot join two, as a
+ * node and an edge can share an id when they come from separate tables.
+ */
+const targetKey = (target: ProblemTarget) => `target:${JSON.stringify([typeof target.kind === 'string' ? target.kind : '', target.id])}`;
+
+/**
+ * Groups problems by the element each is about, its kind and id, in the order each element first appears, so the
  * host's order holds; within a group, the problems keep their order. Problems about the whole
  * form one group, placed where the first of them is.
  */
@@ -51,7 +58,7 @@ export function groupProblems(problems: readonly Problem[]): ProblemGroup[] {
     const groups = new Map<string, ProblemGroup>();
 
     for (const problem of problems) {
-        const key = problem.target ? `target:${problem.target.id}` : 'whole';
+        const key = problem.target ? targetKey(problem.target) : 'whole';
         const group = groups.get(key) ?? { key, target: problem.target, problems: [] };
 
         group.problems.push(problem);

@@ -156,6 +156,22 @@ describe('ProblemsList', () => {
         expect(within(screen.getByRole('list', { name: 'General' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['ErrorOne.', 'ErrorTwo.']);
     });
 
+    it('lists a node and an edge that share an id apart, and selecting the edge gives the edge', async () => {
+        const onSelect = vi.fn();
+        const node: ProblemTarget = { id: '7', kind: 'Node', label: 'Start' };
+        const edge: ProblemTarget = { id: '7', kind: 'Edge', label: 'Start → End' };
+        const nowhere: Problem = { severity: 'error', message: 'Edge points nowhere.', target: edge };
+
+        render(<ProblemsList problems={[{ severity: 'error', message: 'Node has no name.', target: node }, nowhere]} onSelect={onSelect} />);
+
+        expect(screen.getByRole('list', { name: 'Node Start' })).toBeInTheDocument();
+        expect(screen.getByRole('list', { name: 'Edge Start → End' })).toBeInTheDocument();
+
+        await user().click(screen.getByRole('button', { name: 'Error Edge Start → End: Edge points nowhere.' }));
+
+        expect(onSelect).toHaveBeenCalledWith(edge, nowhere);
+    });
+
     it('shows a target with no kind by its label alone', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
 

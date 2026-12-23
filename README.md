@@ -253,7 +253,7 @@ A `Problem` is `{ severity, message }`, with what else you have:
 | --- | --- | --- |
 | `severity` | `'error' \| 'warning'` | Shown as a word and an icon, never by colour alone. |
 | `message` | `string` | |
-| `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `id` are listed together. Leave it out for a problem about the whole. |
+| `target` | `{ id, kind?, label }?` | The element it is about: a node, an edge, a form's field. Problems with the same `kind` and `id` are listed together, so a node and an edge can share an id. Leave it out for a problem about the whole. |
 | `field` | `string?` | Which of the element's fields, shown before the message (`To: …`). |
 | `line` | `number?` | Its line in the document's text, from 1. |
 | `path` | `string?` | The error bag's path it came from. |
