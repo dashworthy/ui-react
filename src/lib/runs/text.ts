@@ -3,7 +3,7 @@
  * isolates (U+202A to U+202E, U+2066 to U+2069), and the left-to-right,
  * right-to-left and Arabic letter marks (U+200E, U+200F, U+061C).
  */
-const BIDI_CONTROLS = /[‪-‮⁦-⁩‎‏؜]/g;
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
 
 /**
  * Text from a run's data, as the data holds it: a string as it is, a number
@@ -47,7 +47,7 @@ export function nodeName(node: { readonly id?: unknown; readonly name?: unknown 
  * a colon after it. Pass it text that `plainText` has cleaned.
  */
 export function isolate(text: string): string {
-    return `⁨${text}⁩`;
+    return `\u2068${text}\u2069`;
 }
 
 /** Text cut to at most `length` characters, an ellipsis the last of them when it was cut. */

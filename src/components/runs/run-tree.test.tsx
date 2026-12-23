@@ -1957,7 +1957,7 @@ describe('RunTree review fixes, round 2', () => {
     describe('the warning about ids given twice', () => {
         const run = (count: number) =>
             node('r', 'running', {
-                children: ['a‮b', 'c\nd', ...Array.from({ length: count }, (_, i) => `d${i}`)].flatMap((id) => [
+                children: ['a\u202Eb', 'c\nd', ...Array.from({ length: count }, (_, i) => `d${i}`)].flatMap((id) => [
                     node(id, 'done'),
                     node(id, 'done'),
                 ]),
@@ -1979,7 +1979,7 @@ describe('RunTree review fixes, round 2', () => {
             expect(message.length).toBeLessThan(2_000);
             expect(message).toContain('"a\\u{202E}b", "c\\u{A}d", "d0"');
             expect(message).toContain('and 49982 more');
-            expect(message).not.toMatch(/[‪-‮⁦-⁩\n]/);
+            expect(message).not.toMatch(/[\u202A-\u202E\u2066-\u2069\n]/);
         });
 
         it('builds no message in production', () => {
@@ -2005,26 +2005,26 @@ describe('RunTree review fixes, round 2', () => {
         const run = (handoff?: RunNode['handoff']) =>
             node('run', 'running', {
                 children: [
-                    node('he', 'running', { name: 'בניה', children: kids('h', 3) }),
-                    node('rlm', 'done', { name: 'Build‏', children: kids('b', 12) }),
+                    node('he', 'running', { name: '\u05D1\u05E0\u05D9\u05D4', children: kids('h', 3) }),
+                    node('rlm', 'done', { name: 'Build\u200F', children: kids('b', 12) }),
                     node('next', 'running', { handoff }),
                 ],
             });
         const { rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['rlm']} />);
 
-        rerender(<RunTree run={run({ from: 'he', text: 'Ready‏' })} now={T0} defaultFolded={['rlm']} />);
+        rerender(<RunTree run={run({ from: 'he', text: 'Ready\u200F' })} now={T0} defaultFolded={['rlm']} />);
 
         const fold = (id: string) =>
             screen
                 .getByRole('tree')
                 .querySelector(`[data-node-id="${id}"] > [data-slot="run-tree-card"] [data-part="fold"]`)!;
 
-        expect(fold('he')).toHaveAttribute('title', 'Fold ⁨בניה⁩, 3 inside');
-        expect(fold('rlm')).toHaveAttribute('title', 'Unfold ⁨Build⁩, 12 inside');
+        expect(fold('he')).toHaveAttribute('title', 'Fold \u2068\u05D1\u05E0\u05D9\u05D4\u2069, 3 inside');
+        expect(fold('rlm')).toHaveAttribute('title', 'Unfold \u2068Build\u2069, 12 inside');
         expect(fold('rlm')).toHaveAccessibleName('Unfold Build, 12 inside');
         expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute(
             'title',
-            '⁨בניה⁩: ⁨Ready⁩',
+            '\u2068\u05D1\u05E0\u05D9\u05D4\u2069: \u2068Ready\u2069',
         );
     });
 });

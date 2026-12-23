@@ -8,7 +8,7 @@ import { cutText, dataText, isolate, nodeName, plainText } from './text';
  */
 describe('plainText', () => {
     it('leaves out the bidirectional controls and marks', () => {
-        expect(plainText('a‮b⁧c‎d‏e؜f')).toBe('abcdef');
+        expect(plainText('a\u202Eb\u2067c\u200Ed\u200Fe\u061Cf')).toBe('abcdef');
     });
 
     it.each([
@@ -26,7 +26,7 @@ describe('plainText', () => {
 
 describe('dataText', () => {
     it('keeps a string as it is, controls and all, and writes a number', () => {
-        expect(dataText('a‮b')).toBe('a‮b');
+        expect(dataText('a\u202Eb')).toBe('a\u202Eb');
         expect(dataText(7)).toBe('7');
         expect(dataText(null)).toBe('');
         expect(dataText({})).toBe('');
@@ -39,7 +39,7 @@ describe('nodeName', () => {
         ['a number as its name', { id: 'a', name: 42 }, '42'],
         ['its id for a null name', { id: 'a', name: null }, 'a'],
         ['its id for no name', { id: 'a' }, 'a'],
-        ['its id for a name of only controls', { id: 'a', name: '‮' }, 'a'],
+        ['its id for a name of only controls', { id: 'a', name: '\u202E' }, 'a'],
         ['nothing with neither', {}, ''],
     ])('gives %s', (_case, node, name) => {
         expect(nodeName(node)).toBe(name);
@@ -48,7 +48,7 @@ describe('nodeName', () => {
 
 describe('isolate', () => {
     it('sets text apart between U+2068 and U+2069', () => {
-        expect(isolate('בניה')).toBe('⁨בניה⁩');
+        expect(isolate('\u05D1\u05E0\u05D9\u05D4')).toBe('\u2068\u05D1\u05E0\u05D9\u05D4\u2069');
     });
 });
 
