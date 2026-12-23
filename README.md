@@ -226,9 +226,10 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   a held Ctrl+Enter sends once. When the promise resolves, the dialog closes and focus goes back to
   what opened it. Each opening sends once: a press after its send resolved sends nothing, however
   late the host closes the dialog. When the promise rejects, the dialog stays open with the reason
-  as typed and says why. A press made before the refusal shows sends nothing: the second click of
-  a double-click on Confirm, or a second quick Ctrl+Enter. A new click, an edit of the reason, or
-  a moment's wait lets it send again.
+  as typed and says why. A press made before the refusal shows sends nothing: a click of any
+  kind, such as the second click of a double-click on Confirm, or a key, such as a second quick
+  Ctrl+Enter. An edit of the reason, or a moment's wait, lets it send again. A second click of a
+  double-click made after the wait is ignored once.
 - Cancel, Escape and the close button (and, with nothing pending, a press outside) ask the host to
   close the dialog, and from then on the opening sends nothing, however late the host closes it:
   Confirm is disabled. A controlled host that ignores `onOpenChange(false)` keeps the dialog open;
@@ -293,10 +294,13 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
 - Characters that draw nothing (zero-width spaces and joiners, direction marks and other format
-  characters, variation selectors, the Hangul fillers and the blank braille pattern) do not fill a
-  reason or count towards `minLength`, so a reason of only those is blank. They still count towards
-  `maxLength`, and the reason is sent as typed, trimmed. Apply the same rule on the server, as a
-  request can skip the dialog.
+  characters, variation selectors, the Hangul fillers, control characters other than the tab and
+  the line breaks, and the blank braille pattern) do not fill a reason or count towards
+  `minLength`, so a reason of only those is blank. They still count towards `maxLength` and its
+  counter, so when the counter shows the minimum met but the visible characters fall short, the
+  message says so: "Give a reason of at least 20 characters. Characters that draw nothing, such as
+  emoji joiners, don't count." The reason is sent as typed, trimmed. Apply the same rule on the
+  server, as a request can skip the dialog.
 - The reason grows with its text to 16rem or 35% of the window's height, whichever is less, then
   scrolls, so a long paste keeps the title and the buttons on screen.
 - It keeps its own open state from a `trigger` element or `defaultOpen`, or takes `open` and
@@ -361,8 +365,9 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   another. A late one can still show while a later send is pending, or after it is refused, so
   drop it with `if (!signal.aborted)` when the request is not aborted.
 - Authors, movers and reasons are isolated (`<bdi>`), so a name that ends in a direction mark
-  cannot reorder the time that follows it. A reason with no visible characters is left out, as
-  `ReasonDialog` counts it blank.
+  cannot reorder the time that follows it. Version numbers are always drawn as numbers, so a
+  host's unchecked string cannot carry a direction mark into a label, the compare hint or the
+  dialog. A reason with no visible characters is left out, as `ReasonDialog` counts it blank.
 - Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
   version that leaves `versions` is no longer ticked.
 - There is no delete: a version a run used is kept.
