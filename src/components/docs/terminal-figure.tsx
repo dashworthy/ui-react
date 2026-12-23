@@ -55,17 +55,23 @@ export function TerminalFigure({ source, spec }: TerminalFigureProps) {
     return <TerminalFigureWindows spec={session} />;
 }
 
-function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
-    const ref = useRef<HTMLDivElement>(null);
-    // One step per line, in order across the windows: a command, the user's
-    // line and the person's command type; everything else appears.
+/**
+ * A session's steps, one a line in order across the windows: a command, the
+ * user's line and the person's command type, as many characters as they
+ * hold; everything else appears, a 0. `firstStep` is each item's first step,
+ * by window.
+ */
+export function terminalSteps(spec: TerminalSpec): { steps: number[]; firstStep: number[][] } {
     const steps: number[] = [];
     const firstStep = spec.windows.map((window) =>
         window.items.map((item) => {
             const at = steps.length;
 
             if (item.type === 'output') {
-                steps.push(...item.lines.map(() => 0));
+                // A push a line: spreading a long output's lines into one call passes the call stack's limit.
+                for (let n = 0; n < item.lines.length; n += 1) {
+                    steps.push(0);
+                }
             } else if (
                 item.type === 'line' &&
                 ['c', 'y', 'u'].includes(item.kind)
@@ -78,6 +84,13 @@ function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
             return at;
         }),
     );
+
+    return { steps, firstStep };
+}
+
+function TerminalFigureWindows({ spec }: { spec: TerminalSpec }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const { steps, firstStep } = terminalSteps(spec);
     const reveal = useReveal(ref, steps);
     const hidden = (step: number) => stateOf(reveal, step) !== 'shown';
 
