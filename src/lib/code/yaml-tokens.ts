@@ -6,13 +6,15 @@ export { tokenizePlain } from './tokens';
 /**
  * What runs on from one line to the next. Each ends at the first non-blank line indented no
  * deeper than the node it belongs to, so one unclosed quote or bracket can't colour the rest of a
- * file.
+ * file. A block scalar of the document itself (indent -1) runs to the next document marker.
  */
 type Carry =
     | { kind: 'none' }
     | { kind: 'block'; indent: number }
-    | { kind: 'quote'; quote: '"' | "'"; indent: number }
+    | { kind: 'quote'; quote: '"' | "'"; indent: number; flow?: { depth: number; indent: number } }
     | { kind: 'flow'; depth: number; indent: number };
+
+const DOCUMENT_MARKER = /^(?:---|\.\.\.)(?=\s|$)/;
 
 const NONE: Carry = { kind: 'none' };
 
@@ -102,6 +104,10 @@ const isBlank = (line: string) => line.trim() === '';
 
 /** Whether a carried state ends at this line: it is not blank and no deeper than its node. */
 function carryEnds(carry: Carry, line: string): boolean {
+    if (carry.kind === 'block' && carry.indent < 0) {
+        return DOCUMENT_MARKER.test(line);
+    }
+
     if (carry.kind === 'none' || isBlank(line) || indentOf(line) > carry.indent) {
         return false;
     }
@@ -137,7 +143,8 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
         out.push('string', line.slice(at, end));
         at = end;
-        carry = NONE;
+        // A quote inside a flow collection hands the line back to the flow once it closes.
+        carry = carry.flow ? { kind: 'flow', depth: carry.flow.depth, indent: carry.flow.indent } : NONE;
     }
 
     let depth = carry.kind === 'flow' ? carry.depth : 0;
@@ -145,9 +152,11 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     let next: Carry = NONE;
     // The column of the node this line opens: its last key, else its last dash, else its indent.
     let nodeIndent = leading;
+    // Whether the line has a key or a list dash yet: a block marker at column 0 without one is the document's own.
+    let hasNode = false;
     let onlyDashes = true;
 
-    if (depth === 0 && at === 0 && /^(?:---|\.\.\.)(?=\s|$)/.test(line)) {
+    if (depth === 0 && at === 0 && DOCUMENT_MARKER.test(line)) {
         out.push('punctuation', line.slice(0, 3));
         at = 3;
         onlyDashes = false;
@@ -171,6 +180,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         if (depth === 0 && char === '-' && onlyDashes && (line[at + 1] === undefined || isSpace(line[at + 1]))) {
             out.push('punctuation', '-');
             nodeIndent = at;
+            hasNode = true;
             at++;
             continue;
         }
@@ -216,7 +226,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
             if (rest === line.length || (line[rest] === '#' && rest > markerEnd)) {
                 out.push('block', line.slice(at, markerEnd));
-                next = { kind: 'block', indent: nodeIndent };
+                next = { kind: 'block', indent: !hasNode && leading === 0 ? -1 : nodeIndent };
                 at = markerEnd;
                 continue;
             }
@@ -227,8 +237,9 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
             if (end === -1) {
                 out.push('string', line.slice(at));
+                const flow = depth > 0 ? { depth, indent: flowIndent } : undefined;
 
-                return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: nodeIndent } };
+                return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: flow ? flowIndent : nodeIndent, flow } };
             }
 
             const isKey = endsKey(line, skipSpaces(line, end), depth > 0);
@@ -236,6 +247,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
             if (isKey) {
                 nodeIndent = at;
+                hasNode = true;
             }
 
             at = end;
@@ -277,6 +289,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
         if (isKey) {
             nodeIndent = at;
+            hasNode = true;
         }
 
         at = stop;

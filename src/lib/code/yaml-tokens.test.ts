@@ -246,6 +246,25 @@ describe('tokenizeYaml', () => {
         ]);
     });
 
+    it('keeps a flow collection open after a quoted string in it runs on to the next line', () => {
+        expect(kinds(tokenizeYaml('tools: [read, "multi\n  line", grep]\nnext: 1'))).toEqual([
+            ['key:tools', 'punctuation::', 'punctuation:[', 'string:read', 'punctuation:,', 'string:"multi'],
+            ['string:line"', 'punctuation:,', 'string:grep', 'punctuation:]'],
+            ['key:next', 'punctuation::', 'number:1'],
+        ]);
+    });
+
+    it('reads a document-level block scalar body at column 0 until the next document marker', () => {
+        expect(kinds(tokenizeYaml('--- |\nname: not a key\n# not a comment\n\n...\nkey: value'))).toEqual([
+            ['punctuation:---', 'block:|'],
+            ['string:name: not a key'],
+            ['string:# not a comment'],
+            [],
+            ['punctuation:...'],
+            ['key:key', 'punctuation::', 'string:value'],
+        ]);
+    });
+
     it('never throws on text that is not YAML, and keeps every character', () => {
         const junk = ['::: ]]} {{ "unclosed', "'also", '- - - : : #', '\t\tkey:\tvalue', '&', '*', '!', '|x', '>'].join('\n');
 
