@@ -52,6 +52,32 @@ describe('useReveal when its steps change', () => {
         expect(states()).toEqual(allShown(3));
     });
 
+    it('shows all 25 lines when a 3-line source becomes a 25-line one, with reduced motion', () => {
+        stubIntersectionObserver();
+        stubReducedMotion(true);
+        const { rerender } = render(<Lines steps={[3, 0, 0]} />);
+
+        rerender(<Lines steps={[3, ...Array.from({ length: 24 }, () => 0)]} />);
+
+        expect(states()).toEqual(allShown(25));
+    });
+
+    it('shows all 25 lines when a played 3-line source becomes a 25-line one', () => {
+        stubIntersectionObserver();
+        const { rerender } = render(<Lines steps={[3, 0, 0]} />);
+        const observer = lastObserver();
+
+        observer.report({ ratio: 0 });
+        observer.report({ ratio: 1 });
+        act(() => vi.runAllTimers());
+
+        expect(states()).toEqual(allShown(3));
+
+        rerender(<Lines steps={[3, ...Array.from({ length: 24 }, () => 0)]} />);
+
+        expect(states()).toEqual(allShown(25));
+    });
+
     it('shows every line when a played terminal becomes too long to play', () => {
         stubIntersectionObserver();
         const { rerender } = render(<Lines steps={[3, 0]} />);

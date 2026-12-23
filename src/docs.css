@@ -6,9 +6,14 @@
  *   @import '@dashworthy/ui-react/theme.css';
  *   @import '@dashworthy/ui-react/docs.css';
  *
- * Then give an article `prose docs-prose`. The docs components mark
- * themselves `not-prose`, and turn the styles back on for content they hold,
- * such as a step's code block.
+ * Then give an article `prose docs-prose`.
+ *
+ * Nothing turns the article styles back on inside `not-prose`: every rule,
+ * Typography's and these, skips a not-prose element and all it holds. So a
+ * component that holds article content, such as a step whose body is text
+ * and code, keeps `not-prose` off its container, resets its own list and
+ * padding with utilities, and puts `not-prose` only on the parts that must
+ * not get article styles, such as its marker or a terminal.
  *
  * docs-prose is a utility, in the utilities layer like .prose. Tailwind
  * sorts utilities by the first CSS property in which they differ, in its

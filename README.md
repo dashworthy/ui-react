@@ -258,9 +258,14 @@ Import `@dashworthy/ui-react/docs.css` after Tailwind and the theme, and give ea
 ```
 
 `docs.css` loads `@tailwindcss/typography` and tunes it to the docs colours below. Links are
-underlined. The docs components mark themselves `not-prose`, so the article styles leave them as
-they are; mark your own components in an article `not-prose` too. A class you give an element of
-the article, such as `mt-0` on a heading, wins over the article's style.
+underlined. A class you give an element of the article, such as `mt-0` on a heading, wins over the
+article's style.
+
+The article styles skip any element marked `not-prose` and everything in it, and nothing turns
+them back on inside it. The docs components that draw themselves, such as the figure frame and the
+terminal window, are `not-prose`. A component of yours that holds article text keeps `not-prose`
+off its container, resets its own list and padding with utilities, and marks `not-prose` only the
+parts that must not get article styles.
 
 ### Colours
 
