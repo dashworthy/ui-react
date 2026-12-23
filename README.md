@@ -309,44 +309,54 @@ import { TimeSplit } from '@dashworthy/ui-react/time-split';
 ```
 
 Where a run's time went: its whole time, a strip of ticks in proportion with each part's ticks
-together, and a legend of each part's name, time and share. The shares are whole per cents that
-sum to exactly 100%, by largest remainder, and a part with any time shows at least 1%, so no time
-spent reads as none. Pointing at a part's legend row, or at its ticks, lights its ticks and dims
-the rest.
+together, and a legend of each part's name, time and share. The shares and the ticks are split by
+largest remainder over the parts' true shares, so a larger part never shows less than a smaller
+one. There is no minimum: a part under 0.5% reads `<1%` and draws no tick, but keeps its row, and
+no larger part is shrunk to give it one. The whole per cents sum to 100%, unless the parts under
+0.5% hold half a per cent or more together. Pointing at a part's legend row, or at its ticks,
+lights its ticks and dims the rest.
 
 A slice is a share of the run's time, counted once however many branches overlapped in it:
 
 | Field | Type | |
 | --- | --- | --- |
-| `id` | `string` | Unique in the split. |
+| `id` | `string` | Unique in the split. If an id repeats, the first slice with it is drawn and the later ones are left out. |
 | `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. |
-| `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. |
+| `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. A negative or unreadable time counts as none, and one past 8.64e15 (as far as a `Date` reaches) as that. |
 | `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. A kind this library does not know is drawn as no kind. |
 | `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. A moment as the shared shape reads one: a date alone is no moment, and the part does not grow. |
 
 | `TimeSliceKind` | Spent on | Colour |
 | --- | --- | --- |
-| `needs-person` | A person's turn: a gate or an approval waiting | `warning`, as `needs-person` |
+| `needs-person` | A person's turn: a gate or an approval waiting | `warning-line`, the amber of `needs-person` for a mark on the page |
 | `waiting-on-run` | A wait on another run, or a dependency | `muted-foreground`, as `waiting` |
 | `commands` | Commands running | `chart-4` |
-| `working` | The rest of the work | `info`, as `running` |
+| `working` | The rest of the work | `info-line`, the blue of `running` for a mark on the page |
 
 The table is the split's order, and the order of precedence an app counts by: where branches
 overlap, a moment in a person's turn counts as theirs, then as a wait, then as commands, then as
 work. Parts with no kind, or a kind this library does not know, follow in the order you give them,
-in the chart colours.
+all in one neutral colour (`foreground`) that is no kind's: the legend's order and the pointer
+tell them apart. Every tick colour stands 3:1 or more against the page in both themes.
 
 | Prop | |
 | --- | --- |
 | `slices` | The parts, as above. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while a part grows. See server rendering below. |
-| `ticks` | How many ticks the strip has; 60 by default. |
+| `ticks` | How many ticks the strip has: 60 by default, and for a number below 1 or one it cannot read, and at most 100. |
 | `label` | The split's accessible name; `Where the time went` by default. |
 
 - **Live.** While a part grows, the split says `live`, and its times and shares move each
   second. Nothing in it is a live region, so a screen reader is not told every tick.
 - **No time.** A split whose parts hold no time shows them at `0s`, with a dash for the share and
   an empty strip; a split with no parts says `No time yet.`
+- **The strip.** Its ticks shrink to fit its box, down to 2 px with 1 px between them, so 100 ticks
+  fit in 299 px, a 320 px screen. Empty ticks, for no time or for the room the parts too short for
+  a tick hold together, are short marks in the muted colour, 3:1 or more against the page, so they
+  read as empty, not as a wait.
+- **Many parts.** The legend lists the 50 largest parts, in the split's order, and sums the rest
+  into one last row, `N more parts`, with its own time, share and ticks in the neutral colour. So a
+  run of very many parts draws at most 51 rows, each second it grows.
 - **Screen readers.** The strip is hidden from them, as the legend, a list named after the
   split, says all it shows.
 - **Text from the data.** A part's name is isolated (`dir="auto"` with `unicode-bidi: isolate`),
