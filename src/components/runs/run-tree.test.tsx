@@ -3340,6 +3340,15 @@ describe('RunTree review fixes, from the crew (#38)', () => {
         expect(onSteer).toHaveBeenCalledTimes(1);
     });
 
+    /* review #38, from its question 1: the tree compares run ids with Object.is, as the turns hook does. */
+    it('draws a run whose id is NaN, with one Tab stop and no levels above, and does not throw', () => {
+        const run = { ...node('run', 'running', { start: at(0), children: [node('a', 'failed', { start: at(0), end: at(5) })] }), id: Number.NaN as unknown as string };
+
+        expect(() => render(<RunTree run={run} now={T0} onSteer={vi.fn()} />)).not.toThrow();
+        expect(screen.getAllByRole('treeitem').filter((element) => element.tabIndex === 0)).toHaveLength(1);
+        expect(screen.queryByRole('navigation', { name: /^Levels above/ })).toBeNull();
+    });
+
     it('takes Retry again once the node ran and failed again across a reload', async () => {
         const user = userEvent.setup();
         const onSteer = vi.fn();

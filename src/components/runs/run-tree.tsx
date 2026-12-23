@@ -289,12 +289,14 @@ const LIT_STUB = 64;
  * A card's part of the tree's state, as bits, so it draws again only when
  * its own part changes. The store takes a new run's state only once the
  * tree has drawn it, so a card of a run with another root id reads none.
+ * Ids are compared with Object.is, as the turns hook compares them, so an
+ * id of NaN is itself.
  */
 function useBranchFlags(store: TreeStore, id: string, runId: string): number {
     const read = () => {
         const state = store.get();
 
-        if (state.runId !== runId) {
+        if (!Object.is(state.runId, runId)) {
             return 0;
         }
 
@@ -302,8 +304,8 @@ function useBranchFlags(store: TreeStore, id: string, runId: string): number {
         const folded = folds.get(id);
 
         return (
-            (tabStop === id ? TAB_STOP : 0) |
-            (selectedId === id ? SELECTED : 0) |
+            (Object.is(tabStop, id) ? TAB_STOP : 0) |
+            (Object.is(selectedId, id) ? SELECTED : 0) |
             (folded === true ? PERSON_FOLDED : folded === false ? PERSON_OPENED : 0) |
             (lights.cards.has(id) ? LIT_CARD : 0) |
             (lights.drops.has(id) ? LIT_DROP : 0) |
@@ -319,7 +321,7 @@ function useLitBus(store: TreeStore, id: string, runId: string): BusSpan | undef
     const read = () => {
         const state = store.get();
 
-        return state.runId === runId ? state.lights.buses.get(id) : undefined;
+        return Object.is(state.runId, runId) ? state.lights.buses.get(id) : undefined;
     };
 
     return useSyncExternalStore(store.subscribe, read, read);
@@ -1139,7 +1141,8 @@ export function RunTree({
     const [stored, setView] = useState(() => freshView(run.id, defaultFolded));
     let view = stored;
 
-    if (view.runId !== run.id) {
+    /* By Object.is, as the turns hook compares: a run id of NaN is the same run drawn again. */
+    if (!Object.is(view.runId, run.id)) {
         view = freshView(run.id, defaultFolded);
         setView(view);
     }
@@ -1408,7 +1411,7 @@ export function RunTree({
                             <Summary index={index} formatCost={formatCost} />
                             {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
                             {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
-                            {top !== run.id ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
+                            {!Object.is(top, run.id) ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
                             <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
                                 <ul
                                     role="tree"
