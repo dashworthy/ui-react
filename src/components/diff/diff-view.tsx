@@ -1,6 +1,7 @@
 import { UnfoldVertical } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
+import { planMarkers } from '../../lib/code/hidden-characters';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
 import type { DiffLine, FoldedRow, LineEnding, PairedRow, WordSegment } from '../../lib/diff/line-diff';
 import { cn } from '../../lib/utils';
@@ -87,6 +88,8 @@ type Sides = {
     oldTokens: CodeToken[][];
     newTokens: CodeToken[][];
     marks: Map<DiffLine, WordSegment[]>;
+    /** The lines past the view's cap on markers, each drawn with one marker that counts its hidden characters. */
+    summarized: Set<DiffLine>;
 };
 
 /**
@@ -105,6 +108,7 @@ function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side?: 
                 tokens={tokens ?? [{ kind: 'text', text: line.text }]}
                 marks={sides.marks.get(line)}
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
+                summarize={sides.summarized.has(line)}
             />
             {carriageReturn && <CarriageReturnMarker />}
             {line.kind !== 'equal' && line.noNewline && (
@@ -166,9 +170,16 @@ export function DiffView({
     const expandedIds = expanded.for === folded ? expanded.ids : new Set<number>();
     // One word-mark budget for the whole diff, so a big rewrite can't stall the render.
     const words = useMemo(() => markChangedWords(diff.lines), [diff]);
+    // The cap on markers counts an unchanged line twice, as side by side draws it on both sides.
+    const plan = useMemo(() => planMarkers(diff.lines.map((line) => line.text), (index) => (diff.lines[index].kind === 'equal' ? 2 : 1)), [diff]);
     const sides = useMemo<Sides>(
-        () => ({ oldTokens: codeLines(oldText, language), newTokens: codeLines(newText, language), marks: words.marks }),
-        [words, oldText, newText, language],
+        () => ({
+            oldTokens: codeLines(oldText, language),
+            newTokens: codeLines(newText, language),
+            marks: words.marks,
+            summarized: new Set([...plan.summarized].map((index) => diff.lines[index])),
+        }),
+        [words, plan, diff, oldText, newText, language],
     );
     // The first line an opened fold shows takes focus, as the button that was focused has gone. Each
     // opening is a new request, and the effect focuses once for it: a later render that moves the
@@ -309,7 +320,7 @@ export function DiffView({
                     </span>
                 )}
             </div>
-            <HiddenCharactersNotice texts={[oldText, newText, oldLabel, newLabel, label ?? '']} />
+            <HiddenCharactersNotice texts={[oldText, newText, oldLabel, newLabel, label ?? '']} plan={plan} />
             {diff.identical ? (
                 <p className="px-3 py-2">{endingsDiffer ? <>No changes. Only the line endings differ: {endingsNote}</> : 'No changes.'}</p>
             ) : (

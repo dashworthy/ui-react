@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_MARKERS_PER_LINE, firstHiddenMarker, hasHiddenCharacters, markerSpoken, markerText, markerTitle, splitHidden } from './hidden-characters';
+import {
+    MAX_MARKERS_PER_LINE,
+    MAX_MARKERS_PER_VIEW,
+    firstHiddenMarker,
+    hasHiddenCharacters,
+    markerSpoken,
+    markerText,
+    markerTitle,
+    planMarkers,
+    splitHidden,
+} from './hidden-characters';
 
 /** A text spelled in Unicode tag characters (U+E0020 to U+E007E), which draw as nothing. */
 const tags = (text: string) => [...text].map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)!)).join('');
@@ -240,6 +250,34 @@ describe('hidden characters', () => {
         expect(splitHidden(`key:\t${' '.repeat(80)}\tvalue`)).toEqual([{ text: `key:\t${' '.repeat(80)}\tvalue` }]);
         // A run of spaces is in view, not hidden: it does not set off the warning.
         expect(hasHiddenCharacters(line)).toBe(false);
+    });
+
+    it('plans a view\'s markers: each line in full until the next would pass the cap, then one marker for each line past it', () => {
+        const line = '\u0001\u0002'.repeat(10) + '\u0001';
+        const lines = [...Array<string>(100).fill(line), 'plain', `a\u200bb${' '.repeat(40)}c`, `d${' '.repeat(50)}e`];
+        const plan = planMarkers(lines);
+
+        expect(MAX_MARKERS_PER_VIEW).toBe(2000);
+        expect(plan.summarized).toEqual(new Set([95, 96, 97, 98, 99, 101, 102]));
+        expect(plan).toMatchObject({ hidden: 5 * 21 + 1, lines: 6 });
+        // A line that counts twice (one an unchanged line drawn on both sides) takes twice its markers from the cap.
+        expect(planMarkers(lines, (index) => (index < 50 ? 2 : 1)).summarized.has(47)).toBe(true);
+        expect(planMarkers(lines, (index) => (index < 50 ? 2 : 1)).summarized.has(46)).toBe(false);
+        expect(planMarkers(['plain', 'a\u200bb']).summarized.size).toBe(0);
+    });
+
+    it('draws a line past the view\'s cap as one marker that counts its hidden characters and spaces', () => {
+        const parts = splitHidden(`a\u200b\u200bb${' '.repeat(40)}c\u202e${tags(' x')}`, MAX_MARKERS_PER_LINE, true);
+
+        expect(parts).toEqual([{ text: 'a' }, { text: '\u200b\u200b', marker: { kind: 'summary', hidden: 5, spaces: 40 } }, { text: 'bc' }]);
+        expect(markerText({ kind: 'summary', hidden: 21, spaces: 0 })).toBe('⟨21 hidden⟩');
+        expect(markerText({ kind: 'summary', hidden: 0, spaces: 300 })).toBe('⟨300 spaces⟩');
+        expect(markerText({ kind: 'summary', hidden: 5, spaces: 40 })).toBe('⟨5 hidden, 40 spaces⟩');
+        expect(markerTitle({ kind: 'summary', hidden: 1200, spaces: 0 })).toBe(
+            '1,200 hidden characters on this line, counted in one marker because the view shows at most 2,000 markers',
+        );
+        expect(markerSpoken({ kind: 'summary', hidden: 5, spaces: 40 })).toBe('5 hidden characters and 40 spaces');
+        expect(splitHidden('plain', MAX_MARKERS_PER_LINE, true)).toEqual([{ text: 'plain' }]);
     });
 
     it('names the first hidden character, for the warning', () => {

@@ -1,8 +1,8 @@
 import { TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
 import type { ReactNode } from 'react';
-import { firstHiddenMarker, hiddenRuns, markerSpoken, markerText, markerTitle } from '../../lib/code/hidden-characters';
-import type { HiddenMarker, HiddenRun } from '../../lib/code/hidden-characters';
+import { MAX_MARKERS_PER_LINE, MAX_MARKERS_PER_VIEW, firstHiddenMarker, hiddenRuns, markerSpoken, markerText, markerTitle } from '../../lib/code/hidden-characters';
+import type { HiddenMarker, HiddenRun, MarkerPlan } from '../../lib/code/hidden-characters';
 import { tokenizePlain } from '../../lib/code/tokens';
 import type { CodeLanguage, CodeToken, CodeTokenKind } from '../../lib/code/tokens';
 import { tokenizeYaml } from '../../lib/code/yaml-tokens';
@@ -171,9 +171,10 @@ export function Visible({ text, still }: { text: string; still?: boolean }): Rea
 
 /**
  * The warning above a view whose text (or label, or message) has hidden or bidirectional
- * characters; nothing when it has none. A CRLF line break is not one, and a lone CR is.
+ * characters; nothing when it has none. A CRLF line break is not one, and a lone CR is. With a
+ * `plan` that summarizes lines past the view's cap on markers, it counts what those lines hold.
  */
-export function HiddenCharactersNotice({ texts }: { texts: string[] }): ReactNode {
+export function HiddenCharactersNotice({ texts, plan }: { texts: string[]; plan?: MarkerPlan }): ReactNode {
     const first = texts.map(firstHiddenMarker).find((found) => found !== undefined);
 
     if (!first) {
@@ -186,6 +187,13 @@ export function HiddenCharactersNotice({ texts }: { texts: string[] }): ReactNod
             <span>
                 This text has hidden or bidirectional Unicode characters, which can make it read differently from what it holds. Each is
                 shown as a marker, such as {markerText(first)}.
+                {plan && plan.lines > 0 && (
+                    <>
+                        {' '}
+                        Past the first {MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers, each line has one marker that counts its hidden characters (
+                        {plan.hidden.toLocaleString('en-US')} on {plan.lines.toLocaleString('en-US')} {plan.lines === 1 ? 'line' : 'lines'}).
+                    </>
+                )}
             </span>
         </p>
     );
@@ -225,9 +233,20 @@ function pieces(tokens: CodeToken[], marks: WordSegment[] | undefined): Piece[] 
 
 /**
  * Draws one line's tokens in their colours. With `marks` from a word diff, the changed words sit
- * in `<del>` (removed) or `<ins>` (added) on a stronger background.
+ * in `<del>` (removed) or `<ins>` (added) on a stronger background. With `summarize` (a line past
+ * the view's cap on markers), one marker counts the line's hidden characters.
  */
-export function CodeTokens({ tokens, marks, markAs }: { tokens: CodeToken[]; marks?: WordSegment[]; markAs?: 'added' | 'removed' }): ReactNode {
+export function CodeTokens({
+    tokens,
+    marks,
+    markAs,
+    summarize = false,
+}: {
+    tokens: CodeToken[];
+    marks?: WordSegment[];
+    markAs?: 'added' | 'removed';
+    summarize?: boolean;
+}): ReactNode {
     const all = pieces(tokens, marks);
     const runs: Piece[][] = [];
 
@@ -242,7 +261,7 @@ export function CodeTokens({ tokens, marks, markAs }: { tokens: CodeToken[]; mar
     }
 
     const texts = all.map((piece) => piece.text);
-    const drawn = cutPieces(texts, hiddenRuns(texts.join('')));
+    const drawn = cutPieces(texts, hiddenRuns(texts.join(''), MAX_MARKERS_PER_LINE, summarize));
     const drawnOf = new Map(all.map((piece, index) => [piece, drawn[index]]));
 
     const draw = (piece: Piece, index: number) => {

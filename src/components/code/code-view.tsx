@@ -1,5 +1,6 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { planMarkers } from '../../lib/code/hidden-characters';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
 import type { CodeLanguage } from '../../lib/code/tokens';
 import { cn } from '../../lib/utils';
@@ -131,6 +132,8 @@ export function CodeView({
 }: CodeViewProps) {
     const labelId = useId();
     const lines = useMemo(() => codeLines(code, language), [code, language]);
+    // Past the view's cap on markers, each line with hidden characters gets one marker that counts them.
+    const plan = useMemo(() => planMarkers(lines.map((tokens) => tokens.map((token) => token.text).join(''))), [lines]);
     const [wrap, setWrap] = useState(defaultWrap);
     const { state, copy } = useCopy(code);
     // Counts the failed copies the box below the header is open for, so each one selects the code again.
@@ -279,7 +282,7 @@ export function CodeView({
                     </Button>
                 </div>
             )}
-            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} />
+            <HiddenCharactersNotice texts={[code, label, ...(markers ?? []).map((marker) => marker.message)]} plan={plan} />
             <div
                 ref={region}
                 role="region"
@@ -335,7 +338,7 @@ export function CodeView({
                                         >
                                             <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
                                             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
-                                                <CodeTokens tokens={tokens} />
+                                                <CodeTokens tokens={tokens} summarize={plan.summarized.has(index)} />
                                                 {carriageReturns.has(number) && <CarriageReturnMarker />}
                                                 {isHighlighted && <span className="sr-only select-none"> (highlighted)</span>}
                                             </td>

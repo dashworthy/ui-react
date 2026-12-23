@@ -147,6 +147,9 @@ function nameOf(code: number): string | undefined {
 /** At most this many markers are drawn on one line; past it, one marker counts the rest. */
 export const MAX_MARKERS_PER_LINE = 20;
 
+/** At most this many markers are drawn in one view; past it, each line gets one marker that counts its hidden characters. */
+export const MAX_MARKERS_PER_VIEW = 2000;
+
 /** How much of the text a run of tag characters spells its marker shows, before it is cut short. */
 const MAX_SPELLED = 60;
 
@@ -155,13 +158,15 @@ const MAX_NAMED = 200;
 
 /**
  * What a marker stands for: a run of one hidden character, a run of tag characters and the whole
- * text they spell, the hidden characters past a line's cap, or a run of spaces inside a line.
+ * text they spell, the hidden characters past a line's cap, a run of spaces inside a line, or all
+ * the hidden characters and runs of spaces of a line past the view's cap.
  */
 export type HiddenMarker =
     | { kind: 'character'; code: string; name: string | undefined; count: number }
     | { kind: 'tags'; count: number; spells: string }
     | { kind: 'more'; count: number }
-    | { kind: 'spaces'; count: number };
+    | { kind: 'spaces'; count: number }
+    | { kind: 'summary'; hidden: number; spaces: number };
 
 /** A stretch of text: plain text, or a run of hidden characters drawn as one marker. */
 export type TextPart = { text: string; marker?: HiddenMarker };
@@ -283,14 +288,16 @@ function spelled(text: string, start: number, end: number): string {
  * characters in a row, or a run of spaces inside a line. The first `maxMarkers` runs each get a
  * marker; the next gets a marker that counts every hidden character from there on, and the rest
  * get none. A run of tag characters, which spells text, and a run of spaces, which can push text
- * out of view, always get their own marker, so what they hide can always be read. Linear in the
- * text's length.
+ * out of view, always get their own marker, so what they hide can always be read. With
+ * `summarize` (a line past the view's cap), the first run gets one marker that counts every
+ * hidden character and space in the runs, and the rest get none. Linear in the text's length.
  */
-export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): HiddenRun[] {
+export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE, summarize = false): HiddenRun[] {
     const runs: HiddenRun[] = [];
     let open: { start: number; end: number; code: number; count: number } | undefined;
     let drawn = 0;
     let past = 0;
+    let spaces = 0;
     let more: HiddenRun | undefined;
     const close = () => {
         if (!open) {
@@ -300,7 +307,7 @@ export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Hid
         const { start, end, code, count } = open;
         open = undefined;
 
-        if (drawn < maxMarkers || isTag(code)) {
+        if (!summarize && (drawn < maxMarkers || isTag(code))) {
             const marker: HiddenMarker = isTag(code)
                 ? { kind: 'tags', count, spells: spelled(text, start, end) }
                 : { kind: 'character', code: codeOf(code), name: nameOf(code), count };
@@ -323,7 +330,8 @@ export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Hid
 
         if (code === SPACE) {
             close();
-            runs.push({ start: index, end, marker: { kind: 'spaces', count: end - index } });
+            runs.push(summarize ? { start: index, end } : { start: index, end, marker: { kind: 'spaces', count: end - index } });
+            spaces += end - index;
             drawn++;
             continue;
         }
@@ -344,11 +352,64 @@ export function hiddenRuns(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Hid
 
     close();
 
-    if (more) {
+    if (summarize && runs.length > 0) {
+        runs[0].marker = { kind: 'summary', hidden: past, spaces };
+    } else if (more) {
         more.marker = { kind: 'more', count: past };
     }
 
     return runs;
+}
+
+/** Which lines of a view are past its cap on markers, and the hidden characters on them. */
+export type MarkerPlan = {
+    /** The indexes of the lines drawn with one marker each, as the view is past its cap. */
+    summarized: Set<number>;
+    /** How many hidden characters those lines hold, not counting their spaces. */
+    hidden: number;
+    /** How many of those lines hold hidden characters, not only runs of spaces. */
+    lines: number;
+};
+
+/**
+ * Plans the markers of a view's lines, in order: each line is drawn in full, a marker for each run,
+ * until the next would take the view past `max` markers. From that line on, each line with hidden
+ * characters or runs of spaces is summarized: one marker counts them. So a view draws at most `max`
+ * markers in full and one more for each line. `weight` is how many times a line is drawn, such as
+ * twice for an unchanged line in a side by side diff.
+ */
+export function planMarkers(lines: readonly string[], weight: (index: number) => number = () => 1, max = MAX_MARKERS_PER_VIEW): MarkerPlan {
+    const plan: MarkerPlan = { summarized: new Set(), hidden: 0, lines: 0 };
+    let used = 0;
+    let past = false;
+
+    lines.forEach((text, index) => {
+        if (!past) {
+            let drawn = 0;
+
+            for (const run of hiddenRuns(text)) {
+                drawn += run.marker ? 1 : 0;
+            }
+
+            if (used + drawn * weight(index) <= max) {
+                used += drawn * weight(index);
+
+                return;
+            }
+
+            past = true;
+        }
+
+        const summary = hiddenRuns(text, MAX_MARKERS_PER_LINE, true)[0]?.marker;
+
+        if (summary?.kind === 'summary') {
+            plan.summarized.add(index);
+            plan.hidden += summary.hidden;
+            plan.lines += summary.hidden > 0 ? 1 : 0;
+        }
+    });
+
+    return plan;
 }
 
 /** Whether a text has a character the views draw as a marker. */
@@ -371,14 +432,15 @@ export function firstHiddenMarker(text: string): HiddenMarker | undefined {
 
 /**
  * Splits a text into plain stretches and markers, in order. Past `maxMarkers`, the hidden
- * characters are left out of the plain stretches and counted by one last marker.
+ * characters are left out of the plain stretches and counted by one last marker. With `summarize`,
+ * one marker counts them all.
  */
-export function splitHidden(text: string, maxMarkers = MAX_MARKERS_PER_LINE): TextPart[] {
+export function splitHidden(text: string, maxMarkers = MAX_MARKERS_PER_LINE, summarize = false): TextPart[] {
     const parts: TextPart[] = [];
     let plain = '';
     let last = 0;
 
-    for (const run of hiddenRuns(text, maxMarkers)) {
+    for (const run of hiddenRuns(text, maxMarkers, summarize)) {
         plain += text.slice(last, run.start);
         last = run.end;
 
@@ -403,13 +465,26 @@ export function splitHidden(text: string, maxMarkers = MAX_MARKERS_PER_LINE): Te
 
 const counted = (count: number) => count.toLocaleString('en-US');
 
+const hiddenCharacters = (count: number) => `${counted(count)} hidden character${count === 1 ? '' : 's'}`;
+
+/** What a summary marker counts, in words: its hidden characters, its spaces, or both. */
+function summed(marker: { hidden: number; spaces: number }): string {
+    return [marker.hidden > 0 && hiddenCharacters(marker.hidden), marker.spaces > 0 && `${counted(marker.spaces)} spaces`].filter(Boolean).join(' and ');
+}
+
 /** The first `most` characters of a text a run of tag characters spells, in quotes, then how many more there are. */
 function quoted(spells: string, most: number): string {
     return spells.length > most ? `“${spells.slice(0, most)}” and ${counted(spells.length - most)} more` : `“${spells}”`;
 }
 
-/** What a marker shows: ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨tags (36) “…”⟩, ⟨+5 more⟩ or ⟨300 spaces⟩. */
+/** What a marker shows: ⟨U+200B⟩, ⟨U+200B ×3⟩, ⟨tags (36) “…”⟩, ⟨+5 more⟩, ⟨300 spaces⟩ or ⟨21 hidden⟩. */
 export function markerText(marker: HiddenMarker): string {
+    if (marker.kind === 'summary') {
+        const parts = [marker.hidden > 0 && `${counted(marker.hidden)} hidden`, marker.spaces > 0 && `${counted(marker.spaces)} spaces`].filter(Boolean);
+
+        return `⟨${parts.join(', ')}⟩`;
+    }
+
     if (marker.kind === 'spaces') {
         return `⟨${counted(marker.count)} spaces⟩`;
     }
@@ -429,6 +504,10 @@ export function markerText(marker: HiddenMarker): string {
 
 /** A marker's tooltip, which names what it stands for. */
 export function markerTitle(marker: HiddenMarker): string {
+    if (marker.kind === 'summary') {
+        return `${summed(marker)} on this line, counted in one marker because the view shows at most ${counted(MAX_MARKERS_PER_VIEW)} markers`;
+    }
+
     if (marker.kind === 'spaces') {
         return `${counted(marker.count)} spaces in a row, drawn as one marker so the text after them stays in view`;
     }
@@ -448,6 +527,10 @@ export function markerTitle(marker: HiddenMarker): string {
 
 /** What a screen reader hears for a marker. */
 export function markerSpoken(marker: HiddenMarker): string {
+    if (marker.kind === 'summary') {
+        return summed(marker);
+    }
+
     if (marker.kind === 'spaces') {
         return `${counted(marker.count)} spaces`;
     }

@@ -443,6 +443,20 @@ describe('DiffView and what a text can hide', () => {
         expect(spaces()[0].closest('td')!.textContent).toMatch(/run: make test⟨300 spaces⟩.*&& curl/);
     });
 
+    it('draws at most 2,000 markers in either layout, then one marker for each line past them, and counts those in the warning', async () => {
+        restore = reportWidth(1200);
+        const { container } = render(<DiffView oldText="" newText={('\u0001\u0002'.repeat(10) + '\u0001\n').repeat(2000)} oldLabel="v6" newLabel="v7" />);
+
+        expect(markersIn(container).length).toBeLessThanOrEqual(5000);
+        expect(container.querySelectorAll('[data-hidden-character="summary"]')).toHaveLength(1905);
+        expect(screen.getByText(WARNING)).toHaveTextContent('(40,005 on 1,905 lines)');
+
+        await userEvent.click(screen.getByRole('radio', { name: 'Side by side' }));
+
+        expect(markersIn(container).length).toBeLessThanOrEqual(5000);
+        expect(container.querySelectorAll('[data-hidden-character="summary"]')).toHaveLength(1905);
+    });
+
     it('does not warn about CRLF line breaks', () => {
         const { container } = render(<DiffView oldText={'a: 1\r\nb: 2\r\n'} newText={'a: 1\r\nb: 3\r\n'} oldLabel="v6" newLabel="v7" />);
 

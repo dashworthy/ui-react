@@ -532,6 +532,19 @@ describe('CodeView and what a text can hide', () => {
         expect(took).toBeLessThan(5000);
     });
 
+    it('draws at most 2,000 markers in a view, then one marker for each line past them, and counts those in the warning', () => {
+        const { container } = render(<CodeView code={('\u0001\u0002'.repeat(10) + '\u0001\n').repeat(2000)} label="flow" />);
+        const table = screen.getAllByRole('row');
+
+        expect(markersIn(container).length).toBeLessThanOrEqual(5000);
+        expect(markersIn(table[95])).toHaveLength(21);
+        expect(markersIn(table[96]).map((node) => node.firstChild!.textContent)).toEqual(['⟨21 hidden⟩']);
+        expect(markersIn(table[2000]).map((node) => node.firstChild!.textContent)).toEqual(['⟨21 hidden⟩']);
+        expect(screen.getByText(WARNING)).toHaveTextContent(
+            'Past the first 2,000 markers, each line has one marker that counts its hidden characters (40,005 on 1,905 lines).',
+        );
+    });
+
     it('draws at most 21 markers on a line of half a million hidden characters', () => {
         let container!: HTMLElement;
         const took = cpu(() => ({ container } = render(<CodeView code={`key: ${'a​'.repeat(1 << 19)}`} label="flow" />)));

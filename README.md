@@ -296,15 +296,21 @@ text has them, and Copy still copies the real text.
   named by its code point.
 - A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A line shows at most 20
   markers, then one that counts the rest.
+- A view draws at most 2,000 markers, so a text full of hidden characters can't stall the page.
+  From the first line that would take it past them, each line with hidden characters (or long runs
+  of spaces) gets one marker that counts them, such as ⟨21 hidden⟩, and the warning says how many
+  hidden characters those lines hold. A diff counts an unchanged line twice, as side by side draws
+  it on both sides.
 - A run of tag characters is one marker that shows how many there are and the first 60 characters
   they spell, such as ⟨tags (114) “…”⟩. It is a button: it opens a popover with the whole text, drawn
   only while it is open. Its title and screen-reader text hold the first 200 characters, then how
-  many more. A run of tag characters always gets its own marker, even past a line's 20.
+  many more. A run of tag characters always gets its own marker, even past a line's 20 (but not past
+  the view's 2,000).
 - A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
 - A run of 40 or more spaces inside a line (after a character that is not a space, and before one)
   is drawn as one marker, such as ⟨300 spaces⟩, so the text after it stays in view, in `CodeView`
-  and in both diff layouts. It always gets its own marker, even past a line's 20, and it does not set
-  off the warning. Indentation and trailing spaces are drawn as they are.
+  and in both diff layouts. It always gets its own marker, even past a line's 20 (but not past the
+  view's 2,000), and it does not set off the warning. Indentation and trailing spaces are drawn as they are.
 - A variation selector inside an emoji, and a zero width joiner between two emoji (as in a family
   emoji), is left as it is and does not set off the warning: there it has a visible job. So is a
   zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
