@@ -327,6 +327,19 @@ describe('DiffView and a selection of its text', () => {
 });
 
 describe('DiffView and what a text can hide', () => {
+    it('marks a lone carriage return only on the side whose line it ends, side by side, and once in one column', async () => {
+        restore = reportWidth(1200);
+        const { container } = render(<DiffView oldText={'a: 1\nb: 2\nc: 3\n'} newText={'a: 1\rb: 2\nc: 4\n'} oldLabel="v6" newLabel="v7" defaultMode="split" />);
+        const firstRow = () => container.querySelector('tbody tr')!;
+
+        expect(firstRow().children[2].querySelector('[data-hidden-character]')).toBeNull();
+        expect(firstRow().children[5].querySelector('[data-hidden-character="U+000D"]')).not.toBeNull();
+
+        await userEvent.click(screen.getByRole('radio', { name: 'Unified' }));
+
+        expect(firstRow().querySelectorAll('[data-hidden-character="U+000D"]')).toHaveLength(1);
+    });
+
     it('shows a key that a lone carriage return hides in a prompt as an added line, marks it, and warns', () => {
         const { container } = render(
             <DiffView

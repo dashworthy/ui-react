@@ -4,4 +4,4 @@ export type { DiffViewMode, DiffViewProps } from './components/diff/diff-view';
 
 // The diff DiffView draws: Myers' algorithm on lines, then on words inside a changed line.
 export { diffLines, diffSequence, diffWords, foldUnchanged, markChangedWords, pairChanges } from './lib/diff/line-diff';
-export type { DiffLine, FoldedRow, LineDiff, LineEnding, PairedRow, SequenceEdit, WordSegment } from './lib/diff/line-diff';
+export type { CarriageReturnSide, DiffLine, FoldedRow, LineDiff, LineEnding, PairedRow, SequenceEdit, WordSegment } from './lib/diff/line-diff';

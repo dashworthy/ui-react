@@ -160,8 +160,22 @@ describe('diffLines', () => {
 
         expect(diff.lines.map(show)).toEqual(['  1 1 a: 1', '  2 2 b: 2']);
         expect(diff.endings).toEqual({ old: 'lf', new: 'mixed', differOn: 1 });
-        expect(diff.lines.map((line) => line.carriageReturn ?? false)).toEqual([true, false]);
+        expect(diff.lines.map((line) => line.carriageReturn ?? false)).toEqual(['new', false]);
         expect(diffLines('a\rb\r', 'a\nb\n').endings).toEqual({ old: 'cr', new: 'lf', differOn: 2 });
+    });
+
+    it('says which side ends a line with a lone carriage return', () => {
+        const diff = diffLines('a\rb\nc\rd\re\n', 'a\nb\rc\rx\ry\n');
+
+        expect(diff.lines.map((line) => `${show(line)} ${line.carriageReturn ?? '-'}`)).toEqual([
+            '  1 1 a old',
+            '  2 2 b new',
+            '  3 3 c both',
+            '- 4 - d old',
+            '- 5 - e -',
+            '+ - 4 x new',
+            '+ - 5 y -',
+        ]);
     });
 
     it('shows a last line that gains or loses its final newline as changed', () => {

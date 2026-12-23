@@ -93,7 +93,10 @@ type Sides = {
  * A line's code: its tokens, its changed words, and a note when it has no final newline. A removed
  * line is coloured as the old version reads; an unchanged or added line as the new version reads.
  */
-function LineCode({ line, sides }: { line: DiffLine; sides: Sides }) {
+function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side?: 'old' | 'new' }) {
+    // Side by side, a lone CR is marked only on the side whose line it ends; in one column, once.
+    const carriageReturn = line.carriageReturn !== undefined && (side === undefined || line.carriageReturn === 'both' || line.carriageReturn === side);
+
     const tokens = line.kind === 'removed' ? sides.oldTokens[line.oldNumber - 1] : sides.newTokens[line.newNumber - 1];
 
     return (
@@ -103,7 +106,7 @@ function LineCode({ line, sides }: { line: DiffLine; sides: Sides }) {
                 marks={sides.marks.get(line)}
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
             />
-            {line.carriageReturn && <CarriageReturnMarker />}
+            {carriageReturn && <CarriageReturnMarker />}
             {line.kind !== 'equal' && line.noNewline && (
                 <>
                     {' '}
@@ -246,7 +249,7 @@ export function DiffView({
                 <td className={cn(MARK_CELL, background)}>
                     <ChangeMark line={line} />
                 </td>
-                <td className={cn(SPLIT_CODE_CELL, background)}>{line && <LineCode line={line} sides={sides} />}</td>
+                <td className={cn(SPLIT_CODE_CELL, background)}>{line && <LineCode line={line} sides={sides} side={side} />}</td>
             </>
         );
     };

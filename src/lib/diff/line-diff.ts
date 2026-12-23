@@ -337,14 +337,16 @@ function anchoredEdits<T>(a: readonly T[], b: readonly T[], budget: Budget): Seq
 const keptBy = (edits: SequenceEdit[]) => edits.reduce((sum, edit) => sum + (edit.kind === 'equal' ? 1 : 0), 0);
 
 /**
- * A line of a line diff, numbered from 1 on each side it is on. `carriageReturn` is set on a line
- * that a lone CR ends (on either side, for an unchanged line): YAML reads it as a line break, but
- * some tools don't, and it draws as nothing.
+ * Which side ends a line with a lone CR: YAML reads it as a line break, but some tools don't, and
+ * it draws as nothing. An unchanged line may have one on either side or on both.
  */
+export type CarriageReturnSide = 'old' | 'new' | 'both';
+
+/** A line of a line diff, numbered from 1 on each side it is on. `carriageReturn` says which side ends it with a lone CR. */
 export type DiffLine =
-    | { kind: 'equal'; oldNumber: number; newNumber: number; text: string; carriageReturn?: true }
-    | { kind: 'removed'; oldNumber: number; newNumber?: undefined; text: string; noNewline: boolean; carriageReturn?: true }
-    | { kind: 'added'; oldNumber?: undefined; newNumber: number; text: string; noNewline: boolean; carriageReturn?: true };
+    | { kind: 'equal'; oldNumber: number; newNumber: number; text: string; carriageReturn?: CarriageReturnSide }
+    | { kind: 'removed'; oldNumber: number; newNumber?: undefined; text: string; noNewline: boolean; carriageReturn?: 'old' }
+    | { kind: 'added'; oldNumber?: undefined; newNumber: number; text: string; noNewline: boolean; carriageReturn?: 'new' };
 
 /** How a text ends its lines. `mixed` when it uses more than one kind, `none` when it has no line break. */
 export type LineEnding = 'lf' | 'crlf' | 'cr' | 'mixed' | 'none';
@@ -443,7 +445,7 @@ export function diffLines(oldText: string, newText: string, options: { maxSteps?
         }
     }
     let differOn = 0;
-    const cr = (isCr: boolean) => (isCr ? { carriageReturn: true as const } : {});
+    const cr = <Side extends CarriageReturnSide>(side: Side | undefined) => (side ? { carriageReturn: side } : {});
     const lines: DiffLine[] = edits.map((edit) => {
         if (edit.kind === 'equal') {
             const oldBreak = old.breaks[edit.oldIndex];
@@ -455,7 +457,7 @@ export function diffLines(oldText: string, newText: string, options: { maxSteps?
                 oldNumber: edit.oldIndex + 1,
                 newNumber: edit.newIndex + 1,
                 text: old.lines[edit.oldIndex],
-                ...cr(oldBreak === 'cr' || newBreak === 'cr'),
+                ...cr(oldBreak === 'cr' ? (newBreak === 'cr' ? 'both' : 'old') : newBreak === 'cr' ? 'new' : undefined),
             };
         }
 
@@ -465,7 +467,7 @@ export function diffLines(oldText: string, newText: string, options: { maxSteps?
                 oldNumber: edit.oldIndex + 1,
                 text: old.lines[edit.oldIndex],
                 noNewline: old.noNewline && edit.oldIndex === old.lines.length - 1,
-                ...cr(old.breaks[edit.oldIndex] === 'cr'),
+                ...cr(old.breaks[edit.oldIndex] === 'cr' ? 'old' : undefined),
             };
         }
 
@@ -474,7 +476,7 @@ export function diffLines(oldText: string, newText: string, options: { maxSteps?
             newNumber: edit.newIndex + 1,
             text: now.lines[edit.newIndex],
             noNewline: now.noNewline && edit.newIndex === now.lines.length - 1,
-            ...cr(now.breaks[edit.newIndex] === 'cr'),
+            ...cr(now.breaks[edit.newIndex] === 'cr' ? 'new' : undefined),
         };
     });
     const added = lines.filter((line) => line.kind === 'added').length;
