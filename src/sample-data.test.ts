@@ -195,6 +195,18 @@ const LABELS = [
     'Stop Sign', // run-tree.test.tsx: the Stop button of a stage named Sign-off
     'From Dec', // run-tree.test.tsx: a time's title, from a date in December
     'North America', // run-fixtures.ts: a region in a sample gate's question
+    // The run timeline's labels, each a button's word and a sample step's name, or a sample HTTP status
+    'Approve Deploy', // run-timeline-gates.test.tsx: a gate's Approve on a step named Deploy
+    'Reject Deploy', // run-timeline-gates.test.tsx: a gate's Reject on a step named Deploy
+    'Approve Sign', // run-timeline.test.tsx, run-timeline-gates.test.tsx: a gate's Approve on a step named Sign-off
+    'Reject Sign', // run-timeline.test.tsx, run-timeline-gates.test.tsx: a gate's Reject on a step named Sign-off
+    'Approve Staging', // run-timeline-gates.test.tsx: a gate's Approve on a step named Staging
+    'Approve Production', // run-timeline-gates.test.tsx: a gate's Approve on a step named Production
+    'Approve Ship', // run-timeline.test.tsx, run-timeline-gates.test.tsx: a gate's Approve on a step named Ship
+    'Approve Late', // run-timeline-gates.test.tsx: a gate's Approve on a step named Late
+    'Approve Gate', // run-timeline-gates.test.tsx: a gate's Approve on a step named Gate
+    'Retry Draft', // run-timeline.test.tsx: the Retry button of a step named Draft
+    'Bad Gateway', // run-timeline.stories.tsx: the HTTP status in a sample load error
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
