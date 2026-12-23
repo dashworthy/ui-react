@@ -1,6 +1,9 @@
 import { act, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { iconsBelow, outlinesBelow, textBelow } from '../../lib/docs/colour-check';
 import { resetStored } from '../../lib/docs/stored';
 import { OnThisPage } from './on-this-page';
 import type { TocEntry } from './on-this-page';
@@ -32,15 +35,66 @@ function Tutorial() {
     );
 }
 
+/** The frames the rail asked for, which a test runs with nextFrame(). */
+let frames: FrameRequestCallback[] = [];
+
 beforeEach(() => {
     window.localStorage.clear();
     resetStored();
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', (handle: number) => {
+        frames[handle - 1] = () => {};
+    });
 });
 
 afterEach(() => {
     resetStored();
     window.localStorage.clear();
+    vi.unstubAllGlobals();
+    // Headings a test put in the page go, even when one of its checks failed.
+    document.querySelectorAll('[data-test-heading]').forEach((element) => element.remove());
 });
+
+/** Scrolls the page: the browser fires scroll at the document, and it bubbles to the window. */
+const scrollPage = () => document.dispatchEvent(new Event('scroll', { bubbles: true }));
+
+/** Runs the frames asked for so far, as the browser does before it paints. */
+function nextFrame() {
+    const due = frames;
+
+    frames = [];
+    act(() => due.forEach((callback) => callback(0)));
+}
+
+/**
+ * Puts a heading in the page for each id, at the top its entry in `tops`
+ * gives, read when the rail measures, and counts the measures.
+ */
+function headings(tops: Record<string, number>, parent: HTMLElement = document.body) {
+    const measure = vi.fn();
+
+    for (const id of Object.keys(tops)) {
+        const heading = document.createElement('h2');
+
+        heading.id = id;
+        heading.dataset.testHeading = '';
+        heading.getBoundingClientRect = () => {
+            measure(id);
+
+            return { top: tops[id] } as DOMRect;
+        };
+        parent.append(heading);
+    }
+
+    return measure;
+}
+
+const ABC: TocEntry[] = [
+    { id: 'a', title: 'A', level: 2 },
+    { id: 'b', title: 'B', level: 2 },
+    { id: 'c', title: 'C', level: 2 },
+];
 
 const rail = () => screen.getByRole('navigation', { name: 'On this page' });
 const entry = (id: string) => rail().querySelector<HTMLAnchorElement>(`a[href="#${id}"]`)!;
@@ -73,35 +127,144 @@ describe('OnThisPage', () => {
     it('marks the last heading scrolled past the top as the one in view', () => {
         const tops: Record<string, number> = { a: -400, b: 80, c: 600 };
 
-        for (const id of Object.keys(tops)) {
-            const heading = document.createElement('h2');
-
-            heading.id = id;
-            heading.getBoundingClientRect = () => ({ top: tops[id] }) as DOMRect;
-            document.body.append(heading);
-        }
-
-        render(
-            <OnThisPage
-                toc={[
-                    { id: 'a', title: 'A', level: 2 },
-                    { id: 'b', title: 'B', level: 2 },
-                    { id: 'c', title: 'C', level: 2 },
-                ]}
-            />,
-        );
+        headings(tops);
+        render(<OnThisPage toc={ABC} />);
 
         expect(entry('b')).toHaveAttribute('aria-current', 'location');
         expect(entry('a')).not.toHaveAttribute('aria-current');
 
         tops.c = 100;
-        act(() => window.dispatchEvent(new Event('scroll')));
+        act(() => scrollPage());
+        nextFrame();
 
         expect(entry('c')).toHaveAttribute('aria-current', 'location');
         expect(entry('b')).not.toHaveAttribute('aria-current');
+    });
 
-        for (const id of Object.keys(tops)) {
-            document.getElementById(id)?.remove();
+    it('measures the headings once a frame, however many scroll events come in it', () => {
+        const tops: Record<string, number> = { a: -400, b: 80, c: 600 };
+        const measure = headings(tops);
+
+        render(<OnThisPage toc={ABC} />);
+        measure.mockClear();
+
+        tops.c = 100;
+        act(() => {
+            for (let n = 0; n < 10; n += 1) {
+                scrollPage();
+            }
+        });
+
+        expect(measure).not.toHaveBeenCalled();
+
+        nextFrame();
+
+        expect(measure.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'c']);
+        expect(entry('c')).toHaveAttribute('aria-current', 'location');
+    });
+
+    it('follows a scroll inside the element that holds the headings, not only the window', () => {
+        const tops: Record<string, number> = { a: -400, b: 80, c: 600 };
+        const main = document.createElement('main');
+
+        main.dataset.testHeading = '';
+        document.body.append(main);
+        headings(tops, main);
+        render(<OnThisPage toc={ABC} />);
+
+        tops.c = 100;
+        // An element's scroll event does not bubble.
+        act(() => main.dispatchEvent(new Event('scroll')));
+        nextFrame();
+
+        expect(entry('c')).toHaveAttribute('aria-current', 'location');
+    });
+
+    it("marks the last heading at the end of the page, where a short last section cannot reach the top", () => {
+        const page = document.documentElement;
+        const tops: Record<string, number> = { a: -900, b: -300, c: 400 };
+
+        headings(tops);
+        render(<OnThisPage toc={ABC} />);
+        expect(entry('b')).toHaveAttribute('aria-current', 'location');
+
+        Object.defineProperty(window, 'scrollY', { configurable: true, value: 1000 });
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+        Object.defineProperty(page, 'scrollHeight', { configurable: true, value: 1800 });
+
+        try {
+            act(() => scrollPage());
+            nextFrame();
+
+            expect(entry('c')).toHaveAttribute('aria-current', 'location');
+        } finally {
+            Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 });
+            delete (page as { scrollHeight?: number }).scrollHeight;
+        }
+    });
+
+    it('stops listening and drops its frame when it goes', () => {
+        const tops: Record<string, number> = { a: -400, b: 80, c: 600 };
+        const measure = headings(tops);
+        const { unmount } = render(<OnThisPage toc={ABC} />);
+
+        measure.mockClear();
+        act(() => scrollPage());
+        unmount();
+        nextFrame();
+        act(() => scrollPage());
+        nextFrame();
+
+        expect(measure).not.toHaveBeenCalled();
+    });
+
+    it('keeps the article styles off the rail', () => {
+        render(
+            <article className="prose docs-prose">
+                <OnThisPage toc={toc} />
+            </article>,
+        );
+
+        expect(rail()).toHaveClass('not-prose');
+    });
+
+    it('strips a step number from a long, hostile title in linear time', () => {
+        const hostile = `${'1'.repeat(200_000)}${' '.repeat(200_000)}x`;
+        const started = performance.now();
+
+        render(<OnThisPage toc={[{ id: 'a', title: hostile, level: 2, step: 1 }]} done={[]} />);
+
+        expect(performance.now() - started).toBeLessThan(2_000);
+        expect(entry('a').textContent).toContain('x');
+    });
+});
+
+describe('the server render', () => {
+    it('renders every heading with none marked, then marks the one in view once hydrated, without a mismatch', async () => {
+        headings({ a: -400, b: 80, c: 600 });
+
+        const host = document.createElement('div');
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const recoverable = vi.fn();
+
+        host.innerHTML = renderToString(<OnThisPage toc={ABC} done={['a']} />);
+        host.dataset.testHeading = '';
+        document.body.append(host);
+
+        expect(host.querySelectorAll('a')).toHaveLength(3);
+        expect(host.querySelector('[aria-current]')).toBeNull();
+
+        try {
+            const root = await act(async () => hydrateRoot(host, <OnThisPage toc={ABC} done={['a']} />, { onRecoverableError: recoverable }));
+
+            expect(host.querySelector('[aria-current]')?.getAttribute('href')).toBe('#b');
+            expect(recoverable).not.toHaveBeenCalled();
+            expect(errors).not.toHaveBeenCalled();
+
+            act(() => root.unmount());
+        } finally {
+            errors.mockRestore();
         }
     });
 });
@@ -111,17 +274,41 @@ describe('the tutorial rail', () => {
         render(<Tutorial />);
 
         expect(rail()).toHaveTextContent('0 of 2 steps done');
-        // Each step shows its number, and its title without it.
-        expect(entry('1-write-the-flow')).toHaveTextContent('1Write the flow');
+        // Each step shows its number in a circle, and its title without it.
+        expect(entry('1-write-the-flow').querySelector('[aria-hidden="true"]')).toHaveTextContent('1');
 
         act(() => screen.getByRole('button', { name: 'Mark as done, step 1' }).click());
 
         expect(rail()).toHaveTextContent('1 of 2 steps done');
         expect(within(rail()).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
-        // The rail shows a check for the step, and the step's title without its number.
-        expect(entry('1-write-the-flow').textContent).toBe('Write the flow');
-        expect(entry('1-write-the-flow').querySelector('[aria-label="Done"]')).not.toBeNull();
-        expect(entry('2-write-the-workers').querySelector('[aria-label="Done"]')).toBeNull();
+        // The rail shows a check for the step in place of its number.
+        expect(entry('1-write-the-flow').querySelector('[aria-hidden="true"] svg')).not.toBeNull();
+        expect(entry('2-write-the-workers').querySelector('[aria-hidden="true"] svg')).toBeNull();
+    });
+
+    it('names each step by its number and title, with a space, and says when it is done', () => {
+        render(<Tutorial />);
+
+        expect(within(rail()).getByRole('link', { name: '1. Write the flow' })).toBe(entry('1-write-the-flow'));
+        expect(within(rail()).getByRole('link', { name: '2. Write the workers' })).toBe(entry('2-write-the-workers'));
+
+        act(() => screen.getByRole('button', { name: 'Mark as done, step 1' }).click());
+
+        expect(within(rail()).getByRole('link', { name: '1. Write the flow, done' })).toBe(entry('1-write-the-flow'));
+        expect(within(rail()).getByRole('link', { name: '2. Write the workers' })).toBe(entry('2-write-the-workers'));
+    });
+
+    it('keeps text at 4.5:1, icons at 3:1 and one solid accent focus outline, on the page, the surface and white', () => {
+        headings({ 'install-loom': -400, '1-write-the-flow': 80 });
+        render(<Tutorial />);
+
+        const check = () => [...textBelow(rail()), ...iconsBelow(rail()), ...outlinesBelow(rail())];
+
+        expect(check()).toEqual([]);
+
+        act(() => screen.getByRole('button', { name: 'Mark as done, step 1' }).click());
+
+        expect(check()).toEqual([]);
     });
 
     it('shows no button and no bar outside a tutorial', () => {
