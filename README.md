@@ -17,6 +17,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
 | `@dashworthy/ui-react/diff` | `DiffView`, two versions of a text, unified or side by side; the line and word diff |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
+| `@dashworthy/ui-react/branch-graph` | `BranchGraph`, a run as lanes over time that fork at each parallel stage and join back, and the types it takes |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
 | `@dashworthy/ui-react/time-split` | `TimeSplit`, where a run's time went, and the types it takes |
 | `@dashworthy/ui-react/lanes` | `RunLanes`, a live timeline with a lane for each worker, and the types it takes |
@@ -1278,10 +1279,10 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
-one app's. `./run-tree`, `./crew`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
-diagram, the `./timeline` Gantt, the `./run-timeline` feed, the `./inbox` and the `./fleet` are built
-so far. The planned view, taking the same shapes, is `./branch-graph`. A view shows only what its data
-holds, and shows answer and steering buttons only when
+one app's. `./run-tree`, `./crew`, the `./branch-graph`, `./time-split`, `./lanes`, the `./handoff` relay, the
+`./sequence` diagram, the `./timeline` Gantt, the `./run-timeline` feed, the `./inbox` and the `./fleet` are
+all built, each its own entry taking the same shapes. A view shows only what its data holds, and shows
+answer and steering buttons only when
 the app passes their callbacks.
 
 ### The shared shape
@@ -1565,6 +1566,103 @@ narrow panel of a wide page lays out the same way.
 A host whose workers carry no context, tools or handoffs passes none, and those lines stay blank,
 each card keeping its height. A host that only watches passes neither `onAnswer` nor `onSteer`,
 and a member's details then show what it holds with nothing to press.
+
+### Branch graph
+
+```tsx
+import { BranchGraph } from '@dashworthy/ui-react/branch-graph';
+
+<BranchGraph run={run} onSelect={(node) => openVisit(node.id)} />;
+```
+
+A run drawn as lanes over time, forking and joining back. It takes the same `RunNode` tree as the
+run tree. The run is the top lane. Each child of a parallel stage (`parallel: true`) is a branch,
+with a lane of its own: a fork line leaves the parent's lane when the branch starts, inside the
+parallel stage's time, and a join line comes back to it when the branch ends. Children that run
+one after another stay on their parent's lane. Once a branch has joined back, a later branch can
+take its lane again, so the graph is only as tall as the most branches running at once.
+
+- **A step**, a node with no children, is a block from its start to its end, with its status's
+  colour, icon and name. A live step grows into now.
+- **A fork**, a parallel stage with branches, is a dashed block on its parent's lane. Its branches
+  leave from inside it, each when it starts, so a fan-out's queued items leave as each begins.
+- **A group**, a node whose children run one after another (the run itself, a group stage, or a
+  branch with its commands), is a bracket over its steps. A lane has a row of brackets for each
+  level of groups, 3 at most. A group nested deeper is listed for a screen reader but not drawn,
+  and its steps are drawn.
+
+| Prop | |
+| --- | --- |
+| `run` | The run, a `RunNode`. Ids are meant to be unique: the first node of an id, depth first, is drawn, and a later one is left out with what is under it. An id and its number (`5` and `'5'`) are one id. An entry that is not an object with an id is left out, and `children` that is not a list is none. A run with another root id is another run: nothing stays selected, and its forks that joined are history, not news. |
+| `onSelect` | Called with a node when it is clicked, or on Enter or Space. Without it, nodes are not selectable. |
+| `selectedId` | The selected node's id, when the app holds the selection (`null` for none). It is marked with or without `onSelect`. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while the run is live. See server rendering below. |
+| `timeZone` | The zone the axis and each node's start and end are written in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
+| `label` | The graph's accessible name; `Branches` by default. |
+| `className` | A class for the root. |
+
+- **Time.** The graph shows the whole run, from its first start to its last end, or to now while
+  anything in it is live (366 days at most, as in `./lanes`). The axis is the lanes' axis: a round
+  step that fits, with a tick for each 64 px. While the run is live, a now line is drawn at the
+  right edge. There is no playback and no zoom: the graph shows the run as it is now.
+- **Lanes.** A branch takes the first lane below its parent's on which everything ended a
+  fiftieth of the run's time before the branch starts, so two branches never seem to be one, and
+  holds it to its end. A live branch keeps its lane to now. A branch that has not started takes no
+  lane and is listed for a screen reader. A fork inside a branch takes lanes below that branch.
+- **Words.** Each track is a list with a name: the run's name, or a branch's name and its place,
+  as in "Links, branch 2 of 3 of Verify". Each item says in words what it is (a fork and how many
+  branches, a group and how many steps), its status, its times, its visit and attempt, its
+  activity, which branch it is and when it joined back, and what it asks, waits on, or why it
+  failed or stopped. A step that has not started is listed but not drawn.
+- **Summary.** A bar over the graph counts the forks and branches, and what is running, needs a
+  person and failed, as the run model counts them (a fork failed because a branch failed is one
+  failure). A screen reader hears a count change, but not a live step's time as it ticks.
+- **News.** When all the branches of a fork are back, a screen reader hears it, as in "Verify:
+  3 branches back, 2 done and 1 failed." It also hears when the run ends. News within a second is
+  told together: the first three, each cut to 200 characters, and how many more. The first data of
+  a run is not news. Nor is the first data after a run that had nothing started (while it loads),
+  or another run's data.
+- **Selection.** The selected item has an outline of its own. The lines of its branch are drawn
+  strong, and so are the lines of the focused item's branch while focus is in the graph.
+- **Keyboard.** The graph is one Tab stop, on its first step. Each lane's bracket rows and its
+  steps' row are rows. Left and Right move along a row, and Home and End go to its first and last
+  item. Up and Down go to the item in the row above or below that shares the most time, or else
+  the one whose middle is nearest. Enter or Space selects. Space never scrolls the page from an
+  item.
+- **Many items.** At most 2,000 items are drawn, the latest first, as the run tree draws at most
+  2,000 cards. "Show N more items" draws the next 2,000 back in time, tells a screen reader how many
+  it added (and how many of them have not started), and takes focus to the first of them drawn, or
+  keeps it on the graph when none can be drawn, as when they have not started. A tick draws again only what is live: its items,
+  and the lines that grow into now. The rest are placed by time through CSS variables, so only
+  the window's variables change.
+- **Phones and narrow boxes.** The graph keeps a width of 36rem and scrolls sideways in its own
+  box, which opens at its latest time. The page itself does not scroll sideways.
+- **Colour.** The lines of the tracks, forks and joins, the now line, the grid, the lanes' edges,
+  each step's end, a fork's dashed edge, each bracket and a live step's growing edge are 3:1 or
+  more against what they are drawn on, in light and dark. Text is 4.5:1 or more. Every border has
+  a style of its own, and the selection, a block's shadow and the lines' shifts are written with
+  values of their own, so they draw in a shadow root as well
+  (`src/components/runs/branch-graph-css.test.ts`).
+- **Text from the data.** Names, activities and reasons are isolated (`dir="auto"` with
+  `unicode-bidi: isolate`), as the other run views have them. The bidirectional controls and marks
+  are left out of list names and of what a screen reader hears. An item's tooltip sets each part of
+  the host's text apart between U+2068 and U+2069. A number is drawn as itself, anything else that
+  is not text as none, and a node with no name by its id.
+- **Repeated ids.** In development, the graph warns once for each set of ids given twice. It names
+  the first 20, with their controls written as escapes.
+- **Server rendering.** Without `now`, a live step is drawn as a mark at its start, with no running
+  length and no now line. Without `timeZone`, times are written in UTC until the page has hydrated.
+  Then the browser fills them in, on the viewer's clock and in the viewer's zone.
+- **Motion.** Nothing pulses on a loop. A live step shows that it is live by growing into now, a
+  step each second, by the now line and by its status. A running step's icon spins only where the
+  person has not asked for reduced motion.
+
+A host can show its runs here as it maps them for the run tree. A parallel stage's visit is a
+node with `parallel: true`, and its branches (or a fan-out's items) are its children, each ending
+when its branch ended. A branch's commands are the branch's children, and a loop-back's second
+visit of a stage is a node of its own, with `visit: 2`. A gate waiting on a person is
+`needs-person`, with its question as the `reason`. The graph takes no answer and no steering: the
+run tree and the lanes answer gates.
 
 ### Time split
 
