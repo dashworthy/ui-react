@@ -7,7 +7,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | Entry | What it holds |
 | --- | --- |
 | `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
-| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, saved views, filters and pager |
+| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
@@ -327,6 +327,42 @@ An embedded grid has no toolbar, so it shows no search or chips.
 The box, the chips and the menu work inside a shadow root: the menu opens in the root its button
 is in, and they move the keyboard focus there themselves. Their borders, outlines and shadows set
 each property alone, not through a Tailwind utility that reads a variable only `@property` sets.
+
+### The empty slot
+
+`empty` takes the body's place when the grid holds no rows and nothing narrows them, such as
+your page's words and its add button. The grid adds no words of its own to it.
+
+```tsx
+<ManagedDataGrid
+    schema={schema}
+    dataUrl={dataUrl}
+    search={search}
+    empty={
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p className="font-medium">No workers yet</p>
+            <Button size="sm" onClick={openAddWorker}>Add worker</Button>
+        </div>
+    }
+/>;
+```
+
+- The slot shows only when the data answers a `total` of 0 and the grid's own filter list is
+  empty: no search text, no pressed chip, and no column, floating or Advanced filter, whether the
+  person or a saved view set it. While any of those narrows the rows, the body says "No
+  results." as before, so the slot never says a filtered list is empty. Clearing them brings the
+  slot back once the new rows arrive.
+- `baseFilterSets` do not count. They are the page's own scope, which the person cannot see or
+  clear, so the slot's words are the page's to choose for that scope.
+- Loading, a failed request and a locked one keep their own states: skeleton rows, the failure
+  with Retry, and the confirm prompt. The slot never shows before the rows have answered.
+- The slot fills one cell across every column, under the header. The pointer does not tint it,
+  and its words may wrap. The toolbar stays, so the search and the page's add button stay where
+  they are.
+- `null`, `false` or no `empty` keeps "No results.", so a grid that passes no slot is unchanged.
+  An embedded grid shows the slot by the same rules.
+- `GridTableBody` takes the same `empty` prop and shows it whenever it has no rows. The grid
+  decides when to pass it.
 
 ### Cells
 

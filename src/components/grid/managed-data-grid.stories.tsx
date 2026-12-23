@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Mail, Trash2, UserCog } from 'lucide-react';
+import { Mail, Plus, Trash2, UserCog, Users } from 'lucide-react';
 import { FilterOperator, FilterSetOperator, SortOperator } from '../../headless';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
@@ -17,6 +17,7 @@ import type {
 } from '../../lib/grid/types';
 import type { FakeAdapterParameters } from '../../../.storybook/fake-adapter';
 import { firstNameOf, SAMPLE_PEOPLE } from '../../sample-people';
+import { Button } from '../button';
 import { ManagedDataGrid } from './managed-data-grid';
 
 const SCHEMA_URL = '/grids/users/schema';
@@ -151,8 +152,63 @@ export const Embedded: Story = {
     args: { variant: 'embedded' },
 };
 
+/** An empty grid with no `empty` slot: "No results.", as before the slot. */
 export const Empty: Story = {
     parameters: adapter({ [DATA_URL]: pageOf([]) }),
+};
+
+/** A page's empty slot: what the list will hold, and the page's add button. */
+const emptySlot = (
+    <div className="flex flex-col items-center gap-3 py-8 text-center">
+        <Users className="size-8 text-muted-foreground" aria-hidden />
+        <div className="flex flex-col gap-1">
+            <p className="font-medium">No users yet</p>
+            <p className="text-sm text-muted-foreground">Invite the first user, and they show here.</p>
+        </div>
+        <Button size="sm" onClick={fn().mockName('inviteUser')}>
+            <Plus />
+            Invite user
+        </Button>
+    </div>
+);
+
+const emptySlotArgs = {
+    empty: emptySlot,
+    search: { label: 'Search users', placeholder: 'Search name or email', fields: ['column_name', 'column_email'] },
+};
+
+/** No rows and nothing narrowing them: the page's slot takes the body's place. */
+export const EmptyWithSlot: Story = {
+    args: emptySlotArgs,
+    parameters: adapter({ [DATA_URL]: pageOf([]) }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(await canvas.findByRole('button', { name: 'Invite user' })).toBeInTheDocument();
+        await expect(canvas.queryByText('No results.')).not.toBeInTheDocument();
+    },
+};
+
+/** A search that matches no row: "No results.", never the slot, which would say the list is empty. */
+export const FilteredEmpty: Story = {
+    args: emptySlotArgs,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findAllByText(NAMES[0]);
+        await userEvent.type(canvas.getByRole('searchbox', { name: 'Search users' }), 'no such user');
+        await expect(await canvas.findByText('No results.')).toBeInTheDocument();
+        await expect(canvas.queryByText('No users yet')).not.toBeInTheDocument();
+    },
+};
+
+/** The rows still loading: skeleton rows, not the slot. */
+export const EmptySlotWhileLoading: Story = {
+    args: emptySlotArgs,
+    parameters: adapter({ [DATA_URL]: 'pending' }),
+    play: async ({ canvasElement }) => {
+        await expect(within(canvasElement).queryByText('No users yet')).not.toBeInTheDocument();
+    },
 };
 
 export const LoadingSchema: Story = {
