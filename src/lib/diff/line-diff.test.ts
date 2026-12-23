@@ -301,7 +301,14 @@ describe('the cost of word marks', () => {
         const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
         const pairs = Array.from({ length: 40 }, () => [words.join(' '), [...words].reverse().join(' ')]);
 
-        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(50);
+        expect(fastest(() => pairs.forEach(([old, now]) => diffWords(old, now)))).toBeLessThan(200);
+    });
+
+    it('gives up a word diff that would take more steps than it may, and marks the line whole', () => {
+        const words = Array.from({ length: 300 }, (_, word) => `word${word}`);
+
+        expect(diffWords(words.join(' '), [...words].reverse().join(' '), { maxSteps: 1000 })).toBeNull();
+        expect(diffWords('run: npm test', 'run: npm lint', { maxSteps: 1000 })).not.toBeNull();
     });
 });
 

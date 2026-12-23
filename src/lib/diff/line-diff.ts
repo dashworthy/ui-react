@@ -335,7 +335,7 @@ const MAX_WORD_DIFF_TOKENS = 2_000;
 /** Below this share of text in common, word marks would be confetti: the whole line is marked. */
 const MIN_COMMON_SHARE = 0.3;
 /** The steps one pair of lines may spend on its word diff before it is marked whole instead. */
-export const MAX_WORD_DIFF_STEPS = 50_000;
+export const MAX_WORD_DIFF_STEPS = 20_000;
 /** The steps one diff may spend on word marks across all its pairs: past it, the rest are marked whole. */
 export const MAX_WORD_MARK_STEPS = 1_000_000;
 

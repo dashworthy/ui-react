@@ -317,7 +317,7 @@ Each has a limit on its cost, so a huge rewrite can't stall the page:
   changed lines than the fewest. Below that, 5,000 lines with about 1,500 scattered changes come
   out exactly.
 - A pair of lines gets word marks only if it could share 30% of its text, and gives up after
-  50,000 steps. One diff spends at most 1 million steps on word marks; after that, the remaining
+  20,000 steps. One diff spends at most 1 million steps on word marks; after that, the remaining
   changed lines are marked whole.
 
 Both views use the theme's `code-*` colours for syntax and line numbers, and `diff-added`,
