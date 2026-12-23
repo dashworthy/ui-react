@@ -1,6 +1,6 @@
 import { formatClockTime, formatDuration } from './format';
 import { isLive, statusLabel } from './status';
-import { cutText, plainText } from './text';
+import { cutText, dataText, nodeName, plainText } from './text';
 import { toMs } from './time';
 import type { RunSequence, SequenceFrame, SequenceMessage, SequenceParticipant } from './types';
 
@@ -19,6 +19,8 @@ export type SequenceColumn = {
     implicit: boolean;
     role?: 'unknown' | 'more';
     holds?: number;
+    /** For "N more": the names of the first participants it holds, without bidirectional controls, each cut at 40 characters. */
+    names?: string[];
 };
 
 /** The most names the "N more" column's description gives, and the most characters of each. */
@@ -63,7 +65,7 @@ export function sequenceColumns(sequence: RunSequence): SequenceColumn[] {
     }
 
     const folded = columns.slice(MAX_COLUMNS - 1);
-    const names = folded.slice(0, MORE_NAMES).map(({ participant }) => cutText(plainText(String(participant.name)), MORE_NAME_LENGTH));
+    const names = folded.slice(0, MORE_NAMES).map(({ participant }) => cutText(plainText(nodeName(participant)), MORE_NAME_LENGTH));
     const others = folded.length - names.length;
 
     return [
@@ -78,6 +80,7 @@ export function sequenceColumns(sequence: RunSequence): SequenceColumn[] {
             implicit: true,
             role: 'more',
             holds: folded.length,
+            names,
         },
     ];
 }
@@ -122,18 +125,21 @@ export function columnFinder(sequence: RunSequence, columns: readonly SequenceCo
 }
 
 /**
- * The first message of each id, in the order given, a new array. Ids are
- * meant to be unique; where two share one, the later is left out, as the
- * run tree keeps the first node of an id, so every lookup by id finds the
- * row drawn. A number and its string are one id.
+ * The first message of each id, in the order given, a new array, and the
+ * ids given more than once, each once. Ids are meant to be unique; where
+ * two share one, the later is left out, as the run tree keeps the first
+ * node of an id, so every lookup by id finds the row drawn. A number and
+ * its string are one id.
  */
-export function uniqueMessages(messages: readonly SequenceMessage[]): SequenceMessage[] {
+export function firstMessages(messages: readonly SequenceMessage[]): { messages: SequenceMessage[]; duplicates: string[] } {
     const seen = new Set<string>();
-
-    return messages.filter((message) => {
+    const repeated = new Set<string>();
+    const kept = messages.filter((message) => {
         const id = String(message.id);
 
         if (seen.has(id)) {
+            repeated.add(id);
+
             return false;
         }
 
@@ -141,6 +147,41 @@ export function uniqueMessages(messages: readonly SequenceMessage[]): SequenceMe
 
         return true;
     });
+
+    return { messages: kept, duplicates: [...repeated] };
+}
+
+/** The first message of each id, in the order given (see `firstMessages`). */
+export function uniqueMessages(messages: readonly SequenceMessage[]): SequenceMessage[] {
+    return firstMessages(messages).messages;
+}
+
+/** How many of the ids given twice the development warning names. */
+const DUPLICATES_NAMED = 20;
+
+/** The controls and the bidirectional characters, which the warning writes as escapes. */
+const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`, as the run tree's warning does. */
+function quotedId(id: string): string {
+    const escaped = id
+        .replace(/["\\]/g, '\\$&')
+        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    return `"${escaped}"`;
+}
+
+/**
+ * The development warning for ids given more than once (see
+ * `firstMessages`), by the run tree's rules: it names the first 20, its
+ * controls written as escapes, and counts the rest. Call it only outside
+ * production.
+ */
+export function duplicateWarning(ids: readonly string[]): string {
+    const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
+    const more = ids.length - named.length;
+
+    return `SequenceDiagram: ${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one message. Each id keeps its first message; the later ones are left out.`;
 }
 
 /**
@@ -368,8 +409,9 @@ export function unknownKindName(kind: string): string {
  */
 export function framePhrase(frame: SequenceFrame): string {
     const phrase = FRAME_PHRASES.get(frame.kind) ?? `in a ${unknownKindName(frame.kind)} frame`;
+    const label = dataText(frame.label);
 
-    return frame.label ? `${phrase}: ${frame.label}` : phrase;
+    return label ? `${phrase}: ${label}` : phrase;
 }
 
 /** Ends `text` with a full stop, unless it already ends a sentence. */
@@ -394,8 +436,10 @@ export type DescribeMessageOptions = {
  * whom, a call or a reply, what it said, when (the time of day, how far into
  * the sequence, and for a reply how long after its call), how it ended or
  * how long it has gone on while live (once there is a now), and the frames
- * it is in (the 8 drawn, and how many more). The names, label, detail and frame labels are the host's text:
- * the words leave out their bidirectional controls, which would reorder
+ * it is in (the 8 drawn, and how many more). The names, label, detail and
+ * frame labels are the host's text, written as text even when they are not
+ * strings (see `dataText`), and a message with no label says none. The
+ * words leave out their bidirectional controls, which would reorder
  * whatever is read after them.
  */
 export function describeMessage(message: SequenceMessage, options: DescribeMessageOptions): string {
@@ -403,7 +447,8 @@ export function describeMessage(message: SequenceMessage, options: DescribeMessa
     const to = message.to === message.from ? 'itself' : nameOf(message.to);
     const kind = message.kind ?? 'call';
     const said = kind === 'call' || kind === 'reply' ? kind : unknownKindName(kind);
-    const parts = [sentence(`${nameOf(message.from)} to ${to}, ${said}: ${message.label}`)];
+    const label = dataText(message.label);
+    const parts = [sentence(`${nameOf(message.from)} to ${to}, ${said}${label ? `: ${label}` : ''}`)];
     const ms = toMs(message.at);
 
     if (ms !== null) {
@@ -423,7 +468,9 @@ export function describeMessage(message: SequenceMessage, options: DescribeMessa
     const status = message.status ?? 'done';
     const live = ms !== null && now !== null && isLive(status) ? ` for ${formatDuration(now - ms)}` : '';
 
-    parts.push(sentence(`${statusLabel(status)}${live}${message.detail ? `: ${message.detail}` : ''}`));
+    const detail = dataText(message.detail);
+
+    parts.push(sentence(`${statusLabel(status)}${live}${detail ? `: ${detail}` : ''}`));
 
     const { frames, more } = messageFrames(message);
 

@@ -66,7 +66,8 @@ describe('SequenceDiagram layout', () => {
         const tab = row('a').querySelector('[data-part="frame-tab"]')!;
 
         expect(classes(tab)).toContain('pointer-events-auto');
-        expect(tab).toHaveAttribute('title', `loop · ${label}`);
+        /* The label is set apart (U+2068 … U+2069), as #26's titles set the host's text apart. */
+        expect(tab).toHaveAttribute('title', `loop · \u2068${label}\u2069`);
         expect(row('a')).toHaveTextContent(`In a loop: ${label}.`);
     });
 

@@ -92,7 +92,8 @@ describe('SequenceDiagram columns', () => {
         const head = within(screen.getByRole('list', { name: 'Participants' })).getByRole('listitem');
 
         expect(head).toHaveTextContent('Edit, a worker: Edits the draft.');
-        expect(head.querySelector('[title]')).toHaveAttribute('title', 'Edit\nEdits the draft.');
+        /* A title that joins the name and the description sets each apart (U+2068 … U+2069), as #26's titles do. */
+        expect(head.querySelector('[title]')).toHaveAttribute('title', '\u2068Edit\u2069\n\u2068Edits the draft.\u2069');
     });
 
     /*
@@ -383,9 +384,13 @@ describe('SequenceDiagram text from the data', () => {
         expect(shown.flatMap((text) => screen.getAllByText(text)).every(isolated)).toBe(true);
 
         const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
+        /* The diagram's own isolates set the data apart in a joined title (see the data tests); the data's controls are left out. */
+        const ours = (title: string) => title.replace(/\u2068([^\u2068\u2069]*)\u2069/g, '$1');
 
-        expect(titles).toEqual(expect.arrayContaining(['Edit\nEdits it.', 'Run checks', 'exit 1', 'retry · Twice']));
-        expect(titles.filter((title) => BIDI.test(title))).toEqual([]);
+        expect(titles).toEqual(
+            expect.arrayContaining(['\u2068Edit\u2069\n\u2068Edits it.\u2069', 'Run checks', 'exit 1', 'retry · \u2068Twice\u2069']),
+        );
+        expect(titles.map(ours).filter((title) => BIDI.test(title))).toEqual([]);
         expect(document.querySelector('[data-participant-id="edit"] .sr-only')).toHaveTextContent(
             'Edit, a worker, stage: Edits it.',
         );

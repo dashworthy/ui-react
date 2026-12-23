@@ -17,16 +17,17 @@ import { Isolated } from '../../lib/runs/isolated';
 import {
     columnFinder,
     describeMessage,
+    duplicateWarning,
+    firstMessages,
     frameLayout,
     orderMessages,
     sequenceColumns,
     sequenceStart,
-    uniqueMessages,
     unknownKindName,
 } from '../../lib/runs/sequence';
 import type { FramePiece as FramePieceData, FrameRow, SequenceColumn } from '../../lib/runs/sequence';
 import { isEnded, isLive, RunStatusBadge } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import type {
     RunAnswer,
@@ -169,6 +170,15 @@ const ROW_OUTLINE = `${FOCUS_OUTLINE} focus-visible:-outline-offset-4`;
 /** Nothing to subscribe to: a value that changes only from server to browser. */
 const subscribeToNothing = () => () => undefined;
 
+/** True outside a production build, as the run tree reads it: a bundler writes the build's NODE_ENV in, and a page with none has no process. */
+function isDevelopment(): boolean {
+    try {
+        return process.env.NODE_ENV !== 'production';
+    } catch {
+        return true;
+    }
+}
+
 /** A percentage written as briefly as it reads: `25%`, `16.6667%`. */
 const percent = (value: number) => `${Number(value.toFixed(4))}%`;
 
@@ -189,7 +199,22 @@ const NO_FRAMES: FrameRow = { pieces: [], opening: 0, closing: 0, more: 0 };
 function ParticipantHead({ column, index }: { column: SequenceColumn; index: number }) {
     const { participant, implicit, role } = column;
     const { icon: Icon, text } = (role && ROLES.get(role)) || kindOf(participant.kind);
-    const spoken = plainText([participant.name, text, participant.caption].filter(Boolean).join(', '));
+    const name = nodeName(participant);
+    const caption = dataText(participant.caption);
+    const description = plainText(participant.description);
+    const spoken = plainText([name, text, caption].filter(Boolean).join(', '));
+    const others = (column.holds ?? 0) - (column.names?.length ?? 0);
+    /*
+     | Its title joins the host's text with the diagram's own words: each part
+     | of the host's is set apart (U+2068 … U+2069), so a right-to-left name
+     | does not move what follows it. A screen reader's words take none.
+     */
+    const title =
+        role === 'more' && column.names
+            ? `${plainText(name)}\n${column.names.map(isolate).join(', ')}${others > 0 ? `, and ${count(others)} others` : ''}`
+            : description
+              ? `${isolate(plainText(name))}\n${isolate(description)}`
+              : plainText(name);
 
     return (
         <li
@@ -201,7 +226,7 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
         >
             <div
                 aria-hidden="true"
-                title={plainText([participant.name, participant.description].filter(Boolean).join('\n'))}
+                title={title}
                 className={cn(
                     'flex w-full max-w-44 min-w-0 items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-card-foreground shadow-xs',
                     implicit && 'border-dashed',
@@ -210,18 +235,18 @@ function ParticipantHead({ column, index }: { column: SequenceColumn; index: num
                 <Icon className="size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0">
                     <div className="truncate text-sm font-medium">
-                        <Isolated>{participant.name}</Isolated>
+                        <Isolated>{name}</Isolated>
                     </div>
-                    {participant.caption ? (
+                    {caption ? (
                         <div className="truncate text-xs text-muted-foreground">
-                            <Isolated>{participant.caption}</Isolated>
+                            <Isolated>{caption}</Isolated>
                         </div>
                     ) : null}
                 </div>
             </div>
             <span aria-hidden="true" className="h-3 border-l border-dashed border-border" />
             <span className="sr-only">
-                {participant.description ? `${spoken}: ${plainText(participant.description)}` : spoken}
+                {description ? `${spoken}: ${description}` : spoken}
             </span>
         </li>
     );
@@ -272,8 +297,11 @@ function FramePiece({ piece }: { piece: FramePieceData }) {
         marginTop: opens ? `${top * TAB_REM}rem` : '0rem',
         marginBottom: closes ? `${bottom * FOOT_REM}rem` : '0rem',
     };
-    const kind = FRAME_TABS.get(run.frame.kind) ?? unknownKindName(run.frame.kind);
-    const { label } = run.frame;
+    const known = FRAME_TABS.get(run.frame.kind);
+    const kind = known ?? unknownKindName(run.frame.kind);
+    const label = dataText(run.frame.label);
+    /* The title sets the host's text apart (U+2068 … U+2069): a kind the library does not know is the host's too. */
+    const title = label ? `${known ?? isolate(kind)} · ${isolate(plainText(label))}` : kind;
 
     return (
         <span
@@ -294,7 +322,7 @@ function FramePiece({ piece }: { piece: FramePieceData }) {
             {opens ? (
                 <span
                     data-part="frame-tab"
-                    title={label ? `${kind} · ${plainText(label)}` : kind}
+                    title={title}
                     className="pointer-events-auto absolute top-0 left-0 max-w-full truncate rounded-tl-md rounded-br-md border-r border-b border-muted-foreground bg-muted px-1.5 text-[0.6875rem] leading-5 font-medium text-foreground"
                 >
                     {kind}
@@ -364,7 +392,8 @@ function RowButtons({
     className?: string;
 }) {
     const box = useRef<HTMLDivElement>(null);
-    const label = plainText(message.label);
+    /* Named by the label, or by the id when it has none, as the run tree names a card with no name. */
+    const label = plainText(message.label) || plainText(String(message.id));
 
     useHandBackFocus(box, handBack);
 
@@ -505,7 +534,9 @@ const MessageRow = memo(function MessageRow({
               };
     const actions = rowActions(status, onAnswer, onSteer);
     const acts = actions.answer || actions.stop || actions.retry;
-    const meta = status !== 'done' || Boolean(message.detail) || acts || frames.more > 0;
+    const label = dataText(message.label);
+    const detail = dataText(message.detail);
+    const meta = status !== 'done' || Boolean(detail) || acts || frames.more > 0;
     const button = useRef<HTMLButtonElement | null>(null);
     const target = useCallback(
         (element: HTMLElement | null) => {
@@ -545,7 +576,7 @@ const MessageRow = memo(function MessageRow({
             data-part="meta"
             className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5', self ? 'pl-2' : 'justify-center px-2')}
         >
-            {status !== 'done' || message.detail ? (
+            {status !== 'done' || detail ? (
                 <div aria-hidden="true" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     {status !== 'done' ? (
                         <span className="shrink-0">
@@ -557,9 +588,9 @@ const MessageRow = memo(function MessageRow({
                             {elapsed}
                         </span>
                     ) : null}
-                    {message.detail ? (
-                        <span data-part="detail" title={plainText(message.detail)} className="min-w-0 truncate">
-                            <Isolated>{message.detail}</Isolated>
+                    {detail ? (
+                        <span data-part="detail" title={plainText(detail)} className="min-w-0 truncate">
+                            <Isolated>{detail}</Isolated>
                         </span>
                     ) : null}
                 </div>
@@ -641,10 +672,10 @@ const MessageRow = memo(function MessageRow({
                         </span>
                         <span
                             data-part="label"
-                            title={plainText(message.label)}
+                            title={plainText(label)}
                             className={cn('max-w-36 truncate bg-background px-1 text-xs leading-5', muted && 'text-muted-foreground')}
                         >
-                            <Isolated>{message.label}</Isolated>
+                            <Isolated>{label}</Isolated>
                         </span>
                     </div>
                 ) : (
@@ -652,10 +683,10 @@ const MessageRow = memo(function MessageRow({
                         <div style={{ marginLeft: edge, marginRight: edge }} className="flex justify-center px-2">
                             <span
                                 data-part="label"
-                                title={plainText(message.label)}
+                                title={plainText(label)}
                                 className={cn('truncate bg-background px-1 text-xs leading-5', muted && 'text-muted-foreground')}
                             >
-                                <Isolated>{message.label}</Isolated>
+                                <Isolated>{label}</Isolated>
                             </span>
                         </div>
                         <div data-part="track" style={{ marginLeft: edge, marginRight: edge }} className="relative h-2">
@@ -740,7 +771,26 @@ export function SequenceDiagram({
 }: SequenceDiagramProps) {
     const columns = useMemo(() => sequenceColumns(sequence), [sequence]);
     const columnOf = useMemo(() => columnFinder(sequence, columns), [sequence, columns]);
-    const ordered = useMemo(() => orderMessages(uniqueMessages(sequence.messages)), [sequence.messages]);
+    const first = useMemo(() => firstMessages(sequence.messages), [sequence.messages]);
+    const ordered = useMemo(() => orderMessages(first.messages), [first]);
+    const warned = useRef<string | null>(null);
+
+    /*
+     | A development warning, once for each set of ids given twice, by the run
+     | tree's rules (see `duplicateWarning`). A production build builds none.
+     */
+    useEffect(() => {
+        if (first.duplicates.length === 0 || !isDevelopment()) {
+            return;
+        }
+
+        const key = first.duplicates.join('\u0000');
+
+        if (key !== warned.current) {
+            warned.current = key;
+            console.warn(duplicateWarning(first.duplicates));
+        }
+    }, [first]);
     const [limit, setLimit] = useState(ROW_BATCH);
     const rows = useMemo(() => (ordered.length > limit ? ordered.slice(0, limit) : ordered), [ordered, limit]);
     const frames = useMemo(() => frameLayout(rows, columnOf).byRow, [rows, columnOf]);
@@ -757,7 +807,7 @@ export function SequenceDiagram({
 
         for (const participant of sequence.participants) {
             if (!map.has(String(participant.id))) {
-                map.set(String(participant.id), participant.name);
+                map.set(String(participant.id), nodeName(participant));
             }
         }
 
