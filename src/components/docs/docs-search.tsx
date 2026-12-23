@@ -173,13 +173,14 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                     <DialogPrimitive.Description className="sr-only">
                         {`Search page titles and headings in version ${version}`}
                     </DialogPrimitive.Description>
-                    <CommandPrimitive filter={docsSearchFilter} className="flex flex-col">
+                    {/* The padding sits below the list, which scrolls, so a result it cuts is not cut flush at the edge. */}
+                    <CommandPrimitive filter={docsSearchFilter} className="flex flex-col pb-2">
                         <div className="flex items-center gap-2 border-b border-docs-line px-3">
                             <Search className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
                             <CommandPrimitive.Input
                                 placeholder={`Search the ${version} docs…`}
                                 className={cn(
-                                    'h-12 w-full min-w-0 bg-transparent text-sm text-docs-ink placeholder:text-slate-500 focus-visible:-outline-offset-2',
+                                    'h-12 w-full min-w-0 bg-transparent px-2 text-sm text-docs-ink placeholder:text-slate-500 focus-visible:-outline-offset-2',
                                     FOCUS_OUTLINE,
                                 )}
                             />

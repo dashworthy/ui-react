@@ -24,4 +24,22 @@ describe('CommandDialog', () => {
         expect(within(shown).getByText('Find a command')).toBeInTheDocument();
         expect(within(shown).getByText("Type a command's name")).toBeInTheDocument();
     });
+
+    it("lets its list grow taller than a plain list's 300px, as its rows are taller, and ends the list above its bottom edge", () => {
+        render(
+            <CommandDialog open>
+                <CommandInput placeholder="Type a command" />
+                <CommandList />
+            </CommandDialog>,
+        );
+
+        const list = within(screen.getByRole('dialog')).getByRole('listbox');
+        const command = list.closest('[cmdk-root]')!;
+
+        // Six rows of 44px and two group headings fit, as in the InDialog story, instead of a sliver of the sixth.
+        expect(command).toHaveClass('[&_[cmdk-list]]:max-h-[min(400px,60vh)]');
+        // Below the list, not in it: padding inside a list that scrolls scrolls with its rows.
+        expect(command).toHaveClass('pb-2');
+        expect(list).not.toHaveClass('pb-2');
+    });
 });
