@@ -63,6 +63,26 @@ describe('parseTroubleshoot', () => {
         expect(parseTroubleshoot(`${reason}\n\nsymptom: only a symptom`)).toBeNull();
     });
 
+    it('reads CRLF line endings, and a blank line of spaces between entries', () => {
+        expect(parseTroubleshoot(reason.replaceAll('\n', '\r\n'))).toEqual(parseTroubleshoot(reason));
+        expect(parseTroubleshoot(`${reason}\r\n   \r\n${reason}`)).toHaveLength(2);
+    });
+
+    it('reads long hostile lines in time that grows with their length', () => {
+        const hostile = {
+            'spaces in a field before a lone CR': `symptom:${' '.repeat(20_000)}x\ry`,
+            'a long field': `${reason}\n`.replace('symptom: You left out the reason', `symptom: ${'x '.repeat(100_000)}`),
+            'many blank lines': `${reason}${'\n \n'.repeat(50_000)}${reason}`,
+        };
+
+        for (const [name, code] of Object.entries(hostile)) {
+            const start = performance.now();
+            parseTroubleshoot(code);
+
+            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+        }
+    });
+
     it('gives back null for an empty spec', () => {
         expect(parseTroubleshoot('')).toBeNull();
         expect(parseTroubleshoot('\n\n')).toBeNull();
