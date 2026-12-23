@@ -25,6 +25,20 @@ describe('rejectionMessage', () => {
         expect(rejectionMessage(rejection, FALLBACK)).toBe(FALLBACK);
     });
 
+    it("reads a plain object's own message, as a Laravel 422 body carries it", () => {
+        const body = {
+            message: 'Version 2 is no longer the published version.',
+            errors: { from: ['Version 2 is no longer the published version.'] },
+        };
+
+        expect(rejectionMessage(body, FALLBACK)).toBe('Version 2 is no longer the published version.');
+        expect(rejectionMessage({ message: '  ' }, FALLBACK)).toBe(FALLBACK);
+        expect(rejectionMessage({ message: { text: 'No.' } }, FALLBACK)).toBe(FALLBACK);
+        // Only its own: not one it inherits, nor one on an object that is not plain.
+        expect(rejectionMessage(Object.create({ message: 'Inherited.' }), FALLBACK)).toBe(FALLBACK);
+        expect(rejectionMessage(new (class Response { message = 'A class.'; })(), FALLBACK)).toBe(FALLBACK);
+    });
+
     it('falls back, without throwing, when reading the rejection throws', () => {
         const getter = new Error();
         Object.defineProperty(getter, 'message', {
@@ -78,6 +92,27 @@ describe('rejectionFieldMessage', () => {
 
         expect(rejectionFieldMessage(error, 'reason')).toBeNull();
         expect(rejectionFieldMessage(withBag, 'reason')).toBe('The reason is too short.');
+    });
+
+    it('reads only own properties, so a polluted prototype adds no message', () => {
+        const prototype = Object.prototype as Record<string, unknown>;
+
+        prototype.reason = 'Polluted.';
+        prototype.errors = { reason: 'Polluted.' };
+
+        try {
+            expect(rejectionFieldMessage({}, 'reason')).toBeNull();
+            expect(rejectionFieldMessage({ errors: {} }, 'reason')).toBeNull();
+            expect(rejectionFieldMessage({ status: 422 }, 'reason')).toBeNull();
+        } finally {
+            delete prototype.reason;
+            delete prototype.errors;
+        }
+
+        // JSON's `__proto__` key, copied with Object.assign, sets the prototype rather than a property.
+        const copied = Object.assign({}, JSON.parse('{"__proto__":{"errors":{"reason":"From the prototype."}}}'));
+
+        expect(rejectionFieldMessage(copied, 'reason')).toBeNull();
     });
 
     it('reads nothing, without throwing, when reading the rejection throws', () => {
