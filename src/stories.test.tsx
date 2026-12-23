@@ -11,8 +11,12 @@ const modules = import.meta.glob<StoryModule>('./**/*.stories.tsx', { eager: tru
 
 afterEach(cleanup);
 
+/** A module's stories, but those tagged `!test`, which Storybook's own test runner leaves out too. */
+const testedStories = (module: StoryModule) =>
+  Object.entries(composeStories(module)).filter(([, Story]) => Story.tags.includes('test'));
+
 describe.each(Object.entries(modules))('%s', (_path, module) => {
-  it.each(Object.entries(composeStories(module)))('renders %s', async (_name, Story) => {
+  it.each(testedStories(module))('renders %s', async (_name, Story) => {
     const { container } = render(<Story />);
 
     await Story.play?.({ canvasElement: container });
