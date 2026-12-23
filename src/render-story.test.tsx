@@ -1,0 +1,70 @@
+import { composeStory } from '@storybook/react-vite';
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { cleanup, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { userEvent, within } from 'storybook/test';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { renderStory } from './test-support';
+
+function Counter() {
+    const [count, setCount] = useState(0);
+
+    return (
+        <button type="button" onClick={() => setCount((value) => value + 1)}>
+            Clicked {count}
+        </button>
+    );
+}
+
+/** Says Saved a moment after its button is clicked, as a form that waits on its request does. */
+function SaveButton() {
+    const [saved, setSaved] = useState(false);
+
+    return (
+        <button type="button" onClick={() => setTimeout(() => setSaved(true), 20)}>
+            {saved ? 'Saved' : 'Save'}
+        </button>
+    );
+}
+
+const meta = { title: 'Test/Counter', component: Counter } satisfies Meta<typeof Counter>;
+
+/** A play function that updates the story's state through the DOM, as a story that opens a row or focuses a link does. */
+const ClickedOnce: StoryObj<typeof meta> = {
+    play: async ({ canvasElement }) => {
+        canvasElement.querySelector('button')?.click();
+    },
+};
+
+afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+});
+
+it("runs a story's play function without an act warning when it updates state", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await renderStory(composeStory(ClickedOnce, meta));
+
+    expect(screen.getByRole('button')).toHaveTextContent('Clicked 1');
+    expect(error).not.toHaveBeenCalled();
+});
+
+it('lets a play function wait for a later update', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const saveMeta = { title: 'Test/SaveButton', component: SaveButton } satisfies Meta<typeof SaveButton>;
+    const SavedLater: StoryObj<typeof saveMeta> = {
+        play: async ({ canvasElement }) => {
+            const canvas = within(canvasElement);
+
+            await userEvent.click(canvas.getByRole('button'));
+            await canvas.findByText('Saved');
+        },
+    };
+
+    await renderStory(composeStory(SavedLater, saveMeta));
+
+    expect(screen.getByRole('button')).toHaveTextContent('Saved');
+    expect(error).not.toHaveBeenCalled();
+});
