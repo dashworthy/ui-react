@@ -1,3 +1,4 @@
+import { resolveTimeZone } from './format';
 import { spanOf } from './time';
 import type { RunSpan } from './time';
 import type { RunLane } from './types';
@@ -40,8 +41,17 @@ export function lanesWindow(lanes: readonly RunLane[], now: number | null, windo
     }
 
     const live = now !== null && spans.some((span) => span.live);
-    const end = Math.max(...spans.map((span) => span.end ?? span.start));
-    const start = length === null ? Math.min(...spans.map((span) => span.start)) : end - length;
+    // A loop, not a spread into one call: a host may send more blocks than a call takes arguments.
+    let first = Number.POSITIVE_INFINITY;
+    let last = Number.NEGATIVE_INFINITY;
+
+    for (const span of spans) {
+        first = Math.min(first, span.start);
+        last = Math.max(last, span.end ?? span.start);
+    }
+
+    const end = last;
+    const start = length === null ? first : end - length;
 
     return { start, end: end > start ? end : start + SECOND, live };
 }
@@ -126,9 +136,16 @@ export function axisTicks(window: LanesWindow): { step: number; ticks: number[] 
     return { step, ticks };
 }
 
+/*
+ | The axis formatters made so far, by kind and by the zone each resolves to
+ | (see `resolveTimeZone`). The zone is a host prop, and may come from server
+ | data: a zone spelt many ways keeps one formatter, and one the browser does
+ | not know keeps UTC's.
+ */
 const axisFormatters = new Map<string, Intl.DateTimeFormat>();
 
-function axisFormatter(kind: 'seconds' | 'minutes' | 'days', timeZone: string | undefined): Intl.DateTimeFormat {
+function axisFormatter(kind: 'seconds' | 'minutes' | 'days', given: string | undefined): Intl.DateTimeFormat {
+    const timeZone = resolveTimeZone(given);
     const key = `${kind}:${timeZone === undefined ? 'viewer' : `zone:${timeZone}`}`;
     let formatter = axisFormatters.get(key);
 

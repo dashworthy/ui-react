@@ -67,6 +67,19 @@ describe('lanesWindow', () => {
         expect(lanesWindow([lane('a', block('x', 'not-started'))], null, 30 * MINUTE)).toBeNull();
     });
 
+    /* A host's data may hold more blocks than one call takes arguments: the window's ends are found in a loop. */
+    it('finds the window of more blocks than a call takes arguments', () => {
+        const many: RunPart[] = Array.from({ length: 300_000 }, (_, index) => ({
+            id: `b${index}`,
+            name: `b${index}`,
+            status: 'done',
+            start: T0 + index,
+            end: T0 + index + 1,
+        }));
+
+        expect(lanesWindow([{ id: 'a', name: 'a', blocks: many }], null)).toEqual({ start: T0, end: T0 + 300_000, live: false });
+    });
+
     it('ends at the last end once nothing is live', () => {
         const lanes = [lane('a', block('x', 'done', 0, 60)), lane('b', block('y', 'failed', 30, 90))];
 
