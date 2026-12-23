@@ -44,6 +44,7 @@ describe('the docs entry', () => {
                 'parseProgress',
                 'progressKey',
                 'useProgress',
+                'OnThisPage',
             ].sort(),
         );
     });

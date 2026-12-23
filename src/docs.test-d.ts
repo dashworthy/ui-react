@@ -10,6 +10,7 @@ import type {
     FieldTableProps,
     FieldTableRow,
     LineKind,
+    OnThisPageProps,
     PageFooterProps,
     ProgressBarProps,
     StepHeadingProps,
@@ -19,6 +20,7 @@ import type {
     TermDefinition,
     TerminalToken,
     TermProps,
+    TocEntry,
     TokenColour,
     TutorialIntroProps,
     TutorialProviderProps,
@@ -49,4 +51,6 @@ export type DocsPublicTypes = [
     TutorialIntroProps,
     ProgressBarProps,
     PageFooterProps,
+    OnThisPageProps,
+    TocEntry,
 ];

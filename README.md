@@ -812,6 +812,14 @@ In an article, `TutorialIntro` keeps its labels out of the article styles and re
 while what you give it keeps them, so its links and code look like the rest of the page.
 `ProgressBar` and `PageFooter` are `not-prose`.
 
+### On this page
+
+`OnThisPage` lists a page's headings from `toc` and marks the one in view: the last heading
+scrolled up past the top, or the last heading once the page is scrolled to its end. It follows the
+page's scroll, or the scroll of the element that holds the headings, and measures at most once a
+frame. On a tutorial, pass `done` from `useProgress(key)`: each step shows its number, or a check
+once done, under a `ProgressBar`.
+
 ## Develop
 
 ```bash

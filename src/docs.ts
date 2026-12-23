@@ -50,3 +50,5 @@ export type {
     TutorialProviderProps,
 } from './components/docs/tutorial';
 export { parseProgress, progressKey, useProgress } from './lib/docs/tutorial';
+export { OnThisPage } from './components/docs/on-this-page';
+export type { OnThisPageProps, TocEntry } from './components/docs/on-this-page';
