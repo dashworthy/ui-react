@@ -174,6 +174,15 @@ const LABELS = [
     'Total Tenants', // metric-widget.test.tsx: a widget's name
     'Tenant Count', // metric-widget.test.tsx: a widget's name
     'Mon Monday', // cell-format.test.ts: a formatted date's weekday tokens
+    // problems-list.test.tsx, and problems-list.tsx's comment (Error Stage only): the accessible names and list names of the
+    // problems list's rows, each a severity and a place such as a stage, a route, an edge or a field
+    'Error Stage',
+    'Error Route',
+    'Error Name',
+    'Error Edge Start',
+    'Warning Stage',
+    'Node Start',
+    'Edge Start',
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
