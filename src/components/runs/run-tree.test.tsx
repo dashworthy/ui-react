@@ -1208,7 +1208,7 @@ describe('RunTree handoff lights', () => {
         rerender(<RunTree run={run({ ship: { from: 'plan', text: 'Ready' } })} now={T0} />);
 
         expect(lit(container).sort()).toEqual(['plan:drop', 'ship:drop', 'ship:run-tree-card']);
-        expect(card('ship')).toHaveClass('inset-ring-2', 'inset-ring-info-line');
+        expect(card('ship')).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
         expect(item('ship').querySelector(':scope > [data-part="drop"]')).toHaveClass('border-info-line', 'border-solid');
 
         const bus = item('run').querySelector(':scope > [data-part="branches"] > [data-part="bus-lit"]')!;
@@ -3273,5 +3273,22 @@ describe('RunTree review fixes, round 3', () => {
 
         expect(shadow.querySelector('[role="dialog"]')).not.toBeNull();
         expect(document.body.querySelector(':scope > [role="dialog"], :scope > div > [role="dialog"]')).toBeNull();
+        /* The outline button's border, Reject's, has a style of its own. */
+        expect(within(shadow.querySelector<HTMLElement>('[role="dialog"]')!).getByRole('button', { name: 'Reject' })).toHaveClass('border-solid');
+    });
+
+    /* A lit card's ring is a box-shadow of its own: inset-ring-* reads variables a shadow root never sets. */
+    it('draws a lit card’s ring in a shadow root', () => {
+        const { shadow, mount } = inShadow();
+        const run = (handoff?: RunNode['handoff']) => node('run', 'running', { start: at(0), children: [live('plan'), live('ship', { handoff })] });
+        const { rerender } = render(<RunTree run={run()} now={T0} />, { container: mount });
+
+        rerender(<RunTree run={run({ from: 'plan', text: 'Ready' })} now={T0} />);
+
+        const lit = shadow.querySelector('[data-node-id="ship"] > [data-slot="run-tree-card"]')!;
+
+        expect(lit).toHaveAttribute('data-lit');
+        expect(lit).toHaveClass('[box-shadow:inset_0_0_0_2px_var(--color-info-line)]');
+        expect([...lit.classList].filter((name) => name.startsWith('inset-ring'))).toEqual([]);
     });
 });

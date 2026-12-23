@@ -275,6 +275,8 @@ function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => v
  * While an answer sent waits (`sending`), both say so, are
  * `aria-disabled`, and take no press. A click from a repeated key counts
  * for nothing. With `name`, each button's name says which gate it answers.
+ * Reject's outline border has a style of its own, so it shows in a shadow
+ * root.
  */
 export function AnswerButtons({
     sending,
@@ -301,7 +303,7 @@ export function AnswerButtons({
                 key={given}
                 size={size}
                 variant={given === 'approve' ? 'default' : 'outline'}
-                className={cn(size === 'sm' && 'h-7 px-2 text-xs', BUTTON_FOCUS, 'aria-disabled:cursor-progress aria-disabled:opacity-60')}
+                className={cn(size === 'sm' && 'h-7 px-2 text-xs', given === 'reject' && 'border-solid', BUTTON_FOCUS, 'aria-disabled:cursor-progress aria-disabled:opacity-60')}
                 aria-label={name === undefined ? undefined : sent ? `${words.sending.slice(0, -1)} ${plainText(name)}…` : `${words.text} ${plainText(name)}`}
                 aria-disabled={sending !== null || undefined}
                 onPointerDown={settled.onPointerDown}
