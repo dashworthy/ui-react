@@ -244,9 +244,10 @@ export const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }
 };
 
 /**
- * Notes whether the last key pressed on a button was a repeat, so its
- * click can be ignored: a key held past the system's repeat delay presses
- * the button again, and an answer is not given twice that way.
+ * Notes whether the last key pressed on a button was a repeated Enter or
+ * Space, so its click can be ignored: a key held past the system's repeat
+ * delay presses the button again, and an answer is not given twice that
+ * way. Another key held, such as Tab, costs no click.
  */
 function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => void; repeated: () => boolean } {
     const repeat = useRef(false);
@@ -254,7 +255,7 @@ function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => v
     return useMemo(
         () => ({
             onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-                repeat.current = event.repeat;
+                repeat.current = event.repeat && (event.key === 'Enter' || event.key === ' ');
             },
             repeated: () => {
                 const was = repeat.current;
@@ -274,6 +275,8 @@ function useRepeatedKey(): { onKeyDown: (event: KeyboardEvent<HTMLElement>) => v
  * While an answer sent waits (`sending`), both say so, are
  * `aria-disabled`, and take no press. A click from a repeated key counts
  * for nothing. With `name`, each button's name says which gate it answers.
+ * Reject's outline border has a style of its own, so it shows in a shadow
+ * root.
  */
 export function AnswerButtons({
     sending,
@@ -300,7 +303,7 @@ export function AnswerButtons({
                 key={given}
                 size={size}
                 variant={given === 'approve' ? 'default' : 'outline'}
-                className={cn(size === 'sm' && 'h-7 px-2 text-xs', BUTTON_FOCUS, 'aria-disabled:cursor-progress aria-disabled:opacity-60')}
+                className={cn(size === 'sm' && 'h-7 px-2 text-xs', given === 'reject' && 'border-solid', BUTTON_FOCUS, 'aria-disabled:cursor-progress aria-disabled:opacity-60')}
                 aria-label={name === undefined ? undefined : sent ? `${words.sending.slice(0, -1)} ${plainText(name)}…` : `${words.text} ${plainText(name)}`}
                 aria-disabled={sending !== null || undefined}
                 onPointerDown={settled.onPointerDown}

@@ -794,6 +794,45 @@ Tab goes on from the term into the card's links. A word the glossary does not ha
 </TermCards>
 ```
 
+### Tutorials
+
+A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
+heads each step with `StepHeading`, which has a "Mark as done" button named for its step, such as
+"Mark as done, step 2". A site that shares its origin with another site's docs passes its own name
+too, as `progressKey(version, page, 'loom')`, so the two keep their progress apart.
+
+Read the steps done with `useProgress(key)` for the "On this page" rail and its `ProgressBar`.
+Count only the page's own steps: what is kept can still hold the id of a step since renamed.
+
+```tsx
+const [done] = useProgress(key);
+
+<ProgressBar done={steps.filter((step) => done.includes(step.id)).length} total={steps.length} />
+```
+
+In an article, `TutorialIntro` keeps its labels out of the article styles and resets its list,
+while what you give it keeps them, so its links and code look like the rest of the page.
+`ProgressBar` and `PageFooter` are `not-prose`.
+
+### On this page
+
+`OnThisPage` lists a page's headings from `toc` and marks the one in view: the last heading
+scrolled up past the top, or the last heading once the page is scrolled to its end. It follows the
+page's scroll, or the scroll of the element that holds the headings, and measures at most once a
+frame. On a tutorial, pass `done` from `useProgress(key)`: each step shows its number, or a check
+once done, under a `ProgressBar`.
+
+### Sidebar
+
+`DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
+of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
+Every group starts open. A group the reader closes stays closed for the version, kept under
+`sidebarKey(version)`, except the current page's group, which opens on each new page. Every copy
+of the sidebar on a page, such as a desktop one and a mobile one, follows the reader's choices. A
+site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
+two keep their choices apart.
+
 ## Run views
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
@@ -859,9 +898,11 @@ view, from `src/lib/runs`:
   pushes it along, and so does the host's page growing above the tree; and a dialog that closes
   leaves whatever stood under it under the pointer. So a pointer's click counts only once the
   button has stood half a second where it is, measured on the screen, and after a dialog in the
-  view closes; the second click of a double click on Stop or Retry never counts. A scroll does
-  not count as a move. The view measures its buttons only while the pointer is over it, and
-  takes where each stands afresh as the pointer comes in. A key press, or a screen reader's,
+  view closes; the second click of a double click on Stop or Retry never counts. A scroll that
+  can move the tree (of the page, of what holds the tree, or along it, in a shadow root too)
+  does not count as a move. The view measures its buttons only while the pointer is over it, and
+  takes where each stands afresh as the pointer comes in, unless the tree came under a mouse
+  that had not moved. In a shadow root the guard works as in the page. A key press, or a screen reader's,
   counts at once, but a repeated key does not press the dialog's buttons, and the dialog opens
   with focus on what it says, so a held or doubled Enter on a gate's status answers nothing.
 - **One press until the host answers.** After a press, a gate takes no other answer, and Approve
