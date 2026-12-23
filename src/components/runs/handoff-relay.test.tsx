@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { formatClockTime } from '../../lib/runs/format';
-import type { RunHandoff, RunPart, RunRelay, RunStatus } from '../../lib/runs/types';
+import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay, RunStatus } from '../../lib/runs/types';
 import { HandoffRelay } from './handoff-relay';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -141,7 +141,9 @@ describe('HandoffRelay layout', () => {
     it('wraps long text inside the card', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
-        const text = within(handoffCard('Handoff from Collect to Draft')).getByText('23 changes, grouped by area');
+        const text = within(handoffCard('Handoff from Collect to Draft'))
+            .getByText('23 changes, grouped by area')
+            .closest('[data-part="text"]')!;
 
         expect(text.className).toContain('whitespace-pre-wrap');
         expect(text.className).toContain('[overflow-wrap:anywhere]');
@@ -267,13 +269,27 @@ describe('HandoffRelay items', () => {
         expect(within(groups[1]).getByText('1 other item')).toBeInTheDocument();
     });
 
+    it('lists an item of a kind it does not know as an other item', () => {
+        render(
+            <HandoffRelay
+                relay={relay({ handoffs: [{ ...toEdit, items: [{ label: 'diagram.png', kind: 'image' as RunHandoffItemKind }] }] })}
+                now={NOW}
+            />,
+        );
+
+        const group = document.querySelector('[data-label="diagram.png"]')!.closest('[data-part="items"]')!;
+
+        expect(group).toHaveAttribute('data-kind', 'other');
+        expect(group).toHaveTextContent('1 other item');
+    });
+
     it('strikes a lost item through and says it was lost, and why', () => {
         render(<HandoffRelay relay={relay()} now={NOW} />);
 
         const item = document.querySelector<HTMLElement>('[data-label="screenshots.zip"]')!;
 
         expect(item).toHaveAttribute('data-lost', 'true');
-        expect(within(item).getByText('screenshots.zip').className).toContain('line-through');
+        expect(within(item).getByText('screenshots.zip').closest('[data-part="label"]')!.className).toContain('line-through');
         expect(item).toHaveTextContent('Lost: Over the 10 MB limit');
         expect(within(handoffCard('Handoff from Collect to Draft')).getByText('1 lost')).toBeInTheDocument();
     });
@@ -339,6 +355,41 @@ describe('HandoffRelay steps', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('dates a step’s start and end in its time’s title when they fall on different days', () => {
+        render(
+            <HandoffRelay
+                relay={relay({
+                    steps: [step('collect', 'Collect', 'done', { start: '2026-12-21T23:00:00Z', end: '2026-12-22T01:00:00Z' })],
+                    handoffs: [],
+                })}
+                now={NOW}
+                timeZone="UTC"
+            />,
+        );
+
+        expect(stepCard('Collect').querySelector('[data-part="time"]')).toHaveAttribute(
+            'title',
+            'From Dec 21, 11:00:00 PM to Dec 22, 1:00:00 AM',
+        );
+    });
+
+    /* A newer server's status, or a host's typo: drawn plainly, by its own name, as the run tree draws one. */
+    it('draws a step in a status it does not know plainly, by the status’s own name', () => {
+        render(
+            <HandoffRelay
+                relay={relay({ steps: [step('collect', 'Collect', 'paused' as RunStatus, { start: at(0) })], handoffs: [] })}
+                now={NOW}
+            />,
+        );
+
+        const card = stepCard('Collect');
+
+        expect(within(card).getByText('paused').closest('[data-status]')).toHaveAttribute('data-status', 'paused');
+        expect(card.className).toContain('border-l-border');
+        // Neither live nor ended, its time neither runs nor stops.
+        expect(card.querySelector('[data-part="time"]')).toBeNull();
     });
 
     it('draws a step not started muted', () => {
@@ -542,6 +593,47 @@ describe('HandoffRelay answers and steering', () => {
         expect(onAnswer).toHaveBeenCalledWith(steered().steps[2], 'approve');
     });
 
+    /* The button pressed goes with the status it belonged to: focus goes back to the step, not to the page. */
+    it('gives focus back to the step’s title, or without one to the region, when an answer moves it on', async () => {
+        const movedOn = () =>
+            relay({
+                ...steered(),
+                steps: steered().steps.map((one) =>
+                    one.id === 'sign-off' ? { ...one, status: 'running' as const, reason: null, start: at(460) } : one,
+                ),
+            });
+
+        for (const onSelect of [vi.fn(), undefined]) {
+            const { rerender, unmount } = render(
+                <HandoffRelay relay={steered()} now={NOW} onSelect={onSelect} onAnswer={vi.fn()} />,
+            );
+
+            await userEvent.click(screen.getByRole('button', { name: 'Needs you: see what is asked' }));
+            await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }));
+            rerender(<HandoffRelay relay={movedOn()} now={NOW} onSelect={onSelect} onAnswer={vi.fn()} />);
+
+            expect(onSelect ? screen.getByRole('button', { name: 'Sign-off' }) : screen.getByRole('region')).toHaveFocus();
+            unmount();
+        }
+    });
+
+    it('gives focus back to the step when Stop moves it on', async () => {
+        const stopped = () =>
+            relay({
+                ...steered(),
+                steps: steered().steps.map((one) =>
+                    one.id === 'draft' ? { ...one, status: 'stopped' as const, end: at(460) } : one,
+                ),
+            });
+        const { rerender } = render(<HandoffRelay relay={steered()} now={NOW} onSelect={vi.fn()} onSteer={vi.fn()} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Stop Draft' }));
+        rerender(<HandoffRelay relay={stopped()} now={NOW} onSelect={vi.fn()} onSteer={vi.fn()} />);
+
+        expect(screen.getByRole('button', { name: 'Draft' })).toHaveFocus();
+        expect(screen.getByRole('button', { name: 'Retry Draft' })).toBeInTheDocument();
+    });
+
     it('does not select a step when its status or steering is used', async () => {
         const onSelect = vi.fn();
 
@@ -574,5 +666,130 @@ describe('HandoffRelay arrivals', () => {
         expect(card.closest('li[data-part="gap"]')!.querySelector('[data-part="arrow"]')).toHaveAttribute('data-lit', 'true');
         expect(handoffCard('Handoff from Collect to Draft')).not.toHaveAttribute('data-lit');
         expect(announcer()).toHaveTextContent('Handoff from Edit to Publish: Edited, 2 pages.');
+    });
+
+    /* An inset ring, so a selected handoff keeps its own ring; the arrow pulses no fainter than 3:1. */
+    it('lights a handoff with an inset ring that leaves a selected one its ring, and pulses the arrow in the line colour', () => {
+        const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} selectedId="h3" />);
+
+        rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, third] })} now={NOW} selectedId="h3" />);
+
+        const card = handoffCard('Handoff from Edit to Publish');
+        const arrow = card.closest('li[data-part="gap"]')!.querySelector('[data-part="arrow"]')!;
+
+        expect(card.className).toContain('inset-ring-info-line');
+        expect(card.className).toContain('ring-primary');
+        expect(card.className).not.toContain('animate-pulse');
+        expect(arrow.className).toContain('text-info-line');
+        expect(arrow.className).toContain('motion-safe:animate-lit-pulse');
+    });
+
+    it('reads out the first three that arrive together, each cut to 200 characters, and how many more', () => {
+        const arriving = ['a', 'b', 'c', 'd', 'e'].map(
+            (id, index): RunHandoff => ({
+                id,
+                from: 'edit',
+                to: 'publish',
+                text: index === 0 ? 'x'.repeat(300) : `Part ${index}`,
+                at: at(520 + index),
+            }),
+        );
+        const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        rerender(<HandoffRelay relay={relay({ handoffs: [toDraft, toEdit, ...arriving] })} now={NOW} />);
+
+        expect(announcer().textContent).toBe(
+            [
+                `Handoff from Edit to Publish: ${'x'.repeat(169)}…`,
+                'Handoff from Edit to Publish: Part 1.',
+                'Handoff from Edit to Publish: Part 2.',
+                'And 2 more.',
+            ].join(' '),
+        );
+    });
+});
+
+/*
+ | Names, captions, activities, what a handoff said and its items are the
+ | host's text. A right-to-left override in one must not reorder the words
+ | after it: each is isolated where it is shown, and left out of titles,
+ | labels and what a screen reader hears.
+ */
+describe('HandoffRelay text from the data', () => {
+    const RLO = '\u202E';
+    const BIDI = /[\u202A-\u202E\u2066-\u2069]/;
+    const isolated = (element: HTMLElement) =>
+        element.getAttribute('dir') === 'auto' && element.className.includes('[unicode-bidi:isolate]');
+
+    it('isolates each text where it is shown, and keeps bidirectional controls out of titles and labels', () => {
+        render(
+            <HandoffRelay
+                relay={relay({
+                    steps: [
+                        step('collect', `${RLO}Collect`, 'done', {
+                            caption: `${RLO}stage`,
+                            activity: `${RLO}Listing`,
+                            start: at(0),
+                            end: at(72),
+                        }),
+                        step('draft', 'Draft', 'done', { start: at(72), end: at(410) }),
+                    ],
+                    handoffs: [
+                        {
+                            ...toDraft,
+                            text: `${RLO}23 changes`,
+                            items: [{ label: `${RLO}changes.json`, kind: 'file', lost: true, reason: `${RLO}Too big` }],
+                        },
+                    ],
+                })}
+                now={NOW}
+                onSelect={vi.fn()}
+            />,
+        );
+
+        const shown = [`${RLO}Collect`, `${RLO}stage`, `${RLO}Listing`, `${RLO}23 changes`, `${RLO}changes.json`, `${RLO}Too big`];
+
+        expect(shown.flatMap((text) => screen.getAllByText(text)).every(isolated)).toBe(true);
+        expect(screen.getAllByText(`${RLO}Collect`)).toHaveLength(2);
+
+        const titles = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title'));
+
+        expect(titles).toEqual(expect.arrayContaining(['Collect', 'Listing', 'Collect → Draft']));
+        expect(titles.filter((title) => BIDI.test(title ?? ''))).toEqual([]);
+        expect(screen.getByRole('button', { name: 'Handoff from Collect to Draft' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Collect' })).toBeInTheDocument();
+    });
+
+    it('keeps bidirectional controls out of what a screen reader hears of an arrival', () => {
+        const { rerender } = render(<HandoffRelay relay={relay()} now={NOW} />);
+
+        rerender(
+            <HandoffRelay
+                relay={relay({ handoffs: [toDraft, toEdit, { id: 'h3', from: 'edit', to: 'publish', text: `${RLO}Edited` }] })}
+                now={NOW}
+            />,
+        );
+
+        expect(announcer().textContent).toBe('Handoff from Edit to Publish: Edited.');
+    });
+});
+
+/* The focused title, button or region has an outline of its own, apart from a selected card's ring. */
+describe('HandoffRelay focus', () => {
+    const outlined = (element: HTMLElement) =>
+        ['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground'].every((name) =>
+            element.className.split(' ').includes(name),
+        ) && !/focus-visible:ring/.test(element.className);
+
+    it('outlines a focused title, Show more and the region in the foreground’s colour, not a ring', () => {
+        const many = Array.from({ length: 7 }, (_, index) => ({ label: `file-${index}.md`, kind: 'file' as const }));
+
+        render(<HandoffRelay relay={relay({ handoffs: [{ ...toDraft, items: many }] })} now={NOW} onSelect={vi.fn()} selectedId="collect" />);
+
+        expect(outlined(screen.getByRole('button', { name: 'Collect' }))).toBe(true);
+        expect(outlined(screen.getByRole('button', { name: 'Handoff from Collect to Draft' }))).toBe(true);
+        expect(outlined(screen.getByRole('button', { name: 'Show 2 more files' }))).toBe(true);
+        expect(outlined(screen.getByRole('region'))).toBe(true);
+        expect(stepCard('Collect').className).toContain('ring-primary');
     });
 });

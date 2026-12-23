@@ -1,14 +1,15 @@
 import { ArrowRightIcon } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { formatCost as formatDollars } from '../../lib/runs/format';
+import { formatCost as formatDollars, resolveTimeZone } from '../../lib/runs/format';
 import { countRelay, placeHandoffs, relayHandoffKey, useRelayArrivals } from '../../lib/runs/relay';
 import { RunStatusBadge } from '../../lib/runs/status';
+import { cutText, plainText } from '../../lib/runs/text';
 import { runsToNow } from '../../lib/runs/time';
 import type { RunAnswer, RunHandoff, RunMoment, RunPart, RunRelay, RunSteer } from '../../lib/runs/types';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
-import { HandoffCard, handoffName, RelayStepCard } from './handoff-relay-cards';
+import { FOCUS_OUTLINE, HandoffCard, handoffName, RelayStepCard } from './handoff-relay-cards';
 import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 
 /** What the person selected: a step, or a handoff between two. */
@@ -33,7 +34,8 @@ export type HandoffRelayProps = {
     label?: string;
     /**
      * Now, for live times: the app's clock. Without one the relay ticks on
-     * the viewer's clock, each second while a step is live.
+     * the viewer's clock, each second while a step is live, and a live step
+     * shows no time on a server or until the page has hydrated.
      */
     now?: RunMoment | null;
     /** Answers a step that needs a person. Approve and Reject show in its dialog only when this is given. */
@@ -45,8 +47,8 @@ export type HandoffRelayProps = {
     onSteer?: (step: RunPart, steer: RunSteer) => void;
     /**
      * The IANA zone the times of handoffs and steps are shown in; the
-     * viewer's own by default. A moment with no offset is read as UTC
-     * whatever this is.
+     * viewer's own by default, which is UTC on a server and until the page
+     * has hydrated. A moment with no offset is read as UTC whatever this is.
      */
     timeZone?: string;
     /** How a cost is written; US dollars to the cent by default. */
@@ -55,6 +57,13 @@ export type HandoffRelayProps = {
 };
 
 const plural = (amount: number, one: string, many: string) => `${amount} ${amount === 1 ? one : many}`;
+
+/** The most arrivals a screen reader hears at once, each cut to `ANNOUNCED_LENGTH` characters; the rest are counted. */
+const ANNOUNCED = 3;
+const ANNOUNCED_LENGTH = 200;
+
+/** Nothing to subscribe to: a value that changes only from server to browser. */
+const subscribeToNothing = () => () => undefined;
 
 /** The bar over the relay: how many steps and handoffs, how many items passed on, and how many were lost. */
 function Summary({ relay }: { relay: RunRelay }) {
@@ -145,7 +154,7 @@ function Arrow({ lit }: { lit: boolean }) {
             data-lit={lit || undefined}
             className={cn(
                 'flex h-6 shrink-0 items-center text-muted-foreground/60',
-                lit && 'text-info motion-safe:animate-pulse',
+                lit && 'text-info-line motion-safe:animate-lit-pulse',
             )}
         >
             <ArrowRightIcon aria-hidden="true" className="size-4 rotate-90 @2xl:rotate-0" />
@@ -161,6 +170,10 @@ function Arrow({ lit }: { lit: boolean }) {
  * arrives lights up for a moment. In a narrow box the steps stack, each
  * above its handoffs; in a wide one they sit side by side and the relay
  * scrolls sideways in its own region.
+ *
+ * A server's clock and zone are not the viewer's: without `now`, a live
+ * step shows no time, and without `timeZone` the times are written in UTC,
+ * until the page has hydrated. Then the viewer's clock and zone take over.
  */
 export function HandoffRelay({
     relay,
@@ -175,12 +188,45 @@ export function HandoffRelay({
     className,
 }: HandoffRelayProps) {
     const now = useNow(relay.steps.some(runsToNow), clock);
+    const hydrated = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+    const resolved = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
+    /** The zone times are written in: the one given, else UTC until the page has hydrated, then the viewer's. */
+    const zone = resolved ?? (hydrated ? undefined : 'UTC');
     const scroller = useScrollEdges(relay);
+    const region = useRef<HTMLDivElement | null>(null);
+    const regionRef = useCallback(
+        (element: HTMLDivElement | null) => {
+            region.current = element;
+            scroller.ref(element);
+        },
+        [scroller.ref],
+    );
     const arrivals = useRelayArrivals(relay);
     const [ownSelected, setOwnSelected] = useState<string | null>(null);
     const gaps = placeHandoffs(relay);
-    const names = new Map(relay.steps.map((step) => [step.id, step.name] as const));
-    const nameOf = (id: string | null | undefined) => (id ? (names.get(id) ?? null) : null);
+    /** Each step's name by id, the first of any steps that share one, as `placeHandoffs` places them. */
+    const names = new Map<string, string>();
+
+    relay.steps.forEach((step) => {
+        if (!names.has(step.id)) {
+            names.set(step.id, step.name);
+        }
+    });
+
+    const nameOf = (id: string | null | undefined) => (typeof id === 'string' ? (names.get(id) ?? null) : null);
+
+    /**
+     * Gives focus back to a step when an answer or a steer moves it on and
+     * the button pressed goes: to its title when cards are selectable, else
+     * to the relay's region.
+     */
+    const handBackFocus = (id: string) => () => {
+        const item = [...(region.current?.querySelectorAll<HTMLElement>('[data-part="step"]') ?? [])].find(
+            (element) => element.dataset.stepId === id,
+        );
+
+        (item?.querySelector<HTMLElement>('[data-relay-focus]') ?? region.current)?.focus();
+    };
 
     /** A step or handoff the app names by id; one with no id (none, or null) is never the app's. */
     const isSelected = (key: string, id: string | null | undefined) =>
@@ -193,10 +239,21 @@ export function HandoffRelay({
               }
             : undefined;
 
-    const announcement = relay.handoffs
+    /*
+     | Who handed what to whom, for a screen reader: the first three that
+     | arrived, each cut to 200 characters and without bidirectional
+     | controls, and how many more.
+     */
+    const arrived = relay.handoffs
         .filter((handoff) => arrivals.includes(relayHandoffKey(handoff)))
-        .map((handoff) => `${handoffName(nameOf(handoff.from), nameOf(handoff.to))}${handoff.text ? `: ${handoff.text}` : ''}.`)
-        .join(' ');
+        .map((handoff) =>
+            cutText(
+                plainText(`${handoffName(nameOf(handoff.from), nameOf(handoff.to))}${handoff.text ? `: ${handoff.text}` : ''}.`),
+                ANNOUNCED_LENGTH,
+            ),
+        );
+    const more = arrived.length - ANNOUNCED;
+    const announcement = [...arrived.slice(0, ANNOUNCED), ...(more > 0 ? [`And ${more} more.`] : [])].join(' ');
 
     /** The arrow keys move between the cards' titles, in reading order; Home and End go to the ends. */
     const onKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
@@ -255,7 +312,7 @@ export function HandoffRelay({
                                     handoff={handoff}
                                     fromName={nameOf(handoff.from)}
                                     toName={nameOf(handoff.to)}
-                                    timeZone={timeZone}
+                                    timeZone={zone}
                                     select={selector(`handoff:${key}`, { type: 'handoff', handoff })}
                                     selected={selected}
                                     lit={arrivals.includes(key)}
@@ -273,11 +330,11 @@ export function HandoffRelay({
             {relay.steps.length > 0 ? <Summary relay={relay} /> : null}
             <div className="relative min-w-0">
                 <div
-                    ref={scroller.ref}
+                    ref={regionRef}
                     role="region"
                     aria-label={label}
                     tabIndex={0}
-                    className="relative overflow-x-auto rounded-md pb-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    className={cn('relative overflow-x-auto rounded-md pb-4', FOCUS_OUTLINE)}
                 >
                     <ol
                         aria-label={label}
@@ -293,6 +350,7 @@ export function HandoffRelay({
                                 <li
                                     key={key}
                                     data-part="step"
+                                    data-step-id={step.id}
                                     aria-current={selected ? 'true' : undefined}
                                     className="flex @2xl:w-60 @2xl:shrink-0"
                                 >
@@ -301,19 +359,30 @@ export function HandoffRelay({
                                         position={index + 1}
                                         count={relay.steps.length}
                                         now={now}
-                                        timeZone={timeZone}
+                                        timeZone={zone}
                                         formatCost={formatCost}
                                         select={selector(key, { type: 'step', step })}
                                         selected={selected}
                                         status={
                                             opensReason(step, { onAnswer, onSteer }) ? (
-                                                <ReasonStatus node={step} onAnswer={onAnswer} onSteer={onSteer} />
+                                                /*
+                                                 | Keyed by status, as the run tree's: a step that
+                                                 | moves on takes its button and dialog with it,
+                                                 | and focus goes back to the step.
+                                                 */
+                                                <ReasonStatus
+                                                    key={step.status}
+                                                    node={step}
+                                                    onAnswer={onAnswer}
+                                                    onSteer={onSteer}
+                                                    handBackFocus={handBackFocus(step.id)}
+                                                />
                                             ) : (
                                                 <RunStatusBadge status={step.status} />
                                             )
                                         }
                                     >
-                                        <SteerButtons node={step} onSteer={onSteer} />
+                                        <SteerButtons node={step} onSteer={onSteer} handBackFocus={handBackFocus(step.id)} />
                                     </RelayStepCard>
                                 </li>,
                                 gap(gaps[index + 1], index + 1),
