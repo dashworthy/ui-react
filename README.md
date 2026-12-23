@@ -1984,7 +1984,7 @@ passes their callbacks.
 | `layout` | `'board'` (the default), the columns side by side in a box 48rem wide or more and one under another below that, or `'list'`, one under another at any width. |
 | `onLayoutChange` | Shows Board and List over the inbox, the one shown pressed, and is called with the one the person picks. Hold the layout and pass it back as `layout`. |
 | `onOpen` | Shows Open on each card, called with its run, such as to go to its page. |
-| `onAnswer` | Shows Approve and Reject under what a run waiting on a person asks, called with the run and the answer. See the run views' Buttons above. |
+| `onAnswer` | Shows Approve and Reject under what a run waiting on a person asks, called with the run and the answer. See the run views' Buttons above. A run takes a new answer once its status changes or it asks a new question, so keep its `reason` the same while one gate waits. |
 | `answerError` | Why the last answer sent was not taken: shown on the run it was for, or over the inbox when that run is not drawn or nothing was sent. |
 | `onSteer` | Shows Stop on a live run and Retry on a failed or stopped one, called with the run and the steer. |
 | `steerError` | Why the last Stop or Retry was not taken, shown as `answerError` is. |

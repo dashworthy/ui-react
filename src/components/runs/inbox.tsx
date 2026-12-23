@@ -11,6 +11,7 @@ import type { RunAnswer, RunMoment, RunNode, RunSteer } from '../../lib/runs/typ
 import { useNow } from '../../lib/runs/use-now';
 import { isDevelopment, nameIds } from '../../lib/runs/warnings';
 import { cn } from '../../lib/utils';
+import { dataText } from '../../lib/runs/text';
 import { InboxCard, InboxMomentContext, InboxNowContext } from './inbox-card';
 import { CARD_BUDGET } from './run-tree';
 import { BUTTON_FOCUS, NotTaken } from './run-tree-reason';
@@ -42,7 +43,7 @@ export type RunInboxProps = {
      * pointer's click counts once the buttons have stood half a second where
      * they are, and after a press they say what is being sent and take no
      * other until the app passes a new `answerError`, or the run moves on
-     * (its status changes).
+     * (its status changes, or it asks a new question: keep `reason` the same while one gate waits).
      */
     onAnswer?: (run: RunNode, answer: RunAnswer) => void;
     /**
@@ -205,6 +206,11 @@ function useAnnouncer(inbox: CleanInbox): string {
             return;
         }
 
+        /* An inbox drawn empty (a host reloading) keeps what it knew, so the same runs again are no news. */
+        if (inbox.entries.length === 0) {
+            return;
+        }
+
         known.current = statuses;
 
         const arrived = inboxArrivals(before, inbox.entries);
@@ -264,10 +270,10 @@ function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { key: string;
     return latch.failure === null ? null : { key: targetKey(latch.failure.target), text: latch.failure.text };
 }
 
-type Turns = ReadonlyMap<string, { status: unknown; turn: number }>;
+type Turns = ReadonlyMap<string, { status: unknown; asks: string; turn: number }>;
 
 /**
- * How often each run sent to has moved on (its status changed), from the
+ * How often each run sent to has moved on (its status or its question changed), from the
  * first press on it, for the latch's targets: a run that waits on a person
  * again after the host took an answer is a new target, and so is one that
  * failed again after a retry. Only runs sent to are followed, and a run
@@ -276,16 +282,17 @@ type Turns = ReadonlyMap<string, { status: unknown; turn: number }>;
 function useTurns(inbox: CleanInbox): { turnOf: (key: string) => number; note: (run: RunNode, key: string) => number } {
     const [stored, setTurns] = useState<Turns>(() => new Map());
     let turns = stored;
-    let changed: Map<string, { status: unknown; turn: number }> | null = null;
+    let changed: Map<string, { status: unknown; asks: string; turn: number }> | null = null;
     const statusOf = new Map(inbox.entries.map(({ key, run }) => [key, run.status as unknown]));
+    const asksOf = new Map(inbox.entries.map(({ key, run }) => [key, dataText(run.reason)]));
 
     for (const [key, was] of turns) {
         if (!statusOf.has(key)) {
             changed ??= new Map(turns);
             changed.delete(key);
-        } else if (statusOf.get(key) !== was.status) {
+        } else if (statusOf.get(key) !== was.status || asksOf.get(key) !== was.asks) {
             changed ??= new Map(turns);
-            changed.set(key, { status: statusOf.get(key), turn: was.turn + 1 });
+            changed.set(key, { status: statusOf.get(key), asks: asksOf.get(key)!, turn: was.turn + 1 });
         }
     }
 
@@ -308,7 +315,7 @@ function useTurns(inbox: CleanInbox): { turnOf: (key: string) => number; note: (
             return was.turn;
         }
 
-        const next = new Map(latest.current).set(key, { status: run.status, turn: 0 });
+        const next = new Map(latest.current).set(key, { status: run.status, asks: dataText(run.reason), turn: 0 });
 
         latest.current = next;
         setTurns(next);
@@ -461,8 +468,8 @@ export function RunInbox({
      | says it was not taken (#26's latch). A Stop is a target of its own
      | each press, as no Stop is held.
      */
-    const answerSaid = (typeof answerError === 'string' && answerError) || null;
-    const steerSaid = (typeof steerError === 'string' && steerError) || null;
+    const answerSaid = dataText(answerError) || null;
+    const steerSaid = dataText(steerError) || null;
     const answers = useActionLatch<RunAnswer>(answerSaid, 'inbox');
     const steers = useActionLatch<RunSteer['type']>(steerSaid, 'inbox');
     const { turnOf, note } = useTurns(inbox);

@@ -87,7 +87,7 @@ function LiveTime({ run, id, timeZone }: { run: RunNode; id: string; timeZone?: 
 function Step({ step }: { step: RunStep }) {
     const moment = useContext(InboxMomentContext);
     const label = dataText(step.label);
-    const status = step.status;
+    const status = step.status ?? undefined;
     const Icon = status === undefined ? CircleDotIcon : statusIcon(status);
     const ms = toMs(step.at);
 

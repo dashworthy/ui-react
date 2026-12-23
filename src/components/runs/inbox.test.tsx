@@ -719,3 +719,107 @@ describe('RunInbox data as a host sends it', () => {
         expect(warn).not.toHaveBeenCalled();
     });
 });
+
+/* Review fixes: a new question, a numeric error, a null step status and a reload drawn empty. */
+const askingGate: RunNode = { id: 'run-209', name: 'Ship 4.2 to staging', status: 'needs-person', reason: 'Review the changes?' };
+
+describe('M1: a run that still waits on a person, on a new question', () => {
+    it('control: takes an answer again once its status has changed and come back (the PR’s own case)', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunInbox runs={[askingGate]} onAnswer={onAnswer} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship 4.2 to staging' }));
+        rerender(<RunInbox runs={[{ ...askingGate, status: 'running' }]} onAnswer={onAnswer} />);
+        rerender(<RunInbox runs={[{ ...askingGate, reason: 'Deploy to production?' }]} onAnswer={onAnswer} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship 4.2 to staging' }));
+
+        expect(onAnswer).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes an answer to the next gate when the host passes the run waiting on a new question with no status between', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunInbox runs={[askingGate]} onAnswer={onAnswer} answerError={null} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship 4.2 to staging' }));
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+
+        /* The host took the answer: the run now waits at its next gate (or a parallel branch's gate), still needs-person. */
+        rerender(<RunInbox runs={[{ ...askingGate, reason: 'Deploy to production?' }]} onAnswer={onAnswer} answerError={null} />);
+
+        expect(within(cardOf('run-209')).getByText(/Deploy to production\?/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^Approv/ })).not.toHaveAttribute('aria-disabled');
+        await userEvent.click(screen.getByRole('button', { name: /^Approv/ }));
+        expect(onAnswer).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('L1: answerError and steerError are read with dataText, as #26, #31 and #32 read them', () => {
+    it('shows a numeric answerError on its run, and takes an answer there again', async () => {
+        const onAnswer = vi.fn();
+        const { rerender } = render(<RunInbox runs={[askingGate]} onAnswer={onAnswer} answerError={null} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship 4.2 to staging' }));
+        rerender(<RunInbox runs={[askingGate]} onAnswer={onAnswer} answerError={503 as unknown as string} />);
+
+        expect(within(cardOf('run-209')).getByRole('alert')).toHaveTextContent('503');
+        await userEvent.click(screen.getByRole('button', { name: 'Reject Ship 4.2 to staging' }));
+        expect(onAnswer).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows a numeric steerError on its run, and takes a Retry there again', async () => {
+        const failed: RunNode = { id: 'run-205', name: 'Migrate the billing tables', status: 'failed', reason: 'Lock timeout.' };
+        const onSteer = vi.fn();
+        const { rerender } = render(<RunInbox runs={[failed]} onSteer={onSteer} steerError={null} />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Retry Migrate the billing tables' }));
+        rerender(<RunInbox runs={[failed]} onSteer={onSteer} steerError={409 as unknown as string} />);
+
+        expect(within(cardOf('run-205')).getByRole('alert')).toHaveTextContent('409');
+        await userEvent.click(screen.getByRole('button', { name: 'Retry Migrate the billing tables' }));
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('L2: a step whose status is null', () => {
+    it('reads it as no status, as it reads one left out', async () => {
+        const running: RunNode = {
+            id: 'run-212',
+            name: 'Release notes for 4.2',
+            status: 'running',
+            steps: [
+                { label: 'Run started', status: null as unknown as undefined },
+                { label: 'Collected the pull requests' },
+            ],
+        };
+
+        render(<RunInbox runs={[running]} now={0} />);
+        await userEvent.click(screen.getByRole('button', { name: 'Last 2 steps of Release notes for 4.2' }));
+
+        const [withNull, without] = [...document.querySelectorAll<HTMLElement>('[data-part="step"]')];
+
+        expect(without.textContent).toBe('Collected the pull requests');
+        expect(withNull.textContent).toBe('Run started');
+        expect(withNull).not.toHaveAttribute('data-status');
+        expect(withNull.querySelector('svg')!.getAttribute('class')).toBe(without.querySelector('svg')!.getAttribute('class'));
+    });
+});
+
+describe('L3: the first runs after an inbox drawn empty, later on', () => {
+    it('tells nothing when the host passes no runs while it reloads, then the same runs as before', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        const runs: RunNode[] = [
+            { id: 'a', name: 'a', status: 'needs-person' },
+            { id: 'b', name: 'b', status: 'failed' },
+        ];
+        const announcer = () => document.querySelector('[data-slot="run-inbox-announcer"]')!;
+        const { rerender } = render(<RunInbox runs={runs} />);
+
+        act(() => vi.advanceTimersByTime(2_000));
+        rerender(<RunInbox runs={[]} />);
+        rerender(<RunInbox runs={runs.map((one) => ({ ...one }))} />);
+        act(() => vi.advanceTimersByTime(2_000));
+
+        expect(announcer().textContent).toBe('');
+    });
+});
