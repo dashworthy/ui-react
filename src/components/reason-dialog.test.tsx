@@ -226,8 +226,8 @@ describe('ReasonDialog', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent('Someone published another version first.');
 
         refusal = { status: 500 };
-        // Past the next frame and 300ms after the refusal: a new press.
-        await act(() => new Promise((done) => setTimeout(done, 400)));
+        // Past the next frame and 500ms after the refusal: a new press.
+        await act(() => new Promise((done) => setTimeout(done, 600)));
         await user.click(confirmButton());
         await waitFor(() =>
             expect(screen.getByRole('alert')).toHaveTextContent("That didn't work. Try again."),
@@ -1272,8 +1272,8 @@ describe('ReasonDialog', () => {
             expect(onConfirm).toHaveBeenCalledTimes(1);
             expect(screen.getByRole('alert')).toHaveTextContent('Version 7 is already published.');
 
-            // Past the next frame and 300ms after the refusal: a new press.
-            await act(() => new Promise((done) => setTimeout(done, 400)));
+            // Past the next frame and 500ms after the refusal: a new press.
+            await act(() => new Promise((done) => setTimeout(done, 600)));
             await user.click(confirmButton());
             expect(onConfirm).toHaveBeenCalledTimes(2);
         });
@@ -1312,7 +1312,7 @@ describe('ReasonDialog', () => {
             await act(async () => {});
             expect(onConfirm).toHaveBeenCalledTimes(1);
 
-            await act(() => new Promise((done) => setTimeout(done, 500)));
+            await act(() => new Promise((done) => setTimeout(done, 600)));
             fireEvent.click(confirmButton(), { detail: 1 });
             await act(async () => {});
             expect(onConfirm).toHaveBeenCalledTimes(2);
@@ -1350,10 +1350,11 @@ describe('ReasonDialog', () => {
             await act(async () => {});
             expect(onConfirm).toHaveBeenCalledTimes(1);
 
-            // The second click lands during the wait, which drops it; the one-time drop is still owed.
+            // The second click lands during the wait, which drops it; the one-time drop is still owed,
+            // so the third, after the wait, is ignored too.
             await act(() => new Promise((done) => setTimeout(done, 100)));
             fireEvent.click(confirmButton(), { detail: 2 });
-            await act(() => new Promise((done) => setTimeout(done, 400)));
+            await act(() => new Promise((done) => setTimeout(done, 600)));
             fireEvent.click(confirmButton(), { detail: 3 });
             await act(async () => {});
             expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -1363,7 +1364,7 @@ describe('ReasonDialog', () => {
             expect(onConfirm).toHaveBeenCalledTimes(2);
         });
 
-        it('sends on the second click of a double-click started by a click the wait ignored', async () => {
+        it('sends nothing on the second click of a double-click started during the wait, and sends on a later click', async () => {
             const user = userEvent.setup();
             const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
 
@@ -1372,10 +1373,35 @@ describe('ReasonDialog', () => {
             await user.click(confirmButton());
             await screen.findByRole('alert');
 
-            // A first click during the wait sends nothing, but it is a new press: the second click
-            // of the double-click it starts, made after the wait, sends.
+            // A first click during the wait was made before the refusal was readable: it sends nothing,
+            // and it leaves the one-time drop in place, so the second click of its double-click, made
+            // after the wait (a long system double-click time), sends nothing too.
             fireEvent.click(confirmButton(), { detail: 1 });
-            await act(() => new Promise((done) => setTimeout(done, 400)));
+            await act(() => new Promise((done) => setTimeout(done, 600)));
+            fireEvent.click(confirmButton(), { detail: 2 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(1);
+
+            await act(() => new Promise((done) => setTimeout(done, 600)));
+            fireEvent.click(confirmButton(), { detail: 1 });
+            await act(async () => {});
+            expect(onConfirm).toHaveBeenCalledTimes(2);
+        });
+
+        it('sends on a click the system counts as a second click once the reason has been edited after a refusal', async () => {
+            const user = userEvent.setup();
+            const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
+
+            render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
+            const reason = screen.getByRole('textbox', { name: 'Reason' });
+            await user.type(reason, 'Fixes the gate');
+            await user.click(confirmButton());
+            await screen.findByRole('alert');
+
+            // After the wait, the user edits the reason: the click that follows is a new, deliberate
+            // press, even when a long system double-click time counts it as a second click.
+            await act(() => new Promise((done) => setTimeout(done, 600)));
+            await user.type(reason, '.');
             fireEvent.click(confirmButton(), { detail: 2 });
             await act(async () => {});
 
@@ -1384,9 +1410,10 @@ describe('ReasonDialog', () => {
 
         it('sends nothing on the second click of a slow double-click, after the refusal has settled', async () => {
             const user = userEvent.setup();
-            // 400ms between the clicks: still a double-click to the system, but past the frame and
-            // 300ms after the refusal, so only the click's own count tells it from a new press.
-            const slow = userEvent.setup({ delay: 400 });
+            // 600ms between the clicks: still a double-click to a system with a long double-click time,
+            // but past the frame and 500ms after the refusal, so only the click's own count tells it
+            // from a new press.
+            const slow = userEvent.setup({ delay: 600 });
             const onConfirm = vi.fn(() => Promise.reject(new Error('Version 7 is already published.')));
 
             render(<ReasonDialog defaultOpen title="Publish version 7" confirmLabel="Publish version 7" onConfirm={onConfirm} />);
@@ -1423,8 +1450,8 @@ describe('ReasonDialog', () => {
             await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Fixes the gate');
             await user.keyboard('{Control>}{Enter}{/Control}');
             await screen.findByRole('alert');
-            // Past the next frame and 300ms, a press is a new one.
-            await act(() => new Promise((done) => setTimeout(done, 500)));
+            // Past the next frame and 500ms, a press is a new one.
+            await act(() => new Promise((done) => setTimeout(done, 600)));
             await user.keyboard('{Control>}{Enter}{/Control}');
 
             expect(onConfirm).toHaveBeenCalledTimes(2);

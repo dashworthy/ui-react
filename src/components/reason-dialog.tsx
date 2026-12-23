@@ -64,9 +64,11 @@ export type ReasonDialogProps = {
      * send again. When it resolves the dialog closes (with `keepOpen`, it
      * empties the reason for another); when it rejects the dialog stays open
      * with the reason as typed, showing why. A press made before the refusal
-     * shows, a click or a key, sends nothing. An edit of the reason, or a
-     * moment's wait, lets it send again. A second click of a double-click
-     * made after the wait is ignored once.
+     * shows, or within half a second of it, sends nothing: a click of any
+     * kind, or a key. An edit of the reason, or a moment's wait, lets it send
+     * again. After the wait, the first click the system counts as a second or
+     * later click is ignored once, unless an edit of the reason or a single
+     * click after the wait came first.
      *
      * Reject a validation failure with the reason's message: Inertia's errors
      * bag, or a Laravel 422's body (`{ message, errors: { reason: ['…'] } }`),
@@ -118,11 +120,13 @@ export type ReasonSend = {
 const FAILED = "That didn't work. Try again.";
 
 /**
- * After a refusal, how long past its first frame a press, a click or a key, still counts as one
- * made before it showed, and sends nothing. An edit of the reason, or a moment's wait, lets it send
- * again. A second click of a double-click made after the wait is ignored once.
+ * After a refusal, how long past its first frame a press, a click of any kind or a key, still counts
+ * as one made before the refusal was readable, and sends nothing: half a second, a default system
+ * double-click time. An edit of the reason, or a moment's wait, lets it send again. After the wait,
+ * the first click the system counts as a second or later click is ignored once, unless an edit of the
+ * reason or a single click after the wait came first.
  */
-const SETTLE_MS = 300;
+const SETTLE_MS = 500;
 
 /** A reason's length in characters (code points), as Laravel's `mb_strlen` counts it. */
 const characters = (text: string) => [...text].length;
@@ -337,11 +341,12 @@ function ReasonForm({
     // The pending send's controller; a send that is no longer it was abandoned, and its result is dropped.
     const active = useRef<AbortController | null>(null);
     // Set from a refusal until a frame and SETTLE_MS have passed, or the reason is edited: a press made
-    // before the refusal showed, a click of any count or a key, sends nothing. An edit of the reason, or a
-    // moment's wait, lets it send again. Holds the function that cancels its timers.
+    // before the refusal was readable, a click of any kind or a key, sends nothing. An edit of the reason,
+    // or a moment's wait, lets it send again. Holds the function that cancels its timers.
     const settling = useRef<(() => void) | null>(null);
-    // Set by a refusal: a second click of a double-click made after the wait is ignored once. A first
-    // click clears it, so a long system double-click time costs at most one click, never every retry.
+    // Set by a refusal: after the wait, the first click the system counts as a second or later click is
+    // ignored once. An edit of the reason, or a single click after the wait, clears it, so a long system
+    // double-click time costs at most one click for each refusal, never every retry.
     const ignoreDouble = useRef(false);
 
     if (error !== lastError) {
@@ -581,6 +586,8 @@ function ReasonForm({
                             setReason(event.target.value);
                             emptied.current = false;
                             endSettling();
+                            // The click after an edit is a new, deliberate press.
+                            ignoreDouble.current = false;
                             setAnnounced(false);
                             // A host that kept the dialog open after Cancel lets an edited reason send.
                             setDismissed(false);
@@ -621,10 +628,13 @@ function ReasonForm({
                         variant={variant === 'destructive' ? 'destructive' : 'default'}
                         disabled={pending || finished || dismissed}
                         onClick={(event) => {
-                            // While the wait holds, `send` drops every press. After it, the second click of a
-                            // double-click is ignored once for each refusal; a first click is a new press.
+                            // While the wait holds, `send` drops every press, and a single click leaves the
+                            // one-time drop in place. After the wait, a single click clears it, and the first
+                            // click counted as a second or later click is ignored once.
                             if (event.detail === 1) {
-                                ignoreDouble.current = false;
+                                if (settling.current === null) {
+                                    ignoreDouble.current = false;
+                                }
                             } else if (event.detail > 1 && settling.current === null && ignoreDouble.current) {
                                 ignoreDouble.current = false;
                                 event.preventDefault();
