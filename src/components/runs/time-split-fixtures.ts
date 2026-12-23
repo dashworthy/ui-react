@@ -63,7 +63,7 @@ export function zeroTimeSplit(): TimeSlice[] {
 /**
  * The app's own parts, with no kind: the release-notes run's time by stage
  * visit, the loop-back's second edit and verify among them, and a publish
- * step too short to show a whole per cent.
+ * step too short to show a whole per cent, which reads `<1%`.
  */
 export function manySlicesSplit(): TimeSlice[] {
     return [
@@ -75,5 +75,21 @@ export function manySlicesSplit(): TimeSlice[] {
         { id: 'verify/2', name: 'Verify (visit 2)', ms: MINUTE + 2 * SECOND },
         { id: 'sign-off/1', name: 'Sign-off', ms: 6 * MINUTE + 3 * SECOND },
         { id: 'publish/1', name: 'Publish', ms: 2 * SECOND },
+    ];
+}
+
+/**
+ * A long run's time by stage visit: a two-hour sign-off gate, 90% of it,
+ * and 140 visits of 3 to 8 seconds, each under half a per cent. The legend
+ * lists the 50 largest parts and sums the other 91 visits into one row, 5%.
+ */
+export function manyPartsSplit(): TimeSlice[] {
+    return [
+        { id: 'sign-off/1', name: 'Sign-off', kind: 'needs-person', ms: 120 * MINUTE },
+        ...Array.from({ length: 140 }, (_, index) => ({
+            id: `stage/${index + 1}`,
+            name: `Stage visit ${index + 1}`,
+            ms: (3 + ((index * 7) % 6)) * SECOND,
+        })),
     ];
 }

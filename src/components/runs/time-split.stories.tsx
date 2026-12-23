@@ -4,6 +4,7 @@ import { TimeSplit } from './time-split';
 import {
     finishedSplit,
     liveSplit,
+    manyPartsSplit,
     manySlicesSplit,
     needsPersonHeavySplit,
     singleKindSplit,
@@ -50,10 +51,21 @@ export const ZeroTime: Story = { args: { slices: zeroTimeSplit() } };
 export const NoTime: Story = { args: { slices: [] } };
 
 /**
- * The app's own parts, with no kind: the run's time by stage visit, in the
- * chart colours, and a publish step too short for a whole per cent at 1%.
+ * The app's own parts, with no kind: the run's time by stage visit, all in
+ * the one neutral colour and told apart by the legend's order, and a
+ * publish step too short for a whole per cent at `<1%`.
  */
 export const ManySlices: Story = { args: { slices: manySlicesSplit(), label: 'Where the time went, by stage' } };
+
+/**
+ * A two-hour gate beside 140 short stage visits: the gate keeps its 90%,
+ * the visits too short for a tick read `<1%`, and the legend lists the 50
+ * largest parts and sums the rest into one row.
+ */
+export const ManyParts: Story = { args: { slices: manyPartsSplit(), label: 'Where the time went, by stage' } };
+
+/** The most ticks a strip draws, 100, which shrink to 2 px with 1 px between them to fit a 320 px screen. */
+export const HundredTicks: Story = { args: { ticks: 100, className: 'p-2' }, parameters: { layout: 'fullscreen' } };
 
 /** A shorter strip, for a card. */
 export const FewTicks: Story = { args: { ticks: 24, className: 'max-w-xs' } };
