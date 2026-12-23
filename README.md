@@ -258,12 +258,18 @@ import { CodeView } from '@dashworthy/ui-react/code';
 - `scrollToLine` scrolls the view's own region (never the page) to a line and marks it as the
   current line, as a `#L35` link would. It scrolls when `scrollToLine` changes, or when its line
   first appears, and not again when only the code changes. The view never reads the URL: the host
-  passes the line.
+  passes the line. It needs a bounded height to scroll in (see `className` below). A view that has
+  no size yet, such as one in a hidden tab, scrolls once it gets one.
 - A marker is a message pinned to a line, with a severity: `error`, `warning` or `info`. A line
   that is not a whole number counts as the whole number below it (2.7 is line 2). A marker outside
-  the code, before line 1 or past the last line, is shown after the last line, on its own.
+  the code, before line 1 or past the last line, is shown after the last line, on its own, with the
+  line it points to, such as "Line 40 (past the end)". At most 100 messages show under one line,
+  then one row counts the rest.
 - `copyable` (default `true`) shows Copy. The button shows "Copied" or "Couldn't copy", and a
-  screen reader hears which.
+  screen reader hears which. When the clipboard refuses the code, a read-only box under the header
+  holds the real code, selected, to copy by hand.
+- Selecting the code by hand picks up only the code: the line numbers, markers and messages are
+  left out of the selection.
 - `wrapToggle` shows a Wrap lines toggle, and `defaultWrap` starts wrapped.
 - The view fills the height its `className` gives it, and scrolls inside.
 
@@ -275,11 +281,24 @@ back.
 
 ### Hidden characters
 
-Both views draw bidirectional controls (such as U+202E, which shows the text after it backwards)
-and zero-width or blank characters (such as U+200B) as small labelled markers, such as ⟨U+202E⟩,
-instead of the characters themselves. Each marker names its character in a title and to screen
-readers, and a warning above the view says the text has them. Such a character can make a changed
-line read as something else. Copy still copies the real text.
+Both views draw each character that is invisible or that controls the text as a small labelled
+marker, such as ⟨U+202E⟩, instead of the character itself. That is every Unicode default-ignorable
+code point (zero-width characters, bidirectional controls such as U+202E, which shows the text after
+it backwards, variation selectors and tag characters), every control character (such as NUL), the
+line and paragraph separators, and the interlinear annotation characters. Tab, LF and CRLF are not
+marked. Such a character can make a changed
+line read as something else. A warning above the view says the text has them, and Copy still copies
+the real text.
+
+- Each marker names its character in a title and to screen readers. A character with no name is
+  named by its code point.
+- A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A run of tag
+  characters shows what it spells. A line shows at most 20 markers, then one that counts the rest.
+- A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
+- A zero width joiner or a variation selector inside an emoji, and a zero width joiner or
+  non-joiner between two letters, is left as it is and does not set off the warning: there it has a
+  visible job.
+- The `label`, `oldLabel` and `newLabel` props and marker messages are drawn with markers too.
 
 ## Diff
 
@@ -294,35 +313,49 @@ import { DiffView } from '@dashworthy/ui-react/diff';
 
 - It shows the change one column (`unified`, the default) or `split` side by side, with a toggle.
   Set the first layout with `defaultMode`, or hold it yourself with `mode` and `onModeChange`.
-  Narrower than `SPLIT_MIN_WIDTH` (720 pixels), the view shows one column.
+  Narrower than `SPLIT_MIN_WIDTH` (720 pixels), the view shows one column. Side by side, each side
+  takes half the width, and a long line wraps inside its own side.
 - Added and removed lines show a + or −, and the changed words in a changed line are marked. A
   screen reader hears "added" or "removed" for each changed line.
 - Unchanged runs fold to a "Show N unchanged lines" button, with `context` lines (default 3)
   kept next to each change.
 - The header counts the lines added and removed (+N −M). Identical texts show "No changes".
-- CRLF and LF line endings compare as the same. When only the endings differ, the view says so.
-  A last line without a newline is a changed line, with a "No newline at end of file" note.
+- CRLF, LF and a lone CR (as YAML reads it) compare as the same line break. When the endings
+  differ, the view says so, and when both sides mix their endings, it says how many lines end
+  differently. A last line without a newline is a changed line, with a "No newline at end of file"
+  note.
 - `language="yaml"` colours both sides, with the same tokenizer as `CodeView`. A removed line is
   coloured as the old version reads it; an unchanged or added line as the new version reads it.
-- Opening a fold moves focus to the first line it shows.
+- Opening a fold moves focus to the first line it shows, once: a later change of layout, width or
+  `context` leaves focus where it is.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
 `markChangedWords(lines)` marks the words of every changed pair in a diff, as the view does.
 
-Each has a limit on its cost, so a huge rewrite can't stall the page:
+Each has a limit on its cost, so a huge rewrite can't stall the page, and says when it reached it:
 
-- A line diff stops searching after `MAX_DIFF_STEPS` (5 million) steps, about 50 ms, and shows
-  what it has not resolved as removed, then added. It is still a correct diff, but it may show more
-  changed lines than the fewest. Below that, 5,000 lines with about 1,500 scattered changes come
-  out exactly.
-- A pair of lines gets word marks only if it could share 30% of its text, and gives up after
-  20,000 steps. One diff spends at most 1 million steps on word marks; after that, the remaining
-  changed lines are marked whole.
+- A line diff searches for the fewest changes for at most 5 million steps, about 50 ms on an idle
+  machine (`diffLines(oldText, newText, { maxSteps })` sets another limit). Past that, it anchors on
+  the lines found exactly once on each side, as patience diff does, searches between them with as
+  many steps again, and keeps whichever result keeps more lines. The result is still a correct diff,
+  but it may show unchanged lines as removed and added: `diffLines` answers `approximate: true`, and
+  the view shows a note.
+- A pair of lines gets word marks only if each line has at most 10,000 characters and 2,000 words,
+  the two could share 30% of their text, and their word diff takes at most 20,000 steps. One diff
+  spends at most 1 million steps on word marks; after that, the remaining changed lines are marked
+  whole. `markChangedWords(lines)` answers `{ marks, approximate }`: `approximate` is true when a
+  pair is marked whole for its cost, not for sharing too little, and the view shows a note.
 
 Both views use the theme's `code-*` colours for syntax and line numbers, and `diff-added`,
 `diff-removed`, `diff-added-word` and `diff-removed-word` for changes. Each text colour has a
 contrast of 4.5:1 or more on each background, in light and dark.
+
+Colour is never the only cue. Changed words are underlined, a highlighted line has a bar in its
+gutter (the current line a wider one), and a message has a bar in its severity's colour:
+`code-marker-error`, `code-marker-warning` or `code-marker-info`, which also borders a
+hidden-character marker. Those bars and the focus rings and outlines (in `foreground`) have a
+contrast of 3:1 or more on every code and diff background, in light and dark.
 
 ## Develop
 
