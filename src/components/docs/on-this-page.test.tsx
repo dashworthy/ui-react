@@ -3,8 +3,9 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { iconsBelow, outlinesBelow, textBelow } from '../../lib/docs/colour-check';
 import { resetStored } from '../../lib/docs/stored';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import { OnThisPage } from './on-this-page';
 import type { TocEntry } from './on-this-page';
 import { progressKey, StepHeading, TutorialProvider, useProgress } from './tutorial';
@@ -298,17 +299,45 @@ describe('the tutorial rail', () => {
         expect(within(rail()).getByRole('link', { name: '2. Write the workers' })).toBe(entry('2-write-the-workers'));
     });
 
-    it('keeps text at 4.5:1, icons at 3:1 and one solid accent focus outline, on the page, the surface and white', () => {
+    it('keeps text at 4.5:1 and icons at 3:1, on the page, the surface and white, before and after a step is marked', () => {
         headings({ 'install-loom': -400, '1-write-the-flow': 80 });
         render(<Tutorial />);
 
-        const check = () => [...textBelow(rail()), ...iconsBelow(rail()), ...outlinesBelow(rail())];
+        const check = () => {
+            // A step's circle: its number, or once the step is done a check, on the circle's own fill.
+            const circles = [...rail().querySelectorAll<HTMLElement>('a > span[aria-hidden="true"]')];
+            const onFill = (circle: HTMLElement): ContrastPair => [
+                `step ${circle.closest('a')!.getAttribute('aria-label')} mark`,
+                docsColor(circle.className, 'text'),
+                [docsColor(circle.className, 'bg')],
+            ];
+
+            return [
+                ...below(4.5, [
+                    ['title', docsColor(within(rail()).getByText('On this page').className, 'text')],
+                    ['bar label', docsColor(within(rail()).getByText(/steps done/).className, 'text')],
+                    ...within(rail())
+                        .getAllByRole('link')
+                        .map((link): ContrastPair => [`link "${link.textContent}"`, docsColor(link.className, 'text')]),
+                    ...circles.filter((circle) => !circle.querySelector('svg')).map(onFill),
+                ]),
+                ...below(3, circles.filter((circle) => circle.querySelector('svg')).map(onFill)),
+            ];
+        };
 
         expect(check()).toEqual([]);
 
         act(() => screen.getByRole('button', { name: 'Mark as done, step 1' }).click());
 
+        expect(entry('1-write-the-flow').querySelector('svg')).not.toBeNull();
         expect(check()).toEqual([]);
+    });
+
+    it('draws the docs focus, FOCUS.ring, on each link', () => {
+        render(<Tutorial />);
+
+        expect(within(rail()).getAllByRole('link').length).toBeGreaterThan(0);
+        expect(focusRingFaults(rail())).toEqual([]);
     });
 
     it('shows no button and no bar outside a tutorial', () => {
