@@ -1197,6 +1197,8 @@ describe('RunLanes answers, guarded', () => {
 
         const { rerender } = render(<RunLanes lanes={lanes} now={T0 + MINUTE} windowMs={15 * MINUTE} onAnswer={onAnswer} />);
 
+        // The view checks its guards after its commits while the pointer is over it (#26's useSettleLayout).
+        fireEvent.pointerOver(decisionOf('g'));
         clockAt(2_000);
         drift = 1.3;
         rerender(<RunLanes lanes={lanes} now={T0 + MINUTE + SECOND} windowMs={15 * MINUTE} onAnswer={onAnswer} />);

@@ -47,10 +47,14 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  container,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content>) {
+}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  /** Where the dialog is drawn, such as the shadow root its trigger is in; the page's body by default. */
+  container?: React.ComponentProps<typeof DialogPrimitive.Portal>["container"]
+}) {
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal data-slot="dialog-portal" container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

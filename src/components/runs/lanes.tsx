@@ -24,8 +24,7 @@ import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/
 import { spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
-import { SettleLayoutContext, useSettledClick } from '../../lib/runs/settled-click';
-import type { SettleLayout } from '../../lib/runs/settled-click';
+import { SettleLayoutContext, useSettleLayout, useSettledClick } from '../../lib/runs/settled-click';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
@@ -956,7 +955,8 @@ export function RunLanes({
      | until the host passes a new error, the gate moves on, or another run
      | comes.
      */
-    const answers = useActionLatch<RunAnswer>(answerError, runId);
+    const answerSaid = dataText(answerError) || null;
+    const answers = useActionLatch<RunAnswer>(answerSaid, runId);
     const { turnOf, note } = useTurns(byId, runId);
     const latestAnswer = useRef(onAnswer);
 
@@ -1021,55 +1021,14 @@ export function RunLanes({
     const scroller = useRef<HTMLDivElement>(null);
 
     /*
-     | Where the decisions' guards measure from, and what tells them the
-     | layout may have moved: each commit here (a live window slides a
-     | decision with its block), a change of size, and a scroll along the
-     | lanes. They measure from the lanes' own box, so a decision that moves
-     | up into an answered one's place, or drifts, waits again, while a
-     | scroll of the page moves nothing.
+     | The decisions' guards measure from the viewport, after each commit
+     | here while the pointer is over the lanes, and take each place afresh
+     | on a scroll and as the pointer comes in (see #26's
+     | `useSettleLayout`). So a decision that moves up into an answered
+     | gate's place, or one drawn under a resting pointer, waits again, and
+     | a scroll does not.
      */
-    const [layout] = useState(() => {
-        const checks = new Set<() => void>();
-        const value: SettleLayout = {
-            watch: (check) => {
-                checks.add(check);
-
-                return () => {
-                    checks.delete(check);
-                };
-            },
-            origin: () => frame.current,
-        };
-
-        return { value, run: () => checks.forEach((check) => check()) };
-    });
-
-    useLayoutEffect(() => layout.run());
-    useEffect(() => {
-        const along = scroller.current;
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
-        let pending = 0;
-        const onScroll = () => {
-            if (pending === 0) {
-                pending = requestAnimationFrame(() => {
-                    pending = 0;
-                    layout.run();
-                });
-            }
-        };
-
-        if (frame.current !== null) {
-            observer?.observe(frame.current);
-        }
-
-        along?.addEventListener('scroll', onScroll, { passive: true });
-
-        return () => {
-            observer?.disconnect();
-            along?.removeEventListener('scroll', onScroll);
-            cancelAnimationFrame(pending);
-        };
-    }, [layout]);
+    const settle = useSettleLayout(frame);
     const body = useRef<HTMLDivElement>(null);
     const overlay = useRef<HTMLDivElement>(null);
     const tracks = useRef(new Map<string, HTMLElement>());
@@ -1252,11 +1211,17 @@ export function RunLanes({
             .filter((placed) => placed.entry.block.status === 'needs-person' && (plainText(placed.entry.block.reason) !== '' || onAnswer !== undefined))
             .map((placed) => placed.entry.key),
     );
-    const answerUnplaced = answerError && (answerFailure === null || !decidedKeys.has(answerFailure.key)) ? answerError : null;
+    const answerUnplaced = answerSaid && (answerFailure === null || !decidedKeys.has(answerFailure.key)) ? answerSaid : null;
 
     return (
-        <SettleLayoutContext.Provider value={layout.value}>
-        <div ref={frame} data-slot="run-lanes" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
+        <SettleLayoutContext.Provider value={settle.layout}>
+        <div
+            ref={frame}
+            data-slot="run-lanes"
+            className={cn('@container flex min-w-0 flex-col gap-3', className)}
+            onPointerEnter={settle.onPointerEnter}
+            onPointerLeave={settle.onPointerLeave}
+        >
             <Summary lanes={lanes} />
             {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
             <div ref={scroller} data-slot="run-lanes-scroller" className="overflow-x-auto pb-2">

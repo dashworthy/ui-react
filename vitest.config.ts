@@ -11,6 +11,7 @@ export default defineConfig({
       '@dashworthy/ui-react/headless': resolve(__dirname, 'src/headless.ts'),
       '@dashworthy/ui-react/versions': resolve(__dirname, 'src/versions.ts'),
       '@dashworthy/ui-react/docs': resolve(__dirname, 'src/docs.ts'),
+      '@dashworthy/ui-react/problems': resolve(__dirname, 'src/problems.ts'),
       '@dashworthy/ui-react/run-tree': resolve(__dirname, 'src/run-tree.ts'),
       '@dashworthy/ui-react/lanes': resolve(__dirname, 'src/lanes.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
