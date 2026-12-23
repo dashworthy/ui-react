@@ -218,6 +218,9 @@ const LABELS = [
     'Expand Verify', // timeline.test.tsx: the button that opens the rows of a group named Verify
     'New York', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
     'Lord Howe', // timeline-scale.test.ts: a time zone's city, in a note on its clocks
+    // The crew's labels, each the crew's own word and a sample member's name
+    'Retry Chart', // crew.test.tsx: the Retry button of a member named Chart
+    'Retrying Chart', // crew.test.tsx: that button while its retry waits
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
