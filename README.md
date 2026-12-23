@@ -297,6 +297,10 @@ text has them, and Copy still copies the real text.
 - A run of one character is one marker with a count, such as ⟨U+200B ×40⟩. A run of tag
   characters shows what it spells. A line shows at most 20 markers, then one that counts the rest.
 - A lone CR breaks the line, as YAML reads it, and is marked at the end of the line it ends.
+- A run of 40 or more spaces inside a line (after a character that is not a space, and before one)
+  is drawn as one marker, such as ⟨300 spaces⟩, so the text after it stays in view, in `CodeView`
+  and in both diff layouts. It always gets its own marker, even past a line's 20, and it does not set
+  off the warning. Indentation and trailing spaces are drawn as they are.
 - A variation selector inside an emoji, and a zero width joiner between two emoji (as in a family
   emoji), is left as it is and does not set off the warning: there it has a visible job. So is a
   zero width joiner or non-joiner between two letters of one script that joins or forms conjuncts
