@@ -320,7 +320,7 @@ It takes a `RunSequence`: `participants` and `messages`.
 | `SequenceParticipant` | |
 | --- | --- |
 | `id`, `name` | |
-| `kind` | `person`, `worker` (a stage, an agent), `tool` (a command) or `external` (another run). Each has its own icon. |
+| `kind` | `person`, `worker` (a stage, an agent), `tool` (a command) or `external` (another run). Each has its own icon. A kind this library does not know is drawn with a neutral icon and its own name. |
 | `caption` | A word or two under the name. |
 | `description` | Given on hover and to a screen reader. |
 
@@ -342,8 +342,8 @@ It takes a `RunSequence`: `participants` and `messages`.
 | `selectedId` | The selected message's id, when the app holds the selection (`null` for none). Marked with or without `onSelect`. |
 | `onAnswer` | Shows Approve and Reject on a message waiting on a person. |
 | `onSteer` | Shows Stop on a live message, and Retry on a failed or stopped one. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
-| `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
+| `timeZone` | The zone the time of day on hover is given in; pass the adapter's `timezone`. A moment with no offset is read as UTC whatever it is. |
 | `label` | The diagram's accessible name; `Sequence` by default. |
 
 - **Participants left out.** A message that names an id no participant has still gets its two
@@ -352,9 +352,22 @@ It takes a `RunSequence`: `participants` and `messages`.
   check-links, call: npm run links. 2:07:51 PM, 6m 38s in. Failed: exit code 1. In parallel: Verify
   branches." The arrows, lifelines and frames are hidden from it. A legend under the diagram keys
   the lines for a sighted reader.
+- **Statuses and kinds it does not know.** A message's status this library does not know is drawn
+  plainly, as the run tree draws one, with a muted line; a frame's kind it does not know is named
+  by its own name, cut at 40 characters.
+- **Text from the data.** Participants' names, captions and descriptions, messages' labels and
+  details and frames' labels are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a
+  right-to-left override in one does not reorder the words after it, and the bidirectional controls
+  are left out of tooltips, labels and what a screen reader hears.
+- **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a live
+  message shows no length, and without `timeZone` the times of day are written in UTC, until the
+  page has hydrated; then the browser fills them in, on the viewer's clock and in the viewer's zone.
 - **Keyboard.** Without `onSelect`, Tab reaches the diagram, and the arrow keys scroll it. With
   `onSelect`, the rows are a list box and one Tab stop: Down and Up move through the rows, Home and
-  End go to the first and last, Enter or Space selects, and Tab goes on to the rows' buttons.
+  End go to the first and last, Enter or Space selects, and Tab goes on to the rows' buttons. A
+  focused row, or the diagram, has an outline of its own, apart from the selected row's background.
+- **Colour.** A running message's line is drawn in `--info-line`, which stands 3:1 or more against
+  the background in both themes, and pulses no fainter than that.
 
 To map a run: a transition is a call from one stage to the next, labelled with its route; a
 command run is a call to its command, answered by a reply with its result; a gate is a
