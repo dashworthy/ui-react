@@ -50,6 +50,7 @@ describe('the docs entry', () => {
                 'sidebarKey',
                 'useOpenGroups',
                 'DocsSearch',
+                'VersionSelect',
             ].sort(),
         );
     });

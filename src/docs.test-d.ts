@@ -12,6 +12,7 @@ import type {
     DocsSearchPage,
     DocsSearchProps,
     DocsSidebarProps,
+    DocsVersion,
     FieldTableNested,
     FieldTableProps,
     FieldTableRow,
@@ -31,6 +32,7 @@ import type {
     TokenColour,
     TutorialIntroProps,
     TutorialProviderProps,
+    VersionSelectProps,
 } from './docs';
 
 // tsc (npm run typecheck) fails here if the docs entry stops exporting one of its public types.
@@ -67,4 +69,6 @@ export type DocsPublicTypes = [
     OpenGroups,
     DocsSearchProps,
     DocsSearchPage,
+    DocsVersion,
+    VersionSelectProps,
 ];
