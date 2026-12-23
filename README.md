@@ -186,8 +186,8 @@ operator reference.
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
 one app's. `./run-tree` is the first; `./branch-graph`, `./crew`, `./fleet`, `./handoff`,
-`./lanes`, `./inbox`, `./sequence`, `./time-split` and the `./timeline` Gantt follow, each its own
-entry taking the same shapes. A view shows only what its data holds, and shows answer and steering
+`./lanes`, `./inbox`, `./run-timeline`, `./sequence`, `./time-split` and the `./timeline` Gantt
+follow, each its own entry taking the same shapes. A view shows only what its data holds, and shows answer and steering
 buttons only when the app passes their callbacks.
 
 ### The shared shape
@@ -320,6 +320,93 @@ A dependency wait on another run is `waiting`, a branch cancelled because anothe
 `stopped`, and a loop-back's second visit of a stage is a new node with `visit: 2`. Leave out
 `cost`, `tokens` and `context` if your runs do not record them. Map again whenever the run
 changes and pass the new tree; the tree keeps what is folded and selected by id.
+
+### Run timeline
+
+```tsx
+import { RunTimeline } from '@dashworthy/ui-react/run-timeline';
+
+<RunTimeline run={run} timeZone={adapter.timezone} onSelect={(step) => openLogs(step.id)} />;
+```
+
+The run tree shows how a run is built, and the `./timeline` Gantt shows its steps on a time axis.
+The run timeline tells it as a story: an ordered list of its steps, from top to bottom in the
+order they started. Each step has a status marker on a rail, and shows its name, its status in
+words, who ran it, when it started (how long ago, and the time of day in the zone), how long it
+took, the handoff it was given, and what it came to or why it failed.
+
+It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` that can also hold:
+
+| Field | Type | |
+| --- | --- | --- |
+| `by` | `RunActor?` | Who ran it: a `name`, a `kind` (`person`, `worker`, `tool` or `external`, as in `./sequence`) and a `caption`, such as a worker's agent or model. |
+| `gate` | `RunGate?` | The gate it stops at: its `question` and, once it is answered, the `answer` (`approve` or `reject`), who answered (`by`), when (`at`) and why (`reason`). |
+| `attempt`, `maxAttempts` | `number?` | Which attempt this is, and how many it may take, for "Attempt 2 of 3". |
+| `earlierAttempts` | `RunTimelineStep[]?` | The attempts before this one, oldest first, each with an id of its own. Keep the step's own id from one attempt to the next. |
+
+| Prop | |
+| --- | --- |
+| `run` | The root step; its children are the steps. Null while it loads. |
+| `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable. |
+| `selectedId` | The selected step's id, when the app holds the selection (`null` for none). Without it, the timeline remembers the last step selected. |
+| `onAnswer` | Shows Approve and Reject on a gate that waits. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock. |
+| `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
+| `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
+| `loading` | With no run yet, the steps' place holds a skeleton. |
+| `error`, `onReload` | Why the run could not be loaded, in an alert in place of the steps, or over them when there is a run. With `onReload`, the alert has a Try again button. |
+| `label` | The list's accessible name; the run's name by default. |
+
+- **Rail.** The connector under a step is solid where the run has gone on past it and dashed where
+  it has not yet. Steps not started yet are muted. A run that has ended has an end marker with
+  its status and when it ended.
+- **Clock.** A live step's time ticks each second, and only the times draw again on a tick. When
+  nothing is live, how long ago each step started moves on each half minute.
+- **Gates.** A gate that waits is in an amber box that says "Waiting for an answer", with its
+  question and, with `onAnswer`, Approve and Reject. An answered gate shows Approved or Rejected,
+  who answered, when, and their reason. A `needs-person` step with no `gate` shows its `reason`
+  as the question.
+- **Retries.** A step on a second or later attempt says "Attempt 2 of 3", and a button under it
+  opens its earlier attempts, each with why it failed.
+- **Sub-steps.** A group's stages, a parallel stage's branches and a child run's steps are behind
+  a button that counts them. A branch with something running, waiting, needing a person or failed
+  opens by itself once; if the reader closes it, it stays closed.
+- **Live updates.** Map again whenever the run changes and pass the new run. The timeline keeps
+  what is open and selected by id, and does not scroll: new steps go on at the end. A screen
+  reader hears each change of status, politely, but never a clock tick and nothing on the first
+  load.
+- **Motion.** The spinner of a running step and the fade-in of a new step play only when the
+  viewer has not asked for reduced motion. The loading skeleton does not pulse then either.
+- **Keyboard.** Tab goes through each step's name and buttons in reading order. On a name, Down
+  and Up go to the next and previous step's name, Home and End to the first and last, and Enter
+  or Space selects. When an answer, Stop or Retry moves a step on, so the button pressed goes,
+  focus goes back to the step.
+
+For a gate, an attempt and who ran a step, add to the tree that [Mapping your runs](#mapping-your-runs)
+builds:
+
+```ts
+import type { RunTimelineStep } from '@dashworthy/ui-react/run-timeline';
+
+const steps: RunTimelineStep[] = [
+  // The third attempt of a stage, run by a worker, with the two that failed before it.
+  { id: 'test/1', name: 'Test', caption: 'stage', status: 'running', attempt: 3, maxAttempts: 3,
+    by: { name: 'tester', kind: 'worker', caption: 'Claude Code' },
+    start: '2026-12-22T14:04:00Z',
+    earlierAttempts: [
+      { id: 'test/1#1', name: 'Test', status: 'failed', attempt: 1, reason: '2 tests failed.',
+        start: '2026-12-22T14:02:00Z', end: '2026-12-22T14:03:00Z' },
+      { id: 'test/1#2', name: 'Test', status: 'failed', attempt: 2, reason: '1 test failed.',
+        start: '2026-12-22T14:03:00Z', end: '2026-12-22T14:04:00Z' },
+    ] },
+  // A gate, answered.
+  { id: 'sign-off/1', name: 'Sign-off', caption: 'gate', status: 'done',
+    start: '2026-12-22T14:06:00Z', end: '2026-12-22T14:09:00Z',
+    gate: { question: 'Publish the release notes for 4.2?', answer: 'approve', by: 'Dana Reyes',
+      at: '2026-12-22T14:09:00Z', reason: 'Checked the links myself.' } },
+];
+```
 
 ## Develop
 
