@@ -21,8 +21,9 @@ const user = () => userEvent.setup({ delay: null });
 
 /*
  | jsdom computes no `display` for a span, so dom-accessibility-api puts a space at the edge of each
- | element in a name: between a field's isolated span and its colon, `To : …`. A browser draws spans
- | inline and adds none, so a name is matched with that one space taken out.
+ | element in a name: between a field's isolated span and its colon, `To : …`, and between a label
+ | and the colon after it, `Stage review : …`. A browser draws spans inline and adds none, so a name
+ | is matched with that one space taken out.
  */
 const named = (expected: string) => (name: string) => name.replace(/ :/g, ':') === expected;
 
@@ -187,7 +188,7 @@ describe('ProblemsList', () => {
         expect(screen.getByRole('list', { name: 'Node Start' })).toBeInTheDocument();
         expect(screen.getByRole('list', { name: 'Edge Start → End' })).toBeInTheDocument();
 
-        await user().click(screen.getByRole('button', { name: 'Error Edge Start → End: Edge points nowhere.' }));
+        await user().click(screen.getByRole('button', { name: named('Error Edge Start → End: Edge points nowhere.') }));
 
         expect(onSelect).toHaveBeenCalledWith(edge, nowhere);
     });
@@ -218,7 +219,7 @@ describe('ProblemsList', () => {
         expect(screen.getByRole('list', { name: 'Stage alpha' })).toBeInTheDocument();
         expect(screen.getByRole('list', { name: 'Stage beta' })).toBeInTheDocument();
 
-        await user().click(screen.getByRole('button', { name: 'Warning Stage beta: About beta.' }));
+        await user().click(screen.getByRole('button', { name: named('Warning Stage beta: About beta.') }));
 
         expect(onSelect).toHaveBeenCalledWith(beta, expect.objectContaining({ message: 'About beta.' }));
     });
@@ -227,7 +228,7 @@ describe('ProblemsList', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'No label.', target: { id: 't', kind: 'Stage' } as unknown as ProblemTarget }]} onSelect={vi.fn()} />);
 
         expect(screen.getByRole('list', { name: 'Stage' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Error Stage: No label.' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: named('Error Stage: No label.') })).toBeInTheDocument();
         expect(document.body.textContent).not.toMatch(/undefined/);
     });
 
@@ -244,7 +245,39 @@ describe('ProblemsList', () => {
         render(<ProblemsList problems={[{ severity: 'error', message: 'The name is required.', target: name }]} onSelect={vi.fn()} />);
 
         expect(screen.getByRole('list', { name: 'Name' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Error Name: The name is required.' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: named('Error Name: The name is required.') })).toBeInTheDocument();
+    });
+
+    describe('naming a problem’s button', () => {
+        it('names it from the label drawn above it, with no hidden copy of the label in each button', () => {
+            const target: ProblemTarget = { id: 's', kind: 'Stage', label: 'x'.repeat(400) };
+            const rows: Problem[] = Array.from({ length: 500 }, (_, index) => ({ severity: 'error', message: `m${index}`, target, ...(index === 7 && { line: 3 }) }));
+            const { container } = render(<ProblemsList problems={rows} onSelect={vi.fn()} />);
+            const button = screen.getByText('m7').closest('button')!;
+            const label = screen.getByText('x'.repeat(400)).closest('p')!;
+
+            expect(button).toHaveAccessibleName(/^Error Stage x{400} ?: m7 line 3$/);
+            expect(button.getAttribute('aria-labelledby')!.split(' ')).toContain(label.id);
+            expect(container.querySelector('button .sr-only')).toBeNull();
+            expect(container.textContent!.length).toBeLessThan(400 + 500 * 40);
+        });
+
+        it('keeps the name of a button whose problem has a field, and of one whose target has no kind or no label', () => {
+            render(
+                <ProblemsList
+                    problems={[
+                        problems[0],
+                        { severity: 'error', message: 'The name is required.', target: name },
+                        { severity: 'warning', message: 'No label.', target: { id: 't', kind: 'Stage' } as unknown as ProblemTarget },
+                    ]}
+                    onSelect={vi.fn()}
+                />,
+            );
+
+            expect(screen.getByText('No stage is named ship.').closest('button')).toHaveAccessibleName(/^Error Route review → ship ?: To ?: No stage is named ship\.$/);
+            expect(screen.getByText('The name is required.').closest('button')).toHaveAccessibleName(/^Error Name ?: The name is required\.$/);
+            expect(screen.getByText('No label.').closest('button')).toHaveAccessibleName(/^Warning Stage ?: No label\.$/);
+        });
     });
 
     describe('after an update', () => {
@@ -422,7 +455,7 @@ describe('ProblemsList', () => {
             );
 
             expect(screen.getByRole('list', { name: 'Stage⟨U+202E⟩ review' })).toBeInTheDocument();
-            expect(screen.getByRole('button', { name: 'Error Stage⟨U+202E⟩ review: m' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: named('Error Stage⟨U+202E⟩ review: m') })).toBeInTheDocument();
             isolated(screen.getByText('review'));
             expect(container.textContent).not.toMatch(hidden);
         });

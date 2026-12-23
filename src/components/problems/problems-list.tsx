@@ -68,9 +68,6 @@ function firstRows(groups: readonly ProblemGroup[], limit: number): (ProblemGrou
 /** A piece of a problem's data, when it is text; problems that arrive as JSON are not checked by the types. */
 const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
-/** The target's kind and label, those that are text, as a screen reader names its problems: `Stage review`. */
-const targetName = (target: ProblemTarget) => markHiddenCharacters([text(target.kind), text(target.label)].filter(Boolean).join(' '));
-
 /**
  * A piece of the host's data: isolated, so its direction cannot reorder the text beside it, and with
  * its bidi controls and zero-width characters shown as marks. A span with `dir="auto"` and
@@ -237,26 +234,34 @@ function ProblemGroupItem({
     onSelect?: ProblemsListProps['onSelect'];
 }) {
     const labelId = useId();
+    const kind = target && text(target.kind);
+    const label = target && text(target.label);
+    // The list is named by the kind and label alone; the colon after them is only for its buttons.
+    const listLabel = target ? [kind && `${labelId}-kind`, label && `${labelId}-name`].filter(Boolean).join(' ') || undefined : labelId;
 
     return (
         <li className="px-3 py-2">
             <p id={labelId} className="mb-1 min-w-0 break-words text-xs font-medium text-muted-foreground">
                 {target ? (
                     <>
-                        {text(target.kind) && (
-                            <span className="uppercase tracking-wide">
-                                <Data>{text(target.kind)!}</Data>{' '}
+                        {kind && (
+                            <span id={`${labelId}-kind`} className="uppercase tracking-wide">
+                                <Data>{kind}</Data>
                             </span>
                         )}
-                        <span className="text-foreground">
-                            <Data>{text(target.label) ?? ''}</Data>
-                        </span>
+                        {kind && label && ' '}
+                        {label && (
+                            <span id={`${labelId}-name`} className="text-foreground">
+                                <Data>{label}</Data>
+                            </span>
+                        )}
+                        {(kind || label) && <span className="sr-only">:</span>}
                     </>
                 ) : (
                     wholeLabel
                 )}
             </p>
-            <ul aria-labelledby={labelId} className="space-y-1">
+            <ul aria-labelledby={listLabel} className="space-y-1">
                 {problems.map((problem, index) => (
                     // The place first, so a host's id can neither equal another row's key nor repeat
                     // one; the rows hold no state of their own.
@@ -267,12 +272,17 @@ function ProblemGroupItem({
                         className={first + index === focusRow ? cn('rounded-md', FOCUS) : undefined}
                     >
                         {target && onSelect ? (
+                            // Named from the text drawn for it, the group's label among it, so no copy of
+                            // the label is drawn in each button: `Error Stage review: To: No stage is named ship.`
                             <button
                                 type="button"
                                 onClick={() => onSelect(target, problem)}
+                                aria-labelledby={[`${labelId}-${index}-severity`, labelId, `${labelId}-${index}-text`, lineOf(problem) !== undefined && `${labelId}-${index}-line`]
+                                    .filter(Boolean)
+                                    .join(' ')}
                                 className={cn('group w-full rounded-md px-1.5 py-1 text-start hover:bg-accent', FOCUS)}
                             >
-                                <ProblemText problem={problem} where={targetName(target)} />
+                                <ProblemText problem={problem} id={`${labelId}-${index}`} />
                             </button>
                         ) : (
                             <div className="px-1.5 py-1">
@@ -286,8 +296,8 @@ function ProblemGroupItem({
     );
 }
 
-/** A problem's severity in words, its field and message, and its line; `where` names its element to a screen reader. */
-function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
+/** A problem's severity in words, its field and message, and its line; with `id`, each part has an id that starts with it, for a button's name. */
+function ProblemText({ problem, id }: { problem: Problem; id?: string }) {
     const { word, Icon, variant } = SEVERITY[severityOf(problem)];
     const field = text(problem.field);
     const message = text(problem.message);
@@ -296,12 +306,11 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
     return (
         // Two columns, so a long message wraps beside its badge rather than under it.
         <span className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-0.5">
-            <Badge variant={variant}>
+            <Badge variant={variant} id={id && `${id}-severity`}>
                 <Icon aria-hidden="true" />
                 {word}
             </Badge>
-            {where && <span className="sr-only"> {where}: </span>}
-            <span className="min-w-0 break-words">
+            <span id={id && `${id}-text`} className="min-w-0 break-words">
                 {field && (
                     <span className="font-medium">
                         <Data>{field}</Data>
@@ -312,7 +321,9 @@ function ProblemText({ problem, where }: { problem: Problem; where?: string }) {
             </span>
             {line !== undefined && (
                 // The muted colour is 4.34:1 on the hover's accent in light, so a hovered problem's line takes the accent's own foreground.
-                <span className="col-start-2 text-xs text-muted-foreground group-hover:text-accent-foreground">line {line}</span>
+                <span id={id && `${id}-line`} className="col-start-2 text-xs text-muted-foreground group-hover:text-accent-foreground">
+                    line {line}
+                </span>
             )}
         </span>
     );
