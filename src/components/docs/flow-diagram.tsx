@@ -580,6 +580,194 @@ function placeLabel(
           };
 }
 
+/** A route label's height, in px: one line of 10.5px mono at the page's leading. */
+const LABEL_H = 16;
+/**
+ * The clear space round a route label, in px: from the stages, group
+ * borders and names, arrowheads, other routes and other labels, so that it
+ * reads as its own route's and is not taken for part of what it is near.
+ */
+const CLEAR = 6;
+/** How far beside its line a label sits, when not on it: clear of the line's arrowhead, 3px each side. */
+const BESIDE = CLEAR + 3;
+
+type Point = { x: number; y: number };
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/** How far apart two boxes are, in px: below 0 where they overlap. */
+function apart(a: Box, b: Box): number {
+    return Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
+}
+
+/** The box two points span: a line's, when they share an x or a y. */
+function spanOf(p: Point, q: Point): Box {
+    return {
+        left: Math.min(p.x, q.x),
+        right: Math.max(p.x, q.x),
+        top: Math.min(p.y, q.y),
+        bottom: Math.max(p.y, q.y),
+    };
+}
+
+/**
+ * What route labels keep clear of: each stage, each group's border and
+ * name, each arrowhead; and each route's line, by route, as a label sits
+ * on its own.
+ */
+function labelObstacles(laid: Layout, routes: Point[][]) {
+    const fixed: Box[] = [];
+
+    for (const n of laid.placed.values()) {
+        if (!laid.parallels.has(n.id)) {
+            fixed.push(spanOf({ x: n.x - n.w / 2, y: n.y - n.h / 2 }, { x: n.x + n.w / 2, y: n.y + n.h / 2 }));
+        }
+    }
+
+    for (const g of laid.groupRows) {
+        const { left, right, top, bottom } = groupBox(g.members.map((m) => laid.placed.get(m)!));
+        const name = (g.parallel ? `${g.name} parallel` : g.name).length * 6.3;
+
+        fixed.push(
+            { left, right: left, top, bottom },
+            { left: right, right, top, bottom },
+            { left, right, top, bottom: top },
+            { left, right, top: bottom, bottom },
+            // Its name, 8px in from its border and 6px down.
+            { left: left + 9, right: left + 9 + name, top: top + 7, bottom: top + 7 + LABEL_H },
+        );
+    }
+
+    for (const route of routes) {
+        const [from, to] = route.slice(-2) as [Point, Point];
+        const dx = Math.sign(to.x - from.x);
+        const dy = Math.sign(to.y - from.y);
+        const across = { x: 3 * Math.abs(dy), y: 3 * Math.abs(dx) };
+
+        // An arrowhead: 6px long, its tip 0.75px past its line's end, 6px across.
+        fixed.push(
+            spanOf(
+                { x: to.x - 5.25 * dx - across.x, y: to.y - 5.25 * dy - across.y },
+                { x: to.x + 0.75 * dx + across.x, y: to.y + 0.75 * dy + across.y },
+            ),
+        );
+    }
+
+    return { fixed, lines: routes.map((route) => route.slice(1).map((p, k) => spanOf(route[k]!, p))) };
+}
+
+/**
+ * Where each route's label goes, so that it keeps CLEAR round it. A route
+ * down is labelled on its last line down, clear of its arrowhead, or else
+ * beside it; a loop or a long route at the side beside its line on the
+ * outside, or else on it, or else on the inside. Each tries the middle of
+ * its line first, then a pixel at a time out from it; failing all, it takes
+ * the clearest place, and in a figure too narrow for any, it wraps (see
+ * placeLabel). Labels are placed in an order their drawing sets, routes
+ * down first, so that the spec's order of lines does not move them.
+ */
+function labelPlaces(
+    spec: FlowSpec,
+    laid: Layout,
+    paths: string[],
+    room: { left: number; right: number },
+): (CSSProperties | null)[] {
+    const routes = paths.map(pathPoints);
+    const { fixed, lines } = labelObstacles(laid, routes);
+    const labelled: Box[] = [];
+    const places: (CSSProperties | null)[] = spec.edges.map(() => null);
+    // A route that goes out sideways first, a loop or a long route, runs down or up its second line.
+    const sideways = (route: Point[]) => route[1]!.y === route[0]!.y;
+    const order = spec.edges
+        .flatMap((edge, n) => (edge.label ? [n] : []))
+        .sort((p, q) => {
+            const [a, b] = [routes[p]!, routes[q]!];
+
+            return (
+                Number(sideways(a)) - Number(sideways(b)) ||
+                a[0]!.y - b[0]!.y ||
+                a[0]!.x - b[0]!.x ||
+                a.at(-1)!.y - b.at(-1)!.y ||
+                a.at(-1)!.x - b.at(-1)!.x ||
+                spec.edges[p]!.label!.localeCompare(spec.edges[q]!.label!) ||
+                p - q
+            );
+        });
+
+    for (const n of order) {
+        const edge = spec.edges[n]!;
+        const route = routes[n]!;
+        const width = labelWidth(edge.label!);
+        const side = sideways(route);
+        const k = side ? 1 : route.length - 2;
+        const [from, to] = [route[k]!, route[k + 1]!];
+        const x = from.x;
+        // A route's last line ends in its arrowhead, 5.25px back from its end.
+        const end = k + 1 === route.length - 1 ? to.y - 5.25 * Math.sign(to.y - from.y) : to.y;
+        const [high, low] = [Math.min(from.y, end), Math.max(from.y, end)];
+        const middle = (high + low) / 2;
+        const reach = Math.max(0, Math.floor((low - high - LABEL_H) / 2));
+        const outward = side && route[1]!.x < route[0]!.x ? 'left' : 'right';
+        const modes: ('on' | 'left' | 'right')[] = side
+            ? [outward, 'on', outward === 'right' ? 'left' : 'right']
+            : ['on', 'right', 'left'];
+        const near = [...fixed, ...lines.flatMap((line, m) => (m === n ? [] : line)), ...labelled];
+        let best: { box: Box; style: CSSProperties; gap: number } | undefined;
+
+        search: for (const mode of modes) {
+            const left = mode === 'on' ? x - width / 2 : mode === 'right' ? x + BESIDE : x - BESIDE - width;
+            const area = { left, right: left + width, top: middle - reach - LABEL_H / 2, bottom: middle + reach + LABEL_H / 2 };
+
+            if (area.left < room.left || area.right > room.right) {
+                continue;
+            }
+
+            const close = near.filter((box) => apart(area, box) < CLEAR);
+
+            // The middle first, then a pixel at a time up and down from it.
+            for (let step = 0; step <= 2 * reach; step += 1) {
+                const top = middle + (step % 2 === 0 ? step / 2 : -(step + 1) / 2) - LABEL_H / 2;
+                const box = { left, right: left + width, top, bottom: top + LABEL_H };
+                const gap = Math.min(Infinity, ...close.map((other) => apart(box, other)));
+                const style: CSSProperties =
+                    mode === 'on'
+                        ? { left: x, top: top + LABEL_H / 2 }
+                        : mode === 'right'
+                          ? { left: x + BESIDE, top: top + LABEL_H / 2, translate: '0 -50%' }
+                          : { left: x - BESIDE, top: top + LABEL_H / 2, translate: '-100% -50%' };
+
+                if (!best || gap > best.gap) {
+                    best = { box, style, gap };
+                }
+
+                if (gap >= CLEAR) {
+                    break search;
+                }
+            }
+        }
+
+        if (best) {
+            labelled.push(best.box);
+            places[n] = best.style;
+        } else {
+            const a = laid.placed.get(edge.from)!;
+            const b = laid.placed.get(edge.to)!;
+
+            places[n] = placeLabel(
+                edge.label!,
+                { left: x, top: middle },
+                side ? outward : null,
+                room,
+                laid.isBack(edge)
+                    ? Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15
+                    : // The gap below the higher end of a long line.
+                      Math.min(a.y, b.y) + 18 + 15,
+            );
+        }
+    }
+
+    return places;
+}
+
 /** What a node is, for a screen reader, by kind: the colour and the mark say it to the eye. */
 const KIND_WORDS = { gate: 'a gate', command: 'a command', agent: 'a stage' } as const;
 
@@ -666,6 +854,7 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
     const laid = useMemo(() => layout(spec), [spec]);
     const plan = useMemo(() => flowSchedule(spec, laid), [spec, laid]);
     const paths = useMemo(() => flowPaths(spec, laid, room.right - 2), [spec, laid, room.right]);
+    const labels = useMemo(() => labelPlaces(spec, laid, paths, room), [spec, laid, paths, room]);
     const { placed, isBack, groupRows, height, width, parallels } = laid;
     const at = (id: string) => placed.get(id)!;
     const shown = (id: string) =>
@@ -772,51 +961,12 @@ function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
                         return null;
                     }
 
-                    const a = at(e.from);
-                    const b = at(e.to);
-                    const path = paths[i]!;
-                    // The gap below the higher end of a long line.
-                    const below = Math.min(a.y, b.y) + 18 + 15;
-                    let style: CSSProperties;
-
-                    if (isBack(e)) {
-                        style = placeLabel(
-                            e.label,
-                            {
-                                left: loopSide(a, b, room.right - 2),
-                                top: (a.y + b.y) / 2,
-                            },
-                            'right',
-                            room,
-                            Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15,
-                        );
-                    } else if (path.startsWith(`M${a.x - a.w / 2} `)) {
-                        style = placeLabel(
-                            e.label,
-                            {
-                                left: Math.min(a.x - a.w / 2, b.x - b.w / 2) - 28,
-                                top: a.y + ROW / 2,
-                            },
-                            'left',
-                            room,
-                            below,
-                        );
-                    } else {
-                        style = placeLabel(
-                            e.label,
-                            { left: b.x, top: b.y - b.h / 2 - 13 },
-                            null,
-                            room,
-                            below,
-                        );
-                    }
-
                     return (
                         <span
                             key={i}
                             className={edgeLabel}
                             style={{
-                                ...style,
+                                ...labels[i],
                                 opacity: progress(
                                     time,
                                     plan.draw[i]!.start + plan.draw[i]!.length - 100,

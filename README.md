@@ -428,8 +428,10 @@ can call `readFlow` (or `flowProblem` for a spec it built) in a test to check ea
 pages.
 
 The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
-lead to it, and a route back to a stage above is a dashed loop at the right. Screen readers read
-the flow as text: each stage with its kind, and each route with its label.
+lead to it, and a route back to a stage above is a dashed loop at the right. A route's label goes
+on its line, or beside a loop's, with 6px clear of stages, group borders, arrowheads and other
+labels; a figure too narrow for that wraps it. Screen readers read the flow as text: each stage
+with its kind, and each route with its label.
 
 ```tsx
 <FlowDiagram

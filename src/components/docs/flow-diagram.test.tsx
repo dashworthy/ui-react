@@ -8,6 +8,7 @@ import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-inte
 import { parseFlow } from '../../lib/docs/flow-spec';
 import { DIAGRAM_LINE, DIAGRAM_LOOP } from './diagram-parts';
 import { FlowCanvas, FlowDiagram } from './flow-diagram';
+import * as stories from './flow-diagram.stories';
 
 const gates = [
     'caption: fig. 1 — the flow on this page',
@@ -340,5 +341,157 @@ describe('FlowDiagram on the server', () => {
         expect(container).toHaveTextContent('plan-ok');
         act(() => root.unmount());
         container.remove();
+    });
+});
+
+/** A box in a flow's canvas, in px, and what it is. */
+type Box = { left: number; top: number; right: number; bottom: number; what: string };
+
+/** How far apart two boxes are, in px: below 0 where they overlap. */
+function apart(a: Box, b: Box): number {
+    return Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
+}
+
+/** A label line's height: 10.5px mono at the page's 1.5 leading. */
+const LABEL_H = 16;
+
+/**
+ * A flow drawn in a figure 600px wide round its 300px canvas, as in the
+ * stories: each route label's box, and the boxes it must keep clear of, so
+ * that it reads as its own and is not taken for part of what it is near.
+ */
+function labelSurroundings(source: string) {
+    const rect = (left: number, right: number) =>
+        ({ left, right, x: left, width: right - left, top: 0, bottom: 800, y: 0, height: 800, toJSON: () => ({}) }) as DOMRect;
+    const measure = vi
+        .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+        .mockImplementation(function (this: HTMLElement) {
+            return this.tagName === 'FIGURE' ? rect(0, 600) : rect(150, 450);
+        });
+    const spec = parseFlow(source)!;
+    const { container, unmount } = render(<FlowDiagram source={source} />);
+    const canvas = container.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    const routeName = (n: number) => `${spec.edges[n]!.from} -> ${spec.edges[n]!.to}`;
+    const others: Box[] = [];
+    const lines: Box[][] = [];
+
+    for (const box of canvas.querySelectorAll<HTMLElement>(':scope > div')) {
+        const left = px(box.style.left);
+        const top = px(box.style.top);
+        const right = left + px(box.style.width);
+        const bottom = top + px(box.style.height);
+        const name = box.firstElementChild?.textContent ?? '';
+
+        if (box.className.includes('bg-white/50')) {
+            others.push(
+                { left, right: left, top, bottom, what: `${name}'s left border` },
+                { left: right, right, top, bottom, what: `${name}'s right border` },
+                { left, right, top, bottom: top, what: `${name}'s top border` },
+                { left, right, top: bottom, bottom, what: `${name}'s bottom border` },
+                { left: left + 9, right: left + 9 + name.length * 6.3, top: top + 7, bottom: top + 7 + LABEL_H, what: `${name}'s name` },
+            );
+        } else {
+            others.push({ left, right, top, bottom, what: `stage ${name}` });
+        }
+    }
+
+    [...canvas.querySelectorAll('svg > path')].forEach((path, n) => {
+        const points = [...(path.getAttribute('d') ?? '').matchAll(/([MHV])(-?[\d.]+)(?: (-?[\d.]+))?/g)].reduce<{ x: number; y: number }[]>(
+            (list, [, command, a, b]) => {
+                const last = list.at(-1) ?? { x: 0, y: 0 };
+
+                return [...list, command === 'M' ? { x: Number(a), y: Number(b) } : command === 'H' ? { x: Number(a), y: last.y } : { x: last.x, y: Number(a) }];
+            },
+            [],
+        );
+        const [from, to] = points.slice(-2) as [{ x: number; y: number }, { x: number; y: number }];
+        const dx = Math.sign(to.x - from.x);
+        const dy = Math.sign(to.y - from.y);
+        // The arrowhead: 6px long, its tip 0.75px past the line's end, 6px across.
+        const ends = [to.x - 5.25 * dx, to.x + 0.75 * dx, to.y - 5.25 * dy, to.y + 0.75 * dy];
+
+        others.push({
+            left: Math.min(ends[0]!, ends[1]!) - (dx === 0 ? 3 : 0),
+            right: Math.max(ends[0]!, ends[1]!) + (dx === 0 ? 3 : 0),
+            top: Math.min(ends[2]!, ends[3]!) - (dy === 0 ? 3 : 0),
+            bottom: Math.max(ends[2]!, ends[3]!) + (dy === 0 ? 3 : 0),
+            what: `the arrowhead of ${routeName(n)}`,
+        });
+        lines[n] = points.slice(1).map((point, k) => ({
+            left: Math.min(point.x, points[k]!.x),
+            right: Math.max(point.x, points[k]!.x),
+            top: Math.min(point.y, points[k]!.y),
+            bottom: Math.max(point.y, points[k]!.y),
+            what: `the line of ${routeName(n)}`,
+        }));
+    });
+
+    const routes = spec.edges.flatMap((edge, n) => (edge.label ? [n] : []));
+    const labels = [...canvas.querySelectorAll<HTMLElement>(':scope > span')].map((span, k) => {
+        const text = span.textContent ?? '';
+        const width = text.length * 6.3 + 8;
+        const [tx = 0, ty = 0] = (span.style.translate || '-50% -50%').split(' ').map((part) => px(part) / 100);
+        const left = px(span.style.left) + tx * width;
+        const top = px(span.style.top) + ty * LABEL_H;
+
+        return {
+            box: { left, top, right: left + width, bottom: top + LABEL_H, what: `the label ${text}` },
+            route: routes[k]!,
+            wraps: span.style.whiteSpace === 'normal',
+        };
+    });
+
+    unmount();
+    measure.mockRestore();
+
+    return { labels, others, lines };
+}
+
+describe('FlowDiagram route labels', () => {
+    const withLabels = Object.entries(stories).flatMap(([name, story]) => {
+        const source = (story as { args?: { source?: string } }).args?.source;
+
+        return source !== undefined && parseFlow(source)?.edges.some((edge) => edge.label) ? [[name, source] as const] : [];
+    });
+
+    it('draws each story with labels', () => {
+        expect(withLabels.map(([name]) => name)).toEqual(
+            expect.arrayContaining(['Loop', 'GateAndLoops', 'Parallel', 'ParallelWithCommands']),
+        );
+    });
+
+    it('keeps 6px clear round each label: of stages, group borders and names, arrowheads, other routes and other labels', () => {
+        const crowded: string[] = [];
+
+        for (const [name, source] of withLabels) {
+            const { labels, others, lines } = labelSurroundings(source);
+
+            for (const label of labels) {
+                const near = [
+                    ...others,
+                    ...lines.flatMap((route, n) => (n === label.route ? [] : route)),
+                    ...labels.filter((other) => other !== label).map((other) => other.box),
+                ];
+
+                if (label.wraps) {
+                    crowded.push(`${name}: ${label.box.what} wraps`);
+                }
+
+                for (const box of near) {
+                    const gap = apart(label.box, box);
+
+                    if (gap < 6) {
+                        crowded.push(`${name}: ${label.box.what} is ${gap.toFixed(1)}px from ${box.what}`);
+                    }
+                }
+
+                if (label.box.left < 4 - 150 || label.box.right > 600 - 4 - 150) {
+                    crowded.push(`${name}: ${label.box.what} leaves the figure`);
+                }
+            }
+        }
+
+        expect(crowded).toEqual([]);
     });
 });
