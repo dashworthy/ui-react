@@ -213,7 +213,8 @@ type RowProps = {
     description: string;
     /** The time into the sequence, and the time of day, or null for a message with no moment. */
     time: { offset: string; clock: string; iso: string } | null;
-    now: number;
+    /** Now, or null while there is none (see `useNow`), when a live message shows no length. */
+    now: number | null;
     selectable: boolean;
     selected: boolean;
     tabStop: boolean;
@@ -330,7 +331,7 @@ function MessageRow({
     const failed = status === 'failed';
     const muted = status === 'stopped' || status === 'not-started';
     const sent = toMs(message.at);
-    const elapsed = sent !== null && isLive(status) ? formatDuration(now - sent) : null;
+    const elapsed = sent !== null && now !== null && isLive(status) ? formatDuration(now - sent) : null;
     const opening = runs.filter((run) => run.firstRow === position - 1).sort((a, b) => a.depth - b.depth);
     const closing = runs.filter((run) => run.lastRow === position - 1).sort((a, b) => a.depth - b.depth);
     const actions = rowActions(status, onAnswer, onSteer);

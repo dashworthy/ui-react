@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { toMs } from './time';
 import { flattenRun, pathBetween } from './tree';
+import type { RunIndex } from './tree';
 import type { RunHandoff, RunNode } from './types';
 
 /** How long a new handoff stays lit. */
 export const HANDOFF_LIGHT_MS = 2_400;
 
-/** What tells one handoff from another: its id, or without one its giver, moment and text. */
+/** What tells one handoff from another: its id, or without one (none, or null) its giver, moment and text. */
 export function handoffKey(handoff: RunHandoff): string {
-    if (handoff.id !== undefined) {
+    if (handoff.id !== undefined && handoff.id !== null) {
         return `id:${handoff.id}`;
     }
 
@@ -45,61 +46,56 @@ export type ConnectorLights = {
  * climb to the parent's card. A handoff from outside the tree, or from no
  * one named, lights the drop into its card alone, and one a node gave
  * itself lights its card alone. Where two arrivals cross the same bus, the
- * later one's stretch is lit.
+ * later one's stretch is lit. It reads the run's index (see `indexRun`):
+ * each id is its first node's, and a parent and a child's place among its
+ * siblings are looked up, never searched for.
  */
-export function lightHandoffs(root: RunNode, receivers: readonly string[]): ConnectorLights {
-    const nodes = new Map<string, RunNode>();
-    const parents = new Map<string, RunNode>();
+export function lightHandoffs(index: RunIndex, receivers: readonly string[]): ConnectorLights {
     const cards = new Set<string>();
     const drops = new Set<string>();
     const stubs = new Set<string>();
     const buses = new Map<string, BusSpan>();
 
-    flattenRun(root).forEach((node) => {
-        nodes.set(node.id, node);
-        node.children?.forEach((child) => parents.set(child.id, node));
-    });
-
     for (const receiver of receivers) {
-        const node = nodes.get(receiver);
+        const entry = index.nodes.get(receiver);
 
-        if (!node) {
+        if (!entry) {
             continue;
         }
 
         cards.add(receiver);
 
-        const giver = node.handoff?.from;
+        const giver = entry.node.handoff?.from;
 
         if (giver === receiver) {
             continue;
         }
 
-        const path = giver ? pathBetween(root, giver, receiver) : null;
+        const path = typeof giver === 'string' ? pathBetween(index, giver, receiver) : null;
 
         if (path === null) {
-            if (parents.has(receiver)) {
+            if (entry.parent !== null) {
                 drops.add(receiver);
             }
 
             continue;
         }
 
-        path.forEach((id, index) => {
-            const isChild = (neighbour: string | undefined) =>
-                neighbour !== undefined && parents.get(neighbour)?.id === id;
-            const before = path[index - 1];
-            const after = path[index + 1];
+        path.forEach((id, step) => {
+            const childOf = (neighbour: string | undefined) => {
+                const child = neighbour === undefined ? undefined : index.nodes.get(neighbour);
 
-            [before, after].filter(isChild).forEach((child) => drops.add(child));
+                return child?.parent === id ? child : undefined;
+            };
+            const [before, after] = [childOf(path[step - 1]), childOf(path[step + 1])];
 
-            if (!isChild(before) && !isChild(after)) {
+            [before, after].forEach((child) => child && drops.add(child.node.id));
+
+            if (!before && !after) {
                 return;
             }
 
-            const point = (neighbour: string | undefined): BusPoint =>
-                isChild(neighbour) ? nodes.get(id)!.children!.findIndex((child) => child.id === neighbour) : 'center';
-            const span = { from: point(before), to: point(after) };
+            const span: BusSpan = { from: before?.position ?? 'center', to: after?.position ?? 'center' };
 
             if (span.from === 'center' || span.to === 'center') {
                 stubs.add(id);

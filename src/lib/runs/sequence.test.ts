@@ -231,6 +231,15 @@ describe('describeMessage', () => {
         ).toBe('Verify to You, call: Sign off? 2:09:00 PM, 9m 00s in. Needs you for 1m 00s.');
     });
 
+    /* On a server, and while the page hydrates, there is no now (see `useNow`): a live message says no length. */
+    it('says no length of a live message while there is no now', () => {
+        expect(
+            describe_(message('a', 'verify', 'you', { label: 'Sign off?', status: 'needs-person', at: at(540) }), {
+                now: null,
+            }),
+        ).toBe('Verify to You, call: Sign off? 2:09:00 PM, 9m 00s in. Needs you.');
+    });
+
     it('names the frames a message is in, outermost first', () => {
         expect(describe_(message('a', 'edit', 'verify', { label: 'Go', at: at(0), frames: [loop, par] }))).toBe(
             'Edit to Verify, call: Go. 2:00:00 PM, at the start. Done. In a loop: Until the links pass; in parallel: Verify branches.',

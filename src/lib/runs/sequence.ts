@@ -157,7 +157,8 @@ export type DescribeMessageOptions = {
     nameOf: (id: string) => string;
     /** When the sequence started (see `sequenceStart`), or null. */
     start: number | null;
-    now: number;
+    /** Now, or null while there is none (see `useNow`), when a live message says no length. */
+    now: number | null;
     timeZone?: string;
     /** When the call this message replies to was sent, or null. */
     replied: number | null;
@@ -167,7 +168,8 @@ export type DescribeMessageOptions = {
  * A message as a screen reader hears it, in the order a person asks: who to
  * whom, a call or a reply, what it said, when (the time of day, how far into
  * the sequence, and for a reply how long after its call), how it ended or
- * how long it has gone on while live, and the frames it is in.
+ * how long it has gone on while live (once there is a now), and the frames
+ * it is in.
  */
 export function describeMessage(message: SequenceMessage, options: DescribeMessageOptions): string {
     const { nameOf, start, now, timeZone, replied } = options;
@@ -190,7 +192,7 @@ export function describeMessage(message: SequenceMessage, options: DescribeMessa
     }
 
     const status = message.status ?? 'done';
-    const live = ms !== null && isLive(status) ? ` for ${formatDuration(now - ms)}` : '';
+    const live = ms !== null && now !== null && isLive(status) ? ` for ${formatDuration(now - ms)}` : '';
 
     parts.push(sentence(`${statusLabel(status)}${live}${message.detail ? `: ${message.detail}` : ''}`));
 

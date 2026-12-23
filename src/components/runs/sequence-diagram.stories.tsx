@@ -61,7 +61,8 @@ export const LongNames: Story = { args: { sequence: longNamesSequence(now) } };
 
 /**
  * An app that answers and steers: Approve and Reject on the message waiting
- * on a person, and Stop on the wait for the docs build. Mill passes neither.
+ * on a person, and Stop on the wait for the docs build. A host that does
+ * neither passes neither.
  */
 export const WithAnswersAndSteering: Story = {
     args: { sequence: waitingSequence(now), onAnswer: fn(), onSteer: fn() },
