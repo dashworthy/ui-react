@@ -354,6 +354,46 @@ describe.each([
         expect(await press('End')).toEqual(['Python', 'Python']);
     });
 
+    it('PageDown and PageUp go to the last and the first tab, as Radix has them, focus and shown tab together', async () => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={three} />, { container: mount });
+
+        act(() => shadow.querySelector<HTMLElement>('[role=tab]')!.focus());
+        fireEvent.keyDown(shadow.activeElement!, { key: 'PageDown' });
+        await tick();
+
+        expect([focusedIn(shadow), selectedIn(shadow)]).toEqual(['Python', 'Python']);
+
+        fireEvent.keyDown(shadow.activeElement!, { key: 'PageUp' });
+        await tick();
+
+        expect([focusedIn(shadow), selectedIn(shadow)]).toEqual(['TypeScript', 'TypeScript']);
+    });
+
+    it.each([
+        ['Alt+ArrowLeft, Back on Windows and Linux', { key: 'ArrowLeft', altKey: true }],
+        ['Meta+ArrowLeft, Back in Chrome on macOS', { key: 'ArrowLeft', metaKey: true }],
+        ['Shift+ArrowRight', { key: 'ArrowRight', shiftKey: true }],
+        ['Ctrl+End', { key: 'End', ctrlKey: true }],
+    ])('leaves %s to the browser: not prevented, and the tab and the stored choice stay', async (_name, init) => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={three} />, { container: mount });
+
+        const first = shadow.querySelector<HTMLElement>('[role=tab]')!;
+
+        act(() => first.focus());
+
+        const notCancelled = fireEvent.keyDown(first, init);
+
+        await tick();
+
+        expect(notCancelled).toBe(true);
+        expect([focusedIn(shadow), selectedIn(shadow)]).toEqual(['TypeScript', 'TypeScript']);
+        expect(window.localStorage.getItem(TAB_CHOICE_KEY)).toBeNull();
+    });
+
     it('leaves a second block on its tab while the reader tabs through the first', async () => {
         const { shadow, mount } = mountOf();
 
