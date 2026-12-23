@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import { axisTicks, formatAxisTime, handoffPath, lanesLive, lanesWindow, nearestBlock, placeSpan } from './lanes';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+    axisTicks,
+    cleanLanes,
+    formatAxisTime,
+    handoffPath,
+    handoffStart,
+    lanesLive,
+    lanesWindow,
+    nearestBlock,
+    placeSpan,
+    tickCount,
+} from './lanes';
 import type { RunLane, RunPart, RunStatus } from './types';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -211,8 +222,58 @@ describe('axisTicks', () => {
         expect(ticks).toEqual([5, 10, 15, 20, 25, 30].map((minutes) => T0 + minutes * MINUTE));
     });
 
-    it('takes the largest step for a window too long for any', () => {
-        expect(ticksOf(400 * DAY).step).toBe(30 * DAY);
+    /* Past a week the steps are calendar months, then years, so a long window keeps to a few ticks. */
+    it('steps by months, then years, for a long window', () => {
+        expect(ticksOf(400 * DAY, Date.UTC(2026, 0, 15)).ticks.length).toBeLessThanOrEqual(6);
+        expect(axisTicks({ start: Date.UTC(2026, 0, 15), end: Date.UTC(2027, 1, 20), live: false }, 'UTC').ticks).toEqual(
+            [Date.UTC(2026, 3, 1), Date.UTC(2026, 6, 1), Date.UTC(2026, 9, 1), Date.UTC(2027, 0, 1)],
+        );
+    });
+
+    /*
+     | One bad timestamp (Go's zero time, epoch 0, a moment at the edge of
+     | what a Date holds) must not flood the axis: whatever the window, it
+     | keeps to `most` ticks, and never more than 24.
+     */
+    it.each([
+        ['Go’s zero time', Date.parse('0001-01-01T00:00:00Z')],
+        ['epoch 0', 0],
+        ['the first moment a Date holds', -8.64e15],
+    ])('keeps a window from %s to now to a few ticks', (_name, start) => {
+        expect(axisTicks({ start, end: T0, live: false }).ticks.length).toBeLessThanOrEqual(6);
+        expect(axisTicks({ start, end: T0, live: false }, 'UTC', 24).ticks.length).toBeLessThanOrEqual(24);
+        expect(axisTicks({ start, end: T0, live: false }, 'UTC', 1_000).ticks.length).toBeLessThanOrEqual(24);
+    });
+
+    it('takes no ticks of a window that is not a stretch of time', () => {
+        expect(axisTicks({ start: Number.NaN, end: T0, live: false }).ticks).toEqual([]);
+        expect(axisTicks({ start: 0, end: Number.POSITIVE_INFINITY, live: false }).ticks).toEqual([]);
+    });
+
+    /* The view's own zone: day ticks fall on its midnight, hour ticks on its whole hours. */
+    it('puts day ticks on midnight and hour ticks on the hour in the zone given', () => {
+        const days = axisTicks({ start: T0, end: T0 + 5 * DAY, live: false }, 'America/New_York');
+
+        expect(days.step).toBe(DAY);
+        expect(days.ticks.map((tick) => formatAxisTime(tick, MINUTE, 'America/New_York'))).toEqual(
+            Array(days.ticks.length).fill('12:00 AM'),
+        );
+
+        const hours = axisTicks({ start: T0, end: T0 + 5 * HOUR, live: false }, 'Asia/Kolkata');
+
+        expect(hours.step).toBe(HOUR);
+        expect(hours.ticks.map((tick) => formatAxisTime(tick, MINUTE, 'Asia/Kolkata')).every((text) => text.endsWith(':00 PM') || text.endsWith(':00 AM'))).toBe(true);
+    });
+});
+
+describe('tickCount', () => {
+    /* An axis label is about 64 px wide: as many fit as the width holds, from 2 to 24, and 6 before it is measured. */
+    it('fits a tick to each 64 px, from 2 to 24, and 6 with no width', () => {
+        expect(tickCount(0)).toBe(6);
+        expect(tickCount(100)).toBe(2);
+        expect(tickCount(464)).toBe(7);
+        expect(tickCount(10_000)).toBe(24);
+        expect(tickCount(Number.NaN)).toBe(6);
     });
 });
 
@@ -223,10 +284,147 @@ describe('formatAxisTime', () => {
         expect(formatAxisTime(T0, DAY, 'UTC')).toBe('Dec 22');
     });
 
+    it('writes nothing for a moment past what a Date holds, rather than throw', () => {
+        expect(formatAxisTime(8.64e15 + 1, MINUTE, 'UTC')).toBe('');
+        expect(formatAxisTime(Number.NaN, DAY)).toBe('');
+    });
+
+    it('writes months and years for long steps', () => {
+        expect(formatAxisTime(Date.UTC(2026, 3, 1), 91 * DAY, 'UTC')).toBe('Apr 2026');
+        expect(formatAxisTime(Date.UTC(2030, 0, 1), 5 * 365 * DAY, 'UTC')).toBe('2030');
+    });
+
+    /* Some ICU versions put a narrow no-break space (U+202F) before AM or PM: it is written as a plain space. */
+    describe('with an ICU that writes a narrow space', () => {
+        afterEach(() => vi.restoreAllMocks());
+
+        it('writes a plain space before AM or PM', () => {
+            const format = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format')!.get!;
+
+            const prototype = Intl.DateTimeFormat.prototype as unknown as { format: unknown };
+
+            vi.spyOn(prototype, 'format', 'get').mockImplementation(function (this: Intl.DateTimeFormat) {
+                const real = format.call(this) as (ms: number) => string;
+
+                return (ms: number) => real(ms).replace(' ', '\u202f');
+            });
+
+            expect(formatAxisTime(T0 + 7 * MINUTE + 3 * SECOND, 30 * MINUTE + 1, 'Europe/Lisbon')).toBe('2:07 PM');
+        });
+    });
+
     it('writes the time in the zone given, and in UTC for one the browser does not know', () => {
         expect(formatAxisTime(T0, MINUTE, 'America/New_York')).toBe('9:00 AM');
         expect(formatAxisTime(T0, MINUTE, 'Mars/Olympus')).toBe('2:00 PM');
         expect(formatAxisTime(T0, MINUTE, '')).toBe('2:00 PM');
+    });
+});
+
+describe('lanesWindow bounds', () => {
+    const live = [lane('a', block('r', 'running', -1))];
+
+    /* A host's windowMs may be anything: it is held to a second at least and 366 days at most. */
+    it.each([
+        [1, SECOND],
+        [Number.MAX_SAFE_INTEGER, 366 * DAY],
+        [1e16, 366 * DAY],
+        [1e300, 366 * DAY],
+    ])('holds a windowMs of %s to %s', (windowMs, length) => {
+        const window = lanesWindow(live, T0, windowMs)!;
+
+        expect(window.end - window.start).toBe(length);
+    });
+
+    /* Without a windowMs the window holds the lanes' time, 366 days of it at most, ending at now while live. */
+    it('shows at most the last 366 days of the lanes’ time', () => {
+        const lanes = [lane('a', { id: 'old', name: 'old', status: 'done', start: '0001-01-01T00:00:00Z' }), ...live];
+
+        expect(lanesWindow(lanes, T0)).toEqual({ start: T0 - 366 * DAY, end: T0, live: true });
+    });
+
+    it('keeps the window inside what a Date holds', () => {
+        const atEnd = [lane('a', { id: 'e', name: 'e', status: 'done', start: 8.64e15 })];
+        const atStart = [lane('a', { id: 's', name: 's', status: 'done', start: -8.64e15, end: -8.64e15 + SECOND / 2 })];
+
+        for (const window of [lanesWindow(atEnd, null)!, lanesWindow(atStart, null)!, lanesWindow(live, T0, 1e300)!]) {
+            expect(window.start).toBeGreaterThanOrEqual(-8.64e15);
+            expect(window.end).toBeLessThanOrEqual(8.64e15);
+            expect(window.end).toBeGreaterThan(window.start);
+        }
+    });
+
+    /* A block that says it ends far past now is cut at now, a minute later at most, as a viewer's clock may lag. */
+    it('ends at now, a minute later at most', () => {
+        const future = [lane('a', { id: 'f', name: 'f', status: 'done', start: at(0), end: at(10 * 86_400) })];
+
+        expect(lanesWindow(future, T0 + 10 * SECOND)!.end).toBe(T0 + 70 * SECOND);
+    });
+});
+
+describe('cleanLanes', () => {
+    /*
+     | Ids are meant to be unique. As the run model does, the first lane of an
+     | id and the first block of an id, across every lane, are kept, and the
+     | later ones are left out and named.
+     */
+    it('keeps the first lane and the first block of each id', () => {
+        const { lanes, duplicates } = cleanLanes([
+            lane('a', block('x', 'done', 0, 1), block('x', 'done', 2, 3)),
+            lane('b', block('x', 'done', 4, 5), block('y', 'done', 6, 7)),
+            lane('a', block('z', 'done', 8, 9)),
+        ]);
+
+        expect(lanes.map((each) => [each.id, each.blocks.map((part) => part.id)])).toEqual([
+            ['a', ['x']],
+            ['b', ['y']],
+        ]);
+        expect(duplicates).toEqual({ lanes: ['a'], blocks: ['x', 'x'] });
+    });
+
+    /* A host's JSON may hold anything: what is not a lane or a block is left out, and blocks that are not a list are none. */
+    it('leaves out what is not a lane or a block, and reads blocks that are not a list as none', () => {
+        const { lanes } = cleanLanes([
+            null,
+            'lane',
+            { id: 'w', name: 'W', blocks: [null, 7, { name: 'no id' }, { id: 'ok', name: 'ok', status: 'done' }] },
+            { id: 'v', name: 'V', blocks: null },
+            { id: 'u', name: 'U', blocks: 'abc' },
+            { name: 'no id', blocks: [] },
+        ] as unknown as RunLane[]);
+
+        expect(lanes.map((each) => [each.id, each.blocks.map((part) => part.id)])).toEqual([
+            ['w', ['ok']],
+            ['v', []],
+            ['u', []],
+        ]);
+        expect(cleanLanes(null as unknown as RunLane[]).lanes).toEqual([]);
+        expect(cleanLanes('abc' as unknown as RunLane[]).lanes).toEqual([]);
+    });
+
+    it('takes a numeric id as its text, and keeps the lanes it was given when nothing is left out', () => {
+        const given = [lane('a', block('x', 'done', 0, 1))];
+
+        expect(cleanLanes(given).lanes[0]).toBe(given[0]);
+        expect(cleanLanes([{ id: 7, name: 'n', blocks: [{ id: 8, name: 'b', status: 'done' }] }] as unknown as RunLane[]).lanes).toEqual([
+            { id: '7', name: 'n', blocks: [{ id: '8', name: 'b', status: 'done' }] },
+        ]);
+    });
+});
+
+describe('handoffStart', () => {
+    const giver = { start: T0, end: T0 + 600 * SECOND, live: true };
+
+    /* A giver that is still live hands work on at the handoff's moment, never at now. */
+    it('starts a handoff at its moment, inside the giver’s time', () => {
+        expect(handoffStart(giver, T0 + 60 * SECOND, T0 + 60 * SECOND)).toBe(T0 + 60 * SECOND);
+        expect(handoffStart(giver, T0 - 60 * SECOND, T0 + 60 * SECOND)).toBe(T0);
+        expect(handoffStart(giver, T0 + 900 * SECOND, T0 + 60 * SECOND)).toBe(T0 + 600 * SECOND);
+    });
+
+    it('starts a handoff with no moment at the earlier of the giver’s end and the receiver’s start', () => {
+        expect(handoffStart(giver, null, T0 + 200 * SECOND)).toBe(T0 + 200 * SECOND);
+        expect(handoffStart({ start: T0, end: T0 + 100 * SECOND, live: false }, null, T0 + 200 * SECOND)).toBe(T0 + 100 * SECOND);
+        expect(handoffStart({ start: T0, end: null, live: false }, null, T0 + 200 * SECOND)).toBe(T0);
     });
 });
 
