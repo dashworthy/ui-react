@@ -349,6 +349,7 @@ heads each step with `StepHeading`, which has a "Mark as done" button. Read the 
 
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
 ### Shell blocks
 
 `ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
@@ -365,6 +366,11 @@ const loom: ShellCli = {
 
 <ShellCliProvider cli={loom}>{page}</ShellCliProvider>
 ```
+
+In a console block, a line that starts with `$ ` is a command and the lines after it are its
+output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&&`, and over a
+heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
+prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
 
 ## Develop
 
