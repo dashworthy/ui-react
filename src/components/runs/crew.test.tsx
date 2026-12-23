@@ -29,6 +29,12 @@ const membersOf = (id: string) =>
 const dialog = () => screen.getByRole('dialog');
 const announcer = () => document.querySelector('[data-slot="run-crew-announcer"]')!;
 
+/** The crew with its member `id` changed. */
+const withMember = (run: RunNode, id: string, extra: Partial<RunNode>): RunNode => ({
+    ...run,
+    children: run.children!.map((child) => (child.id === id ? { ...child, ...extra } : child)),
+});
+
 afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -788,5 +794,61 @@ describe('RunCrew in a shadow root', () => {
         } finally {
             host.remove();
         }
+    });
+});
+
+describe('RunCrew Retry across an empty reload', () => {
+    /* review #38 M2 */
+    it('holds a Retry sent while the host passes the lead with no members for a moment, then the same crew', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onSteer={onSteer} />);
+
+        await user.click(part('chart', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Retry Chart' }));
+        // The host reloads: the lead comes with no members, then the same crew, Chart still failed.
+        rerender(<RunCrew run={{ ...run, children: [] }} now={T0} onSteer={onSteer} />);
+        rerender(<RunCrew run={{ ...run }} now={T0} onSteer={onSteer} />);
+
+        await user.click(part('chart', 'name'));
+
+        const retry = within(dialog()).getByRole('button', { name: /^Retr/ });
+
+        expect(retry).toHaveAccessibleName('Retrying Chart…');
+        await user.click(retry);
+        expect(onSteer).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds an answer sent across the same reload', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Approve' }));
+        rerender(<RunCrew run={{ ...run, children: [] }} now={T0} onAnswer={onAnswer} />);
+        rerender(<RunCrew run={{ ...run }} now={T0} onAnswer={onAnswer} />);
+
+        await user.click(part('review', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: /^Reject/ }));
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes a Retry again once the member ran and failed again', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const run = crewRun(T0);
+        const { rerender } = render(<RunCrew run={run} now={T0} onSteer={onSteer} />);
+
+        await user.click(part('chart', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Retry Chart' }));
+        rerender(<RunCrew run={withMember(run, 'chart', { status: 'running', end: undefined })} now={T0} onSteer={onSteer} />);
+        rerender(<RunCrew run={{ ...run }} now={T0} onSteer={onSteer} />);
+
+        await user.click(part('chart', 'name'));
+        await user.click(within(dialog()).getByRole('button', { name: 'Retry Chart' }));
+        expect(onSteer).toHaveBeenCalledTimes(2);
     });
 });

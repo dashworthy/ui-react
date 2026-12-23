@@ -3320,3 +3320,38 @@ describe('RunTree review fixes, round 3', () => {
         expect([...lit.classList].filter((name) => name.startsWith('inset-ring'))).toEqual([]);
     });
 });
+
+describe('RunTree review fixes, from the crew (#38)', () => {
+    /* review #38 M2: the turns hook the crew shares. */
+    it('holds a Retry sent while the host passes the run with no children for a moment, then the same run', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const full = node('run', 'running', { children: [node('gate', 'failed', { reason: 'Broke' })] });
+        const { rerender } = render(<RunTree run={full} now={T0} onSteer={onSteer} />);
+
+        await user.click(screen.getByRole('button', { name: 'Retry gate' }));
+        rerender(<RunTree run={{ ...full, children: [] }} now={T0} onSteer={onSteer} />);
+        rerender(<RunTree run={{ ...full }} now={T0} onSteer={onSteer} />);
+
+        const retry = within(card('gate')).getByRole('button', { name: /^Retr/ });
+
+        expect(retry).toHaveAccessibleName('Retrying gate…');
+        await user.click(retry);
+        expect(onSteer).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes Retry again once the node ran and failed again across a reload', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const full = (status: RunStatus) => node('run', 'running', { children: [node('gate', status, { reason: 'Broke' })] });
+        const { rerender } = render(<RunTree run={full('failed')} now={T0} onSteer={onSteer} />);
+
+        await user.click(screen.getByRole('button', { name: 'Retry gate' }));
+        rerender(<RunTree run={{ ...full('running'), children: [] }} now={T0} onSteer={onSteer} />);
+        rerender(<RunTree run={full('running')} now={T0} onSteer={onSteer} />);
+        rerender(<RunTree run={full('failed')} now={T0} onSteer={onSteer} />);
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer).toHaveBeenCalledTimes(2);
+    });
+});

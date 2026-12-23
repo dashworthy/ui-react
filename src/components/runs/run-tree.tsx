@@ -424,12 +424,13 @@ const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
  * latch's targets: a card that goes from Retry to Stop and back (failed,
  * retried, failed again) with no new attempt or visit takes a press again,
  * while one that flips between running and waiting, or failed and
- * stopped, has not moved on. Keyed by the id as it is. Only nodes sent to
- * are followed, so each draw looks at a handful, and another run (another
- * `runId`, compared with `Object.is`) starts with none. `groupOf`, a stable
- * function, says what a node's turn follows: its steering by default, and a
- * view may follow a gate's question with it too. Shared by the run views
- * that take a `RunIndex`: no entry exports it.
+ * stopped, has not moved on, nor has one the data leaves out for a while
+ * (a run drawn with no children as it reloads). Keyed by the id as it is.
+ * Only nodes sent to are followed, so each draw looks at a handful, and
+ * another run (another `runId`, compared with `Object.is`) starts with
+ * none. `groupOf`, a stable function, says what a node's turn follows: its
+ * steering by default, and a view may follow a gate's question with it
+ * too. Shared by the run views that take a `RunIndex`: no entry exports it.
  */
 export function useTurns(
     index: RunIndex,
@@ -447,7 +448,13 @@ export function useTurns(
 
         for (const [key, was] of turns.of) {
             const entry = index.nodes.get(was.id as string);
-            const group = entry === undefined ? null : groupOf(entry.node);
+
+            /* Left out of the data for a while: it has not moved on. */
+            if (entry === undefined) {
+                continue;
+            }
+
+            const group = groupOf(entry.node);
 
             if (!Object.is(group, was.group)) {
                 of ??= new Map(turns.of);
