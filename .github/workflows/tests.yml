@@ -41,7 +41,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      # Builds twice on purpose: npm ci's prepare build proves the git-install path; npm test builds again.
+      # npm ci runs the prepare script, a tsup build of dist/; npm test builds again.
       - name: Install dependencies
         run: npm ci
 

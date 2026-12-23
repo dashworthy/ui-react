@@ -18,8 +18,13 @@ function properties(css: string): Record<string, string> {
     return Object.fromEntries([...css.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
 }
 
-const rootStart = themeCss.indexOf(':root {');
-const root = properties(themeCss.slice(rootStart, themeCss.indexOf('}', rootStart)));
+/** The custom properties theme.css sets on `:root`, in every block whose selectors include it, such as `:root, :host`, as docs-contrast.test.tsx reads them. */
+const root: Record<string, string> = Object.assign(
+    {},
+    ...[...themeCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}@;]+)\{([^{}]*)\}/g)]
+        .filter((block) => block[1].split(',').map((selector) => selector.trim()).includes(':root'))
+        .map((block) => properties(block[2])),
+);
 const tailwind = properties(tailwindCss);
 
 /** The three backgrounds a docs component is drawn on. */
@@ -336,23 +341,27 @@ const CONTROLS = 'a[href], button, input, select, textarea, [tabindex]:not([tabi
 /**
  * Every control under `root` whose focus outline is not the docs' one: a
  * solid `outline-docs-accent`, 2px or wider, at 3:1 on each of the page's
- * three backgrounds.
+ * three backgrounds, drawn so a shadow root draws it too. Its style and width
+ * are set alone, as `outline-solid` and `[outline-width:2px]`, as in #4's
+ * FOCUS tokens: `outline-2` and the `ring` utilities read `--tw-*` variables
+ * that only Tailwind's @property rules set, and a shadow root has none.
  */
 export function outlinesBelow(root: Element): string[] {
     return [...root.querySelectorAll(CONTROLS)].flatMap((control) => {
         const className = classOf(control);
         const outlines = colourClasses(className, 'outline').filter((paint) => paint.variants.some((variant) => FOCUS.includes(variant)));
         const what = nameOf(control);
-        const widths = className
-            .split(/\s+/)
-            .map(split)
-            .filter(({ variants, utility }) => variants.some((variant) => FOCUS.includes(variant)) && /^outline-([2-9]|\[\d+px\])$/.test(utility));
+        const utilities = className.split(/\s+/).filter(Boolean).map(split);
+        const onFocus = utilities.filter(({ variants }) => variants.some((variant) => FOCUS.includes(variant))).map(({ utility }) => utility);
+        const widths = onFocus.filter((utility) => /^\[outline-width:([2-9]|\d{2,})px\]$/.test(utility));
+        const unsafe = utilities.map(({ utility }) => utility).filter((utility) => /^outline-(\d+|\[\d+px\])$/.test(utility) || /^ring(-|$)/.test(utility));
 
-        if (outlines.length === 0 || widths.length === 0) {
-            return [`${what} draws no 2px focus outline`];
+        if (outlines.length === 0 || widths.length === 0 || !onFocus.includes('outline-solid')) {
+            return [`${what} draws no solid 2px focus outline that a shadow root draws`, ...unsafe.map((utility) => `${what} uses ${utility}, which a shadow root does not draw`)];
         }
 
         return [
+            ...unsafe.map((utility) => `${what} uses ${utility}, which a shadow root does not draw`),
             ...outlines.filter((paint) => paint.colour !== 'var(--docs-accent)' || paint.alpha !== 1).map((paint) => `${what} outline ${paint.name} is not outline-docs-accent`),
             ...pairsBelow(`${what} outline`, outlines, Object.entries(BACKGROUNDS).map(([name, colour]) => ({ name, colour })), 1, 3),
         ];

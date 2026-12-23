@@ -2,7 +2,7 @@ import { ChevronRight, File } from 'lucide-react';
 import { useEffect, useId } from 'react';
 import type { ComponentType } from 'react';
 
-import { FOCUS_OUTLINE } from '../../lib/docs/focus';
+import { FOCUS } from '../../lib/docs/tokens';
 import { isKeptOpen, sidebarKey, useClosedOn, useOpenGroups } from '../../lib/docs/sidebar-state';
 import { cn } from '../../lib/utils';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../collapsible';
@@ -102,8 +102,10 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                             <CollapsibleTrigger
                                 aria-controls={`${listId}-group-${index}`}
                                 className={cn(
-                                    'group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-colors hover:text-docs-ink focus-visible:-outline-offset-2 data-[state=open]:text-docs-ink',
-                                    FOCUS_OUTLINE,
+                                    'group/trigger flex w-full items-center justify-between gap-2 rounded-[2px] py-1.5 text-left font-mono text-[11px] tracking-wide text-slate-600 uppercase transition-colors hover:text-docs-ink data-[state=open]:text-docs-ink',
+                                    // Inside its edge, as a sidebar that scrolls clips what is outside it.
+                                    FOCUS.ring,
+                                    'focus-visible:-outline-offset-2',
                                 )}
                             >
                                 <span className="pr-6">{group.title}</span>
@@ -127,7 +129,7 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                             id={`${listId}-group-${index}`}
                             hidden={!isOpen(group)}
                         >
-                            <ul className="mt-0.5 mb-2 border-l border-docs-line data-[state=closed]:hidden">
+                            <ul className="mt-0.5 mb-2 [border-left-style:solid] [border-left-width:1px] border-docs-line data-[state=closed]:hidden">
                                 {group.items.map((item) => {
                                     // Only the host's own entry: a slug such as "constructor" must not read Object.prototype's.
                                     const Icon = Object.hasOwn(icons, item.slug) ? icons[item.slug] : File;
@@ -139,8 +141,9 @@ export function DocsSidebar({ navigation, version, site, icons = {}, onNavigate 
                                                 onClick={onNavigate}
                                                 aria-current={item.current ? 'page' : undefined}
                                                 className={cn(
-                                                    '-ml-px flex items-start gap-2 border-l py-1 pl-3.5 leading-5 transition-colors focus-visible:-outline-offset-2',
-                                                    FOCUS_OUTLINE,
+                                                    '-ml-px flex items-start gap-2 [border-left-style:solid] [border-left-width:1px] py-1 pl-3.5 leading-5 transition-colors',
+                                                    FOCUS.ring,
+                                                    'focus-visible:-outline-offset-2',
                                                     item.current
                                                         ? 'border-docs-accent font-medium text-docs-accent'
                                                         : 'border-transparent text-docs-body hover:border-slate-400 hover:text-docs-ink',

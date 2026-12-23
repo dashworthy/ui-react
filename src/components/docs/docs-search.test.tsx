@@ -368,6 +368,15 @@ describe('the layout', () => {
         expect(close.parentElement).toHaveClass('flex', 'items-center');
     });
 
+    it("draws the search box's focus inside its edge, as the dialog clips what is outside it", async () => {
+        await openSearch();
+
+        const box = within(screen.getByRole('dialog')).getByRole('combobox');
+
+        expect(box).toHaveClass('focus-visible:-outline-offset-2');
+        expect(box).not.toHaveClass('focus-visible:outline-offset-2');
+    });
+
     it('keeps the typed text off the inside of the focus outline', async () => {
         await openSearch();
 
