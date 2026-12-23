@@ -63,7 +63,8 @@ export function Steps({ start = 1, children }: StepsProps) {
         >
             {stepsOf(children).map(({ key, step }, n) => (
                 <li key={key} className="grid grid-cols-[28px_minmax(0,1fr)] gap-x-3">
-                    <span className="not-prose mt-[3px] flex size-6 items-center justify-center rounded-full border border-docs-ink/20 bg-white font-mono text-[12px] text-docs-ink">
+                    {/* Its own border style and width: `border` reads a variable that a shadow root does not set. */}
+                    <span className="not-prose mt-[3px] flex size-6 items-center justify-center rounded-full border-solid [border-width:1px] border-docs-ink/20 bg-white font-mono text-[12px] text-docs-ink">
                         <span className="sr-only">Step </span>
                         {start + n}
                     </span>
