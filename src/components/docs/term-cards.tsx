@@ -1,28 +1,44 @@
 import { ArrowRight } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 import { placeCard, samePage, termOf } from '../../lib/docs/term-cards';
+import { cn } from '../../lib/utils';
 import { DocsLink } from './docs-router';
 
 /*
  * Term cards: a word that the glossary defines is a link to the glossary,
  * drawn by <Term>. With a mouse, hovering it opens a card with the word, its
- * meaning and the page that explains it. Focus opens the card too. On a
+ * meaning and the page that explains it. Focus opens the card too, and the
+ * card sits right after its term in the page, so Tab goes on from the term
+ * into the card's links, and the card stays open while focus is in it. On a
  * touch screen, the first tap opens the card and a second tap follows the
- * link. Escape, or a tap outside, closes it.
+ * link. Escape, a tap outside, following a link, or the term leaving the
+ * page closes it.
  */
 
-const CARD_ID = 'docs-term-card';
 const OPEN_DELAY = 120;
 const CLOSE_DELAY = 160;
+
+/** The docs focus ring: one solid outline in the accent, 3:1 on every docs background. */
+const RING = 'focus-visible:outline-2 focus-visible:outline-docs-accent';
 
 /** A word of the glossary, for its term card. */
 export type TermDefinition = {
     /** The word as the glossary writes it, such as `Recorded value`. */
     term: string;
-    /** What the word means, as React content. */
+    /** What the word means, as React content: a sentence, or paragraphs and lists. */
     meaning: ReactNode;
     /**
      * The meaning as plain text, for the link's tooltip before the cards
@@ -51,14 +67,20 @@ export type TermProps = {
 
 const TermsContext = createContext<Pick<TermCardsProps, 'terms' | 'glossary'> | null>(null);
 
+/** The glossary's own word of this name: not a name that every object has, such as `constructor`. */
+function definitionOf(terms: Record<string, TermDefinition>, name: string): TermDefinition | undefined {
+    return Object.hasOwn(terms, name) ? terms[name] : undefined;
+}
+
 /**
  * A word that the glossary defines, in bold: a link to the glossary, whose
- * card the <TermCards> around it opens. A word the glossary does not have,
- * or one outside <TermCards>, is bold only.
+ * card the <TermCards> around it opens. It is underlined with dots at all
+ * times, as every link of the article is underlined. A word the glossary
+ * does not have, or one outside <TermCards>, is bold only.
  */
 export function Term({ name, children }: TermProps) {
     const glossary = useContext(TermsContext);
-    const term = glossary?.terms[name];
+    const term = glossary ? definitionOf(glossary.terms, name) : undefined;
 
     if (!glossary || !term) {
         return <strong>{children}</strong>;
@@ -68,7 +90,10 @@ export function Term({ name, children }: TermProps) {
         <DocsLink
             href={glossary.glossary}
             title={term.text ?? (typeof term.meaning === 'string' ? term.meaning : undefined)}
-            className="docs-term font-semibold text-docs-ink no-underline decoration-dotted decoration-slate-400 underline-offset-[3px] hover:underline"
+            className={cn(
+                'docs-term font-semibold text-docs-ink underline decoration-slate-500 decoration-dotted underline-offset-[3px] hover:decoration-solid',
+                RING,
+            )}
             data-term={name}
         >
             <strong>{children}</strong>
@@ -76,7 +101,8 @@ export function Term({ name, children }: TermProps) {
     );
 }
 
-type Open = { key: string; anchor: HTMLAnchorElement };
+/** The open card: its term's name, the term's link, and the element after the link that holds the card. */
+type Open = { key: string; anchor: HTMLAnchorElement; host: HTMLElement };
 
 /**
  * Opens a card over each <Term> in its children: the article. Put it around
@@ -89,23 +115,28 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
     const card = useRef<HTMLDivElement>(null);
     const timer = useRef<number | undefined>(undefined);
     const touched = useRef(false);
+    // The open card as the event listeners see it, set as soon as it opens or closes.
     const current = useRef<Open | null>(null);
-
-    // The open card, for the event listeners, which are added once.
-    useLayoutEffect(() => {
-        current.current = open;
-    }, [open]);
+    const cardId = useId();
+    const context = useMemo(() => ({ terms, glossary }), [terms, glossary]);
 
     const later = useCallback((run: () => void, delay: number) => {
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(run, delay);
     }, []);
 
+    const hide = useCallback(() => {
+        window.clearTimeout(timer.current);
+        current.current = null;
+        setOpen(null);
+        setPlace(null);
+    }, []);
+
     const show = useCallback(
         (anchor: HTMLAnchorElement) => {
             const key = anchor.dataset.term ?? '';
 
-            if (!terms[key]) {
+            if (!definitionOf(terms, key)) {
                 return;
             }
 
@@ -117,16 +148,17 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                 anchor.removeAttribute('title');
             }
 
-            setOpen((was) => (was?.anchor === anchor ? was : { key, anchor }));
+            if (current.current?.anchor === anchor) {
+                return;
+            }
+
+            // The element that holds the card; it goes into the page right after the term.
+            current.current = { key, anchor, host: document.createElement('span') };
+            setOpen(current.current);
+            setPlace(null);
         },
         [terms],
     );
-
-    const hide = useCallback(() => {
-        window.clearTimeout(timer.current);
-        setOpen(null);
-        setPlace(null);
-    }, []);
 
     // Events on the article: hover, focus, and taps on a touch screen.
     useEffect(() => {
@@ -135,6 +167,10 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
         if (!article) {
             return;
         }
+
+        /** Whether a node is the open term or in its card. */
+        const ofOpen = (node: Node | null) =>
+            node !== null && current.current !== null && (current.current.anchor.contains(node) || current.current.host.contains(node));
 
         const onOver = (event: PointerEvent) => {
             const anchor = termOf(event.target);
@@ -173,6 +209,13 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
             if (anchor && touched.current && current.current?.anchor !== anchor) {
                 event.preventDefault();
                 show(anchor);
+
+                return;
+            }
+
+            // Following a term, or a link of the card, closes the card.
+            if (anchor || (ofOpen(event.target as Node) && (event.target as Element).closest('a'))) {
+                hide();
             }
         };
 
@@ -181,11 +224,14 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
 
             if (anchor && !touched.current) {
                 show(anchor);
+            } else if (ofOpen(event.target as Node)) {
+                window.clearTimeout(timer.current);
             }
         };
 
+        // Focus that leaves the term and its card closes it; focus that moves between them keeps it.
         const onFocusOut = (event: FocusEvent) => {
-            if (termOf(event.target) && !touched.current) {
+            if (!touched.current && ofOpen(event.target as Node) && !ofOpen(event.relatedTarget as Node | null)) {
                 later(hide, CLOSE_DELAY);
             }
         };
@@ -209,69 +255,93 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
         };
     }, [show, hide, later]);
 
-    // Escape, a tap outside, or a new size closes the card.
+    // Escape, a tap outside, or a new size closes the card. The term is described by the card, after what described it before.
     useEffect(() => {
         if (!open) {
             return;
         }
 
+        const described = open.anchor.getAttribute('aria-describedby');
+
         const onKey = (event: KeyboardEvent) => {
             if (event.key === 'Escape') {
+                // Focus in the card goes back to its term, as the card goes.
+                if (open.host.contains(document.activeElement)) {
+                    open.anchor.focus();
+                }
+
                 hide();
             }
         };
         const onDown = (event: PointerEvent) => {
             const target = event.target as Node;
 
-            if (!card.current?.contains(target) && !open.anchor.contains(target)) {
+            if (!open.host.contains(target) && !open.anchor.contains(target)) {
                 hide();
             }
         };
 
-        open.anchor.setAttribute('aria-describedby', CARD_ID);
+        open.anchor.setAttribute('aria-describedby', described ? `${described} ${cardId}` : cardId);
         document.addEventListener('keydown', onKey);
         document.addEventListener('pointerdown', onDown);
         window.addEventListener('resize', hide);
 
         return () => {
-            open.anchor.removeAttribute('aria-describedby');
+            if (described === null) {
+                open.anchor.removeAttribute('aria-describedby');
+            } else {
+                open.anchor.setAttribute('aria-describedby', described);
+            }
+
             document.removeEventListener('keydown', onKey);
             document.removeEventListener('pointerdown', onDown);
             window.removeEventListener('resize', hide);
         };
-    }, [open, hide]);
+    }, [open, hide, cardId]);
+
+    // The card goes right after its term, so Tab goes from the term into the card. It leaves with the card.
+    useLayoutEffect(() => {
+        if (!open) {
+            return;
+        }
+
+        open.anchor.after(open.host);
+
+        return () => open.host.remove();
+    }, [open]);
+
+    // A term that has left the page, such as when the host's router draws another article, closes its card.
+    useEffect(() => {
+        if (open && !open.anchor.isConnected) {
+            hide();
+        }
+    });
 
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
-    // Place the card once it has a size.
+    // Place the card once it has a size. Drawn at top 0 and left 0 first, it shows where those count from.
     useLayoutEffect(() => {
         if (!open || !card.current) {
             return;
         }
 
-        const rect = open.anchor.getBoundingClientRect();
-        const { top, left } = placeCard(
-            rect,
-            {
-                width: card.current.offsetWidth,
-                height: card.current.offsetHeight,
-            },
-            {
-                width: document.documentElement.clientWidth,
-                height: window.innerHeight,
-                scrollX: window.scrollX,
-                scrollY: window.scrollY,
-            },
-        );
+        const origin = card.current.getBoundingClientRect();
 
-        setPlace({ top, left });
+        setPlace(
+            placeCard(
+                open.anchor.getBoundingClientRect(),
+                { width: card.current.offsetWidth, height: card.current.offsetHeight },
+                { width: document.documentElement.clientWidth, height: window.innerHeight },
+                { top: origin.top, left: origin.left },
+            ),
+        );
     }, [open]);
 
-    const term = open ? terms[open.key] : undefined;
+    const term = open ? definitionOf(terms, open.key) : undefined;
     const page = term?.page && !samePage(term.page.url) ? term.page : null;
 
     return (
-        <TermsContext.Provider value={{ terms, glossary }}>
+        <TermsContext.Provider value={context}>
             <div ref={root} className="contents">
                 {children}
             </div>
@@ -280,7 +350,8 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                 createPortal(
                     <div
                         ref={card}
-                        id={CARD_ID}
+                        id={cardId}
+                        data-term-card=""
                         onPointerEnter={() => window.clearTimeout(timer.current)}
                         onPointerLeave={(event) => {
                             if (event.pointerType !== 'touch') {
@@ -292,31 +363,38 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                             left: place?.left ?? 0,
                             visibility: place ? 'visible' : 'hidden',
                         }}
-                        className="absolute z-50 w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border border-docs-line bg-white px-4 py-3.5 text-left font-sans shadow-[0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
+                        // The card is the docs' own, not the article's, though it sits in the article.
+                        className="not-prose absolute z-50 block w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border border-docs-line bg-white px-4 py-3.5 text-left font-sans font-normal whitespace-normal not-italic shadow-[0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
                     >
                         <p className="font-mono text-[11px] tracking-wide text-slate-500 uppercase">Term</p>
                         <p className="mt-1 font-docs-heading text-[18px] leading-tight font-medium tracking-[-0.01em] text-docs-ink">
                             {term.term}
                         </p>
-                        <p className="mt-1.5 text-[14.5px] leading-[1.6] text-docs-body [&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink">
+                        <div className="mt-1.5 text-[14.5px] leading-[1.6] text-docs-body [&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink">
                             {term.meaning}
-                        </p>
+                        </div>
                         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-docs-line pt-2.5 text-[13px]">
                             {page && (
                                 <DocsLink
                                     href={page.url}
-                                    className="inline-flex items-center gap-1 font-medium text-docs-accent hover:underline"
+                                    className={cn(
+                                        'inline-flex items-center gap-1 rounded-[2px] font-medium text-docs-accent hover:underline',
+                                        RING,
+                                    )}
                                 >
                                     {page.title}
                                     <ArrowRight className="size-3.5" aria-hidden="true" />
                                 </DocsLink>
                             )}
-                            <DocsLink href={glossary} className="text-slate-500 hover:text-docs-ink hover:underline">
+                            <DocsLink
+                                href={glossary}
+                                className={cn('rounded-[2px] text-slate-500 hover:text-docs-ink hover:underline', RING)}
+                            >
                                 All terms
                             </DocsLink>
                         </div>
                     </div>,
-                    document.body,
+                    open.host,
                 )}
         </TermsContext.Provider>
     );
