@@ -15,6 +15,7 @@ that build filter and sort payloads for the visualizations API.
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
+| `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
 
 ## Install
 
@@ -824,9 +825,9 @@ read-only: no dragging, resizing or editing.
 A row is a `TimelineRow`: `id`, `name`, `bars` (each a `RunPart`, the fields of a `RunNode`
 without `children`) and `children` (rows). A bar's `start` and `end` are read as the run tree reads
 them. Row ids are unique across the timeline, and so are bar ids; an id is a string, or a finite
-number, which the timeline holds as its text (`onSelect` still gets your own objects). If a row id
-repeats, the first row
-with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
+number, which the timeline holds as its text (`onSelect` still gets your own objects). A
+`selectedId` or a `defaultCollapsed` id may be a number too, read as its text. If a row id
+repeats, the first row with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
 id likewise keeps its first bar. Both come with a warning in development, which names the first
 20 of each, with any control or bidirectional character in them written as `\u{…}`, and counts
 the rest. A row sent without `bars`, or with `bars: null`, has none.
@@ -871,7 +872,9 @@ the rest. A row sent without `bars`, or with `bars: null`, has none.
 - **Many rows.** The first 2,000 rows shown are drawn, in reading order (the rows in a collapsed
   row do not count). After them, a "Show 2,000 more rows" button draws the next 2,000 and says how
   many it drew; when it draws the last, the focus goes to the first of them. Rows of another run
-  start at 2,000 again. As the axis scrolls, only the labels of the rows in view are moved.
+  start at 2,000 again. As the axis, the page or the window moves, only the labels of the rows in
+  view are moved: the rows in the timeline's box and on the screen, so a box with no fixed height,
+  as tall as its rows, moves no more of them than a fixed one.
 - **Tooltips.** A bar's tooltip, on hover or focus, gives its name, status, start, end, length,
   and why it failed or what it asks. On a touch screen, where a tooltip does not open, a tap on a
   bar opens the same details in a popover (and selects the bar, with `onSelect`). A tooltip holds

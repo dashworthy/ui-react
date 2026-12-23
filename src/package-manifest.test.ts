@@ -93,6 +93,17 @@ describe('package manifest', () => {
         expect(manifest.devDependencies?.[name]).toBe(manifest.peerDependencies?.[name]);
     });
 
+    /* The README's table of entries, above Install, has a row for each entry the package exports. */
+    it('lists every exported entry in the README', () => {
+        const readme = readFileSync(resolve(__dirname, '../README.md'), 'utf8');
+        const table = readme.slice(0, readme.indexOf('\n## Install'));
+        const missing = Object.keys(manifest.exports).filter(
+            (key) => !table.includes(`| \`@dashworthy/ui-react${key.slice(1)}\` |`),
+        );
+
+        expect(missing).toEqual([]);
+    });
+
     it('builds every exported module from a tsup entry', () => {
         const entries = (tsupConfig as Options).entry as string[];
         const built = Object.values(manifest.exports)
