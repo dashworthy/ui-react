@@ -663,7 +663,7 @@ A `Problem` is `{ severity, message }`, with what else you have:
 
 - **From an error bag.** `problemsFromErrors(errors, resolve)` takes a bag of dotted paths to
   messages, as Inertia hands a page its `errors` (`{ 'stages.2.routes.0.to': '…' }`), and gives a
-  problem per message, in the bag's order. Your `resolve(path)` answers
+  problem per message, in the bag's order. A bag may be an object or an array. Your `resolve(path)` answers
   `{ target, field?, line?, severity? }` for each path, and `null` for a path it does not know:
   that error is kept, about the whole, never dropped. Severity is `error` unless `resolve` says
   otherwise. The walk's rules:
@@ -671,13 +671,17 @@ A `Problem` is `{ severity, message }`, with what else you have:
     `createFlow.name`. So is an object in an array, with its index as a segment:
     `{ stages: [{ name: '…' }] }` gives `stages.0.name`. Each message in an array is a problem at
     the array's own path.
+  - A bag that is an array gives its messages about the whole, at the path `''`, which is not
+    resolved: `['The flow could not be saved.']`. Objects in it are walked as above, so a GraphQL
+    error list, `[{ message: '…' }]`, gives `0.message`.
   - Only messages that are text, and not empty, are kept.
   - The bag is walked 32 levels deep. The messages deeper than that are counted in one problem
-    about the whole: `3 more errors are nested too deep to show.`
-  - A bag that gives no problem, but holds a value that is not a message (a number, an empty
-    string, a date), gives one problem about the whole: `The server refused this, with errors that
-    cannot be shown.` So a refused save never says No problems. A bag that holds only `null`,
-    `undefined` and empty objects or arrays gives none.
+    about the whole: `3 more errors are nested too deep to show.` An array of messages at the 32nd
+    level is kept, as its messages are at its own path.
+  - A bag that gives no problem, but is or holds a value that is not a message (a number, `true` or
+    `false`, an empty string, a date, or a bag that is a string), gives one problem about the whole:
+    `The server refused this, with errors that cannot be shown.` So a refused save never says No
+    problems. A bag that is or holds only `null`, `undefined` and empty objects or arrays gives none.
   - An object met a second time, in a cycle or shared under two keys, is walked once, under its
     first path. JSON never shares an object, so only a bag built in code meets this.
 - **Order.** Groups follow the order each element first appears in `problems`, and problems keep
@@ -696,19 +700,26 @@ A `Problem` is `{ severity, message }`, with what else you have:
   right-to-left name cannot reorder the text beside it. Every character that draws as nothing in
   them (each default-ignorable code point, such as a zero-width space, an invisible operator or a
   variation selector, and each bidi control) shows as a mark, such as `⟨U+202E⟩`, so a name cannot
-  turn a message round or pass for another. A joiner that shapes the text is left alone, unmarked:
+  turn a message round or pass for another. So does each control character (C0, DEL and C1, NEL
+  included) other than tab, line feed and carriage return, which draws as a gap a screen reader
+  does not read. Spaces other than U+0020, such as a narrow no-break space, are left alone. A joiner
+  that shapes the text is left alone, unmarked:
   - a ZWJ or ZWNJ between two letters of one joining script (Arabic, Syriac, N'Ko, Mongolian,
     Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala,
     Myanmar or Khmer), as in the Persian `می‌خواهم` or the Sinhala `ශ්‍රී`, but never one next to
     Latin, Greek, Cyrillic, a digit or punctuation;
-  - a ZWJ between two emoji, as in 👩‍💻, and a VS16 in an emoji or a keycap;
-  - a Malayalam ZWJ after a virama at the end of a word, and a ZWNJ after an Arabic letter with a
-    haraka, before another Arabic letter.
+  - a ZWJ between two emoji, as in 👩‍💻;
+  - a VS15 or VS16 right after an emoji, and a VS16 in a keycap;
+  - a Malayalam ZWJ after a virama on a Malayalam letter at the end of a word, and a ZWNJ after an
+    Arabic letter with a haraka, before another letter of the Arabic script.
 
-  A budget keeps each piece short, whatever it holds. A run of one character is one mark with a
-  count, `⟨U+200B ×100,000⟩`. At most 20 marks are drawn in a piece; where the next would be, one
-  mark counts the rest, `⟨5 more hidden⟩`. Each piece is cut to 500 characters, ending in `…`,
-  never inside a mark or a character. `markHiddenCharacters(text)` does all this, for your own text.
+  A budget keeps each piece short, and its cost bounded, whatever it holds. Only the first 10,000
+  code units of a piece are read; a longer piece is cut there with `…`, and a count that stops
+  there is a lower bound, `⟨U+200B ×10,000+⟩`. A run of one character is one mark with a count,
+  `⟨U+200B ×9,000⟩`. At most 20 marks are drawn in a piece; where the next would be, one mark
+  counts the rest that is read, `⟨5 more hidden⟩`. Each piece is cut to 500 characters, ending in
+  `…`, never inside a mark or a character. `markHiddenCharacters(text)` does all this, for your
+  own text.
 - **Line markers.** `problemLineMarkers(problems)` gives `{ line, severity, message }` for each
   problem with a line, its field before its message, for a text view's markers. A line counts
   only when it is a whole number from 1, here and in the list. Each message is marked and cut as
