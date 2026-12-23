@@ -246,13 +246,21 @@ export function below(minimum: number, pairs: readonly ContrastPair[]): string[]
 const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
 
 /**
- * Each focusable element in `root`, but those that match `skip`, that does not
- * draw the docs' focus, FOCUS.ring from lib/docs/tokens: a white ring at its
- * edge inside a solid docs-accent outline. And each class beside it that
- * undoes it: `outline-2` and the `ring-*` utilities read `--tw-*` variables
- * that a shadow root does not set; `outline-none` and `outline-hidden` hide
- * the outline; and an outline colour with an opacity, such as
- * `outline-docs-accent/25`, takes it under 3:1.
+ * The faults in the focus of each focusable element in `root`, but those that
+ * match `skip`. Each must draw the docs' focus, FOCUS.ring from
+ * lib/docs/tokens, a white ring at its edge inside a solid docs-accent
+ * outline: each of its classes that is missing is a fault. So is each of
+ * these classes beside it, with any variant prefix:
+ * - `outline` and `outline-<n>`, whose style is `var(--tw-outline-style)`,
+ *   and any `ring` or `ring-*`, which reads `--tw-*` variables: a shadow root
+ *   never sets them;
+ * - `outline-none` and `outline-hidden`, which hide the outline;
+ * - an outline colour with an opacity, such as `outline-white/40`, which is
+ *   not one colour on every background;
+ * - `transition`, `transition-all` and `transition-colors`, whose properties
+ *   include `outline-color`, so the outline fades in from the text's colour.
+ *   A transition that leaves it out, such as `transition-opacity` or
+ *   `transition-[color,background-color]`, is not a fault.
  */
 export function focusRingFaults(root: ParentNode, skip?: string): string[] {
     const ring = FOCUS.ring.split(' ');
@@ -266,9 +274,10 @@ export function focusRingFaults(root: ParentNode, skip?: string): string[] {
                 ...ring.filter((token) => !classes.includes(token)).map((token) => `no ${token}`),
                 ...classes.filter(
                     (token) =>
-                        /(^|:)outline-(none|hidden|\d+)$/.test(token) ||
+                        /(^|:)outline(-(none|hidden|\d+))?$/.test(token) ||
                         /(^|:)ring(-.+)?$/.test(token) ||
-                        /(^|:)outline-docs-accent\//.test(token),
+                        /(^|:)outline-(?!offset)[\w-]+\/\d+$/.test(token) ||
+                        /(^|:)transition(-all|-colors)?$/.test(token),
                 ),
             ];
 

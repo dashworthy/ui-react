@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { compile, optimize } from '@tailwindcss/node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +9,8 @@ import { textPairs, themeTokenClasses } from '../../lib/docs/text-colours';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
-import { FOCUS } from '../../lib/docs/tokens';
-import { below, docsColor } from '../../test-contrast';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import { inShadow } from '../../test-shadow';
 import { CodeBlock } from './code-block';
 import type { CodeTab } from './code-block';
 import * as stories from './code-block.stories';
@@ -214,7 +214,7 @@ describe('CodeBlock focus', () => {
         }
     });
 
-    it('draws every tab and button in the docs focus style, FOCUS.ring, and no other outline or ring', () => {
+    it('draws every tab and button in the docs focus style, FOCUS.ring, with nothing beside it that undoes it or fades it in', () => {
         const { container } = render(
             <>
                 <CodeBlock tabs={listener} />
@@ -224,20 +224,10 @@ describe('CodeBlock focus', () => {
                 <CodeBlock lang="sh" code="loom init" />
             </>,
         );
-        const controls = focusables(container).filter((element) => element.getAttribute('role') !== 'tabpanel');
-        const ring = FOCUS.ring.split(' ');
 
-        expect(controls.length).toBeGreaterThan(8);
-
-        for (const control of controls) {
-            const classes = control.className.split(/\s+/);
-
-            expect(control).toHaveClass(...ring);
-            expect(
-                classes.filter((name) => !ring.includes(name) && /^(?:ring|outline|shadow)/.test(name.split(':').at(-1) ?? '')),
-                control.textContent ?? '',
-            ).toEqual([]);
-        }
+        expect(focusables(container).filter((element) => element.getAttribute('role') !== 'tabpanel').length).toBeGreaterThan(8);
+        // A panel draws its own focus, inside its edge (above); the list hands its focus on to its shown tab.
+        expect(focusRingFaults(container, '[role="tabpanel"], [role="tablist"]')).toEqual([]);
     });
 
     it('draws its focus from no Tailwind variable that only an @property rule sets, so it shows in a shadow root', async () => {
@@ -266,6 +256,123 @@ describe('CodeBlock in a terminal window', () => {
         // Hidden while its slot is under 2rem wide, as on a phone, rather than cut to a sliver.
         expect(title.parentElement).toHaveClass('flex-1');
         expect(title.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+});
+
+/** The same mount point in the light DOM, as a control for a shadow root's. */
+function inLight(): { shadow: Document; mount: HTMLElement } {
+    const mount = document.createElement('div');
+
+    document.body.append(mount);
+
+    return { shadow: document, mount };
+}
+
+const three: CodeTab[] = [
+    { label: 'TypeScript', lang: 'ts', code: 'const a = 1' },
+    { label: 'JavaScript', lang: 'js', code: 'const b = 2' },
+    { label: 'Python', lang: 'python', code: 'c = 3' },
+];
+const shellThree: CodeTab[] = [
+    { label: 'npm', lang: 'sh', code: 'npm install loom' },
+    { label: 'pnpm', lang: 'sh', code: 'pnpm add loom' },
+    { label: 'yarn', lang: 'sh', code: 'yarn add loom' },
+];
+
+/** Radix moves focus a tick after a key, in a setTimeout. */
+const tick = () => act(() => new Promise((done) => setTimeout(done, 20)));
+const selectedIn = (root: Document | ShadowRoot) =>
+    [...root.querySelectorAll('[role=tab]')].find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
+const focusedIn = (root: Document | ShadowRoot) => root.activeElement?.textContent;
+
+/*
+ * In a shadow root, document.activeElement is the host and never changes, so
+ * Radix's roving focus, which stops when it changes, would focus and show
+ * every tab in turn and stop on the last.
+ */
+describe.each([
+    ['in the light DOM', inLight],
+    ['in a shadow root', inShadow],
+])('CodeBlock tabs %s', (_where, mountOf) => {
+    afterEach(() => document.body.replaceChildren());
+
+    it.each([
+        ['code', three, ['TypeScript', 'JavaScript', 'Python']],
+        ['shell', shellThree, ['npm', 'pnpm', 'yarn']],
+    ])('%s: Tab onto the list keeps the shown tab, gives it the focus and stores nothing', async (_kind, tabs, labels) => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={tabs} />, { container: mount });
+
+        const list = shadow.querySelector<HTMLElement>('[role=tablist]')!;
+
+        // Tab lands on the list first, as Radix gives it tabindex 0.
+        expect(list.tabIndex).toBe(0);
+        act(() => list.focus());
+        await tick();
+
+        expect(selectedIn(shadow)).toBe(labels[0]);
+        expect(focusedIn(shadow)).toBe(labels[0]);
+        expect(window.localStorage.getItem(TAB_CHOICE_KEY)).toBeNull();
+    });
+
+    it.each([
+        ['code', three, ['TypeScript', 'JavaScript', 'Python']],
+        ['shell', shellThree, ['npm', 'pnpm', 'yarn']],
+    ])('%s: ArrowRight moves the focus to the next tab and shows it', async (_kind, tabs, labels) => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={tabs} />, { container: mount });
+
+        const first = shadow.querySelector<HTMLElement>('[role=tab]')!;
+
+        act(() => first.focus());
+        fireEvent.keyDown(first, { key: 'ArrowRight' });
+        await tick();
+
+        expect(focusedIn(shadow)).toBe(labels[1]);
+        expect(selectedIn(shadow)).toBe(labels[1]);
+    });
+
+    it('ArrowLeft from the first tab goes round to the last, and Home and End go to the first and the last', async () => {
+        const { shadow, mount } = mountOf();
+
+        render(<CodeBlock tabs={three} />, { container: mount });
+
+        const first = shadow.querySelector<HTMLElement>('[role=tab]')!;
+        const press = async (key: string) => {
+            fireEvent.keyDown(shadow.activeElement!, { key });
+            await tick();
+
+            return [focusedIn(shadow), selectedIn(shadow)];
+        };
+
+        act(() => first.focus());
+
+        expect(await press('ArrowLeft')).toEqual(['Python', 'Python']);
+        expect(await press('Home')).toEqual(['TypeScript', 'TypeScript']);
+        expect(await press('End')).toEqual(['Python', 'Python']);
+    });
+
+    it('leaves a second block on its tab while the reader tabs through the first', async () => {
+        const { shadow, mount } = mountOf();
+
+        render(
+            <>
+                <CodeBlock tabs={three} />
+                <CodeBlock tabs={three} />
+            </>,
+            { container: mount },
+        );
+
+        act(() => shadow.querySelector<HTMLElement>('[role=tablist]')!.focus());
+        await tick();
+
+        expect(
+            [...shadow.querySelectorAll('[role=tablist]')].map(
+                (list) => [...list.querySelectorAll('[role=tab]')].find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent,
+            ),
+        ).toEqual(['TypeScript', 'TypeScript']);
     });
 });
 
