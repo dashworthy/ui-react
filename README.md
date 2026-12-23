@@ -352,18 +352,24 @@ import { HandoffRelay } from '@dashworthy/ui-react/handoff';
 A run as a relay: a column for each step, in order, and between two steps a card for each handoff
 the first gave, saying where it came from and went to, when, what it said and what it passed on.
 What it passed on is grouped as files, sources, facts, decisions and notes, with items of no kind,
-or of a kind this library does not know, last. A lost item, one that was meant to pass on and did not, is struck through and says why. In a
-box narrower than 42rem the steps stack, each above the handoffs it gave; in a wider one they sit
-side by side, and a relay wider than its box scrolls sideways in its own region, fading out at
-each side there is more on.
+or of a kind this library does not know, last. A lost item, one that was meant to pass on and did
+not, is struck through and says why. In a box narrower than 42rem the steps stack, each above the
+handoffs it gave; in a wider one they sit side by side, and a relay wider than its box scrolls
+sideways in its own region, fading out at each side there is more on.
 
 A `RunRelay` is `{ id?, steps, handoffs }`. `steps` are `RunPart`s in order, a stage visit each,
 and each step's card shows its name, caption, visit or attempt, status, time (ticking while live),
-activity, and its cost and tokens when it has them. Each handoff names the step that gave it
-(`from`) and the step it went to (`to`) by id, with its `text`, `at` and `items`, each item
-`{ label, kind?, lost?, reason? }`, and its own `id` (none, or `null`, to tell handoffs apart by
-`from`, `to`, `at` and `text`). Pass the run's `id`, so that a switch to another run is drawn
-afresh rather than as news; `null` is no id.
+when it started and ended (with the date when that is not today), activity, and its cost and
+tokens when it has them. Each handoff names the step that gave it (`from`) and the step it went to
+(`to`) by id, with its `text`, `at` and `items`, each item `{ label, kind?, lost?, reason? }`, and
+its own `id`. A handoff with no id (none, or `null`) is told apart by `from`, `to`, `at` and its
+place among handoffs alike in those, never by its text, so a text that grows is the same handoff.
+Pass the run's `id`, so that a switch to another run is drawn afresh, with nothing lit and nothing
+selected, rather than as news; `null` is no id.
+
+The relay reads its data once. A step or handoff that is not an object is left out, a list that is
+not an array is empty, and each id keeps its first step or handoff, as the run tree keeps its first
+node: give each step and each handoff an id of its own.
 
 | Prop | |
 | --- | --- |
@@ -378,15 +384,22 @@ afresh rather than as news; `null` is no id.
 | `label` | The relay's accessible name; `Handoffs` by default. |
 
 - **Where a handoff sits.** Right after the step that gave it, wherever it went, so the relay
-  reads from left to right; one from outside the relay sits right before the step it went to, and
-  one that names no step of the relay sits at the end. Its card names both ends it knows.
-- **Items.** A card shows the first five items of each kind and the rest on request. A bar over
-  the relay counts its steps, its handoffs, the items passed on and those lost.
+  reads from left to right; one from outside the relay sits right before the step it went to.
+  Those that name no step of the relay go in one "Unknown step" column at the end. Its card names
+  both ends it knows. "No steps yet" shows only when there are no steps and no handoffs.
+- **Items.** A card shows the first five items of each kind and the rest on request, with focus
+  on the first item the button shows. A bar over the relay counts its steps, its handoffs, the
+  items passed on and those lost.
+- **Size.** The relay draws at most 2,000 cards (steps and handoffs, in reading order), then a
+  "Show more" button that draws 2,000 more, says what it added and moves focus to the first. A
+  tick draws only the live steps' times.
 - **Handoffs arriving.** When a handoff arrives, its card shows an inset ring and the arrow into
-  its gap lights up for a moment, and a screen reader hears who handed what to whom: the first
-  three that arrive together, each cut to 200 characters, and how many more. Handoffs already
-  there when the relay first draws do not light, nor do those of another run: one with another
-  `id` or, without ids, one that shares no step with the relay before.
+  its gap lights up for a moment: at most 100 of those that arrive together, the most recent. A
+  screen reader hears who handed what to whom, once a second for what arrived in it: the first
+  three, each cut to 200 characters, and how many more. The first data that holds anything is
+  history and lights nothing, so a relay drawn empty while it loads does not light what fills it.
+  Nor do the handoffs of another run: one with another `id` or, without ids, one that shares no
+  step with the relay before.
 - **Text from the data.** Step names, captions and activities, what a handoff said and its items
   are each isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one
   does not reorder the words after it, and the bidirectional controls are left out of tooltips,

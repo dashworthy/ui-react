@@ -69,7 +69,7 @@ export const WithAnswersAndSteering: Story = {
 export const Narrow: Story = {
     decorators: [
         (Story) => (
-            <div className="w-80 rounded-lg border p-3">
+            <div className="w-full max-w-80 rounded-lg border p-3">
                 <Story />
             </div>
         ),
