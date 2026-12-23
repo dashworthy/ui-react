@@ -23,6 +23,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/handoff` | `HandoffRelay`, a run's steps in order with what each handed on to the next, and the types it takes |
 | `@dashworthy/ui-react/sequence` | `SequenceDiagram`, a run's calls and replies between its steps, gates and commands, and the types it takes |
 | `@dashworthy/ui-react/timeline` | `Timeline`, a run as a Gantt of its stages' visits, gates and commands |
+| `@dashworthy/ui-react/fleet` | `RunFleet`, several runs side by side, each card summing up its tree and opening it, and the types it takes |
 
 ## Install
 
@@ -1200,9 +1201,9 @@ contrast of 3:1 or more on every code and diff background, in light and dark.
 
 The run views draw a run (of a workflow, a pipeline, a crew of agents) from generic data, not any
 one app's. `./run-tree`, `./time-split`, `./lanes`, the `./handoff` relay, the `./sequence`
-diagram and the `./timeline` Gantt are built so far. The planned views, each its own entry taking
-the same shapes, are `./branch-graph`, `./crew`, `./fleet` and `./inbox`. A view shows only what its
-data holds, and shows answer and steering buttons only when the app passes their callbacks.
+diagram, the `./timeline` Gantt and the `./fleet` are built so far. The planned views, each its own
+entry taking the same shapes, are `./branch-graph`, `./crew` and `./inbox`. A view shows only what
+its data holds, and shows answer and steering buttons only when the app passes their callbacks.
 
 ### The shared shape
 
@@ -1701,6 +1702,84 @@ on at that moment, not at now.
 A host can show a project's runs in flight this way: a lane per run, its stage visits as blocks
 handing on along the lane, a gate waiting as `needs-person` with its question as the `reason`, the
 last half hour as the window, and no `onAnswer` when it does not answer gates.
+
+### Fleet
+
+```tsx
+import { RunFleet } from '@dashworthy/ui-react/fleet';
+
+<RunFleet runs={runsInFlight} onSelect={(node, run) => openVisit(run.id, node.id)} />;
+```
+
+Several runs side by side, a card each, as many to a row as fit at 17rem or more, and one to a row
+in a narrower box. Each run is a `RunNode`, the root of its tree, mapped as for the run tree (see
+[Mapping your runs](#mapping-your-runs)), and its card sums the tree up: its name and status, its
+caption, its whole time (first start to last end, ticking while it is live), its `activity`, and
+how many of its steps are running, need a person and have failed, counted as the run tree's bar
+counts them, with its cost and tokens when it has them. A click on a card, or Enter or Space, opens
+the run's tree under its card's row, and a second click folds it. One tree is open at a time:
+opening another folds the first.
+
+| Prop | |
+| --- | --- |
+| `runs` | The runs, in the order their cards are drawn. Ids are meant to be unique: the first run of an id is drawn, and a later one is left out. An entry that is not an object with an id is left out, and anything but a list is no runs. A number id is read as its text. |
+| `openId` | The id of the run whose tree is open, when the app holds it (`null` for none). |
+| `defaultOpenId` | The id of the run whose tree is open at first, when the app does not hold it. |
+| `onOpenChange` | Called with the run a person opens, and with `null` when they fold its tree. |
+| `onSelect` | Called with a card of the open tree and its run when the card is clicked, or on Enter or Space. Without it, the tree's cards are not selectable. |
+| `selectedId` | The selected card's id in the open tree, when the app holds the selection (`null` for none). |
+| `onAnswer` | Shows Approve and Reject in the open tree, called with the node, the answer and the run (see [Buttons](#buttons)). |
+| `answerError` | The host's message on why the last answer from the open tree was not taken. |
+| `onSteer` | Shows Stop and Retry in the open tree, called with the node, the steer and the run. |
+| `steerError` | The host's message on why the last Stop or Retry from the open tree was not taken. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, and the open tree keeps to the same one. See server rendering below. |
+| `timeZone` | The zone a time's tooltip is written in, on a card and in the open tree; pass the adapter's `timezone`. |
+| `formatCost` | How a cost is written; US dollars by default. |
+| `label` | The cards' accessible name; `Runs` by default. |
+
+- **The open tree** is the run tree, drawn in a box that takes a whole row of the grid under its
+  card's row; the cards after it fill the rest of that row, so the cards keep their order. It folds,
+  lights its handoffs and answers and steers as the run tree does, and its cards' times tick on the
+  fleet's clock, so a card and its tree agree. Its answer and steering buttons show only when the
+  app passes `onAnswer` and `onSteer`. When the tree goes with focus in it (the app folds it, or its
+  run leaves the data), focus goes back to its card, or to the cards' Tab stop.
+- **Summary.** A bar over the cards counts the runs, and the runs running, needing a person and
+  failed, by each run's own status, with every run's cost and tokens when they have them. Each
+  card counts its run's steps.
+- **Announcements.** A screen reader hears a run's status as it changes, and a run new since, as
+  `Nightly import: Needs you.`: the changes within a second told together, the first three, each
+  cut to 200 characters, then how many more. The runs there when the fleet first draws, and the
+  first runs after none (while loading), are not told. The bar is no live region, so a change is
+  told once.
+- **Cards.** Each line of a card has a height of its own, so a card keeps its size as its run
+  moves on. A long name, caption or activity is cut, and given whole in a tooltip. A run not
+  started or stopped is drawn dashed, as the run tree draws one. A status the library does not know
+  is drawn plainly, with its own name.
+- **Many runs.** At most 2,000 cards are drawn, in order, as the run tree draws at most 2,000
+  cards, and the open tree has its own budget. "Show more" draws the next 2,000, tells a screen
+  reader how many it added, and takes focus to the first of them. A run the app opens is drawn
+  even when the budget leaves its card out, after the others. A card draws again only when its run
+  changes, when the host passes a new object for it; a tick draws again only the live runs' times
+  and the open tree.
+- **Text from the data.** Names, captions and activities are isolated (`dir="auto"` with
+  `unicode-bidi: isolate`), and the bidirectional controls and marks are left out of tooltips,
+  labels and what a screen reader hears. Text that is not a string is drawn as the run tree draws
+  it: a number as itself, anything else as none, and a run with no name by its id. In
+  development, the fleet warns once for each set of ids given twice, naming the first 20.
+- **Server rendering.** Without `now`, a live run's time is left empty, and without `timeZone` a
+  time's tooltip is written in UTC, until the page has hydrated; then the browser fills them in.
+- **Keyboard.** The cards are one Tab stop: the card last focused, else the open card, else the
+  first. Left and Up go to the card before, Right and Down to the card after, in order, and Home and
+  End to the first and last; Enter or Space opens or folds a card's tree, and Tab goes on into the
+  open tree. The second click of a double click does not fold the tree the first click opened. A
+  focused card has an outline of its own, and the open card a primary outline on its edge.
+- **Colour.** Text is 4.5:1 or more against a card, and a count's icon, the chevron that says a
+  card opens, the open and focus outlines and the open tree's edge are 3:1 or more, in light and
+  dark. Every border has a style of its own, and a card's shadow is written with values of its own,
+  so the fleet draws in a shadow root as well.
+
+A host can show a project's runs in flight this way, above its list of runs: a card per run, each
+mapped as for the run tree, and no `onAnswer` or `onSteer` when it only watches its runs.
 
 ### Handoff relay
 
