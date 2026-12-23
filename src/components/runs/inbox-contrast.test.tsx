@@ -90,7 +90,7 @@ describe.each(['light', 'dark'] as const)('RunInbox’s colours in %s', (mode) =
                 onAnswer={vi.fn()}
                 onSteer={vi.fn()}
                 onLayoutChange={vi.fn()}
-                answerError="Mill is not reachable."
+                answerError="The server is not reachable."
             />,
         );
 

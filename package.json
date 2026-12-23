@@ -85,6 +85,10 @@
     "./inbox": {
       "types": "./dist/inbox.d.ts",
       "import": "./dist/inbox.js"
+    },
+    "./crew": {
+      "types": "./dist/crew.d.ts",
+      "import": "./dist/crew.js"
     }
   },
   "files": [

@@ -112,6 +112,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the crew entry to its built files', () => {
+        expect(manifest.exports['./crew']).toEqual({
+            types: './dist/crew.d.ts',
+            import: './dist/crew.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),

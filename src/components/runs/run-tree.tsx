@@ -289,12 +289,14 @@ const LIT_STUB = 64;
  * A card's part of the tree's state, as bits, so it draws again only when
  * its own part changes. The store takes a new run's state only once the
  * tree has drawn it, so a card of a run with another root id reads none.
+ * Ids are compared with Object.is, as the turns hook compares them, so an
+ * id of NaN is itself.
  */
 function useBranchFlags(store: TreeStore, id: string, runId: string): number {
     const read = () => {
         const state = store.get();
 
-        if (state.runId !== runId) {
+        if (!Object.is(state.runId, runId)) {
             return 0;
         }
 
@@ -302,8 +304,8 @@ function useBranchFlags(store: TreeStore, id: string, runId: string): number {
         const folded = folds.get(id);
 
         return (
-            (tabStop === id ? TAB_STOP : 0) |
-            (selectedId === id ? SELECTED : 0) |
+            (Object.is(tabStop, id) ? TAB_STOP : 0) |
+            (Object.is(selectedId, id) ? SELECTED : 0) |
             (folded === true ? PERSON_FOLDED : folded === false ? PERSON_OPENED : 0) |
             (lights.cards.has(id) ? LIT_CARD : 0) |
             (lights.drops.has(id) ? LIT_DROP : 0) |
@@ -319,7 +321,7 @@ function useLitBus(store: TreeStore, id: string, runId: string): BusSpan | undef
     const read = () => {
         const state = store.get();
 
-        return state.runId === runId ? state.lights.buses.get(id) : undefined;
+        return Object.is(state.runId, runId) ? state.lights.buses.get(id) : undefined;
     };
 
     return useSyncExternalStore(store.subscribe, read, read);
@@ -412,31 +414,55 @@ function steerGroup(status: unknown): 'stop' | 'retry' | null {
     return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
 }
 
-type Turn = { id: unknown; group: 'stop' | 'retry' | null; turn: number };
+type Turn = { id: unknown; group: string | null; turn: number };
 
-type Turns = { runId: string; of: ReadonlyMap<string, Turn> };
+type Turns = { runId: unknown; of: ReadonlyMap<string, Turn> };
+
+/** What a node's turn follows by default: the steering button its status shows. */
+const retryGroup = (node: RunNode): string | null => steerGroup(node.status);
+
+/** `useTurns`' options: an object, so that more can join them. */
+type TurnsOptions = {
+    /** What a node's turn follows, as a stable function: its steering by default, and for an answer, the question asked. */
+    groupOf?: (node: RunNode) => string | null;
+};
 
 /**
  * How many times each node a retry went to has moved on since, for the
  * latch's targets: a card that goes from Retry to Stop and back (failed,
  * retried, failed again) with no new attempt or visit takes a press again,
  * while one that flips between running and waiting, or failed and
- * stopped, has not moved on. Keyed by the id as it is. Only nodes sent to
- * are followed, so each draw looks at a handful, and another run starts
- * with none.
+ * stopped, has not moved on, nor has one the data leaves out for a while
+ * (a run drawn with no children as it reloads). Keyed by the id as it is.
+ * Only nodes sent to are followed, so each draw looks at a handful, and
+ * another run (another `runId`, compared with `Object.is`) starts with
+ * none. The options' `groupOf` says what a node's turn follows: its
+ * steering by default, and a view may follow a gate's question with it
+ * too. Shared by the run views that take a `RunIndex`: no entry exports it.
  */
-function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
+export function useTurns(
+    index: RunIndex,
+    runId: unknown,
+    { groupOf = retryGroup }: TurnsOptions = {},
+): { turnOf: (node: RunNode) => number; note: (node: RunNode) => number } {
     const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
     let turns = stored;
 
-    if (turns.runId !== runId) {
+    if (!Object.is(turns.runId, runId)) {
         turns = { runId, of: new Map() };
         setTurns(turns);
     } else {
         let of: Map<string, Turn> | null = null;
 
         for (const [key, was] of turns.of) {
-            const group = steerGroup(index.nodes.get(was.id as string)?.node.status);
+            const entry = index.nodes.get(was.id as string);
+
+            /* Left out of the data for a while: it has not moved on. */
+            if (entry === undefined) {
+                continue;
+            }
+
+            const group = groupOf(entry.node);
 
             if (!Object.is(group, was.group)) {
                 of ??= new Map(turns.of);
@@ -467,14 +493,14 @@ function useTurns(index: RunIndex, runId: string): { turnOf: (node: RunNode) => 
 
         const next = {
             ...latest.current,
-            of: new Map(latest.current.of).set(key, { id: node.id, group: steerGroup(node.status), turn: 0 }),
+            of: new Map(latest.current.of).set(key, { id: node.id, group: groupOf(node), turn: 0 }),
         };
 
         latest.current = next;
         setTurns(next);
 
         return 0;
-    }, []);
+    }, [groupOf]);
     const of = turns.of;
     const turnOf = useCallback((node: RunNode) => of.get(JSON.stringify([node.id]))?.turn ?? 0, [of]);
 
@@ -1121,7 +1147,8 @@ export function RunTree({
     const [stored, setView] = useState(() => freshView(run.id, defaultFolded));
     let view = stored;
 
-    if (view.runId !== run.id) {
+    /* By Object.is, as the turns hook compares: a run id of NaN is the same run drawn again. */
+    if (!Object.is(view.runId, run.id)) {
         view = freshView(run.id, defaultFolded);
         setView(view);
     }
@@ -1390,7 +1417,7 @@ export function RunTree({
                             <Summary index={index} formatCost={formatCost} />
                             {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
                             {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
-                            {top !== run.id ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
+                            {!Object.is(top, run.id) ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
                             <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
                                 <ul
                                     role="tree"
