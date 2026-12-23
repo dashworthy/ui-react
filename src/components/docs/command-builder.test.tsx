@@ -11,6 +11,7 @@ import { resetStored } from '../../lib/docs/stored';
 import { describeOption } from './command-builder';
 import { CommandCard, COMMAND_MODE_KEY } from './command-card';
 import type { CommandCardOption } from './command-card';
+import * as stories from './command-card.stories';
 
 const USAGE =
     'loom start [-f <flow>] --title <title> [--input <text> | --input-file <file>] [--after <run>]... [--worktree [<branch>]]';
@@ -636,5 +637,15 @@ describe('CommandCard examples and the server', () => {
         expect(build.container).toHaveTextContent('loom start --title <title>');
         act(() => build.root.unmount());
         build.container.remove();
+    });
+});
+
+describe('the command card stories', () => {
+    it("indent each line under a heading of the FlagsOnly example, as loom next prints them", () => {
+        const lines = String(stories.FlagsOnly.args?.example).split('\n').slice(2);
+        // A heading ends in a colon; the lines under it are indented.
+        const unindented = lines.filter((line, n) => n > 0 && !line.endsWith(':') && !line.startsWith('  '));
+
+        expect(unindented).toEqual([]);
     });
 });

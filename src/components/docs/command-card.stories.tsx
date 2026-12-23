@@ -124,7 +124,7 @@ export const FlagsOnly: Story = {
             'prompt:',
             '  Make the change Add the login page, with tests.',
             'routes:',
-            '1 → tests',
+            '  1 → tests',
         ].join('\n'),
     },
 };
