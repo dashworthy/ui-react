@@ -3,7 +3,9 @@ import type { Problem, ProblemLocation, ProblemTarget } from '../../lib/problems
 
 /*
  | A flow shaped as Mill's builder sends it: stages in order, each with its routes. The resolver
- | below maps the error bag's dotted paths onto it, as a host's would.
+ | below maps the error bag's dotted paths onto it, as a host's would. A path's last part comes from
+ | the server, so it reads field names from a map with no prototype, through Object.hasOwn: a path
+ | such as `stages.0.constructor` then names the field `constructor`, not Object's constructor.
  */
 type Stage = { name: string; type: 'agent' | 'command' | 'group' | 'parallel'; routes: { to: string }[] };
 
@@ -17,7 +19,7 @@ export const flow: { name: string; stages: Stage[] } = {
     ],
 };
 
-const FIELDS: Record<string, string> = {
+const FIELDS: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
     name: 'Name',
     description: 'Description',
     type: 'Type',
@@ -26,14 +28,16 @@ const FIELDS: Record<string, string> = {
     visits: 'Visits',
     to: 'To',
     kind: 'Kind',
-};
+});
+
+const fieldName = (key: string) => (Object.hasOwn(FIELDS, key) ? FIELDS[key] : key);
 
 const stageTarget = (stage: Stage): ProblemTarget => ({ id: `stage:${stage.name}`, kind: 'Stage', label: stage.name });
 
 /** Maps `name`, `stages.N`, `stages.N.<field>`, `stages.N.routes.M` and `stages.N.routes.M.<field>`; anything else is unknown. */
 export function resolveFlowPath(path: string): ProblemLocation | null {
     if (path === 'name' || path === 'description') {
-        return { target: { id: `field:${path}`, kind: 'Field', label: FIELDS[path] } };
+        return { target: { id: `field:${path}`, kind: 'Field', label: fieldName(path) } };
     }
 
     const match = /^stages\.(\d+)(?:\.routes\.(\d+))?(?:\.(\w+))?$/.exec(path);
@@ -41,7 +45,7 @@ export function resolveFlowPath(path: string): ProblemLocation | null {
 
     if (!match || !stage) return null;
 
-    const field = match[3] ? FIELDS[match[3]] ?? match[3] : undefined;
+    const field = match[3] ? fieldName(match[3]) : undefined;
 
     if (match[2] === undefined) return { target: stageTarget(stage), field };
 

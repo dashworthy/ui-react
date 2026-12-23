@@ -19,4 +19,13 @@ describe('the stories’ flow and resolver', () => {
         expect(resolveFlowPath('stages.0.colour')).toEqual({ target: { id: 'stage:plan', kind: 'Stage', label: 'plan' }, field: 'colour' });
         expect(unknownPathProblems.map((problem) => problem.target?.id ?? null)).toEqual([null, null, 'route:review:0']);
     });
+
+    it('reads no prototype key as a field’s name', () => {
+        for (const key of ['constructor', 'toString', 'valueOf', 'hasOwnProperty', '__proto__']) {
+            expect(resolveFlowPath(`stages.0.${key}`)?.field).toBe(key);
+            expect(resolveFlowPath(`stages.1.routes.0.${key}`)?.field).toBe(key);
+        }
+
+        expect(resolveFlowPath('stages.0.prompt')?.field).toBe('Prompt');
+    });
 });
