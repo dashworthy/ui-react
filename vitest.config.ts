@@ -25,6 +25,7 @@ export default defineConfig({
       '@dashworthy/ui-react/inbox': resolve(__dirname, 'src/inbox.ts'),
       '@dashworthy/ui-react/crew': resolve(__dirname, 'src/crew.ts'),
       '@dashworthy/ui-react/fleet': resolve(__dirname, 'src/fleet.ts'),
+      '@dashworthy/ui-react/markdown': resolve(__dirname, 'src/markdown.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },

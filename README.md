@@ -16,6 +16,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
 | `@dashworthy/ui-react/diff` | `DiffView`, two versions of a text, unified or side by side; the line and word diff |
+| `@dashworthy/ui-react/markdown` | `MarkdownEditor`, a markdown source editor with a toolbar and a preview, and `MarkdownPreview`, saved markdown drawn read-only, mermaid diagrams included |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/branch-graph` | `BranchGraph`, a run as lanes over time that fork at each parallel stage and join back, and the types it takes |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
