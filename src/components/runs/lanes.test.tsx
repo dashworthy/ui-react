@@ -1051,12 +1051,12 @@ describe('RunLanes with #26’s rules for ids and text', () => {
         expect(warn.mock.calls[0][0]).toContain('"b0", "b1"');
         expect(warn.mock.calls[0][0]).toContain('"b19", and 2 more,');
 
-        rerender(<RunLanes lanes={[lane('x', block('‮evil', 'done', 0, 1)), lane('x', block('y', 'done', 1, 2))]} now={T0} />);
+        rerender(<RunLanes lanes={[lane('x', block('\u202Eevil', 'done', 0, 1)), lane('x', block('y', 'done', 1, 2))]} now={T0} />);
 
         expect(warn).toHaveBeenCalledTimes(2);
         expect(warn.mock.calls[1][0]).toContain('"x"');
 
-        rerender(<RunLanes lanes={[lane('a', block('‮evil', 'done', 0, 1), block('‮evil', 'done', 1, 2))]} now={T0} />);
+        rerender(<RunLanes lanes={[lane('a', block('\u202Eevil', 'done', 0, 1), block('\u202Eevil', 'done', 1, 2))]} now={T0} />);
 
         expect(warn.mock.calls[2][0]).toContain('"\\u{202E}evil"');
     });
@@ -1098,9 +1098,9 @@ describe('RunLanes with #26’s rules for ids and text', () => {
 
     /* sec N2: a title that joins the host's text with the lanes' own words sets each part of it apart, as #26's do. */
     it('sets the host’s text apart in a block’s title, and not in what a screen reader hears', () => {
-        const RLM = '‏';
+        const RLM = '\u200F';
         const lanes = [
-            lane('a', block('g', 'done', 0, 10, { name: `שער${RLM}`, activity: `act؜` })),
+            lane('a', block('g', 'done', 0, 10, { name: `שער${RLM}`, activity: `act\u061C` })),
             { id: 'b', name: 'Checks', blocks: [block('h', 'done', 10, 20, { name: 'Next', handoff: { from: 'g', text: 'notes' } })] },
         ];
 
@@ -1108,11 +1108,11 @@ describe('RunLanes with #26’s rules for ids and text', () => {
 
         const title = (id: string) => blockOf(id).querySelector('[title]')!.getAttribute('title')!;
 
-        expect(title('g').startsWith('⁨שער⁩. ')).toBe(true);
-        expect(title('g')).toContain('⁨act⁩.');
-        expect(title('h')).toContain('Handed work by ⁨שער⁩, in ⁨a⁩: ⁨notes⁩.');
-        expect(title('g')).not.toMatch(/[‎‏؜]/);
-        expect(blockOf('g').querySelector('.sr-only')!.textContent).not.toMatch(/[⁦-⁩]/);
+        expect(title('g').startsWith('\u2068שער\u2069. ')).toBe(true);
+        expect(title('g')).toContain('\u2068act\u2069.');
+        expect(title('h')).toContain('Handed work by \u2068שער\u2069, in \u2068a\u2069: \u2068notes\u2069.');
+        expect(title('g')).not.toMatch(/[\u200E\u200F\u061C]/);
+        expect(blockOf('g').querySelector('.sr-only')!.textContent).not.toMatch(/[\u2066-\u2069]/);
         expect(screen.getByRole('group', { name: 'Checks' })).toBeInTheDocument();
     });
 });

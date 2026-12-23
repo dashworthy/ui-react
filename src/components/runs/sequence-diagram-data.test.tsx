@@ -37,7 +37,7 @@ describe('SequenceDiagram warns of ids given twice', () => {
     /* Each id twice: two with controls in them, then `count` more. */
     const twice = (count: number): RunSequence => ({
         participants: [worker('a'), worker('b')],
-        messages: ['a‮b', 'c\nd', ...Array.from({ length: count }, (_, index) => `d${index}`)].flatMap((id) => [
+        messages: ['a\u202Eb', 'c\nd', ...Array.from({ length: count }, (_, index) => `d${index}`)].flatMap((id) => [
             message(id, 'a', 'b'),
             message(id, 'a', 'b'),
         ]),
@@ -56,7 +56,7 @@ describe('SequenceDiagram warns of ids given twice', () => {
         expect(text).toContain('"a\\u{202E}b", "c\\u{A}d", "d0"');
         expect(text).toContain('and 4982 more');
         expect(text).toContain('Each id keeps its first message');
-        expect(text).not.toMatch(/[‪-‮⁦-⁩\n]/);
+        expect(text).not.toMatch(/[\u202A-\u202E\u2066-\u2069\n]/);
     });
 
     it('builds no message in production', () => {
@@ -73,8 +73,8 @@ describe('SequenceDiagram warns of ids given twice', () => {
 });
 
 describe('SequenceDiagram titles that join data with its own words', () => {
-    const FSI = '⁨';
-    const PDI = '⁩';
+    const FSI = '\u2068';
+    const PDI = '\u2069';
     /* קבוצה, "group", written as escapes. */
     const GROUP = 'קבוצה';
 
@@ -101,7 +101,7 @@ describe('SequenceDiagram titles that join data with its own words', () => {
         render(
             <SequenceDiagram
                 sequence={{
-                    participants: [worker('a', { name: `Name‏`, description: '3 tasks done' }), worker('b')],
+                    participants: [worker('a', { name: `Name\u200F`, description: '3 tasks done' }), worker('b')],
                     messages: [message('m', 'a', 'b')],
                 }}
                 now={T0}
@@ -138,7 +138,7 @@ describe('SequenceDiagram titles that join data with its own words', () => {
         );
 
         expect(screen.getByRole('button', { name: 'Approve m' })).toBeInTheDocument();
-        expect(row('m').querySelector('[data-part="select"]')!.getAttribute('aria-label')).not.toMatch(/[⁨⁩]/);
+        expect(row('m').querySelector('[data-part="select"]')!.getAttribute('aria-label')).not.toMatch(/[\u2068\u2069]/);
     });
 });
 

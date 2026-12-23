@@ -12,7 +12,7 @@ describe('markHiddenCharacters', () => {
     });
 
     it('marks each one where it stands', () => {
-        expect(markHiddenCharacters('x‮.devas eb nac wolf ehT')).toBe('x⟨U+202E⟩.devas eb nac wolf ehT');
+        expect(markHiddenCharacters('x\u202E.devas eb nac wolf ehT')).toBe('x⟨U+202E⟩.devas eb nac wolf ehT');
         expect(markHiddenCharacters('re​view')).toBe('re⟨U+200B⟩view');
     });
 
