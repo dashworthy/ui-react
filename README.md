@@ -321,8 +321,8 @@ A slice is a share of the run's time, counted once however many branches overlap
 | `id` | `string` | Unique in the split. |
 | `name` | `string` | What the legend calls it: `Needs you`, `Working`, or a part of your own. |
 | `ms` | `number` | The time counted so far, in milliseconds; up to `growingSince` for a part still growing. |
-| `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. |
-| `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. |
+| `kind` | `TimeSliceKind?` | What it was spent on, which colours it and orders it. A kind this library does not know is drawn as no kind. |
+| `growingSince` | `RunMoment?` | For a part still growing, such as a person's turn not yet taken: the split adds the time from then to now, each second. A moment as the shared shape reads one: a date alone is no moment, and the part does not grow. |
 
 | `TimeSliceKind` | Spent on | Colour |
 | --- | --- | --- |
@@ -333,12 +333,13 @@ A slice is a share of the run's time, counted once however many branches overlap
 
 The table is the split's order, and the order of precedence an app counts by: where branches
 overlap, a moment in a person's turn counts as theirs, then as a wait, then as commands, then as
-work. Parts with no kind follow in the order you give them, in the chart colours.
+work. Parts with no kind, or a kind this library does not know, follow in the order you give them,
+in the chart colours.
 
 | Prop | |
 | --- | --- |
 | `slices` | The parts, as above. |
-| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while a part grows. |
+| `now` | The app's clock, such as its server's time. Without it, the viewer's clock, ticking each second while a part grows. See server rendering below. |
 | `ticks` | How many ticks the strip has; 60 by default. |
 | `label` | The split's accessible name; `Where the time went` by default. |
 
@@ -348,6 +349,12 @@ work. Parts with no kind follow in the order you give them, in the chart colours
   an empty strip; a split with no parts says `No time yet.`
 - **Screen readers.** The strip is hidden from them, as the legend, a list named after the
   split, says all it shows.
+- **Text from the data.** A part's name is isolated (`dir="auto"` with `unicode-bidi: isolate`),
+  so a right-to-left override in one does not reorder the words after it, and the bidirectional
+  controls are left out of its tooltip.
+- **Server rendering.** A server's clock is not the viewer's. Without `now`, a growing part shows
+  the time counted so far until the page has hydrated; then it grows on the viewer's clock. Pass
+  `now` to grow it on the server too.
 
 ### Mapping your runs
 
