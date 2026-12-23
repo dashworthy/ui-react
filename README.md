@@ -421,9 +421,15 @@ command would read as an option.
 ### Diagrams
 
 A diagram takes its spec as text in `source`, in the small language that its parser reads, such
-as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, so a mistake
-shows on the page. A host that reads or builds a spec itself passes it as `spec`, and can call the
-parser in a test to check each diagram on its pages.
+as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, under it the
+line that fits no statement or what the flow lacks, such as a parallel stage with no branches. A
+host that reads or builds a spec itself passes it as `spec`, which is checked the same way, and
+can call `readFlow` (or `flowProblem` for a spec it built) in a test to check each diagram on its
+pages.
+
+The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
+lead to it, and a route back to a stage above is a dashed loop at the right. Screen readers read
+the flow as text: each stage with its kind, and each route with its label.
 
 ```tsx
 <FlowDiagram

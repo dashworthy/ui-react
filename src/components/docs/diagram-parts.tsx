@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { COLOURS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
 /*
@@ -11,8 +12,12 @@ import { cn } from '../../lib/utils';
 
 export type NodeKind = 'agent' | 'gate' | 'command' | 'end';
 
-/** The stroke of a connector, and of a loop. */
-export const DIAGRAM_LINE = '#94a3b8';
+/**
+ * The stroke of a connector, and of a loop: each at 3:1 or more on the
+ * figure's surface, a group's wash and white, as WCAG asks of a graphic
+ * that carries meaning.
+ */
+export const DIAGRAM_LINE = COLOURS.muted;
 export const DIAGRAM_LOOP = '#4f46e5';
 
 /** The arrowheads a diagram's connectors end in; ids are made unique by `prefix`. */
@@ -105,6 +110,6 @@ export function NodeMark({ kind }: { kind: NodeKind }): ReactNode {
     }
 
     return kind === 'command' ? (
-        <span className="text-slate-500">$</span>
+        <span className="text-slate-600">$</span>
     ) : null;
 }

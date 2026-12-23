@@ -9,6 +9,7 @@ import type {
     FlowDiagramProps,
     FlowEdge,
     FlowNode,
+    FlowReading,
     FlowSpec,
     LineKind,
     NodeKind,
@@ -38,5 +39,6 @@ export type DocsPublicTypes = [
     FlowDiagramProps,
     FlowEdge,
     FlowNode,
+    FlowReading,
     FlowSpec,
 ];

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 
-import { parseFlow } from '../../lib/docs/flow-spec';
+import { flowProblem, readFlow } from '../../lib/docs/flow-spec';
 import type { FlowEdge, FlowNode, FlowSpec } from '../../lib/docs/flow-spec';
 import { END, progress, rise, useScrollIn } from '../../lib/docs/use-scroll-in';
 import { cn } from '../../lib/utils';
@@ -16,67 +16,209 @@ import { FigureFrame } from './figure-frame';
 
 /*
  * A flow diagram: a flow's stages, gates and routes, drawn from its text
- * spec (see parseFlow) and played in when it comes into view.
+ * spec (see parseFlow) and played in when it comes into view. The drawing is
+ * hidden from screen readers, which read the same flow as text: its stages,
+ * each with its kind, and its routes.
  */
 
 const WIDTH = 300;
 const ROW = 74;
 const NODE_W = 120;
 const GAP = 12;
+/** The narrowest a node gets in a crowded row: the canvas widens past WIDTH instead. */
+const MIN_W = 24;
 
 type Placed = FlowNode & { x: number; y: number; w: number; h: number };
 
+/** Pushes a value onto the list a map keeps under a key. */
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+    const list = map.get(key);
+
+    if (list) {
+        list.push(value);
+    } else {
+        map.set(key, [value]);
+    }
+}
+
+/**
+ * The routes drawn as loops at the right: those marked loop, those out of
+ * end or into start, and each route back to a stage still open in a
+ * depth-first walk along the routes from start, then from each stage no
+ * route reaches. The walk follows the routes, so the order in which the spec
+ * names its stages changes nothing.
+ */
+function loopsOf(spec: FlowSpec): Set<FlowEdge> {
+    const loops = new Set<FlowEdge>();
+    const outs = new Map<string, FlowEdge[]>();
+
+    for (const edge of spec.edges) {
+        if (edge.loop || edge.from === 'end' || edge.to === 'start') {
+            loops.add(edge);
+        } else {
+            push(outs, edge.from, edge);
+        }
+    }
+
+    const state = new Map<string, 'open' | 'done'>();
+    // A walk with its own stack, so a long flow cannot overflow the call stack.
+    const walk = (root: string) => {
+        if (state.has(root)) {
+            return;
+        }
+
+        const stack = [{ id: root, next: 0 }];
+        state.set(root, 'open');
+
+        while (stack.length > 0) {
+            const top = stack[stack.length - 1]!;
+            const edges = outs.get(top.id) ?? [];
+
+            if (top.next >= edges.length) {
+                state.set(top.id, 'done');
+                stack.pop();
+                continue;
+            }
+
+            const edge = edges[top.next++]!;
+            const seen = state.get(edge.to);
+
+            if (seen === 'open') {
+                loops.add(edge);
+            } else if (seen === undefined) {
+                state.set(edge.to, 'open');
+                stack.push({ id: edge.to, next: 0 });
+            }
+        }
+    };
+    const reached = new Set(spec.edges.filter((edge) => !loops.has(edge)).map((edge) => edge.to));
+
+    walk('start');
+    spec.nodes.filter((node) => !reached.has(node.id)).forEach((node) => walk(node.id));
+    spec.nodes.forEach((node) => walk(node.id));
+
+    return loops;
+}
+
+/**
+ * Each stage's row: one below the lowest stage a route on comes from, start
+ * at the top and end at the bottom; a branch on its parallel stage's row.
+ * Found in the routes' topological order, so a stage named early but reached
+ * late is drawn late.
+ */
+function ranksOf(spec: FlowSpec, loops: Set<FlowEdge>): Map<string, number> {
+    // What each stage's row follows: a route on is one row down; a branch is on its stage's row.
+    const froms = new Map<string, { from: string; step: number }[]>();
+    const tos = new Map<string, string[]>();
+    const follow = (from: string, to: string, step: number) => {
+        push(froms, to, { from, step });
+        push(tos, from, to);
+    };
+
+    const branches = new Set<string>();
+
+    for (const node of spec.nodes) {
+        if (node.parent !== undefined) {
+            branches.add(node.id);
+            follow(node.parent, node.id, 0);
+        }
+    }
+
+    for (const edge of spec.edges) {
+        if (!loops.has(edge) && edge.to !== 'end' && edge.from !== 'end' && !branches.has(edge.to)) {
+            follow(edge.from, edge.to, 1);
+        }
+    }
+
+    const rank = new Map<string, number>();
+    const rankOf = (id: string) =>
+        Math.max(0, ...(froms.get(id) ?? []).map(({ from, step }) => (rank.get(from) ?? 0) + step));
+    const waiting = new Map(spec.nodes.map((node) => [node.id, froms.get(node.id)?.length ?? 0]));
+    const ready = spec.nodes.filter((node) => node.id !== 'end' && waiting.get(node.id) === 0).map((node) => node.id);
+
+    for (let n = 0; n < ready.length; n++) {
+        const id = ready[n]!;
+
+        rank.set(id, rankOf(id));
+
+        for (const to of tos.get(id) ?? []) {
+            const left = (waiting.get(to) ?? 0) - 1;
+
+            waiting.set(to, left);
+
+            if (left === 0) {
+                ready.push(to);
+            }
+        }
+    }
+
+    // A circle the loops leave, as a branch that leads back to its own
+    // stage by way of others: its stages go below what they follow.
+    for (const node of spec.nodes) {
+        if (node.id !== 'end' && !rank.has(node.id)) {
+            rank.set(node.id, rankOf(node.id));
+        }
+    }
+
+    if (spec.nodes.some((node) => node.id === 'end')) {
+        rank.set('end', Math.max(-1, ...rank.values()) + 1);
+    }
+
+    return rank;
+}
+
 /**
  * Lays a flow out top to bottom by hand: each node a row below the nodes
- * that lead to it, start first and end last; the targets of a branch side
- * by side. Back edges, and edges marked loop, are loops at the right. A
- * parallel stage takes no row of its own: its branches share one row, and
- * the stage is placed as the box round them, so routes meet the box.
+ * that lead to it, start first and end last; the stages of a row in the
+ * order the routes reach them, and the branches of a parallel stage side by
+ * side. Loops (see loopsOf) go up at the right. A parallel stage takes no
+ * row of its own: its branches share one row, and the stage is placed as
+ * the box round them, so routes meet the box.
  */
 function layout(spec: FlowSpec) {
-    const order = new Map(spec.nodes.map((n, i) => [n.id, i]));
-    const parallels = new Set(
-        spec.groups.filter((g) => g.parallel).map((g) => g.name),
-    );
-    const isBack = (e: FlowEdge) =>
-        e.loop ||
-        e.from === 'end' ||
-        e.to === 'start' ||
-        (e.to !== 'end' &&
-            e.from !== 'start' &&
-            (order.get(e.to) ?? 0) <= (order.get(e.from) ?? 0));
-    const rank = new Map<string, number>();
+    const byId = new Map(spec.nodes.map((node) => [node.id, node]));
+    const parallels = new Set(spec.groups.filter((g) => g.parallel).map((g) => g.name));
+    const loops = loopsOf(spec);
+    const isBack = (edge: FlowEdge) => loops.has(edge);
+    const rank = ranksOf(spec, loops);
 
-    for (const n of spec.nodes) {
-        if (n.id === 'end') {
-            continue;
+    // A stage's place in its row: the first route on that reaches it, a
+    // branch by its place in its stage; a stage no route reaches after them.
+    const firstRoute = new Map<string, number>();
+
+    spec.edges.forEach((edge, n) => {
+        if (!loops.has(edge) && !firstRoute.has(edge.to)) {
+            firstRoute.set(edge.to, n);
         }
+    });
 
-        if (n.parent !== undefined) {
-            rank.set(n.id, rank.get(n.parent) ?? 0);
-            continue;
+    const branchPlace = new Map<string, number>();
+
+    for (const group of spec.groups) {
+        if (group.parallel) {
+            group.members.forEach((member, n) => branchPlace.set(member, n));
         }
-
-        const from = spec.edges
-            .filter((e) => e.to === n.id && !isBack(e) && rank.has(e.from))
-            .map((e) => (rank.get(e.from) ?? 0) + 1);
-        rank.set(n.id, n.id === 'start' ? 0 : Math.max(0, ...from));
     }
 
-    if (order.has('end')) {
-        rank.set('end', Math.max(0, ...rank.values()) + 1);
-    }
-
+    const placeKey = (node: FlowNode, n: number): [number, number] =>
+        node.parent !== undefined
+            ? [firstRoute.get(node.parent) ?? spec.edges.length + n, branchPlace.get(node.id) ?? 0]
+            : [firstRoute.get(node.id) ?? spec.edges.length + n, 0];
     const rows: string[][] = [];
 
-    for (const n of spec.nodes) {
-        if (parallels.has(n.id)) {
-            continue;
-        }
+    spec.nodes
+        .map((node, n) => ({ node, key: placeKey(node, n) }))
+        .filter(({ node }) => !parallels.has(node.id))
+        .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1])
+        .forEach(({ node }) => {
+            (rows[rank.get(node.id) ?? 0] ??= []).push(node.id);
+        });
 
-        const r = rank.get(n.id) ?? 0;
-        (rows[r] ??= []).push(n.id);
-    }
+    // The canvas widens for a row too crowded for WIDTH.
+    const width = Math.max(
+        WIDTH,
+        ...rows.map((ids) => (ids ? ids.length * MIN_W + (ids.length - 1) * GAP : 0)),
+    );
 
     // Room above a group's first row for its name, and below its last.
     const groupRows = spec.groups.map((g) => {
@@ -84,6 +226,8 @@ function layout(spec: FlowSpec) {
 
         return { ...g, top: Math.min(...rs), bottom: Math.max(...rs) };
     });
+    const tops = new Set(groupRows.map((g) => g.top));
+    const bottoms = new Set(groupRows.map((g) => g.bottom));
     const placed = new Map<string, Placed>();
     let y = 22;
 
@@ -92,30 +236,26 @@ function layout(spec: FlowSpec) {
             return;
         }
 
-        if (groupRows.some((g) => g.top === r)) {
+        if (tops.has(r)) {
             y += 16;
         }
 
         const k = ids.length;
-        const w = Math.min(NODE_W, (WIDTH - (k - 1) * GAP) / k);
+        const room = (width - (k - 1) * GAP) / k;
+        const w = Math.min(NODE_W, room);
         const span = k * w + (k - 1) * GAP;
 
         ids.forEach((id, i) => {
-            const n = spec.nodes.find((each) => each.id === id) as FlowNode;
-            const terminal = n.terminal;
+            const n = byId.get(id)!;
             const h = n.note ? 46 : 36;
             // A long note, such as a command, widens its node to fit on one line.
-            const fit = n.note
-                ? Math.min(
-                      (WIDTH - (k - 1) * GAP) / k,
-                      n.note.length * 6.2 + 16,
-                  )
-                : 0;
+            const fit = n.note ? Math.min(room, n.note.length * 6.2 + 16) : 0;
+
             placed.set(id, {
                 ...n,
-                w: terminal ? Math.min(84, w) : Math.max(w, fit),
+                w: n.terminal ? Math.min(84, w) : Math.max(w, fit),
                 h,
-                x: (WIDTH - span) / 2 + i * (w + GAP) + w / 2,
+                x: (width - span) / 2 + i * (w + GAP) + w / 2,
                 y: y + (h - 36) / 2,
             });
         });
@@ -123,7 +263,7 @@ function layout(spec: FlowSpec) {
         const tallest = Math.max(...ids.map((id) => placed.get(id)?.h ?? 36));
         y += ROW + (tallest - 36);
 
-        if (groupRows.some((g) => g.bottom === r)) {
+        if (bottoms.has(r)) {
             y += 10;
         }
     });
@@ -134,10 +274,10 @@ function layout(spec: FlowSpec) {
             continue;
         }
 
-        const box = groupBox(g.members.map((m) => placed.get(m) as Placed));
-        const n = spec.nodes.find((each) => each.id === g.name) as FlowNode;
+        const box = groupBox(g.members.map((m) => placed.get(m)!));
+
         placed.set(g.name, {
-            ...n,
+            ...byId.get(g.name)!,
             x: (box.left + box.right) / 2,
             y: (box.top + box.bottom) / 2,
             w: box.right - box.left,
@@ -145,10 +285,29 @@ function layout(spec: FlowSpec) {
         });
     }
 
+    // The stages each row holds, parallel stages too, for what a long route passes.
+    const byRow: Placed[][] = [];
+
+    for (const node of placed.values()) {
+        (byRow[rank.get(node.id) ?? 0] ??= []).push(node);
+    }
+
+    /** The stages on the rows between two stages' rows: those a route between them might cross. */
+    const between = (a: Placed, b: Placed): Placed[] => {
+        const [high, low] = [rank.get(a.id) ?? 0, rank.get(b.id) ?? 0].sort((p, q) => p - q);
+
+        return byRow.slice(high + 1, low).flatMap((row) => row ?? []);
+    };
+    // Top to bottom, as a reader takes them.
+    const order = [...placed.values()]
+        .filter((node) => !parallels.has(node.id))
+        .sort((a, b) => a.y - b.y || a.x - b.x);
     const height = y - ROW + 24;
 
-    return { placed, isBack, groupRows, height };
+    return { placed, isBack, groupRows, height, width, between, order, parallels };
 }
+
+type Layout = ReturnType<typeof layout>;
 
 /** The box round a group's members, with room at the top for its name. */
 function groupBox(members: Placed[]) {
@@ -175,7 +334,7 @@ function flowPath(
     a: Placed,
     b: Placed,
     back: boolean,
-    nodes: Placed[],
+    passed: Placed[],
     right = Infinity,
 ) {
     const aBottom = a.y + a.h / 2;
@@ -189,7 +348,7 @@ function flowPath(
 
     // A long edge with a node in its way goes down the left side. A branch
     // is not in the way of a route into or out of its parallel stage.
-    const blocked = nodes.some(
+    const blocked = passed.some(
         (n) =>
             n.id !== a.id &&
             n.id !== b.id &&
@@ -213,6 +372,16 @@ function flowPath(
     const mid = (aBottom + bTop) / 2 - 8;
 
     return `M${a.x} ${aBottom} V${mid} H${b.x} V${bTop - 2}`;
+}
+
+/** Each route's path, in the spec's order. */
+function flowPaths(spec: FlowSpec, laid: Layout, right: number): string[] {
+    return spec.edges.map((edge) => {
+        const a = laid.placed.get(edge.from)!;
+        const b = laid.placed.get(edge.to)!;
+
+        return flowPath(a, b, laid.isBack(edge), laid.between(a, b), right);
+    });
 }
 
 /** The points of a path made of M, H and V steps. */
@@ -274,8 +443,8 @@ const DOT_EDGE_MS = 240;
  * fades in once every node is in); then a dot goes from start to end,
  * along each loop once. Gives back the plan and its whole length.
  */
-function flowSchedule(spec: FlowSpec) {
-    const { placed, isBack } = layout(spec);
+function flowSchedule(spec: FlowSpec, laid: Layout) {
+    const { placed, isBack } = laid;
     const order = [...placed.values()].sort((a, b) => a.y - b.y || a.x - b.x);
     const appear = new Map(order.map((node, i) => [node.id, i * APPEAR_GAP]));
     const nodesIn = (order.length - 1) * APPEAR_GAP + APPEAR_MS;
@@ -291,17 +460,19 @@ function flowSchedule(spec: FlowSpec) {
             length: Math.max(150, (appear.get(edge.to) ?? 0) - start + 120),
         };
     });
+    const outs = new Map<string, { edge: FlowEdge; i: number }[]>();
+
+    spec.edges.forEach((edge, i) => push(outs, edge.from, { edge, i }));
+
     // The dot's way: from start, the first route on each time, each loop once.
     const route: number[] = [];
     const looped = new Set<number>();
     let at = 'start';
 
     while (at !== 'end' && route.length < 24) {
-        const outs = spec.edges
-            .map((edge, i) => ({ edge, i }))
-            .filter(({ edge }) => edge.from === at);
-        const loop = outs.find(({ edge, i }) => isBack(edge) && !looped.has(i));
-        const next = loop ?? outs.find(({ edge }) => !isBack(edge));
+        const from = outs.get(at) ?? [];
+        const loop = from.find(({ edge, i }) => isBack(edge) && !looped.has(i));
+        const next = loop ?? from.find(({ edge }) => !isBack(edge));
 
         if (next === undefined) {
             break;
@@ -315,9 +486,13 @@ function flowSchedule(spec: FlowSpec) {
         at = next.edge.to;
     }
 
-    const dotStart =
-        Math.max(nodesIn, ...draw.map((each) => each.start + each.length)) +
-        120;
+    let drawn = nodesIn;
+
+    for (const each of draw) {
+        drawn = Math.max(drawn, each.start + each.length);
+    }
+
+    const dotStart = drawn + 120;
     const duration = dotStart + route.length * DOT_EDGE_MS + 200;
 
     return { appear, draw, route, dotStart, duration };
@@ -405,7 +580,67 @@ function placeLabel(
           };
 }
 
-/** The flow itself: groups, arrows, labels and nodes, laid out by hand. */
+/** What a node is, for a screen reader, by kind: the colour and the mark say it to the eye. */
+const KIND_WORDS = { gate: 'a gate', command: 'a command', agent: 'a stage' } as const;
+
+/** A stage as a screen reader hears it: its name, its kind and its note. */
+function stageText(node: FlowNode, parallel: boolean): string {
+    const kind = parallel
+        ? 'a parallel stage'
+        : node.kind === 'end'
+          ? node.id === 'start'
+              ? 'where the flow begins'
+              : 'where the flow ends'
+          : KIND_WORDS[node.kind];
+
+    return [node.id, kind, node.note].filter((part) => part !== undefined && part !== '').join(', ');
+}
+
+/**
+ * The flow as text, for screen readers: the stages top to bottom, each with
+ * its kind, then each route with its label, a loop said to go back. Drawn
+ * once for each flow, not for each frame of the scroll-in.
+ */
+const FlowText = memo(function FlowText({ spec, laid }: { spec: FlowSpec; laid: Layout }) {
+    return (
+        <div className="sr-only">
+            <ol aria-label="Stages">
+                {laid.order.map((node) => (
+                    <li key={node.id}>
+                        {stageText(node, false)}
+                        {node.parent !== undefined && `, a branch of ${node.parent}`}
+                    </li>
+                ))}
+            </ol>
+            {spec.groups.length > 0 && (
+                <ul aria-label="Groups">
+                    {spec.groups.map((g, n) => (
+                        <li key={n}>
+                            {g.parallel
+                                ? `${stageText(laid.placed.get(g.name)!, true)}: ${g.members.join(', ')} run at the same time`
+                                : `${g.name}: ${g.members.join(', ')}`}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <ul aria-label="Routes">
+                {spec.edges.map((edge, n) => (
+                    <li key={n}>
+                        {edge.from} {laid.isBack(edge) ? 'back to' : 'to'} {edge.to}
+                        {edge.label ? `, ${edge.label}` : ''}
+                        {laid.isBack(edge) ? ', a loop' : ''}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+});
+
+/**
+ * The flow itself: groups, arrows, labels and nodes, laid out by hand, with
+ * the flow as text for screen readers. A flow that cannot be drawn (see
+ * flowProblem) shows why.
+ */
 export function FlowCanvas({
     spec,
     time = END,
@@ -414,36 +649,39 @@ export function FlowCanvas({
     /** The scroll-in's time (see useScrollIn); END draws the flow whole. */
     time?: number;
 }) {
+    const problem = useMemo(() => flowProblem(spec), [spec]);
+
+    if (problem !== null) {
+        return <FlowProblem problem={problem} />;
+    }
+
+    return <FlowDrawing spec={spec} time={time} />;
+}
+
+function FlowDrawing({ spec, time }: { spec: FlowSpec; time: number }) {
     const prefix = `flow-${useId().replace(/[^a-zA-Z0-9-]/g, '')}`;
     const canvasRef = useRef<HTMLDivElement>(null);
     const room = useFigureRoom(canvasRef);
-    const { placed, isBack, groupRows, height } = layout(spec);
-    const nodes = [...placed.values()];
-    const at = (id: string) => placed.get(id) as Placed;
-    const plan = flowSchedule(spec);
+    // Laid out once for each flow, not for each frame of its scroll-in.
+    const laid = useMemo(() => layout(spec), [spec]);
+    const plan = useMemo(() => flowSchedule(spec, laid), [spec, laid]);
+    const paths = useMemo(() => flowPaths(spec, laid, room.right - 2), [spec, laid, room.right]);
+    const { placed, isBack, groupRows, height, width, parallels } = laid;
+    const at = (id: string) => placed.get(id)!;
     const shown = (id: string) =>
         progress(time, plan.appear.get(id) ?? 0, APPEAR_MS);
     // Where the dot is, and the node it reached last with when.
     const dotStep =
         time === END ? -1 : Math.floor((time - plan.dotStart) / DOT_EDGE_MS);
-    const dotEdge =
-        dotStep >= 0 && dotStep < plan.route.length
-            ? spec.edges[plan.route[dotStep]]
+    const dotIndex =
+        dotStep >= 0 && dotStep < plan.route.length ? plan.route[dotStep] : undefined;
+    const dot =
+        dotIndex !== undefined
+            ? along(
+                  pathPoints(paths[dotIndex]!),
+                  (time - plan.dotStart - dotStep * DOT_EDGE_MS) / DOT_EDGE_MS,
+              )
             : undefined;
-    const dot = dotEdge
-        ? along(
-              pathPoints(
-                  flowPath(
-                      at(dotEdge.from),
-                      at(dotEdge.to),
-                      isBack(dotEdge),
-                      nodes,
-                      room.right - 2,
-                  ),
-              ),
-              (time - plan.dotStart - dotStep * DOT_EDGE_MS) / DOT_EDGE_MS,
-          )
-        : undefined;
     /** Whether the dot reached this node in the last 450ms: a gate pulses, a command shimmers. */
     const isReached = (id: string) =>
         time !== END &&
@@ -451,188 +689,187 @@ export function FlowCanvas({
             const arrived = plan.dotStart + (k + 1) * DOT_EDGE_MS;
 
             return (
-                spec.edges[edge].to === id &&
+                spec.edges[edge]!.to === id &&
                 time >= arrived &&
                 time < arrived + 450
             );
         });
 
     return (
-        <div
-            ref={canvasRef}
-            className="relative mx-auto max-w-full"
-            style={{ width: WIDTH, height }}
-        >
-            {groupRows.map((g) => {
-                const { left, right, top, bottom } = groupBox(
-                    g.members.map(at),
-                );
-
-                return (
-                    <div
-                        key={g.name}
-                        className={cn(
-                            'absolute rounded-[2px] border bg-white/50',
-                            g.parallel
-                                ? 'border-dashed border-docs-ink/35'
-                                : 'border-docs-ink/15',
-                        )}
-                        style={{
-                            left,
-                            top,
-                            width: right - left,
-                            height: bottom - top,
-                            opacity: Math.max(
-                                ...(g.parallel
-                                    ? [g.name, ...g.members]
-                                    : g.members
-                                ).map(shown),
-                            ),
-                        }}
-                    >
-                        <span className="absolute top-1.5 left-2 font-mono text-[10.5px] text-slate-500">
-                            {g.parallel ? (
-                                <>
-                                    <span className="text-docs-ink">{g.name}</span>{' '}
-                                    parallel
-                                </>
-                            ) : (
-                                g.name
-                            )}
-                        </span>
-                    </div>
-                );
-            })}
-            <svg
-                className="absolute inset-0 overflow-visible"
-                width={WIDTH}
-                height={height}
-                fill="none"
+        // A row too wide for the figure scrolls.
+        <div className={width > WIDTH ? 'overflow-x-auto' : undefined}>
+            <div
+                ref={canvasRef}
                 aria-hidden="true"
+                className={cn('relative mx-auto', width > WIDTH ? 'min-w-max' : 'max-w-full')}
+                style={{ width, height }}
             >
-                <ArrowMarkers prefix={prefix} />
-                {spec.edges.map((e, i) => (
-                    <Connector
-                        key={i}
-                        prefix={prefix}
-                        loop={isBack(e)}
-                        d={flowPath(
-                            at(e.from),
-                            at(e.to),
-                            isBack(e),
-                            nodes,
-                            room.right - 2,
-                        )}
-                        drawn={progress(
-                            time,
-                            plan.draw[i].start,
-                            plan.draw[i].length,
-                        )}
-                    />
-                ))}
-                {dot && <circle cx={dot.x} cy={dot.y} r="3.5" fill="#4f46e5" />}
-            </svg>
-            {spec.edges.map((e, i) => {
-                if (!e.label) {
-                    return null;
-                }
-
-                const a = at(e.from);
-                const b = at(e.to);
-                const path = flowPath(a, b, isBack(e), nodes, room.right - 2);
-                // The gap below the higher end of a long line.
-                const below = Math.min(a.y, b.y) + 18 + 15;
-                let style: CSSProperties;
-
-                if (isBack(e)) {
-                    style = placeLabel(
-                        e.label,
-                        {
-                            left: loopSide(a, b, room.right - 2),
-                            top: (a.y + b.y) / 2,
-                        },
-                        'right',
-                        room,
-                        Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15,
+                {groupRows.map((g, n) => {
+                    const { left, right, top, bottom } = groupBox(
+                        g.members.map(at),
                     );
-                } else if (path.startsWith(`M${a.x - a.w / 2} `)) {
-                    style = placeLabel(
-                        e.label,
-                        {
-                            left: Math.min(a.x - a.w / 2, b.x - b.w / 2) - 28,
-                            top: a.y + ROW / 2,
-                        },
-                        'left',
-                        room,
-                        below,
-                    );
-                } else {
-                    style = placeLabel(
-                        e.label,
-                        { left: b.x, top: b.y - b.h / 2 - 13 },
-                        null,
-                        room,
-                        below,
-                    );
-                }
 
-                return (
-                    <span
-                        key={i}
-                        className={edgeLabel}
-                        style={{
-                            ...style,
-                            opacity: progress(
-                                time,
-                                plan.draw[i].start + plan.draw[i].length - 100,
-                                200,
-                            ),
-                        }}
-                    >
-                        [{e.label}]
-                    </span>
-                );
-            })}
-            {nodes.map((n) => {
-                // A parallel stage is drawn as its box, with the groups.
-                if (spec.groups.some((g) => g.parallel && g.name === n.id)) {
-                    return null;
-                }
-
-                return (
-                    <div
-                        key={n.id}
-                        className={cn(
-                            'absolute flex flex-col items-center justify-center px-1 text-center leading-tight',
-                            nodeClasses(n.kind),
-                            'transition-[border-color,box-shadow,background-color] duration-300',
-                            isReached(n.id) &&
-                                n.kind === 'gate' &&
-                                'border-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.25)]',
-                            isReached(n.id) &&
-                                n.kind === 'command' &&
-                                'border-sky-400 bg-sky-50',
-                        )}
-                        style={{
-                            left: n.x - n.w / 2,
-                            top: n.y - n.h / 2,
-                            width: n.w,
-                            height: n.h,
-                            ...rise(shown(n.id)),
-                        }}
-                    >
-                        <span className="flex items-center gap-1.5">
-                            <NodeMark kind={n.kind} />
-                            {n.id}
-                        </span>
-                        {n.note && (
-                            <span className="mt-0.5 text-[10px] text-slate-500">
-                                {n.note}
+                    return (
+                        <div
+                            // A group and a parallel stage may share a name.
+                            key={`${g.parallel ? 'parallel' : 'group'}-${n}`}
+                            className={cn(
+                                'absolute rounded-[2px] border bg-white/50',
+                                g.parallel
+                                    ? 'border-dashed border-docs-ink/35'
+                                    : 'border-docs-ink/15',
+                            )}
+                            style={{
+                                left,
+                                top,
+                                width: right - left,
+                                height: bottom - top,
+                                opacity: Math.max(
+                                    ...(g.parallel
+                                        ? [g.name, ...g.members]
+                                        : g.members
+                                    ).map(shown),
+                                ),
+                            }}
+                        >
+                            <span className="absolute top-1.5 left-2 font-mono text-[10.5px] text-slate-500">
+                                {g.parallel ? (
+                                    <>
+                                        <span className="text-docs-ink">{g.name}</span>{' '}
+                                        parallel
+                                    </>
+                                ) : (
+                                    g.name
+                                )}
                             </span>
-                        )}
-                    </div>
-                );
-            })}
+                        </div>
+                    );
+                })}
+                <svg
+                    className="absolute inset-0 overflow-visible"
+                    width={width}
+                    height={height}
+                    fill="none"
+                >
+                    <ArrowMarkers prefix={prefix} />
+                    {spec.edges.map((e, i) => (
+                        <Connector
+                            key={i}
+                            prefix={prefix}
+                            loop={isBack(e)}
+                            d={paths[i]!}
+                            drawn={progress(
+                                time,
+                                plan.draw[i]!.start,
+                                plan.draw[i]!.length,
+                            )}
+                        />
+                    ))}
+                    {dot && <circle cx={dot.x} cy={dot.y} r="3.5" fill="#4f46e5" />}
+                </svg>
+                {spec.edges.map((e, i) => {
+                    if (!e.label) {
+                        return null;
+                    }
+
+                    const a = at(e.from);
+                    const b = at(e.to);
+                    const path = paths[i]!;
+                    // The gap below the higher end of a long line.
+                    const below = Math.min(a.y, b.y) + 18 + 15;
+                    let style: CSSProperties;
+
+                    if (isBack(e)) {
+                        style = placeLabel(
+                            e.label,
+                            {
+                                left: loopSide(a, b, room.right - 2),
+                                top: (a.y + b.y) / 2,
+                            },
+                            'right',
+                            room,
+                            Math.min(a.y + a.h / 2, b.y + b.h / 2) + 15,
+                        );
+                    } else if (path.startsWith(`M${a.x - a.w / 2} `)) {
+                        style = placeLabel(
+                            e.label,
+                            {
+                                left: Math.min(a.x - a.w / 2, b.x - b.w / 2) - 28,
+                                top: a.y + ROW / 2,
+                            },
+                            'left',
+                            room,
+                            below,
+                        );
+                    } else {
+                        style = placeLabel(
+                            e.label,
+                            { left: b.x, top: b.y - b.h / 2 - 13 },
+                            null,
+                            room,
+                            below,
+                        );
+                    }
+
+                    return (
+                        <span
+                            key={i}
+                            className={edgeLabel}
+                            style={{
+                                ...style,
+                                opacity: progress(
+                                    time,
+                                    plan.draw[i]!.start + plan.draw[i]!.length - 100,
+                                    200,
+                                ),
+                            }}
+                        >
+                            [{e.label}]
+                        </span>
+                    );
+                })}
+                {[...placed.values()].map((n) => {
+                    // A parallel stage is drawn as its box, with the groups.
+                    if (parallels.has(n.id)) {
+                        return null;
+                    }
+
+                    return (
+                        <div
+                            key={n.id}
+                            className={cn(
+                                'absolute flex flex-col items-center justify-center px-1 text-center leading-tight',
+                                nodeClasses(n.kind),
+                                'transition-[border-color,box-shadow,background-color] duration-300',
+                                isReached(n.id) &&
+                                    n.kind === 'gate' &&
+                                    'border-[#f59e0b] shadow-[0_0_0_3px_rgba(245,158,11,0.25)]',
+                                isReached(n.id) &&
+                                    n.kind === 'command' &&
+                                    'border-sky-400 bg-sky-50',
+                            )}
+                            style={{
+                                left: n.x - n.w / 2,
+                                top: n.y - n.h / 2,
+                                width: n.w,
+                                height: n.h,
+                                ...rise(shown(n.id)),
+                            }}
+                        >
+                            <span className="flex items-center gap-1.5">
+                                <NodeMark kind={n.kind} />
+                                {n.id}
+                            </span>
+                            {n.note && (
+                                <span className="mt-0.5 text-[10px] text-slate-600">
+                                    {n.note}
+                                </span>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+            <FlowText spec={spec} laid={laid} />
         </div>
     );
 }
@@ -644,31 +881,42 @@ export type FlowDiagramProps =
           spec?: never;
       }
     | {
-          /** A flow the host read or built itself. */
+          /** A flow the host read or built itself, checked as a source is (see flowProblem). */
           spec: FlowSpec;
           source?: never;
       };
 
 /**
  * A flow drawn as stages, gates and routes, played in when it comes into
- * view. A source that does not parse is shown as it is, as plain text.
+ * view. A source that does not parse is shown as it is, as plain text, with
+ * the line that does not fit; a spec that cannot be drawn says why.
  */
 export function FlowDiagram({ source, spec }: FlowDiagramProps) {
-    const flow = spec ?? parseFlow(source ?? '');
+    const reading = useMemo(() => {
+        if (spec === undefined) {
+            return readFlow(source ?? '');
+        }
 
-    if (flow === null) {
-        return <FlowSource source={source ?? ''} />;
+        const problem = flowProblem(spec);
+
+        return problem === null ? { spec, problem: null } : { spec: null, problem };
+    }, [source, spec]);
+
+    if (reading.spec === null) {
+        return spec === undefined ? (
+            <FlowSource source={source ?? ''} problem={reading.problem} />
+        ) : (
+            <FlowProblem problem={reading.problem} />
+        );
     }
 
-    return <FlowFigure spec={flow} />;
+    return <FlowFigure spec={reading.spec} />;
 }
 
 function FlowFigure({ spec }: { spec: FlowSpec }) {
     const ref = useRef<HTMLElement>(null);
-    const { time, replay, canPlay } = useScrollIn(
-        ref,
-        flowSchedule(spec).duration,
-    );
+    const duration = useMemo(() => flowSchedule(spec, layout(spec)).duration, [spec]);
+    const { time, replay, canPlay } = useScrollIn(ref, duration);
 
     return (
         <FigureFrame
@@ -682,11 +930,23 @@ function FlowFigure({ spec }: { spec: FlowSpec }) {
     );
 }
 
-/** A spec that does not parse, shown as it is in a plain code block. */
-function FlowSource({ source }: { source: string }) {
+/** Why a flow cannot be drawn, on the page where the flow would be. */
+function FlowProblem({ problem, className }: { problem: string; className?: string }) {
     return (
-        <pre className="not-prose my-6 overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
-            <code>{source}</code>
-        </pre>
+        <p className={cn('not-prose font-mono text-[12.5px] text-rose-700', className ?? 'my-6')}>
+            This flow cannot be drawn: {problem}.
+        </p>
+    );
+}
+
+/** A spec that does not parse, shown as it is in a plain code block, over why. */
+function FlowSource({ source, problem }: { source: string; problem: string }) {
+    return (
+        <div className="not-prose my-6">
+            <pre className="overflow-x-auto rounded-[2px] border border-docs-ink/15 bg-docs-terminal px-5 py-[18px] font-mono text-[13.5px] leading-[1.75] text-slate-200">
+                <code>{source}</code>
+            </pre>
+            <FlowProblem problem={problem} className="mt-2" />
+        </div>
     );
 }

@@ -79,7 +79,9 @@ describe('the docs entry', () => {
                 'NodeMark',
                 'edgeLabel',
                 'nodeClasses',
+                'flowProblem',
                 'parseFlow',
+                'readFlow',
             ].sort(),
         );
     });

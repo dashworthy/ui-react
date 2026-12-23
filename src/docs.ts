@@ -60,5 +60,5 @@ export { ArrowMarkers, Connector, DIAGRAM_LINE, DIAGRAM_LOOP, edgeLabel, nodeCla
 export type { NodeKind } from './components/docs/diagram-parts';
 export { FlowCanvas, FlowDiagram } from './components/docs/flow-diagram';
 export type { FlowDiagramProps } from './components/docs/flow-diagram';
-export { parseFlow } from './lib/docs/flow-spec';
-export type { FlowEdge, FlowNode, FlowSpec } from './lib/docs/flow-spec';
+export { flowProblem, parseFlow, readFlow } from './lib/docs/flow-spec';
+export type { FlowEdge, FlowNode, FlowReading, FlowSpec } from './lib/docs/flow-spec';
