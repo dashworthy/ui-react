@@ -3,9 +3,10 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
-import { RunTree } from './run-tree';
+import { FOLD_DEPTH, RunTree } from './run-tree';
 import * as stories from './run-tree.stories';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -34,6 +35,17 @@ const childNames = (name: string) =>
 
 afterEach(() => {
     vi.useRealTimers();
+});
+
+/*
+ | A pointer's click on Stop or Retry counts only half a second after the
+ | button appeared. The guard's clock moves on a second each time it is
+ | read, so the clicks here count; a test of the guard sets it itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
 });
 
 describe('RunTree layout', () => {
@@ -403,7 +415,7 @@ describe('RunTree cards', () => {
 
         expect(within(card('lead')).getByRole('list', { name: 'Tools' })).toBe(tools);
         expect(tools).toHaveTextContent('searchfetchread+2');
-        expect(tools).toHaveAttribute('title', 'search, fetch, read, notes, table');
+        expect(tools).toHaveAttribute('title', '\u2068search\u2069, \u2068fetch\u2069, \u2068read\u2069, \u2068notes\u2069, \u2068table\u2069');
         expect(card('worker').querySelector('[data-part="tools"]')).toHaveTextContent(/^search$/);
     });
 
@@ -670,10 +682,12 @@ describe('RunTree reasons, answers and steering', () => {
         expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate' }), 'reject');
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
+        /* The host has not moved the gate on: it takes no other answer, and says which it sent. */
         await user.click(within(card('gate')).getByRole('button', { name: 'Needs you: see what is asked' }));
+        expect(screen.getByRole('button', { name: 'Rejecting…' })).toHaveAttribute('aria-disabled', 'true');
         await user.click(screen.getByRole('button', { name: 'Approve' }));
 
-        expect(onAnswer).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'gate' }), 'approve');
+        expect(onAnswer).toHaveBeenCalledOnce();
     });
 
     it('opens a card waiting on a person with no question when the app can answer it', async () => {
@@ -797,6 +811,56 @@ describe('RunTree focus after answering or steering', () => {
         await settle();
 
         expect(item('gate')).toHaveFocus();
+    });
+
+    /*
+     | The second click of a double click on Retry lands on the Stop that
+     | took its place: a steer button that has just appeared takes no
+     | pointer's click for half a second.
+     */
+    it('does not stop what a double click on Retry just retried', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        ms += 1_000;
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        await user.click(card('gate').querySelector<HTMLElement>('[data-part="steer"] button')!);
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /*
+     | Firefox carries out a screen reader's press (NVDA or JAWS) as a click
+     | with detail 1 and no pointer events before it: a key press.
+     */
+    it('takes a screen reader’s press in Firefox on Retry, a click with no pointerdown', () => {
+        const onSteer = vi.fn();
+
+        render(<Steered initial="stopped" onSteer={onSteer} />);
+        fireEvent.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }), { detail: 1 });
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
+    });
+
+    /* The security review's round-2 L5: a host that sends the retry to its server and passes the run on later. */
+    it('sends one retry for a double click while the host waits', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(
+            <RunTree
+                run={node('run', 'running', { start: at(0), children: [node('gate', 'failed', { start: at(0), end: at(5) })] })}
+                now={T0}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry']]);
     });
 
     it('gives focus back to the card once stopped, so a second Enter does not retry it', async () => {
@@ -1334,18 +1398,18 @@ describe('RunTree on a run whose ids repeat', () => {
     });
 
     it('takes a handoff in a run whose parent id repeats', () => {
-        const run = (text: string) =>
+        const run = (given: number) =>
             node('r', 'running', {
                 children: [
                     node('p', 'running', {
-                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text } })],
+                        children: [node('c1', 'done'), node('c2', 'running', { handoff: { from: 'c1', text: 'Ready', at: at(given) } })],
                     }),
                     node('p', 'done'),
                 ],
             });
-        const { rerender } = render(<RunTree run={run('First')} now={T0} />);
+        const { rerender } = render(<RunTree run={run(1)} now={T0} />);
 
-        rerender(<RunTree run={run('Second')} now={T0} />);
+        rerender(<RunTree run={run(2)} now={T0} />);
 
         expect(card('c2')).toHaveAttribute('data-lit', 'true');
         expect(screen.getAllByRole('treeitem', { name: /^p,/ })).toHaveLength(1);
@@ -1364,8 +1428,8 @@ describe('RunTree on a run whose ids repeat', () => {
 /*
  | React and the browser draw nested elements by recursion of their own, so
  | a chain thousands deep overflows the stack however the tree walks its
- | data. Past a depth, a card's branch starts folded, as a stub that counts
- | what is nested in it and opens one level at a time.
+ | data. Past a depth, a card's branch is folded, as a stub that counts what
+ | is nested in it and opens from there, the tree then drawn from it.
  */
 describe('RunTree on a deep run', () => {
     const chain = (depth: number): RunNode => {
@@ -1388,13 +1452,14 @@ describe('RunTree on a deep run', () => {
 
         const stub = deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!;
 
-        expect(stub).toHaveTextContent(`${10_000 - items.length + 1} more nested`);
+        expect(stub).toHaveTextContent(`Open from here · ${10_000 - items.length + 1} more`);
 
         fireEvent.click(stub);
 
         const opened = container.querySelectorAll('[role="treeitem"]');
 
-        expect(opened).toHaveLength(items.length + 1);
+        expect(opened).toHaveLength(items.length);
+        expect(opened[0]).toHaveAttribute('data-node-id', `n${items.length - 1}`);
         expect(opened[opened.length - 1]).toHaveAttribute('aria-expanded', 'false');
     });
 });
@@ -1613,7 +1678,7 @@ describe('RunTree review fixes', () => {
 
         expect(within(card('next')).getByText(name)).toHaveAttribute('dir', 'auto');
         expect(within(card('next')).getByText(name)).toHaveClass('[unicode-bidi:isolate]');
-        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute('title', 'Gate: Over to you');
+        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute('title', '\u2068Gate\u2069: \u2068Over to you\u2069');
 
         await user.click(within(gate).getByRole('button', { name: 'Needs you: see what is asked' }));
 
@@ -1666,5 +1731,786 @@ describe('RunTree review fixes', () => {
         } finally {
             error.mockRestore();
         }
+    });
+});
+
+/*
+ | Round 2. Whether a branch is folded is decided as the tree draws, from
+ | the person's own opens and closes and otherwise from the default rule:
+ | 64 levels under the card the tree is drawn from, or a branch that would
+ | take the tree past 2,000 cards. A run that grows deep or wide in an
+ | update is folded in the same commit, never drawn open first.
+ */
+describe('RunTree folding, decided as it draws', () => {
+    /** A chain `depth` nodes under its root, `n0`, each the only child of the one over it. */
+    const deepChain = (depth: number, prefix = 'n'): RunNode => {
+        let current = node(`${prefix}${depth}`, 'running', { start: T0 });
+
+        for (let level = depth - 1; level >= 0; level -= 1) {
+            current = node(`${prefix}${level}`, 'running', { start: T0, children: [current] });
+        }
+
+        return current;
+    };
+    const items = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const deepestLevel = (container: HTMLElement) =>
+        Math.max(...items(container).map((treeitem) => Number(treeitem.getAttribute('aria-level'))));
+    const top = () => screen.getByRole('tree').querySelector<HTMLElement>(':scope > [role="treeitem"]')!;
+
+    /*
+     | Stops a render once it has made more than `most` tree items, so a test
+     | of the card budget fails at once rather than drawing 100,000 cards.
+     */
+    const drawingAtMost = <T,>(most: number, draw: () => T): T => {
+        const create = Document.prototype.createElement;
+        let made = 0;
+        const guard = vi
+            .spyOn(Document.prototype, 'createElement')
+            .mockImplementation(function (this: Document, tag: string, options?: ElementCreationOptions) {
+                if (tag.toLowerCase() === 'li' && ++made > most) {
+                    throw new Error(`The tree drew over ${most} cards`);
+                }
+
+                return create.call(this, tag, options);
+            });
+
+        try {
+            return draw();
+        } finally {
+            guard.mockRestore();
+        }
+    };
+
+    it('keeps a deep chain folded past FOLD_DEPTH when it arrives in an update to the same run', () => {
+        const { container, rerender } = render(<RunTree run={node('n0', 'running')} now={T0} />);
+
+        rerender(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+    });
+
+    it('keeps a deep chain folded past FOLD_DEPTH when it arrives as a run with another root id', () => {
+        const { container, rerender } = render(<RunTree run={node('r', 'running')} now={T0} />);
+
+        rerender(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+    });
+
+    it('never draws a folded node’s new child, not even for one commit', () => {
+        const run = (children?: RunNode[]) => node('r', 'running', { children: [node('b', 'running', { children })] });
+        const { container, rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['b']} />);
+        const observer = new MutationObserver(() => undefined);
+
+        observer.observe(container, { childList: true, subtree: true });
+        rerender(<RunTree run={run([node('c', 'running')])} now={T0} defaultFolded={['b']} />);
+
+        const added = observer
+            .takeRecords()
+            .flatMap((record) => [...record.addedNodes])
+            .flatMap((added) =>
+                added instanceof HTMLElement
+                    ? [added, ...added.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter(
+                          (element) => element.getAttribute('role') === 'treeitem',
+                      )
+                    : [],
+            )
+            .map((treeitem) => treeitem.dataset.nodeId);
+
+        observer.disconnect();
+
+        expect(added).toEqual([]);
+        expect(item('b')).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('draws at most 2,000 cards of a run 100,000 wide, its fold counting what it hides', () => {
+        const run = node('r', 'running', {
+            start: T0,
+            children: Array.from({ length: 100_000 }, (_, i) => node(`w${i}`, 'running', { start: T0 })),
+        });
+        const { container } = drawingAtMost(2_000, () => render(<RunTree run={run} now={T0} />));
+
+        expect(items(container).length).toBeLessThanOrEqual(2_000);
+        expect(screen.getByRole('button', { name: /^Unfold r, 100000 inside/ })).toBeInTheDocument();
+    });
+
+    it('draws at most 2,000 cards of 400 branches each 64 deep', () => {
+        const run = node('r', 'running', {
+            children: Array.from({ length: 400 }, (_, branch) => deepChain(63, `b${branch}-`)),
+        });
+        const { container } = drawingAtMost(2_000, () => render(<RunTree run={run} now={T0} />));
+        const folded = container.querySelectorAll('[data-part="fold"][aria-expanded="false"]');
+
+        expect(items(container).length).toBeLessThanOrEqual(2_000);
+        expect(folded.length).toBeGreaterThan(0);
+        expect(folded[0]).toHaveAccessibleName(/^Unfold b\d+-\d+, \d+ inside/);
+
+        /* A person can open a branch the budget folded: what it holds is drawn, under a budget of its own. */
+        const before = items(container).length;
+        const inside = Number(/, (\d+) inside/.exec(folded[0].getAttribute('aria-label')!)![1]);
+
+        fireEvent.click(folded[0]);
+
+        expect(items(container)).toHaveLength(before + inside);
+    });
+
+    /*
+     | A branch the person opens draws all its children, and the budget
+     | starts afresh under them, so one click cannot draw a whole subtree of
+     | thousands of branches open.
+     */
+    it('draws all the children of a branch the person opens, and folds under them past 2,000', () => {
+        const run = node('r', 'running', {
+            children: [
+                node('x', 'running', {
+                    children: Array.from({ length: 2_100 }, (_, i) =>
+                        node(`c${i}`, 'running', { children: [node(`g${i}`, 'running')] }),
+                    ),
+                }),
+            ],
+        });
+        const { container } = render(<RunTree run={run} now={T0} />);
+
+        expect(items(container)).toHaveLength(2);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Unfold x, 4200 inside/ }));
+
+        expect(items(container)).toHaveLength(2 + 2_100);
+        expect(screen.getByRole('button', { name: /^Unfold c0, 1 inside/ })).toBeInTheDocument();
+    });
+
+    /*
+     | The budget is counted as if every branch the person folded were open,
+     | so folding one never opens another by itself.
+     */
+    it('keeps a branch the budget folded folded when the person folds another', () => {
+        const leaves = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, 'done'));
+        const run = node('r', 'running', {
+            children: [node('a', 'running', { children: leaves('a', 1_500) }), node('b', 'running', { children: leaves('b', 1_000) })],
+        });
+        const { container } = render(<RunTree run={run} now={T0} />);
+
+        expect(items(container)).toHaveLength(1_503);
+
+        fireEvent.click(screen.getByRole('button', { name: /^Fold a, 1500 inside/ }));
+
+        expect(items(container)).toHaveLength(3);
+        expect(screen.getByRole('button', { name: /^Unfold b, 1000 inside/ })).toBeInTheDocument();
+    });
+
+    /*
+     | A branch 64 levels down does not open in place, as React would then
+     | recurse past 64 levels: it opens from there, the tree drawn from that
+     | card, under a row of the levels above it.
+     */
+    it('opens a branch at FOLD_DEPTH from there, under the levels above it, and goes back up', async () => {
+        const user = userEvent.setup();
+        const { container } = render(<RunTree run={deepChain(1_000)} now={T0} />);
+
+        await user.click(screen.getByRole('button', { name: /^Open from n64, 936 more nested/ }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+        expect(top()).toHaveAttribute('aria-level', '1');
+        expect(top()).toHaveFocus();
+        expect(items(container)).toHaveLength(FOLD_DEPTH + 1);
+
+        const levels = screen.getByRole('navigation', { name: 'Levels above n64' });
+
+        expect(within(levels).getAllByRole('button').map((button) => button.textContent)).toEqual([
+            'Back to the top',
+            'n61',
+            'n62',
+            'n63',
+        ]);
+        expect(levels).toHaveTextContent('60 more levels');
+
+        await user.click(within(levels).getByRole('button', { name: 'n63' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n63');
+        expect(top()).toHaveFocus();
+
+        await user.click(screen.getByRole('button', { name: 'Back to the top' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n0');
+        expect(screen.queryByRole('navigation')).toBeNull();
+    });
+
+    /*
+     | Each opening draws 65 new cards, so jsdom takes a tenth of a second
+     | for one on a busy machine: 100 here, 6,400 levels down, well past the
+     | 460 at which jsdom's React overflowed. The 1,000 in headless Chromium
+     | are in the PR's Round 2 notes.
+     */
+    it('opens a branch at FOLD_DEPTH from there with Right, keeping focus on its card', async () => {
+        const user = userEvent.setup();
+        const { container } = render(<RunTree run={deepChain(200)} now={T0} />);
+
+        act(() => items(container).at(-1)!.focus());
+        await user.keyboard('{ArrowRight}');
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+        expect(top()).toHaveFocus();
+        expect(deepestLevel(container)).toBe(FOLD_DEPTH + 1);
+    });
+
+    it('never draws past FOLD_DEPTH levels, however many times a deep branch is opened', () => {
+        const { container } = render(<RunTree run={deepChain(FOLD_DEPTH * 100 + FOLD_DEPTH)} now={T0} />);
+
+        for (let click = 0; click < 100; click += 1) {
+            const deepest = items(container).at(-1)!;
+
+            fireEvent.click(deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!);
+
+            expect(deepestLevel(container)).toBeLessThanOrEqual(FOLD_DEPTH + 1);
+        }
+
+        expect(top()).toHaveAttribute('data-node-id', `n${FOLD_DEPTH * 100}`);
+    });
+});
+
+/*
+ | A run's data comes from a host, and a JSON API may send a null, a
+ | number or nothing where a string goes. A card draws it as text, or, with
+ | no name to show, takes its id as its name. A child that is no node with
+ | an id is left out.
+ */
+describe('RunTree on data that is not a string', () => {
+    it.each([
+        ['null', null, 'a'],
+        ['a number', 42, '42'],
+        ['missing', undefined, 'a'],
+    ])('draws a card whose name is %s, named by its id when it has none', (_case, name, shown) => {
+        const child = { ...node('a', 'done'), name } as unknown as RunNode;
+
+        if (name === undefined) {
+            delete (child as Partial<RunNode>).name;
+        }
+
+        render(<RunTree run={node('run', 'done', { children: [child] })} now={T0} />);
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(2);
+        expect(item(shown)).toHaveAccessibleName(`${shown}, Done`);
+        expect(within(card(shown)).getByText(shown)).toHaveAttribute('dir', 'auto');
+    });
+
+    it('draws an activity that is a number, and leaves out a child that is no node with an id', () => {
+        const run = node('run', 'done', {
+            children: [{ ...node('c', 'running'), activity: 7 }, {}, [], { id: null, name: 'x' }] as unknown as RunNode[],
+        });
+
+        render(<RunTree run={run} now={T0} />);
+
+        expect(screen.getAllByRole('treeitem')).toHaveLength(2);
+        expect(card('c').querySelector('[data-part="activity"]')).toHaveTextContent('7');
+    });
+
+    it('names a run that has no name by its label, and its card by its id', () => {
+        render(<RunTree label="Run" run={{ id: 'r', status: 'done' } as RunNode} now={T0} />);
+
+        expect(screen.getByRole('tree', { name: 'Run' })).toBeInTheDocument();
+        expect(item('r')).toHaveAccessibleName('r, Done');
+    });
+});
+
+describe('RunTree review fixes, round 2', () => {
+    /*
+     | The warning about ids given twice is for development. A production
+     | build does none of its work, and a run with thousands of them gets a
+     | short warning, its ids' controls written as escapes.
+     */
+    describe('the warning about ids given twice', () => {
+        const run = (count: number) =>
+            node('r', 'running', {
+                children: ['a\u202Eb', 'c\nd', ...Array.from({ length: count }, (_, i) => `d${i}`)].flatMap((id) => [
+                    node(id, 'done'),
+                    node(id, 'done'),
+                ]),
+            });
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+            vi.restoreAllMocks();
+        });
+
+        it('names at most 20 ids, then counts the rest, its controls written as escapes', () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+            render(<RunTree run={run(50_000)} now={T0} defaultFolded={['r']} />);
+
+            const message = String(warn.mock.calls[0]?.[0]);
+
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(message.length).toBeLessThan(2_000);
+            expect(message).toContain('"a\\u{202E}b", "c\\u{A}d", "d0"');
+            expect(message).toContain('and 49982 more');
+            expect(message).not.toMatch(/[\u202A-\u202E\u2066-\u2069\n]/);
+        });
+
+        it('builds no message in production', () => {
+            vi.stubEnv('NODE_ENV', 'production');
+
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            const stringify = vi.spyOn(JSON, 'stringify');
+
+            render(<RunTree run={run(10)} now={T0} defaultFolded={['r']} />);
+
+            expect(warn).not.toHaveBeenCalled();
+            expect(stringify.mock.calls.filter(([value]) => Array.isArray(value) && value.includes('d0'))).toEqual([]);
+        });
+    });
+
+    /*
+     | A title that joins a name with words of the tree's own sets the name
+     | apart (U+2068 to U+2069), so a right-to-left name, or one ending in a
+     | right-to-left mark, does not move the count or the colon.
+     */
+    it('isolates names in the fold button’s and the handoff’s titles, so the count and the colon keep their place', () => {
+        const kids = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, 'done'));
+        const run = (handoff?: RunNode['handoff']) =>
+            node('run', 'running', {
+                children: [
+                    node('he', 'running', { name: '\u05D1\u05E0\u05D9\u05D4', children: kids('h', 3) }),
+                    node('rlm', 'done', { name: 'Build\u200F', children: kids('b', 12) }),
+                    node('next', 'running', { handoff }),
+                ],
+            });
+        const { rerender } = render(<RunTree run={run()} now={T0} defaultFolded={['rlm']} />);
+
+        rerender(<RunTree run={run({ from: 'he', text: 'Ready\u200F' })} now={T0} defaultFolded={['rlm']} />);
+
+        const fold = (id: string) =>
+            screen
+                .getByRole('tree')
+                .querySelector(`[data-node-id="${id}"] > [data-slot="run-tree-card"] [data-part="fold"]`)!;
+
+        expect(fold('he')).toHaveAttribute('title', 'Fold \u2068\u05D1\u05E0\u05D9\u05D4\u2069, 3 inside');
+        expect(fold('rlm')).toHaveAttribute('title', 'Unfold \u2068Build\u2069, 12 inside');
+        expect(fold('rlm')).toHaveAccessibleName('Unfold Build, 12 inside');
+        expect(card('next').querySelector('[data-part="handoff"]')).toHaveAttribute(
+            'title',
+            '\u2068\u05D1\u05E0\u05D9\u05D4\u2069: \u2068Ready\u2069',
+        );
+    });
+});
+
+describe('RunTree handoffs as the data changes', () => {
+    const run = (id: string, handoffs: Partial<Record<string, RunNode['handoff']>> = {}) =>
+        node(id, 'running', {
+            children: [
+                node('plan', 'done', { handoff: handoffs.plan }),
+                node('build', 'running', {
+                    handoff: handoffs.build,
+                    children: [node('write', 'done', { handoff: handoffs.write }), node('check', 'running', { handoff: handoffs.check })],
+                }),
+                node('ship', 'not-started', { handoff: handoffs.ship }),
+            ],
+        });
+    const empty = (id: string) => node(id, 'running', { children: [] });
+    const litCards = (container: HTMLElement) =>
+        [...container.querySelectorAll('[data-slot="run-tree-card"][data-lit]')].map((element) =>
+            element.closest('[role="treeitem"]')!.getAttribute('data-node-id'),
+        );
+
+    /*
+     | A giver that writes its handoff as it goes sends a longer text in each
+     | update. It is one handoff: it lights and is read out once, when it
+     | first arrives, and its card shows the latest text. Half the updates
+     | come while it is still lit and half after its light has gone out.
+     */
+    it('lights and announces a handoff once while its text grows over 20 updates, and shows the latest text', () => {
+        vi.useFakeTimers();
+
+        const { container, rerender } = render(<RunTree run={run('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+        const seen: { lit: boolean; said: string }[] = [];
+        const look = () => seen.push({ lit: card('ship').hasAttribute('data-lit'), said: announcer.textContent ?? '' });
+        let text = 'Ready';
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+        look();
+
+        for (let update = 0; update < 20; update += 1) {
+            act(() => vi.advanceTimersByTime(update % 2 === 0 ? 300 : 3_000));
+            look();
+            text += ' and more';
+            rerender(<RunTree run={run('run', { ship: { from: 'plan', at: at(1), text } })} now={T0} />);
+            look();
+        }
+
+        const lights = seen.filter(({ lit }, step) => lit && !seen[step - 1]?.lit).length;
+        const said = seen.filter(({ said: words }, step) => words !== '' && words !== seen[step - 1]?.said).map(({ said: words }) => words);
+
+        expect(lights).toBe(1);
+        expect(said).toEqual(['Handoff from plan to ship: Ready.']);
+        expect(card('ship').querySelector('[data-part="handoff"]')).toHaveTextContent(`plan: ${text}`);
+    });
+
+    /*
+     | A page often draws the run before its stages load: a root with no
+     | children. The data that fills it is the run's history, not news, and
+     | only a handoff after it lights.
+     */
+    it('lights and announces nothing for the data that fills a run drawn empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={empty('run')} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run', { ship: { from: 'plan', text: 'Ready' }, check: { from: 'write' }, build: { from: 'plan', text: 'Go' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['build']);
+        expect(announcer).toHaveTextContent('Handoff from plan to build: Go.');
+    });
+
+    /*
+     | A page that switches to another run may draw it empty while it loads.
+     | The data that fills it is that run's history too.
+     */
+    it('lights and announces nothing for the data that fills a run switched to while empty, and lights a handoff after it', () => {
+        const { container, rerender } = render(<RunTree run={run('run', { ship: { from: 'plan' } })} now={T0} />);
+        const announcer = container.querySelector('[data-slot="run-tree-announcer"]')!;
+
+        rerender(<RunTree run={empty('run-2')} now={T0} />);
+        rerender(<RunTree run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' } })} now={T0} />);
+
+        expect(litCards(container)).toEqual([]);
+        expect(container.querySelector('[data-part="bus-lit"]')).toBeNull();
+        expect(announcer).toHaveTextContent(/^$/);
+
+        rerender(
+            <RunTree
+                run={run('run-2', { ship: { from: 'build', text: 'Two files' }, check: { from: 'write' }, plan: { from: 'build', text: 'Again' } })}
+                now={T0}
+            />,
+        );
+
+        expect(litCards(container)).toEqual(['plan']);
+        expect(announcer).toHaveTextContent('Handoff from build to plan: Again.');
+    });
+});
+
+describe('RunTree buttons that answer or steer, held until the host moves on', () => {
+    const gateRun = (status: RunStatus, extra: Partial<RunNode> = {}, id = 'run') =>
+        node(id, 'running', {
+            start: at(0),
+            children: [
+                node('gate', status, {
+                    start: at(0),
+                    end: status === 'failed' || status === 'stopped' ? at(5) : undefined,
+                    reason: 'Ship it?',
+                    ...extra,
+                }),
+            ],
+        });
+    const status = (name: string) => within(card(name)).getByRole('button', { name: /: see (why|what is asked)$/ });
+    /** Sets the guard's clock to `ms` and keeps it there. */
+    const clockAt = (ms: number) => vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+    it('sends one stop for a double click on Stop while the host waits, and none for a later click', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+
+        render(<RunTree run={gateRun('running')} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />);
+
+        await user.dblClick(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('sends one approve for a double click on the dialog’s Approve, and none once it is opened again', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+
+        render(<RunTree run={gateRun('needs-person')} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />);
+
+        await user.click(status('gate'));
+        await user.dblClick(screen.getByRole('button', { name: 'Approve' }));
+        await user.click(status('gate'));
+
+        expect(screen.getByRole('button', { name: 'Approving…' })).toHaveAttribute('aria-disabled', 'true');
+        expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-disabled', 'true');
+
+        await user.click(screen.getByRole('button', { name: 'Approving…' }));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    /*
+     | The second click of a double click on a card's status lands where the
+     | dialog's first answer has just appeared: the answers take no pointer's
+     | click for half a second after the dialog opens.
+     */
+    it('takes a pointer’s click on Stop or on the dialog’s Approve only once it has stood half a second', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onSteer).not.toHaveBeenCalled();
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        ms += SETTLE_MS;
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+    });
+
+    it('takes a key press on Stop or on the dialog’s Approve at once, however new the button', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const onSteer = vi.fn();
+
+        clockAt(0);
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={(_node, answer) => onAnswer(answer)}
+                onSteer={(_node, steer) => onSteer(steer.type)}
+            />,
+        );
+
+        act(() => within(card('gate')).getByRole('button', { name: 'Stop gate' }).focus());
+        await user.keyboard('{Enter}');
+        act(() => status('gate').focus());
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('button', { name: 'Approve' })).toHaveFocus();
+        await user.keyboard('{Enter}');
+
+        expect(onSteer.mock.calls).toEqual([['stop']]);
+        expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    it('takes an answer again once the app passes a new answerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const shown = gateRun('needs-person');
+        const view = (answerError?: string) => (
+            <RunTree run={shown} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} answerError={answerError} />
+        );
+        const { rerender } = render(view());
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view('The server did not take the answer.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The answer was not taken');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the answer.');
+
+        await user.click(status('gate'));
+        expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-disabled');
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['approve']]);
+    });
+
+    it('takes Retry and Stop again once the app passes a new steerError, and shows it on the card', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunNode, steerError?: string) => (
+            <RunTree run={shown} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} steerError={steerError} />
+        );
+        const { rerender } = render(view(gateRun('failed')));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toHaveAttribute('aria-disabled', 'true');
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retrying gate…' }));
+
+        rerender(view(gateRun('failed'), 'The server did not take the retry.'));
+
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The step was not steered');
+        expect(within(card('gate')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        rerender(view(gateRun('running'), 'The server did not take the retry.'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view(gateRun('running'), 'The server did not take the stop.'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['retry'], ['retry'], ['stop'], ['stop']]);
+    });
+
+    /*
+     | An error from before anything was sent in this run, or from another
+     | run, has no card to stand beside: it shows over the tree.
+     */
+    it('shows an error with nothing sent in this run in an alert over the tree', () => {
+        render(
+            <RunTree
+                run={gateRun('needs-person')}
+                now={T0}
+                onAnswer={vi.fn()}
+                onSteer={vi.fn()}
+                answerError="The gate was answered elsewhere."
+                steerError="The server is away."
+            />,
+        );
+
+        const alerts = screen.getAllByRole('alert');
+
+        expect(alerts.map((alert) => alert.textContent)).toEqual([
+            'The answer was not takenThe gate was answered elsewhere.',
+            'The step was not steeredThe server is away.',
+        ]);
+        expect(alerts.every((alert) => alert.closest('[role="tree"]') === null)).toBe(true);
+    });
+
+    /*
+     | A host that retries without a new attempt number moves the card on
+     | and back: failed, running, failed again. Each time the card moves on,
+     | what was sent to it is done with.
+     */
+    it('takes Retry and Stop again once the card has moved on, even with no new attempt', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        const view = (shown: RunStatus) => <RunTree run={gateRun(shown)} now={T0} onSteer={(_node, steer) => onSteer(steer.type)} />;
+        const { rerender } = render(view('running'));
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('stopped'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Stop gate' }));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        rerender(view('running'));
+        rerender(view('failed'));
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+
+        expect(onSteer.mock.calls).toEqual([['stop'], ['retry'], ['stop'], ['retry'], ['retry']]);
+    });
+
+    it('takes an answer again once the gate moves on to another visit or attempt', async () => {
+        const user = userEvent.setup();
+        const onAnswer = vi.fn();
+        const view = (extra: Partial<RunNode>) => (
+            <RunTree run={gateRun('needs-person', extra)} now={T0} onAnswer={(_node, answer) => onAnswer(answer)} />
+        );
+        const { rerender } = render(view({}));
+
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+        rerender(view({ visit: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Reject' }));
+        rerender(view({ visit: 2, attempt: 2 }));
+        await user.click(status('gate'));
+        await user.click(screen.getByRole('button', { name: 'Approve' }));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['reject'], ['approve']]);
+    });
+
+    /*
+     | Another run is drawn afresh: nothing sent to the run before holds its
+     | buttons, and they wait half a second again for a pointer's click.
+     */
+    it('starts afresh on a switch to another run with the same ids', async () => {
+        const user = userEvent.setup();
+        const onSteer = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+
+        const view = (id: string) => <RunTree run={gateRun('failed', {}, id)} now={T0} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+        const { rerender } = render(view('run-1'));
+
+        ms += 1_000;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(within(card('gate')).getByRole('button', { name: 'Retrying gate…' })).toBeInTheDocument();
+
+        rerender(view('run-2'));
+
+        expect(within(card('gate')).getByRole('button', { name: 'Retry gate' })).not.toHaveAttribute('aria-disabled');
+
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([['gate', 'retry']]);
+
+        ms += SETTLE_MS;
+        await user.click(within(card('gate')).getByRole('button', { name: 'Retry gate' }));
+        expect(onSteer.mock.calls).toEqual([
+            ['gate', 'retry'],
+            ['gate', 'retry'],
+        ]);
+    });
+
+    /*
+     | A card that unfolds beside a Stop widens its branch and pushes the
+     | Stop along, under a pointer aimed at something else. jsdom lays
+     | nothing out, so where the Stop stands is given here: it moves 300px
+     | once the card beside it unfolds.
+     */
+    describe('a button that moves under the pointer', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('takes no pointer’s click on a Stop for half a second after a card unfolding beside it moves it', async () => {
+            const user = userEvent.setup();
+            const onSteer = vi.fn();
+            let ms = 0;
+
+            vi.mocked(clickClock.now).mockImplementation(() => ms);
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+                const unfolded = document.querySelector('[data-node-id="left"]')?.getAttribute('aria-expanded') === 'true';
+                const x = this.getAttribute('aria-label') === 'Stop build' ? (unfolded ? 600 : 300) : 0;
+
+                return { x, y: 40, left: x, top: 40, right: x + 60, bottom: 68, width: 60, height: 28, toJSON: () => ({}) } as DOMRect;
+            });
+
+            render(
+                <RunTree
+                    run={node('run', 'running', {
+                        start: at(0),
+                        children: [
+                            node('left', 'done', { start: at(0), end: at(1), children: [node('a', 'done'), node('b', 'done')] }),
+                            node('build', 'running', { start: at(0) }),
+                        ],
+                    })}
+                    now={T0}
+                    defaultFolded={['left']}
+                    onSteer={(_node, steer) => onSteer(steer.type)}
+                />,
+            );
+
+            ms += 1_000;
+            await user.click(within(card('left')).getByRole('button', { name: /^Unfold left/ }));
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer).not.toHaveBeenCalled();
+
+            ms += SETTLE_MS;
+            await user.click(within(card('build')).getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer.mock.calls).toEqual([['stop']]);
+        });
     });
 });

@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
+import { ChevronDownIcon, ChevronRightIcon, ChevronsDownIcon, ChevronUpIcon } from 'lucide-react';
 import {
     createContext,
     memo,
@@ -13,19 +13,24 @@ import {
     useSyncExternalStore,
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatCost as formatDollars, formatTokens, resolveTimeZone } from '../../lib/runs/format';
 import { lightHandoffs, useHandoffArrivals } from '../../lib/runs/handoffs';
 import type { BusPoint, BusSpan, ConnectorLights } from '../../lib/runs/handoffs';
 import { statusBadgeVariant, statusIcon, statusLabel } from '../../lib/runs/status';
-import { cutText, plainText } from '../../lib/runs/text';
-import { indexRun } from '../../lib/runs/tree';
+import { Isolated } from '../../lib/runs/isolated';
+import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/text';
+import { FOLD_DEPTH, indexRun } from '../../lib/runs/tree';
 import type { RunIndex, RunIndexEntry } from '../../lib/runs/tree';
 import type { RunAnswer, RunMoment, RunNode, RunStatus, RunSteer } from '../../lib/runs/types';
+import { SettleLayoutContext } from '../../lib/runs/settled-click';
+import type { SettleLayout } from '../../lib/runs/settled-click';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Badge, badgeVariants } from '../badge';
 import { cardDescriptionIds, isMuted, RunTreeCard, RunTreeNowContext } from './run-tree-card';
-import { opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
+import { NotTaken, opensReason, ReasonStatus, SteerButtons } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 import type { ItemCleanup } from './use-tree-items';
 
@@ -55,14 +60,35 @@ export type RunTreeProps = {
     now?: RunMoment | null;
     /**
      * Answers a card that needs a person. Approve and Reject show in its
-     * dialog only when this is given.
+     * dialog only when this is given. A gate takes one answer: after a
+     * press its buttons say what is being sent, and take no other until the
+     * app passes a new `answerError`, or the gate moves on (its status
+     * changes, or it comes to another visit or attempt), or another run
+     * comes.
      */
     onAnswer?: (node: RunNode, answer: RunAnswer) => void;
     /**
+     * Why the last answer sent was not taken: the host's message. It shows
+     * in an alert on the card whose answer it was, or over the tree when
+     * nothing was sent in this run, and a value set or changed after a press
+     * lets that gate take an answer again.
+     */
+    answerError?: string | null;
+    /**
      * Steers a card: Stop on a live card, Retry on a failed or stopped one.
-     * The buttons show only when this is given.
+     * The buttons show only when this is given. Each takes one press: after
+     * it, Retry says "Retrying…", and neither sends again until the app
+     * passes a new `steerError`, or the card moves on (its status changes, or
+     * it comes to another visit or attempt), or another run comes.
      */
     onSteer?: (node: RunNode, steer: RunSteer) => void;
+    /**
+     * Why the last Stop or Retry was not taken: the host's message. It shows
+     * in an alert on the card it was for, or over the tree when nothing was
+     * sent in this run, and a value set or changed after a press lets Stop
+     * and Retry take a press again.
+     */
+    steerError?: string | null;
     /** The ids of the nodes whose branches start folded. */
     defaultFolded?: readonly string[];
     /**
@@ -79,24 +105,130 @@ export type RunTreeProps = {
 };
 
 /**
- * How deep a branch draws open: a card this many levels under the root, or
- * deeper, starts folded, as a stub that counts what is nested in it and
- * opens one level at a time. React commits nested elements by recursion of
- * its own, so a chain drawn open overflows the stack, however the tree
- * walks its data, a few hundred levels down: past about 500 in Chromium,
- * where the tab can crash, and 460 in jsdom. 64 is well under that, and
- * deeper than a reader follows.
+ * How deep a branch draws open (see `FOLD_DEPTH` in lib/runs/tree): a card
+ * this many levels under the card the tree is drawn from is folded, and
+ * opens from there, the tree then drawn from it, so the tree never draws
+ * deeper than this, however a person opens it.
  */
-export const FOLD_DEPTH = 64;
+export { FOLD_DEPTH };
 
 /**
- * What changes as a person moves about the tree: what is folded, what is
- * selected, which card is the Tab stop, and what is lit. Each card reads
- * only its own part of it (see `useBranchFlags`), so a move draws again the
- * cards it changes, not every card.
+ * How many cards the tree draws at most by default: breadth first from the
+ * card it is drawn from, a branch whose children would take it past this
+ * many starts folded, its fold button counting what it hides. A person can
+ * open any of them: a branch they open draws all its children, and the
+ * budget starts afresh under them.
+ */
+export const CARD_BUDGET = 2_000;
+
+/**
+ * What folds a branch the person has not opened or folded: the app's
+ * `defaultFolded` when the run came, and the branches the card budget
+ * folds (see `budgetFolds`).
+ */
+type FoldRule = {
+    initial: ReadonlySet<string>;
+    budget: ReadonlySet<string>;
+};
+
+/**
+ * True when a node's branch is folded, decided as the tree draws: never
+ * for a leaf; always `FOLD_DEPTH` levels or more under the card the tree is
+ * drawn from, as it opens from there instead; otherwise as the person last
+ * left it, and, when they have not, by the default rule.
+ */
+function foldedBy(rule: FoldRule, entry: RunIndexEntry, drawnDepth: number, personFolded: boolean | undefined): boolean {
+    if (entry.children.length === 0) {
+        return false;
+    }
+
+    if (drawnDepth >= FOLD_DEPTH) {
+        return true;
+    }
+
+    return personFolded ?? (rule.initial.has(entry.node.id) || rule.budget.has(entry.node.id));
+}
+
+/**
+ * The branches the card budget folds, breadth first from `top`: one whose
+ * children would take the cards drawn past `CARD_BUDGET` is folded. A
+ * branch the person folded counts as open, so folding one never opens
+ * another. A branch the person opened where the default would fold it
+ * draws all its children, and is walked again from there with a budget of
+ * its own. It walks only the cards it would draw, so it costs about the
+ * cards drawn, however large the run.
+ */
+function budgetFolds(
+    index: RunIndex,
+    top: string,
+    initial: ReadonlySet<string>,
+    folds: ReadonlyMap<string, boolean>,
+): ReadonlySet<string> {
+    const folded = new Set<string>();
+    const topDepth = index.nodes.get(top)!.depth;
+    const roots = [top];
+
+    for (let walk = 0; walk < roots.length; walk += 1) {
+        const root = roots[walk];
+        const queue = [root];
+        let drawn = 1;
+
+        for (let at = 0; at < queue.length; at += 1) {
+            const id = queue[at];
+            const { children, depth } = index.nodes.get(id)!;
+
+            if (children.length === 0 || depth - topDepth >= FOLD_DEPTH) {
+                continue;
+            }
+
+            const opened = folds.get(id) === false;
+            const foldedByDefault = initial.has(id) || drawn + children.length > CARD_BUDGET;
+
+            if (foldedByDefault && !(opened && id === root)) {
+                if (opened) {
+                    roots.push(id);
+                } else if (!initial.has(id)) {
+                    folded.add(id);
+                }
+
+                continue;
+            }
+
+            drawn += children.length;
+            children.forEach((child) => queue.push(child.id));
+        }
+    }
+
+    return folded;
+}
+
+/** True when two sets hold the same members. */
+function sameMembers(one: ReadonlySet<string>, other: ReadonlySet<string>): boolean {
+    if (one.size !== other.size) {
+        return false;
+    }
+
+    for (const member of one) {
+        if (!other.has(member)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * What changes as a person moves about the tree: what they have opened or
+ * folded, what is selected, which card is the Tab stop, and what is lit.
+ * Each card reads only its own part of it (see `useBranchFlags`), so a move
+ * draws again the cards it changes, not every card. Whether a branch is
+ * folded is decided as each card draws, from this and the tree's context.
  */
 type TreeState = {
-    isFolded: (id: string) => boolean;
+    /** The root id of the run it is for: a card of another run reads none of it. */
+    runId: string;
+    /** The branches the person has folded (true) or opened (false), by node id. */
+    folds: ReadonlyMap<string, boolean>;
     /** The selected node's id, null for none or when the tree shows no selection. */
     selectedId: string | null;
     /**
@@ -139,20 +271,32 @@ function createTreeStore(initial: TreeState): TreeStore {
 
 const TAB_STOP = 1;
 const SELECTED = 2;
-const FOLDED = 4;
-const LIT_CARD = 8;
-const LIT_DROP = 16;
-const LIT_STUB = 32;
+const PERSON_FOLDED = 4;
+const PERSON_OPENED = 8;
+const LIT_CARD = 16;
+const LIT_DROP = 32;
+const LIT_STUB = 64;
 
-/** A card's part of the tree's state, as bits, so it draws again only when its own part changes. */
-function useBranchFlags(store: TreeStore, id: string): number {
+/**
+ * A card's part of the tree's state, as bits, so it draws again only when
+ * its own part changes. The store takes a new run's state only once the
+ * tree has drawn it, so a card of a run with another root id reads none.
+ */
+function useBranchFlags(store: TreeStore, id: string, runId: string): number {
     const read = () => {
-        const { tabStop, selectedId, isFolded, lights } = store.get();
+        const state = store.get();
+
+        if (state.runId !== runId) {
+            return 0;
+        }
+
+        const { tabStop, selectedId, folds, lights } = state;
+        const folded = folds.get(id);
 
         return (
             (tabStop === id ? TAB_STOP : 0) |
             (selectedId === id ? SELECTED : 0) |
-            (isFolded(id) ? FOLDED : 0) |
+            (folded === true ? PERSON_FOLDED : folded === false ? PERSON_OPENED : 0) |
             (lights.cards.has(id) ? LIT_CARD : 0) |
             (lights.drops.has(id) ? LIT_DROP : 0) |
             (lights.stubs.has(id) ? LIT_STUB : 0)
@@ -163,8 +307,12 @@ function useBranchFlags(store: TreeStore, id: string): number {
 }
 
 /** The lit stretch of a card's children's bus, when one is lit. */
-function useLitBus(store: TreeStore, id: string): BusSpan | undefined {
-    const read = () => store.get().lights.buses.get(id);
+function useLitBus(store: TreeStore, id: string, runId: string): BusSpan | undefined {
+    const read = () => {
+        const state = store.get();
+
+        return state.runId === runId ? state.lights.buses.get(id) : undefined;
+    };
 
     return useSyncExternalStore(store.subscribe, read, read);
 }
@@ -172,8 +320,15 @@ function useLitBus(store: TreeStore, id: string): BusSpan | undefined {
 /** What does not change as a person moves about the tree: the run, and how to act on it. */
 type TreeContext = {
     index: RunIndex;
+    /** The run's root id: a card reads the store only while it is for this run. */
+    runId: string;
     store: TreeStore;
-    toggleFold: (id: string) => void;
+    /** What folds a branch the person has not opened or folded (see `foldedBy`). */
+    fold: FoldRule;
+    /** Folds a branch (true) or opens it (false), as the person asks. */
+    setFolded: (id: string, folded: boolean) => void;
+    /** Draws the tree from a card, or from the run again given its id. */
+    openFrom: (id: string) => void;
     /** Selects a node; undefined when the app passes no onSelect. */
     select?: (node: RunNode) => void;
     /** True when the tree shows a selection: the app takes one, or names one. */
@@ -197,6 +352,161 @@ const RunTreeContext = createContext<TreeContext | null>(null);
 
 function useTree(): TreeContext {
     return useContext(RunTreeContext)!;
+}
+
+/**
+ * What the buttons that answer or steer read of what was sent and what the
+ * host said, apart from `TreeContext`, so a press or an error draws again
+ * only the cards' buttons and alerts, not every card.
+ */
+type TreeActions = {
+    /** Where a guard stands: the run's id, so another run's buttons wait half a second again (see `useSettledClick`). */
+    place: string;
+    /** The answer sent to a node's gate that still waits on the host, or null. */
+    sentAnswer: (node: RunNode) => RunAnswer | null;
+    /** Whether a retry sent to a node still waits on the host. */
+    retrying: (node: RunNode) => boolean;
+    /** How many `steerError`s have come: Retry's `failures`. */
+    failures: number;
+    /** The host's message on the last answer sent, by the id of the node it went to; null for none. */
+    answerError: { id: string; text: string } | null;
+    /** The host's message on the last steer sent, by the id of the node it went to; null for none. */
+    steerError: { id: string; text: string } | null;
+};
+
+const RunTreeActionsContext = createContext<TreeActions | null>(null);
+
+/**
+ * A latch's target for what is sent to a node (`'answer'`, `'stop'` or
+ * `'retry'`): its id, its attempt and visit, and its turn (see
+ * `useTurns`), so the same gate or step takes one, and one that moves on
+ * is another. It is JSON of text and numbers only, never of the host's
+ * objects.
+ */
+function targetOf(node: RunNode, sent: string, turn: number): string {
+    const ordinal = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 1);
+
+    return JSON.stringify([String(node.id), sent, ordinal(node.attempt), ordinal(node.visit), turn]);
+}
+
+/** The id of the node a target is for (see `targetOf`). */
+function targetId(target: string): string {
+    return (JSON.parse(target) as [string])[0];
+}
+
+type Turns = { runId: string; of: ReadonlyMap<string, { status: unknown; turn: number }> };
+
+/**
+ * How many times each node something was sent to has moved on (its status
+ * changed) since, by id, for the latches' targets: a node that comes back
+ * where it was with no new attempt or visit (failed, retried, failed
+ * again) takes a press again. Only nodes sent to are followed, so each
+ * draw looks at a handful, and another run starts with none.
+ */
+function useTurns(index: RunIndex, runId: string): { turnOf: (id: string) => number; note: (node: RunNode) => number } {
+    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
+    let turns = stored;
+
+    if (turns.runId !== runId) {
+        turns = { runId, of: new Map() };
+        setTurns(turns);
+    } else {
+        let of: Map<string, { status: unknown; turn: number }> | null = null;
+
+        for (const [id, was] of turns.of) {
+            const status = index.nodes.get(id)?.node.status;
+
+            if (status !== was.status) {
+                of ??= new Map(turns.of);
+                of.set(id, { status, turn: was.turn + 1 });
+            }
+        }
+
+        if (of !== null) {
+            turns = { runId, of };
+            setTurns(turns);
+        }
+    }
+
+    /* What a press reads: the latest turns, as a second press may come before the next draw. */
+    const latest = useRef(turns);
+
+    useLayoutEffect(() => {
+        latest.current = turns;
+    });
+
+    const note = useCallback((node: RunNode) => {
+        const id = String(node.id);
+        const was = latest.current.of.get(id);
+
+        if (was !== undefined) {
+            return was.turn;
+        }
+
+        const next = { ...latest.current, of: new Map(latest.current.of).set(id, { status: node.status, turn: 0 }) };
+
+        latest.current = next;
+        setTurns(next);
+
+        return 0;
+    }, []);
+    const of = turns.of;
+    const turnOf = useCallback((id: string) => of.get(id)?.turn ?? 0, [of]);
+
+    return { turnOf, note };
+}
+
+/** The host's message on the last value a latch sent, by the id of the node it went to. */
+function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { id: string; text: string } | null {
+    return latch.failure === null ? null : { id: targetId(latch.failure.target), text: latch.failure.text };
+}
+
+/**
+ * A card's status as the button that opens its reason (see `ReasonStatus`),
+ * with what the tree holds of an answer or a retry sent to it.
+ */
+function TreeReasonStatus({ node, handBackFocus, tabIndex }: { node: RunNode; handBackFocus: () => void; tabIndex: number }) {
+    const tree = useTree();
+    const actions = useContext(RunTreeActionsContext)!;
+
+    return (
+        <ReasonStatus
+            node={node}
+            onAnswer={tree.onAnswer}
+            onSteer={tree.onSteer}
+            handBackFocus={handBackFocus}
+            tabIndex={tabIndex}
+            place={actions.place}
+            sentAnswer={actions.sentAnswer(node)}
+            retrying={actions.retrying(node)}
+        />
+    );
+}
+
+/**
+ * A card's Stop or Retry (see `SteerButtons`), drawn anew for another run,
+ * and the host's message on what was last sent to it, when there is one.
+ */
+function TreeSteering({ node, handBackFocus, tabIndex }: { node: RunNode; handBackFocus: () => void; tabIndex: number }) {
+    const tree = useTree();
+    const actions = useContext(RunTreeActionsContext)!;
+    const id = String(node.id);
+
+    return (
+        <>
+            <SteerButtons
+                key={tree.runId}
+                node={node}
+                onSteer={tree.onSteer}
+                handBackFocus={handBackFocus}
+                tabIndex={tabIndex}
+                place={actions.place}
+                failures={actions.failures}
+            />
+            {actions.answerError?.id === id ? <NotTaken title="The answer was not taken" text={actions.answerError.text} /> : null}
+            {actions.steerError?.id === id ? <NotTaken title="The step was not steered" text={actions.steerError.text} /> : null}
+        </>
+    );
 }
 
 /** A line between cards: full-strength muted-foreground, 3:1 or more against the page in both themes. */
@@ -322,44 +632,51 @@ function LitBus({ span }: { span: BusSpan }) {
     );
 }
 
+/** The focus outline of the tree's own buttons: 3:1 or more in both themes, in Tailwind 4 given a style again on focus. */
+const BUTTON_FOCUS =
+    'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+
 /**
  * Folds or unfolds a node's branch, on the card's bottom edge. It counts
  * what the branch holds, and, folded, takes the colour and the icon of the
  * most urgent status it hides, so a gate or a failure inside still shows,
- * colour or no colour. Past `FOLD_DEPTH`, folded, it says how many more are
- * nested.
+ * colour or no colour. `FOLD_DEPTH` levels under the card the tree is drawn
+ * from (`deep`), it opens the branch from there instead, and says how many
+ * more are nested. Its title sets the name apart (see `isolate`).
  */
-function FoldButton({ entry, open, tabIndex }: { entry: RunIndexEntry; open: boolean; tabIndex: number }) {
-    const { toggleFold } = useTree();
+function FoldButton({ entry, open, deep, tabIndex }: { entry: RunIndexEntry; open: boolean; deep: boolean; tabIndex: number }) {
+    const { setFolded, openFrom } = useTree();
     const { node, size: hidden } = entry;
     const urgent: RunStatus = entry.urgent ?? 'done';
-    const name = plainText(node.name);
-    const Icon = open ? ChevronUpIcon : ChevronDownIcon;
+    const name = plainText(nodeName(node));
+    const Icon = open ? ChevronUpIcon : deep ? ChevronsDownIcon : ChevronDownIcon;
     const UrgentIcon = statusIcon(urgent);
-    const label = open
-        ? `Fold ${name}, ${hidden} inside`
-        : `Unfold ${name}, ${hidden} inside${urgent === 'done' ? '' : `, most urgent: ${statusLabel(urgent)}`}`;
+    const verb = deep ? 'Open from' : open ? 'Fold' : 'Unfold';
+    const count = deep ? `${hidden} more nested` : `${hidden} inside`;
+    const most = open || urgent === 'done' ? '' : `, most urgent: ${statusLabel(urgent)}`;
+    const label = (shown: string) => `${verb} ${shown}, ${count}${most}`;
 
     return (
         <button
             type="button"
             data-part="fold"
+            data-opens-from={deep || undefined}
             data-status={open ? undefined : urgent}
-            aria-expanded={open}
-            aria-label={label}
-            title={label}
+            aria-expanded={deep ? undefined : open}
+            aria-label={label(name)}
+            title={label(isolate(name))}
             tabIndex={tabIndex}
-            onClick={() => toggleFold(node.id)}
+            onClick={() => (deep ? openFrom(node.id) : setFolded(node.id, open))}
             className={cn(
                 badgeVariants({ variant: open ? 'outline' : statusBadgeVariant(urgent) }),
                 'absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 cursor-pointer gap-0.5 rounded-full px-1.5',
-                'outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground',
+                BUTTON_FOCUS,
                 open && 'bg-card text-muted-foreground hover:text-foreground',
             )}
         >
             <Icon aria-hidden="true" />
             {open ? null : <UrgentIcon aria-hidden="true" data-status-icon={urgent} />}
-            {!open && entry.depth >= FOLD_DEPTH ? `${hidden} more nested` : hidden}
+            {deep ? `Open from here · ${hidden} more` : hidden}
         </button>
     );
 }
@@ -381,8 +698,8 @@ type BranchProps = {
 const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: BranchProps) {
     const tree = useTree();
     const { register, focusItem, store, select } = tree;
-    const flags = useBranchFlags(store, id);
-    const bus = useLitBus(store, id);
+    const flags = useBranchFlags(store, id, tree.runId);
+    const bus = useLitBus(store, id, tree.runId);
     const idBase = useId();
     const ref = useCallback((element: HTMLElement | null) => register(id, element), [register, id]);
     const handBackFocus = useCallback(() => focusItem(id), [focusItem, id]);
@@ -394,10 +711,14 @@ const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: Br
 
     const { node, children } = entry;
     const buttonTabIndex = flags & TAB_STOP ? 0 : -1;
-    const open = children.length > 0 && !(flags & FOLDED);
+    /* Decided as it draws, from this render's run: its level is how deep it is drawn. */
+    const deep = level - 1 >= FOLD_DEPTH;
+    const personFolded = flags & PERSON_FOLDED ? true : flags & PERSON_OPENED ? false : undefined;
+    const open = children.length > 0 && !foldedBy(tree.fold, entry, level - 1, personFolded);
     const selected = (flags & SELECTED) !== 0;
     const giverId = node.handoff?.from;
-    const giver = typeof giverId === 'string' ? (tree.index.nodes.get(giverId)?.node.name ?? null) : null;
+    const giverEntry = typeof giverId === 'string' ? tree.index.nodes.get(giverId) : undefined;
+    const giver = giverEntry === undefined ? null : nodeName(giverEntry.node);
     /** The card, or one of its own buttons, taking focus makes it the Tab stop; a card under it does not. */
     const onFocus = (event: FocusEvent<HTMLLIElement>) => {
         if ((event.target as Element).closest('[role="treeitem"]') === event.currentTarget) {
@@ -427,7 +748,7 @@ const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: Br
             aria-posinset={position}
             aria-setsize={siblings}
             aria-expanded={children.length > 0 ? open : undefined}
-            aria-label={`${plainText(node.name)}, ${statusLabel(node.status)}`}
+            aria-label={`${plainText(nodeName(node))}, ${statusLabel(node.status)}`}
             aria-describedby={cardDescriptionIds(entry, tree.hasNow, idBase)}
             className={cn(
                 'relative flex flex-col items-start outline-none',
@@ -456,29 +777,25 @@ const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: Br
                 status={
                     opensReason(node, tree) ? (
                         /*
-                         | Keyed by status: the button belongs to the status it
-                         | shows, so one that moves on (an answer, a retry) takes
-                         | its button and dialog with it, and focus goes back to
-                         | the card, even when the card keeps its reason.
+                         | Keyed by run and status: the button belongs to the
+                         | status it shows, so one that moves on (an answer, a
+                         | retry) takes its button and dialog with it, and focus
+                         | goes back to the card, even when the card keeps its
+                         | reason. Another run's is its own.
                          */
-                        <ReasonStatus
-                            key={node.status}
+                        <TreeReasonStatus
+                            key={JSON.stringify([tree.runId, dataText(node.status)])}
                             node={node}
-                            onAnswer={tree.onAnswer}
-                            onSteer={tree.onSteer}
                             handBackFocus={handBackFocus}
                             tabIndex={buttonTabIndex}
                         />
                     ) : undefined
                 }
             >
-                <SteerButtons
-                    node={node}
-                    onSteer={tree.onSteer}
-                    handBackFocus={handBackFocus}
-                    tabIndex={buttonTabIndex}
-                />
-                {children.length > 0 ? <FoldButton entry={entry} open={open} tabIndex={buttonTabIndex} /> : null}
+                <TreeSteering node={node} handBackFocus={handBackFocus} tabIndex={buttonTabIndex} />
+                {children.length > 0 ? (
+                    <FoldButton entry={entry} open={open} deep={deep} tabIndex={buttonTabIndex} />
+                ) : null}
             </RunTreeCard>
             {open ? (
                 <>
@@ -508,10 +825,10 @@ const Branch = memo(function RunTreeBranch({ id, level, position, siblings }: Br
     );
 });
 
-/** The cards shown, in reading order: depth first, a folded branch's cards left out. */
-function shownNodes(index: RunIndex, isFolded: (id: string) => boolean): string[] {
+/** The cards shown, in reading order from `top`: depth first, a folded branch's cards left out. */
+function shownNodes(index: RunIndex, isFolded: (id: string) => boolean, top: string): string[] {
     const shown: string[] = [];
-    const stack = [index.root.id];
+    const stack = [top];
 
     while (stack.length > 0) {
         const id = stack.pop()!;
@@ -532,32 +849,81 @@ function shownNodes(index: RunIndex, isFolded: (id: string) => boolean): string[
 
 /**
  * The card shown for `id`: its own, or, once a branch over it is folded,
- * the outermost folded card over it. Null for an id not in the run. The
- * walk up takes at most as many steps as the run has nodes.
+ * the outermost folded card over it, up to `top`, the card the tree is
+ * drawn from. Null for an id not in the run, or not under `top`. The walk
+ * up takes one step a level, as depth falls by one at each.
  */
-function shownCard(index: RunIndex, isFolded: (id: string) => boolean, id: string): string | null {
-    const entry = index.nodes.get(id);
+function shownCard(index: RunIndex, isFolded: (id: string) => boolean, id: string, top: string): string | null {
+    const topEntry = index.nodes.get(top);
+    let entry = index.nodes.get(id);
 
-    if (entry === undefined) {
+    if (entry === undefined || topEntry === undefined || entry.depth < topEntry.depth) {
         return null;
     }
 
     let shown = id;
-    let steps = 0;
 
-    for (let parent = entry.parent; parent !== null; parent = index.nodes.get(parent)?.parent ?? null) {
-        steps += 1;
+    while (entry.depth > topEntry.depth) {
+        entry = index.nodes.get(entry.parent!)!;
 
-        if (steps > index.nodes.size) {
-            return null;
-        }
-
-        if (isFolded(parent)) {
-            shown = parent;
+        if (isFolded(entry.node.id)) {
+            shown = entry.node.id;
         }
     }
 
-    return shown;
+    return entry === topEntry ? shown : null;
+}
+
+/** How many of the levels over the card the tree is drawn from are named above it. */
+const LEVELS_NAMED = 3;
+
+/**
+ * The row over a tree drawn from a deep card: Back to the top, how many
+ * levels lie between, and the nearest few over the card, each of which
+ * draws the tree from itself.
+ */
+function LevelsAbove({ index, top, openFrom }: { index: RunIndex; top: RunIndexEntry; openFrom: (id: string) => void }) {
+    const named: RunIndexEntry[] = [];
+
+    for (let entry = top; entry.parent !== null && named.length < LEVELS_NAMED; ) {
+        entry = index.nodes.get(entry.parent)!;
+
+        if (entry.parent === null) {
+            break;
+        }
+
+        named.unshift(entry);
+    }
+
+    const more = top.depth - 1 - named.length;
+    const link = cn('cursor-pointer rounded-sm underline underline-offset-2 hover:text-foreground', BUTTON_FOCUS);
+    const between = <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />;
+
+    return (
+        <nav data-slot="run-tree-levels" aria-label={`Levels above ${plainText(nodeName(top.node))}`}>
+            <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                <li>
+                    <button type="button" className={link} onClick={() => openFrom(index.root.id)}>
+                        Back to the top
+                    </button>
+                </li>
+                {more > 0 ? (
+                    <li data-part="more-levels" className="flex items-center gap-1.5">
+                        {between}
+                        {more} more {more === 1 ? 'level' : 'levels'}
+                    </li>
+                ) : null}
+                {named.map((entry) => (
+                    <li key={entry.node.id} className="flex min-w-0 items-center gap-1.5">
+                        {between}
+                        <button type="button" className={cn(link, 'max-w-48 truncate')} onClick={() => openFrom(entry.node.id)}>
+                            <Isolated>{nodeName(entry.node)}</Isolated>
+                        </button>
+                    </li>
+                ))}
+            </ol>
+        </nav>
+    );
 }
 
 const COUNTED: { status: RunStatus; text: (count: number) => string }[] = [
@@ -620,7 +986,8 @@ const ANNOUNCED_LENGTH = 200;
 /**
  * What the live region says of handoffs just arrived: who handed what to
  * whom, for the first three, each cut to 200 characters, then how many more
- * arrived, so one update cannot flood a screen reader.
+ * arrived, so one update cannot flood a screen reader. It is worked out
+ * once for each set of arrivals, from the data they arrived in.
  */
 function announce(index: RunIndex, arrivals: readonly string[]): string {
     const said = arrivals.flatMap((id) => {
@@ -631,10 +998,16 @@ function announce(index: RunIndex, arrivals: readonly string[]): string {
         }
 
         const from = node.handoff?.from;
-        const giver = typeof from === 'string' ? index.nodes.get(from)?.node.name : undefined;
-        const text = node.handoff?.text ? `: ${node.handoff.text}` : '';
+        const giverEntry = typeof from === 'string' ? index.nodes.get(from) : undefined;
+        const giver = giverEntry === undefined ? '' : nodeName(giverEntry.node);
+        const text = dataText(node.handoff?.text);
 
-        return [cutText(plainText(`Handoff ${giver ? `from ${giver} ` : ''}to ${node.name}${text}.`), ANNOUNCED_LENGTH)];
+        return [
+            cutText(
+                plainText(`Handoff ${giver ? `from ${giver} ` : ''}to ${nodeName(node)}${text ? `: ${text}` : ''}.`),
+                ANNOUNCED_LENGTH,
+            ),
+        ];
     });
     const more = said.length - ANNOUNCED;
 
@@ -650,6 +1023,21 @@ function isDevelopment(): boolean {
     }
 }
 
+/** How many of the ids given twice the development warning names. */
+const DUPLICATES_NAMED = 20;
+
+/** The controls and the bidirectional characters, which the warning writes as escapes. */
+const UNPRINTABLE = /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+/** An id as the warning names it: quoted, a control or a bidirectional character in it written as `\u{…}`. */
+function quotedId(id: unknown): string {
+    const escaped = String(id)
+        .replace(/["\\]/g, '\\$&')
+        .replace(UNPRINTABLE, (character) => `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`);
+
+    return `"${escaped}"`;
+}
+
 const subscribeToNothing = () => () => undefined;
 
 /** What the tree remembers of the run it draws, afresh for a run with another root id. */
@@ -657,8 +1045,10 @@ type RunView = {
     runId: string;
     /** The branches folded at first: the app's `defaultFolded` when the run came. */
     initial: ReadonlySet<string>;
-    /** The branches folded or unfolded since, from how they started. */
-    toggled: ReadonlySet<string>;
+    /** The branches the person has folded (true) or opened (false) since, by node id. */
+    folds: ReadonlyMap<string, boolean>;
+    /** The card the tree is drawn from, once the person opens a deep branch from there; null for the run. */
+    drawnFrom: string | null;
     /** The card last selected, when the app does not hold the selection. */
     ownSelectedId: string | null;
     /** The card last focused. */
@@ -668,7 +1058,8 @@ type RunView = {
 const freshView = (runId: string, defaultFolded: readonly string[] | undefined): RunView => ({
     runId,
     initial: new Set(defaultFolded),
-    toggled: new Set(),
+    folds: new Map(),
+    drawnFrom: null,
     ownSelectedId: null,
     focusedId: null,
 });
@@ -694,7 +1085,9 @@ export function RunTree({
     label,
     now: clock,
     onAnswer,
+    answerError,
     onSteer,
+    steerError,
     defaultFolded,
     timeZone,
     formatCost = formatDollars,
@@ -707,7 +1100,19 @@ export function RunTree({
     const zone = useMemo(() => resolveTimeZone(timeZone), [timeZone]);
     const arrivals = useHandoffArrivals(run);
     const lights = useMemo(() => lightHandoffs(index, arrivals), [index, arrivals]);
-    const announcement = useMemo(() => announce(index, arrivals), [index, arrivals]);
+    /*
+     | The live region says what arrived as it arrived. While it stays lit,
+     | an update that grows a handoff's text changes the card, not what is
+     | said, so a screen reader does not read the handoff out again.
+     */
+    const [spoken, setSpoken] = useState(() => ({ arrivals, text: announce(index, arrivals) }));
+    let announcement = spoken.text;
+
+    if (spoken.arrivals !== arrivals) {
+        announcement = announce(index, arrivals);
+        setSpoken({ arrivals, text: announcement });
+    }
+
     const warned = useRef('');
     const [stored, setView] = useState(() => freshView(run.id, defaultFolded));
     let view = stored;
@@ -717,16 +1122,31 @@ export function RunTree({
         setView(view);
     }
 
+    /*
+     | A development warning, once for each set of ids given twice: it names
+     | the first 20, its controls written as escapes, and counts the rest. A
+     | production build does none of this work.
+     */
     useEffect(() => {
+        if (index.duplicates.length === 0 || !isDevelopment()) {
+            return;
+        }
+
         const ids = [...new Set(index.duplicates)];
         const key = JSON.stringify(ids);
 
-        if (ids.length > 0 && key !== warned.current && isDevelopment()) {
-            warned.current = key;
-            console.warn(
-                `RunTree: ${ids.map((id) => JSON.stringify(id)).join(', ')} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one node. Each id keeps its first node, depth first; the later ones are left out, with what is under them.`,
-            );
+        if (key === warned.current) {
+            return;
         }
+
+        warned.current = key;
+
+        const named = ids.slice(0, DUPLICATES_NAMED).map(quotedId);
+        const more = ids.length - named.length;
+
+        console.warn(
+            `RunTree: ${named.join(', ')}${more > 0 ? `, and ${more} more,` : ''} ${ids.length === 1 ? 'is an id' : 'are ids'} of more than one node. Each id keeps its first node, depth first; the later ones are left out, with what is under them.`,
+        );
     }, [index]);
 
     const { register, focus } = useTreeItems();
@@ -736,49 +1156,156 @@ export function RunTree({
         latest.current = { onSelect, onAnswer, onSteer };
     });
 
-    const toggleFold = useCallback(
-        (id: string) =>
-            setView((current) => {
-                const toggled = new Set(current.toggled);
-
-                if (!toggled.delete(id)) {
-                    toggled.add(id);
-                }
-
-                return { ...current, toggled };
-            }),
+    const setFolded = useCallback(
+        (id: string, folded: boolean) =>
+            setView((current) => ({ ...current, folds: new Map(current.folds).set(id, folded) })),
         [],
     );
+    /** The card to focus once the tree is drawn from it, as the one that opened it has gone. */
+    const focusOnceDrawn = useRef<string | null>(null);
+    const openFrom = useCallback((id: string) => {
+        focusOnceDrawn.current = id;
+        setView((current) => ({ ...current, drawnFrom: id, focusedId: id }));
+    }, []);
     const takeTabStop = useCallback((id: string) => setView((current) => ({ ...current, focusedId: id })), []);
     const select = useCallback((node: RunNode) => {
         setView((current) => ({ ...current, ownSelectedId: node.id }));
         latest.current.onSelect?.(node);
     }, []);
-    const answer = useCallback((node: RunNode, given: RunAnswer) => latest.current.onAnswer?.(node, given), []);
-    const steer = useCallback((node: RunNode, given: RunSteer) => latest.current.onSteer?.(node, given), []);
-    const { initial, toggled } = view;
+    /*
+     | What was sent, held here by target (see `targetOf`), not in the
+     | buttons, so a button drawn again (its card folded and opened, or the
+     | tree drawn from another card) still waits on what it sent, until the
+     | host passes a new error, the node moves on, or another run comes.
+     */
+    const answers = useActionLatch<RunAnswer>(answerError, run.id);
+    const steers = useActionLatch<RunSteer['type']>(steerError, run.id);
+    const { turnOf, note } = useTurns(index, run.id);
+    const sendAnswer = answers.send;
+    const sendSteer = steers.send;
+    const answer = useCallback(
+        (node: RunNode, given: RunAnswer) => {
+            sendAnswer(targetOf(node, 'answer', note(node)), given, () => latest.current.onAnswer?.(node, given));
+        },
+        [sendAnswer, note],
+    );
+    const steer = useCallback(
+        (node: RunNode, given: RunSteer) => {
+            sendSteer(targetOf(node, given.type, note(node)), given.type, () => latest.current.onSteer?.(node, given));
+        },
+        [sendSteer, note],
+    );
+    const actions = useMemo<TreeActions>(
+        () => ({
+            place: run.id,
+            sentAnswer: (node) => answers.pending(targetOf(node, 'answer', turnOf(String(node.id)))),
+            retrying: (node) => steers.pending(targetOf(node, 'retry', turnOf(String(node.id)))) !== null,
+            failures: steers.count,
+            answerError: failureOf(answers),
+            steerError: failureOf(steers),
+        }),
+        [run.id, answers, steers, turnOf],
+    );
+
+    /*
+     | Where the guards of the buttons that answer or steer measure from, and
+     | what tells them the layout may have moved: each commit here, a change
+     | of size of the tree, and a scroll along it. They measure from the
+     | tree's own box, over its scroller, so a card that unfolds beside a
+     | button, or an alert over the tree, moves it, while a scroll of the
+     | page does not.
+     */
+    const frame = useRef<HTMLDivElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    const [layout] = useState(() => {
+        const checks = new Set<() => void>();
+        const value: SettleLayout = {
+            watch: (check) => {
+                checks.add(check);
+
+                return () => {
+                    checks.delete(check);
+                };
+            },
+            origin: () => frame.current,
+        };
+
+        return { value, run: () => checks.forEach((check) => check()) };
+    });
+
+    useLayoutEffect(() => layout.run());
+    useEffect(() => {
+        const along = scroller.current;
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
+        let pending = 0;
+        const onScroll = () => {
+            if (pending === 0) {
+                pending = requestAnimationFrame(() => {
+                    pending = 0;
+                    layout.run();
+                });
+            }
+        };
+
+        for (const part of [frame.current, along?.firstElementChild ?? null]) {
+            if (part !== null) {
+                observer?.observe(part);
+            }
+        }
+
+        along?.addEventListener('scroll', onScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            along?.removeEventListener('scroll', onScroll);
+            cancelAnimationFrame(pending);
+        };
+    }, [layout]);
+    /*
+     | Folding is decided here and in each card as they draw, from this
+     | render's run: the card the tree is drawn from, the app's
+     | `defaultFolded`, the card budget, and what the person opened or
+     | folded. No effect decides it, so a run that grows deep or wide in an
+     | update is drawn folded in its first commit.
+     */
+    const { initial, folds } = view;
+    const top = view.drawnFrom !== null && index.nodes.has(view.drawnFrom) ? view.drawnFrom : run.id;
+    const topEntry = index.nodes.get(top)!;
+    const walked = useMemo(() => budgetFolds(index, top, initial, folds), [index, top, initial, folds]);
+    /* The same set while its members are, so a fold that changes none draws again only its own card. */
+    const lastBudget = useRef(walked);
+    const budget = sameMembers(lastBudget.current, walked) ? lastBudget.current : walked;
+    const fold = useMemo<FoldRule>(() => ({ initial, budget }), [initial, budget]);
+
+    useLayoutEffect(() => {
+        lastBudget.current = budget;
+    });
     const isFolded = useCallback(
         (id: string) => {
             const entry = index.nodes.get(id);
 
-            if (entry === undefined || entry.children.length === 0) {
-                return false;
-            }
-
-            return (initial.has(id) || entry.depth >= FOLD_DEPTH) !== toggled.has(id);
+            return entry !== undefined && foldedBy(fold, entry, entry.depth - topEntry.depth, folds.get(id));
         },
-        [index, initial, toggled],
+        [index, fold, folds, topEntry],
     );
     const selectable = onSelect !== undefined || selectedId !== undefined;
     const appSelectedId = selectedId !== undefined ? selectedId : view.ownSelectedId;
-    const tabStop = shownCard(index, isFolded, view.focusedId ?? appSelectedId ?? run.id) ?? run.id;
+    const tabStop = shownCard(index, isFolded, view.focusedId ?? appSelectedId ?? top, top) ?? top;
     const state = useMemo<TreeState>(
-        () => ({ isFolded, selectedId: selectable ? appSelectedId : null, tabStop, lights }),
-        [isFolded, selectable, appSelectedId, tabStop, lights],
+        () => ({ runId: run.id, folds, selectedId: selectable ? appSelectedId : null, tabStop, lights }),
+        [run.id, folds, selectable, appSelectedId, tabStop, lights],
     );
     const [store] = useState(() => createTreeStore(state));
 
     useLayoutEffect(() => store.set(state), [store, state]);
+    useLayoutEffect(() => {
+        const id = focusOnceDrawn.current;
+
+        if (id !== null) {
+            focusOnceDrawn.current = null;
+            focus(id);
+        }
+    });
 
     const [canSelect, canAnswer, canSteer] = [onSelect !== undefined, onAnswer !== undefined, onSteer !== undefined];
     const hasNow = now !== null;
@@ -786,8 +1313,11 @@ export function RunTree({
     const context = useMemo<TreeContext>(
         () => ({
             index,
+            runId: run.id,
             store,
-            toggleFold,
+            fold,
+            setFolded,
+            openFrom,
             select: canSelect ? select : undefined,
             selectable,
             register,
@@ -799,7 +1329,7 @@ export function RunTree({
             formatCost,
             hasNow,
         }),
-        [index, store, toggleFold, canSelect, select, selectable, register, focus, takeTabStop, canAnswer, answer, canSteer, steer, titleZone, formatCost, hasNow],
+        [index, run.id, store, fold, setFolded, openFrom, canSelect, select, selectable, register, focus, takeTabStop, canAnswer, answer, canSteer, steer, titleZone, formatCost, hasNow],
     );
 
     /** The tree's keys, on a card only: a key pressed on a card's button is the button's. */
@@ -819,7 +1349,7 @@ export function RunTree({
 
         const hasChildren = entry.children.length > 0;
         const open = hasChildren && !isFolded(id);
-        const shown = () => shownNodes(index, isFolded);
+        const shown = () => shownNodes(index, isFolded, top);
 
         switch (event.key) {
             case 'ArrowDown': {
@@ -836,20 +1366,24 @@ export function RunTree({
             }
             case 'ArrowRight':
                 if (hasChildren && !open) {
-                    toggleFold(id);
+                    if (entry.depth - topEntry.depth >= FOLD_DEPTH) {
+                        openFrom(id);
+                    } else {
+                        setFolded(id, false);
+                    }
                 } else if (open) {
                     focus(entry.children[0].id);
                 }
                 break;
             case 'ArrowLeft':
                 if (open) {
-                    toggleFold(id);
-                } else {
+                    setFolded(id, true);
+                } else if (id !== top) {
                     focus(entry.parent ?? undefined);
                 }
                 break;
             case 'Home':
-                focus(run.id);
+                focus(top);
                 break;
             case 'End': {
                 const order = shown();
@@ -871,29 +1405,42 @@ export function RunTree({
         event.preventDefault();
     };
 
+    /* A message on nothing sent in this run, or on a node no longer in it, has no card to stand beside. */
+    const unplaced = (text: string | null | undefined, placed: { id: string } | null) =>
+        text && (placed === null || !index.nodes.has(placed.id)) ? text : null;
+    const answerUnplaced = unplaced(answerError, actions.answerError);
+    const steerUnplaced = unplaced(steerError, actions.steerError);
+
     return (
         <RunTreeContext.Provider value={context}>
-            <RunTreeNowContext.Provider value={now}>
-                <div data-slot="run-tree" className={cn('flex min-w-0 flex-col gap-3', className)}>
-                    <Summary index={index} formatCost={formatCost} />
-                    <div data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
-                        <ul
-                            role="tree"
-                            aria-label={plainText(label ?? run.name)}
-                            onKeyDown={onKeyDown}
-                            className="flex w-max min-w-full justify-start p-2"
-                        >
-                            <Branch id={run.id} level={1} position={1} siblings={1} />
-                        </ul>
-                        {rootEntry.children.length === 0 ? (
-                            <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p>
-                        ) : null}
-                    </div>
-                    <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">
-                        {announcement}
-                    </p>
-                </div>
-            </RunTreeNowContext.Provider>
+            <RunTreeActionsContext.Provider value={actions}>
+                <SettleLayoutContext.Provider value={layout.value}>
+                    <RunTreeNowContext.Provider value={now}>
+                        <div ref={frame} data-slot="run-tree" className={cn('flex min-w-0 flex-col gap-3', className)}>
+                            <Summary index={index} formatCost={formatCost} />
+                            {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
+                            {steerUnplaced ? <NotTaken title="The step was not steered" text={steerUnplaced} /> : null}
+                            {top !== run.id ? <LevelsAbove index={index} top={topEntry} openFrom={openFrom} /> : null}
+                            <div ref={scroller} data-slot="run-tree-scroller" className="overflow-x-auto pb-4">
+                                <ul
+                                    role="tree"
+                                    aria-label={plainText(label ?? nodeName(run))}
+                                    onKeyDown={onKeyDown}
+                                    className="flex w-max min-w-full justify-start p-2"
+                                >
+                                    <Branch id={top} level={1} position={1} siblings={1} />
+                                </ul>
+                                {rootEntry.children.length === 0 ? (
+                                    <p className="mt-3 text-sm text-muted-foreground">No steps yet.</p>
+                                ) : null}
+                            </div>
+                            <p data-slot="run-tree-announcer" aria-live="polite" className="sr-only">
+                                {announcement}
+                            </p>
+                        </div>
+                    </RunTreeNowContext.Provider>
+                </SettleLayoutContext.Provider>
+            </RunTreeActionsContext.Provider>
         </RunTreeContext.Provider>
     );
 }

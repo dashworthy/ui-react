@@ -2,10 +2,24 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClockTime } from '../../lib/runs/format';
+import { clickClock } from '../../lib/runs/settled-click';
 import type { RunHandoff, RunHandoffItemKind, RunPart, RunRelay, RunStatus } from '../../lib/runs/types';
 import { HandoffRelay, TELL_MS } from './handoff-relay';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
+
+/*
+ | A pointer's click on Stop, Retry, Approve or Reject counts only half a
+ | second after the button appeared (#26's settled-click guard). The
+ | guard's clock moves on a second each time it is read, so the clicks here
+ | count, as #26's run-tree tests have it; a test of the guard sets it
+ | itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
+});
 const at = (seconds: number) => new Date(T0 + seconds * 1_000).toISOString();
 
 const step = (id: string, name: string, status: RunStatus, extra: Partial<RunPart> = {}): RunPart => ({

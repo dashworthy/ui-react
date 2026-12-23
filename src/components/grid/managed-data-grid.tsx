@@ -86,9 +86,16 @@ type GridVariant = 'page' | 'embedded';
  * rows are applied; the rows on screen, the person's filters, sorts, page and
  * selection stay as they are. A host calls it after a write, rather than
  * remounting the grid.
+ *
+ * `deselect(rows)` drops rows from the selection, matched by the schema's row
+ * key, including rows selected on another page. Rows that are not selected are
+ * ignored, and so are rows without the schema's row key, with no warning. A
+ * host calls it for the rows it deleted, so they are no longer counted or
+ * acted on as selected; the other selected rows stay selected.
  */
 export type ManagedDataGridHandle = {
     refetch: () => Promise<void>;
+    deselect: (rows: readonly GridRow[]) => void;
 };
 
 type ManagedDataGridProps<Row extends GridRow = GridRow> = {
@@ -137,7 +144,7 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * filters. They are not shown in the grid's own filter controls.
      */
     baseFilterSets?: GridRequestBody['filter_sets'];
-    /** Receives the grid's handle, to reload its rows (see `ManagedDataGridHandle`). */
+    /** Receives the grid's handle, to reload its rows and deselect rows (see `ManagedDataGridHandle`). */
     ref?: Ref<ManagedDataGridHandle>;
 };
 
@@ -280,19 +287,6 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         !viewsLoading,
     );
 
-    // One handle for the grid's life: a host that kept it from an earlier
-    // render still reloads the request the grid shows now.
-    const latestRefetch = useRef(refetch);
-
-    useLayoutEffect(() => {
-        latestRefetch.current = refetch;
-    });
-    useImperativeHandle(
-        ref,
-        () => ({ refetch: () => latestRefetch.current() }),
-        [],
-    );
-
     // A reload after a delete can find the page past the last one (the
     // paginator answers the page asked for, with no rows): move back to the
     // last page, which posts once more. A paginator never counts fewer than
@@ -322,8 +316,25 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
           ? 'ready'
           : status;
 
-    const { rowSelection, setRowSelection, selectedRows } =
+    const { rowSelection, setRowSelection, selectedRows, deselect } =
         useRetainedSelection(rows as Row[], keyField);
+
+    // One handle for the grid's life: a host that kept it from an earlier
+    // render still reloads the request the grid shows now, and deselects from
+    // the selection it holds now.
+    const latest = useRef({ refetch, deselect });
+
+    useLayoutEffect(() => {
+        latest.current = { refetch, deselect };
+    });
+    useImperativeHandle(
+        ref,
+        () => ({
+            refetch: () => latest.current.refetch(),
+            deselect: (gone) => latest.current.deselect(gone),
+        }),
+        [],
+    );
 
     // Date and time cells are shown in the host's timezone.
     const { timezone } = useUiAdapter();
@@ -691,7 +702,8 @@ type SchemaFetchingGridProps<Row extends GridRow = GridRow> = Omit<
  * Fetches the schema over XHR, then hands off to `ManagedDataGridTable`. Its
  * handle exists from the first render: `refetch()` reloads the table's rows
  * once the schema has arrived, and before that settles without a request,
- * since the first rows the grid asks for will be fresh.
+ * since the first rows the grid asks for will be fresh. `deselect()` does
+ * nothing before the schema arrives, as no row can be selected yet.
  */
 function SchemaFetchingGrid<Row extends GridRow = GridRow>({
     schemaUrl,
@@ -705,6 +717,7 @@ function SchemaFetchingGrid<Row extends GridRow = GridRow>({
         ref,
         () => ({
             refetch: () => table.current?.refetch() ?? Promise.resolve(),
+            deselect: (rows) => table.current?.deselect(rows),
         }),
         [],
     );
