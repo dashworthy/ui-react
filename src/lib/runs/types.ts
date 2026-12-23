@@ -1,11 +1,12 @@
 /**
  * The data the run views take. The shapes are generic, not any one app's:
  * an app maps its own records onto them, and a view shows only what the
- * data holds. ./run-tree is the one view built so far, and takes `RunNode`
- * and the types it holds. The other views are planned, and each type below
- * names the planned view it is for: ./timeline (a Gantt), ./lanes,
- * ./handoff, ./sequence and ./time-split are planned, and so are
- * ./branch-graph, ./crew, ./fleet and ./inbox, which take `RunNode` too.
+ * data holds. Two views are built so far: ./run-tree, which takes `RunNode`
+ * and the types it holds, and ./time-split, which takes `TimeSlice`s. The
+ * other views are planned, and each type below names the planned view it is
+ * for: ./timeline (a Gantt), ./lanes, ./handoff and ./sequence are planned,
+ * and so are ./branch-graph, ./crew, ./fleet and ./inbox, which take
+ * `RunNode` too.
  *
  * Every shape is a plain object type (no classes, no enums), so the copy one
  * entry re-exports and the copy another re-exports are the same type to
@@ -217,10 +218,10 @@ export type RunSequence = {
     messages: readonly SequenceMessage[];
 };
 
-/* ./time-split, planned ----------------------------------------------------- */
+/* ./time-split ------------------------------------------------------------- */
 
 /**
- * What a moment of a run was spent on, as the planned time-split view counts it: a person's
+ * What a moment of a run was spent on, as ./time-split counts it: a person's
  * turn, a wait on another run, commands running, or the rest of the work.
  * Its own kinds, not statuses: where branches overlap, a moment counts in
  * the first of these it is in (see `TIME_SLICE_KINDS`).
@@ -228,9 +229,9 @@ export type RunSequence = {
 export type TimeSliceKind = 'needs-person' | 'waiting-on-run' | 'commands' | 'working';
 
 /**
- * A share of a run's time, for the planned time-split view, counted once however many branches overlapped in
- * it. `kind` says what it was spent on and colours it; slices with no kind
- * take the chart colours in order.
+ * A share of a run's time, for ./time-split, counted once however many
+ * branches overlapped in it. `kind` says what it was spent on and colours
+ * it; slices with no kind take the chart colours in order.
  */
 export type TimeSlice = {
     id: string;

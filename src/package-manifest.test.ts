@@ -63,6 +63,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the time-split entry to its built files', () => {
+        expect(manifest.exports['./time-split']).toEqual({
+            types: './dist/time-split.d.ts',
+            import: './dist/time-split.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -107,6 +114,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/headless.ts');
         expect(built).toContain('src/versions.ts');
         expect(built).toContain('src/run-tree.ts');
+        expect(built).toContain('src/time-split.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });
