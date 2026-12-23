@@ -1,9 +1,10 @@
 import { ChevronRight, Link2 } from 'lucide-react';
-import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 
 import { readFields, rowMatches } from '../../lib/docs/field-table';
 import type { FieldRead } from '../../lib/docs/field-table';
+import { followFragment, fragmentTarget, showTarget } from '../../lib/docs/fragment';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 
@@ -73,6 +74,8 @@ function NameCell({ row, read, id }: { row: FieldTableRow; read: FieldRead; id: 
                     <a
                         id={linkId}
                         href={`#${id}`}
+                        // In a shadow root the browser finds no fragment there, so the link scrolls to its row itself.
+                        onClick={followFragment}
                         // "Link to" and the field's name.
                         aria-label="Link to"
                         aria-labelledby={`${linkId} ${nameId}`}
@@ -157,7 +160,7 @@ function Rows({
                             id={id ?? undefined}
                             data-row
                             hidden={hidden}
-                            className="group/row scroll-mt-24 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line align-top target:bg-[#fffbeb] max-sm:block max-sm:py-3"
+                            className="group/row scroll-mt-24 [border-bottom-style:solid] [border-bottom-width:1px] border-docs-line align-top target:bg-[#fffbeb] data-[targeted]:bg-[#fffbeb] max-sm:block max-sm:py-3"
                         >
                             {columns.map((c, n) => (
                                 <td
@@ -233,6 +236,8 @@ function NestedTable({ fields }: { fields: FieldTableNested }) {
                 {fields.title}
                 <a
                     href={`#${fields.section}`}
+                    // In a shadow root the browser finds no fragment there, so the link scrolls to its section itself.
+                    onClick={followFragment}
                     className={cn('rounded-[2px] tracking-normal text-docs-accent normal-case hover:underline', FOCUS.ring)}
                 >
                     Go to the section
@@ -302,6 +307,30 @@ export function FieldTable({ head, rows }: FieldTableProps) {
     });
     const shown = items.filter((item) => !item.hidden).length;
 
+    // In a shadow root the browser finds no fragment there, so a hash that names a row, from a shared link or Back,
+    // marks that row and scrolls to it, as it is drawn and as the hash changes.
+    useEffect(() => {
+        const table = body.current;
+        const root = table?.getRootNode();
+
+        if (!table || !(root instanceof ShadowRoot)) {
+            return;
+        }
+
+        const follow = () => {
+            const row = fragmentTarget(root, location.hash);
+
+            if (row !== null && table.contains(row) && row.hasAttribute('data-row')) {
+                showTarget(root, row);
+            }
+        };
+
+        follow();
+        window.addEventListener('hashchange', follow);
+
+        return () => window.removeEventListener('hashchange', follow);
+    }, []);
+
     // Every row stays in the page as the filter hides it, so its text is always there to read.
     useLayoutEffect(() => {
         const next = [...(body.current?.rows ?? [])].filter((tr) => tr.hasAttribute('data-row')).map(textOf);
@@ -350,8 +379,10 @@ export function FieldTable({ head, rows }: FieldTableProps) {
                                     aria-pressed={onlyRequired === value}
                                     onClick={() => setOnlyRequired(value)}
                                     // The pressed one is filled in the accent, 3:1 on the surface behind it.
+                                    // Its colours change with no motion for those who ask for none, and its outline colour not at all:
+                                    // transition-colors would fade the focus ring in from the text's colour.
                                     className={cn(
-                                        'h-6 rounded-[2px] px-2 text-[12px] font-medium transition-colors',
+                                        'h-6 rounded-[2px] px-2 text-[12px] font-medium motion-safe:transition-[color,background-color]',
                                         FOCUS.ring,
                                         onlyRequired === value
                                             ? 'bg-docs-accent text-white'

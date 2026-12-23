@@ -648,6 +648,19 @@ The filter reads each row's text from the page, so a row needs no text of its ow
 another table of the page in place when you give it `nested`: define that table's rows once, and
 use them for both. An open table stays with its row as the rows change, by the row's `id`.
 
+Its in-page links, each row's link icon and an open table's "Go to the section", work inside a
+shadow root too, where a browser finds no fragment. The table scrolls to the row or section, puts
+its hash in the address, and marks it with `data-targeted`, which highlights a row as `:target`
+does. A hash in the address when the table is drawn, or after Back, marks and scrolls to its row.
+
+### Command filters
+
+`CommandFilter` lists every command of a CLI, with a text filter and a toggle for each group. A
+row whose `href` is a hash, such as `#loom-next`, links to a section of the same page, and any
+other `href` goes through the host's router. Those in-page links work inside a shadow root too,
+where a browser finds no fragment: the row scrolls to its section in the same root, and puts the
+hash in the address.
+
 ### Glossary terms
 
 Put `TermCards` around the article, with the glossary and the address of its page. In the
