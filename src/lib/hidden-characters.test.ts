@@ -102,5 +102,10 @@ describe('markHiddenCharacters', () => {
             expect(markHiddenCharacters('x\u0D4D\u200D')).toBe('x\u0D4D⟨U+200D⟩');
             expect(markHiddenCharacters('\u0D4D\u200D')).toBe('\u0D4D⟨U+200D⟩');
         });
+
+        it('marks a ZWNJ between an Arabic letter and an Arabic-Indic digit or full stop', () => {
+            expect(markHiddenCharacters('\u0628\u200C\u06F1')).toBe('\u0628⟨U+200C⟩\u06F1');
+            expect(markHiddenCharacters('\u0628\u200C\u06D4')).toBe('\u0628⟨U+200C⟩\u06D4');
+        });
     });
 });
