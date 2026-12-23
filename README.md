@@ -374,11 +374,21 @@ prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
 
 ### Code blocks
 
-`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal; any
-other is coloured by Shiki, which loads in the browser the first time a block needs it, with one
-grammar per language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP, Python and shell.
-Other languages show plain. A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and
-shows on every block with that tab.
+`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal (see
+Shell blocks) and never reaches Shiki. Any other is coloured by Shiki's core and its JavaScript
+regex engine, which load in the browser the first time a block needs them, with one grammar per
+language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP and Python. Other languages show
+plain. (`HighlightedCode` on its own colours a shell language, or `shellscript`, with Shiki's shell
+grammar.) A grammar or Shiki itself that fails to load is tried again by the next block.
+
+A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and shows on every block with that
+tab; a tab picked on one block shows there until a choice is kept after it, so a tab without a label
+can be picked too. Every tab's panel stays mounted, so a console tab types once per page load. Copy
+says Copy failed where the browser gives no clipboard, as on plain http.
+
+Each docs control shows the same focus ring: 2px of solid `docs-accent`, outside the control. The
+accent is under 3:1 on the terminal, so a control on a terminal, such as Copy or a tab, turns white
+while it has focus, with the ring inside it; a tab's panel rings its whole block.
 
 ## Develop
 

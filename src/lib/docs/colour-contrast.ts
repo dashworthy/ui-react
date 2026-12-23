@@ -227,3 +227,33 @@ export function textPairs(
 
 /** Whether an element is hidden from screen readers by its own aria-hidden: decoration. */
 export const decoration = (element: Element) => element.getAttribute('aria-hidden') === 'true';
+
+/** The app theme's colour names, such as `muted-foreground` and `ring`: shadcn's, which turn dark under `.dark`. */
+const THEME_COLOURS = [...properties(themeCss).keys()]
+    .filter((name) => name.startsWith('color-') && !name.startsWith('color-docs-'))
+    .map((name) => name.slice('color-'.length));
+
+/**
+ * The classes of an element and everything in it that draw in an app theme
+ * colour, such as `text-muted-foreground`, `ring-ring/50` or
+ * `data-[state=active]:bg-background`, or that change under `dark:`. A docs
+ * part draws in the docs colours, which stay light.
+ */
+export function themeTokenClasses(element: Element): string[] {
+    const found = new Set<string>();
+
+    for (const each of [element, ...element.querySelectorAll('*')]) {
+        for (const name of (each.getAttribute('class') ?? '').split(/\s+/)) {
+            const utility = (name.split(':').at(-1) ?? '').replace(/^!|!$/g, '').split('/')[0] ?? '';
+
+            if (
+                name.split(':').includes('dark') ||
+                THEME_COLOURS.some((colour) => utility.endsWith(`-${colour}`) && !utility.endsWith(`-docs-${colour}`))
+            ) {
+                found.add(name);
+            }
+        }
+    }
+
+    return [...found].sort();
+}
