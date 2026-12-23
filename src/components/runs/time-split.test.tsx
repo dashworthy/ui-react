@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TimeSlice } from '../../lib/runs/types';
+import type { TimeSlice, TimeSliceKind } from '../../lib/runs/types';
 import { TimeSplit } from './time-split';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -189,6 +189,48 @@ describe('TimeSplit', () => {
         expect(gateTick).toHaveClass('bg-warning');
     });
 
+    /* A newer server may send a kind this library does not know, or a host a key of a plain object: drawn as no kind, not dropped. */
+    it('draws a part of a kind it does not know as one with no kind, in the chart colours', () => {
+        const { container } = render(
+            <TimeSplit
+                slices={[
+                    slice('Idle', MINUTE, { kind: 'idle' as TimeSliceKind }),
+                    slice('Working', MINUTE, { kind: 'working' }),
+                    slice('Proto', MINUTE, { kind: '__proto__' as TimeSliceKind }),
+                ]}
+            />,
+        );
+
+        expect(rows()).toEqual([
+            ['Working', '1m 00s', '34%'],
+            ['Idle', '1m 00s', '33%'],
+            ['Proto', '1m 00s', '33%'],
+        ]);
+        expect(
+            [...container.querySelectorAll<HTMLElement>('[data-part="swatch"]')].map((swatch) =>
+                [...swatch.classList].find((name) => name.startsWith('bg-')),
+            ),
+        ).toEqual(['bg-info', 'bg-chart-1', 'bg-chart-2']);
+        expect(screen.getByText('3m 00s')).toHaveAttribute('data-part', 'total');
+    });
+
+    /*
+     | A part's name is the host's text: a right-to-left override in one must
+     | not reorder the words after it, so it is isolated where it is shown,
+     | and its title, which a browser shows as it is, leaves the control out.
+     */
+    it('isolates a part’s name, and keeps bidirectional controls out of its title', () => {
+        const name = '\u202ESign-off';
+
+        render(<TimeSplit slices={[slice(name, MINUTE)]} />);
+
+        const shown = screen.getByText(name);
+
+        expect(shown).toHaveAttribute('dir', 'auto');
+        expect(shown.className).toContain('[unicode-bidi:isolate]');
+        expect(shown.closest('[data-part="name"]')).toHaveAttribute('title', 'Sign-off');
+    });
+
     it('shows one part as the whole', () => {
         const { container } = render(<TimeSplit slices={[slice('Working', 5 * MINUTE, { kind: 'working' })]} />);
 
@@ -320,10 +362,10 @@ describe('TimeSplit', () => {
 
         expect(dimmed()).toEqual([false, false, false, false]);
 
-        fireEvent.pointerEnter(screen.getByText('a', { selector: '[data-part="name"]' }).closest('li')!);
+        fireEvent.pointerEnter(screen.getByText('a', { selector: '[data-part="name"] *' }).closest('li')!);
         expect(dimmed()).toEqual([false, false, true, true]);
 
-        fireEvent.pointerLeave(screen.getByText('a', { selector: '[data-part="name"]' }).closest('li')!);
+        fireEvent.pointerLeave(screen.getByText('a', { selector: '[data-part="name"] *' }).closest('li')!);
         expect(dimmed()).toEqual([false, false, false, false]);
     });
 
@@ -333,16 +375,16 @@ describe('TimeSplit', () => {
         const lastTick = container.querySelectorAll<HTMLElement>('[data-part="tick"]')[3]!;
 
         fireEvent.pointerEnter(lastTick);
-        expect(screen.getByText('b', { selector: '[data-part="name"]' }).closest('li')).toHaveAttribute(
+        expect(screen.getByText('b', { selector: '[data-part="name"] *' }).closest('li')).toHaveAttribute(
             'data-active',
             'true',
         );
-        expect(screen.getByText('a', { selector: '[data-part="name"]' }).closest('li')).not.toHaveAttribute(
+        expect(screen.getByText('a', { selector: '[data-part="name"] *' }).closest('li')).not.toHaveAttribute(
             'data-active',
         );
 
         fireEvent.pointerLeave(lastTick);
-        expect(screen.getByText('b', { selector: '[data-part="name"]' }).closest('li')).not.toHaveAttribute(
+        expect(screen.getByText('b', { selector: '[data-part="name"] *' }).closest('li')).not.toHaveAttribute(
             'data-active',
         );
     });

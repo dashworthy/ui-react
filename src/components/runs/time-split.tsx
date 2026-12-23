@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { formatDuration } from '../../lib/runs/format';
+import { Isolated } from '../../lib/runs/isolated';
+import { plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import { apportion, sliceMs, TIME_SLICE_KINDS } from '../../lib/runs/time-split';
 import type { RunMoment, TimeSlice, TimeSliceKind } from '../../lib/runs/types';
@@ -18,7 +20,8 @@ export type TimeSplitProps = {
     /**
      * Now, for parts still growing: the app's clock (its server's time, or a
      * fixed moment). Without one the split ticks on the viewer's clock, each
-     * second while any part grows.
+     * second while any part grows, and a growing part shows the time counted
+     * so far on a server and until the page has hydrated.
      */
     now?: RunMoment | null;
     /** How many ticks the strip has; 60 by default. */
@@ -64,7 +67,12 @@ type Part = {
     ticks: number;
 };
 
-/** The parts in time-split's order: by kind, then those with no kind in the app's order. */
+/**
+ * The parts in time-split's order: by kind, then those with no kind in the
+ * app's order. A kind the library does not know (a newer server's, or a
+ * key of a plain object) is drawn as no kind, in the chart colours, as an
+ * unknown status is drawn plainly.
+ */
 function ordered(slices: readonly TimeSlice[]): { slice: TimeSlice; colour: string }[] {
     const kinded = TIME_SLICE_KINDS.flatMap((kind) => slices.filter((slice) => slice.kind === kind));
     const unkinded = slices.filter((slice) => slice.kind === undefined || !TIME_SLICE_KINDS.includes(slice.kind));
@@ -85,7 +93,14 @@ function tickCount(ticks: number | undefined): number {
  * Where a run's time went: its whole time, a strip of ticks in proportion,
  * each part's ticks together, and a legend of each part's time and share,
  * the shares summing to exactly 100%. A part still growing grows into now
- * each second.
+ * each second. A part's name is the host's text, isolated, so a
+ * bidirectional control in one does not reorder the words after it, and
+ * left out of its title.
+ *
+ * A server's clock is not the viewer's: without `now`, a growing part
+ * shows the time counted so far until the page has hydrated, so the
+ * server's HTML and the browser's first draw match. Then it grows on the
+ * viewer's clock.
  */
 export function TimeSplit({ slices, label = 'Where the time went', now, ticks, className }: TimeSplitProps) {
     const live = slices.some((slice) => toMs(slice.growingSince) !== null);
@@ -187,8 +202,12 @@ export function TimeSplit({ slices, label = 'Where the time went', now, ticks, c
                                 data-part="swatch"
                                 className={cn('size-2.5 shrink-0 rounded-sm', part.colour)}
                             />
-                            <span data-part="name" className="min-w-0 flex-1 truncate">
-                                {part.slice.name}
+                            <span
+                                data-part="name"
+                                title={plainText(part.slice.name)}
+                                className="min-w-0 flex-1 truncate"
+                            >
+                                <Isolated>{part.slice.name}</Isolated>
                             </span>
                             <span data-part="time" className="tabular-nums text-muted-foreground">
                                 {formatDuration(part.ms)}
