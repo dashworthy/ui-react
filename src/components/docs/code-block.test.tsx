@@ -1,11 +1,19 @@
-import { render, screen, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { compile, optimize } from '@tailwindcss/node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { textPairs, themeTokenClasses } from '../../lib/docs/text-colours';
+import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { TAB_CHOICE_KEY } from '../../lib/docs/tab-choice';
+import { FOCUS } from '../../lib/docs/tokens';
+import { below, docsColor } from '../../test-contrast';
 import { CodeBlock } from './code-block';
 import type { CodeTab } from './code-block';
+import * as stories from './code-block.stories';
 
 const listener: CodeTab[] = [
     {
@@ -77,8 +85,8 @@ describe('CodeBlock', () => {
             </>,
         );
 
-        const [plain, titled] = screen.getAllByRole('region', { name: 'terminal' });
-        const figure = screen.getByRole('figure', { name: 'scripts/diff-size.sh' });
+        const [plain, titled] = screen.getAllByRole('group', { name: 'terminal' });
+        const figure = screen.getByRole('figure', { name: '[ scripts/diff-size.sh ]' });
 
         expect(plain).toHaveTextContent('loom init');
         expect(figure).toHaveTextContent('[ scripts/diff-size.sh ]');
@@ -145,5 +153,311 @@ describe('CodeBlock', () => {
         const { container } = render(<CodeBlock tabs={[]} />);
 
         expect(container).toBeEmptyDOMElement();
+    });
+});
+
+const shellTabs: CodeTab[] = [
+    { label: 'npm', lang: 'console', code: '$ npm install @workflowable/loom' },
+    { label: 'pnpm', lang: 'console', code: '$ pnpm add @workflowable/loom' },
+];
+
+/** Every focusable part of a block: its buttons, its tabs and its tab panels. */
+const focusables = (container: HTMLElement) => [
+    ...container.querySelectorAll<HTMLElement>('button, [role="tab"], [role="tabpanel"]'),
+];
+
+/** A tab panel's focus: a solid 2px outline inside its edge, as #4's TerminalWindow story draws its panel's. */
+const PANEL_FOCUS = [
+    'outline-none',
+    'focus-visible:outline-solid',
+    'focus-visible:[outline-width:2px]',
+    'focus-visible:-outline-offset-2',
+    'focus-visible:outline-sky-400',
+];
+
+/**
+ * The declarations of the `:focus-visible` rules Tailwind builds for a class
+ * list that read a `--tw-*` variable with no fallback. Only Tailwind's
+ * @property rules give those variables a value, and a stylesheet in a shadow
+ * root does not register them, so there such a declaration draws nothing.
+ */
+async function focusTailwindReads(classes: string[]): Promise<string[]> {
+    const compiler = await compile("@import 'tailwindcss';\n@import './theme.css';\n", {
+        base: resolve(__dirname, '../..'),
+        onDependency: () => {},
+    });
+    const css = optimize(compiler.build(classes)).code;
+
+    return [...css.matchAll(/[^{}]*:focus-visible[^{}]*\{([^}]*)\}/g)].flatMap((rule) =>
+        rule[1]
+            .split(';')
+            .map((declaration) => declaration.trim())
+            .filter((declaration) => /var\(\s*--tw-[\w-]+\s*\)/.test(declaration)),
+    );
+}
+
+describe('CodeBlock focus', () => {
+    it('draws a tab panel\'s focus inside its edge, as the block clips what draws outside the panel', () => {
+        render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+            </>,
+        );
+        const panels = screen.getAllByRole('tabpanel');
+
+        expect(panels).toHaveLength(2);
+
+        for (const panel of panels) {
+            expect(panel).toHaveAttribute('tabindex', '0');
+            expect(panel).toHaveClass(...PANEL_FOCUS);
+        }
+    });
+
+    it('draws every tab and button in the docs focus style, FOCUS.ring, and no other outline or ring', () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock title="loom/flows/default.yaml" lang="yaml" code="name: change" />
+                <CodeBlock lang="yaml" code="name: change" />
+                <CodeBlock lang="sh" code="loom init" />
+            </>,
+        );
+        const controls = focusables(container).filter((element) => element.getAttribute('role') !== 'tabpanel');
+        const ring = FOCUS.ring.split(' ');
+
+        expect(controls.length).toBeGreaterThan(8);
+
+        for (const control of controls) {
+            const classes = control.className.split(/\s+/);
+
+            expect(control).toHaveClass(...ring);
+            expect(
+                classes.filter((name) => !ring.includes(name) && /^(?:ring|outline|shadow)/.test(name.split(':').at(-1) ?? '')),
+                control.textContent ?? '',
+            ).toEqual([]);
+        }
+    });
+
+    it('draws its focus from no Tailwind variable that only an @property rule sets, so it shows in a shadow root', async () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock lang="yaml" code="name: change" />
+            </>,
+        );
+        const classes = [...new Set(focusables(container).flatMap((element) => element.className.split(/\s+/)))];
+
+        expect(await focusTailwindReads(classes)).toEqual([]);
+    });
+});
+
+describe('CodeBlock in a terminal window', () => {
+    it("draws an untabbed shell block's title in the bar's flow, between the dots and Copy, not across the whole bar", () => {
+        render(<CodeBlock lang="sh" code="loom init" />);
+
+        const window = screen.getByRole('group', { name: 'terminal' });
+        const copy = within(window).getByRole('button', { name: 'Copy' });
+        const title = within(window).getByText('terminal');
+
+        expect(title).not.toHaveClass('absolute');
+        // Hidden while its slot is under 2rem wide, as on a phone, rather than cut to a sliver.
+        expect(title.parentElement).toHaveClass('flex-1');
+        expect(title.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+});
+
+describe('CodeBlock and the docs tokens', () => {
+    it('draws its tabs in the docs colours, not the app theme, so dark mode leaves them alone', () => {
+        const { container } = render(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+            </>,
+        );
+
+        expect(themeTokenClasses(container)).toEqual([]);
+    });
+});
+
+describe('CodeBlock tabs', () => {
+    it('names its list of tabs', () => {
+        render(<CodeBlock tabs={listener} />);
+
+        expect(screen.getByRole('tablist', { name: 'Show the code in' })).toBeInTheDocument();
+    });
+
+    it('lets a reader pick a tab without a label after another block chose a label', async () => {
+        const user = userEvent.setup();
+        window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['TypeScript']));
+        resetStored();
+
+        render(
+            <CodeBlock
+                tabs={[
+                    { label: 'TypeScript', lang: 'ts', code: 'export {}' },
+                    { lang: 'yaml', code: 'name: change' },
+                ]}
+            />,
+        );
+
+        await user.click(screen.getByRole('tab', { name: 'Tab 2' }));
+
+        expect(screen.getByRole('tab', { name: 'Tab 2' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('keeps each panel mounted, so a console tab types once, not each time a reader comes back', async () => {
+        const user = userEvent.setup();
+
+        render(<CodeBlock tabs={shellTabs} />);
+
+        const first = screen.getByRole('tabpanel').querySelector('pre');
+
+        await user.click(screen.getByRole('tab', { name: 'pnpm' }));
+        await user.click(screen.getByRole('tab', { name: 'npm' }));
+
+        expect(first).not.toBeNull();
+        expect(screen.getByRole('tabpanel').querySelector('pre')).toBe(first);
+    });
+});
+
+describe('CodeBlock Copy', () => {
+    it('says Copy failed when the clipboard is not there, as on plain http', async () => {
+        const user = userEvent.setup();
+        vi.spyOn(navigator, 'clipboard', 'get').mockReturnValue(undefined as unknown as Clipboard);
+
+        render(<CodeBlock lang="yaml" code="name: change" />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(await screen.findByText('Copy failed')).toBeInTheDocument();
+    });
+
+    it('says Copy again when the tab changes', async () => {
+        const user = userEvent.setup();
+        vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+
+        render(<CodeBlock tabs={listener} />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+        expect(await screen.findByText('Copied')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('tab', { name: 'JavaScript' }));
+
+        expect(screen.queryByText('Copied')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    });
+
+    it('shows Copy on a block without a title wherever the reader cannot hover, such as a tablet', () => {
+        render(<CodeBlock lang="yaml" code="name: change" />);
+
+        const copy = screen.getByRole('button', { name: 'Copy' });
+
+        expect(copy.className).not.toContain('sm:opacity-0');
+        expect(copy.className).toContain('[@media(hover:hover)]:opacity-0');
+    });
+
+    it('copies text written on Windows with plain line ends', async () => {
+        const user = userEvent.setup();
+        const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+
+        render(<CodeBlock lang="yaml" code={'name: change\r\nat: leave\r\n'} />);
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(writeText).toHaveBeenCalledWith('name: change\nat: leave\n');
+        expect(document.querySelector('code')?.textContent).not.toContain('\r');
+    });
+});
+
+describe('CodeBlock colours', () => {
+    it("keeps its title, tabs and Copy at 4.5:1 on the block's bar", () => {
+        const { container } = render(
+            <>
+                <CodeBlock title="index" tabs={listener} />
+                <CodeBlock title="loom/flows/default.yaml" lang="yaml" code="name: change" />
+            </>,
+        );
+        const bars = [...container.querySelectorAll('.bg-docs-terminal-bar')];
+        const pairs = bars.flatMap((bar) => textPairs(bar, ['docs-terminal-bar']));
+
+        expect(bars).toHaveLength(2);
+        expect(pairs.length).toBeGreaterThan(4);
+        expect(below(4.5, pairs)).toEqual([]);
+    });
+
+    it("draws a tab panel's focus at 3:1 on the terminal and its bar", () => {
+        const outline = docsColor(PANEL_FOCUS.join(' '), 'focus-visible:outline');
+
+        expect(outline).toBe('sky-400');
+        expect(below(3, [['focus-visible:outline-sky-400', outline, ['docs-terminal', 'docs-terminal-bar']]])).toEqual([]);
+    });
+});
+
+describe('CodeBlock on the server', () => {
+    it('renders on the server and hydrates without a mismatch, with a stored tab choice', async () => {
+        window.localStorage.setItem(TAB_CHOICE_KEY, JSON.stringify(['JavaScript']));
+        resetStored();
+
+        const { container, errors, recovered, root } = await serverThenHydrate(
+            <>
+                <CodeBlock tabs={listener} />
+                <CodeBlock tabs={shellTabs} />
+                <CodeBlock title="scripts/diff-size.sh" lang="sh" code="git diff --stat" />
+            </>,
+        );
+
+        expect(errors).toEqual([]);
+        expect(recovered).toEqual([]);
+        expect(container).toHaveTextContent('npm install @workflowable/loom');
+        act(() => root.unmount());
+        container.remove();
+    });
+});
+
+describe('the code block package', () => {
+    it('depends on Shiki core and its JavaScript engine, not the whole of shiki', () => {
+        const manifest = JSON.parse(readFileSync(resolve(__dirname, '../../../package.json'), 'utf8')) as {
+            dependencies: Record<string, string>;
+        };
+
+        expect(Object.keys(manifest.dependencies)).not.toContain('shiki');
+        expect(Object.keys(manifest.dependencies)).toEqual(
+            expect.arrayContaining(['@shikijs/core', '@shikijs/engine-javascript', '@shikijs/langs']),
+        );
+    });
+});
+
+describe('the code block stories', () => {
+    const yaml = { YamlWithFileName: stories.YamlWithFileName, LongLine: stories.LongLine };
+
+    it('start their YAML at the left edge, not indented as an excerpt', () => {
+        for (const [name, story] of Object.entries(yaml)) {
+            const lines = String(story.args?.code).split('\n');
+
+            expect(Math.min(...lines.map((line) => line.length - line.trimStart().length)), name).toBe(0);
+        }
+    });
+
+    it('line up their trailing comments', () => {
+        for (const [name, story] of Object.entries(yaml)) {
+            const columns = String(story.args?.code)
+                .split('\n')
+                .map((line) => line.search(/\s#\s/))
+                .filter((column) => column >= 0);
+
+            expect(new Set(columns).size, `${name}: ${columns}`).toBe(1);
+        }
+    });
+
+    it("draw the ShellTabs output in columns of spaces, as gh draws them in a terminal", () => {
+        for (const tab of stories.ShellTabs.args?.tabs ?? []) {
+            const rows = tab.code.split('\n').slice(1, 3);
+
+            expect(rows.join('\n'), tab.label ?? '').not.toContain('\t');
+
+            for (const word of ['pass', 'https']) {
+                expect(new Set(rows.map((row) => row.indexOf(word))).size, `${tab.label ?? ''}: ${word}`).toBe(1);
+            }
+        }
     });
 });

@@ -636,31 +636,97 @@ prerendered page first shows the defaults.
 
 ### Field tables
 
-`FieldTable` reads a Required column of `yes` or `no`, and a Default column of `none` or `—`, as
-text: write those cells as plain strings. Any other default, such as `<code>24h</code>`, shows
-under the field. The filter reads each row's text from the page, so a row needs no text of its
-own. A row opens another table of the page in place when you give it `nested`: define that
-table's rows once, and use them for both.
+`FieldTable` reads a Required column and a Default column as text, in any case, so write their
+cells as plain strings:
+
+- In a Required column, `yes` or `required` marks the field required. Anything else, such as `no`,
+  does not.
+- In a Default column, `none`, `no`, `—`, `-` or an empty cell means no default. `required` means
+  no default too, and marks the field required. Any other default, such as `<code>24h</code>`,
+  shows under the field.
+
+The filter reads each row's text from the page, so a row needs no text of its own. A row opens
+another table of the page in place when you give it `nested`: define that table's rows once, and
+use them for both. An open table stays with its row as the rows change, by the row's `id`.
+
 ### Glossary terms
 
 Put `TermCards` around the article, with the glossary and the address of its page. In the
-article, `<Term name="gate">gates</Term>` is a bold link to the glossary, and hovering or focusing
-it opens the word's card. A word the glossary does not have is bold only.
+article, `<Term name="gate">gates</Term>` is a bold link to the glossary, underlined with dots, and
+hovering or focusing it opens the word's card. The card sits right after its term in the page, so
+Tab goes on from the term into the card's links. A word the glossary does not have is bold only.
 
 ```tsx
 <TermCards terms={glossary} glossary="/docs/getting-started#words-youll-see">
   <article className="prose docs-prose">{page}</article>
 </TermCards>
 ```
+
 ### Tutorials
 
 A tutorial page wraps its article in `TutorialProvider` with `progressKey(version, page)`, and
-heads each step with `StepHeading`, which has a "Mark as done" button. Read the steps done with
-`useProgress(key)` for the "On this page" rail.
+heads each step with `StepHeading`, which has a "Mark as done" button named for its step, such as
+"Mark as done, step 2". A site that shares its origin with another site's docs passes its own name
+too, as `progressKey(version, page, 'loom')`, so the two keep their progress apart.
+
+Read the steps done with `useProgress(key)` for the "On this page" rail and its `ProgressBar`.
+Count only the page's own steps: what is kept can still hold the id of a step since renamed.
+
+```tsx
+const [done] = useProgress(key);
+
+<ProgressBar done={steps.filter((step) => done.includes(step.id)).length} total={steps.length} />
+```
+
+In an article, `TutorialIntro` keeps its labels out of the article styles and resets its list,
+while what you give it keeps them, so its links and code look like the rest of the page.
+`ProgressBar` and `PageFooter` are `not-prose`.
+
+### On this page
+
+`OnThisPage` lists a page's headings from `toc` and marks the one in view: the last heading
+scrolled up past the top, or the last heading once the page is scrolled to its end. It follows the
+page's scroll, or the scroll of the element that holds the headings, and measures at most once a
+frame. On a tutorial, pass `done` from `useProgress(key)`: each step shows its number, or a check
+once done, under a `ProgressBar`.
+
 ### Sidebar
 
 `DocsSidebar` draws each page with a plain page icon. Give pages their own with `icons`, a map
 of page slug to an icon component, such as `{ gates: ShieldCheck }` from `lucide-react`.
+
+Every group starts open. A group the reader closes stays closed for the version, kept under
+`sidebarKey(version)`, except the current page's group, which opens on each new page. Every copy
+of the sidebar on a page, such as a desktop one and a mobile one, follows the reader's choices. A
+site that shares its origin with another site's docs passes `site`, such as `site="loom"`, so the
+two keep their choices apart.
+
+### Search
+
+`DocsSearch` searches a version's page titles, groups and headings. Pass `pages`, each with its
+`title`, `group`, `url` and `headings` (each a `title` and a `url` with its hash). The button opens
+it, and so do ⌘K and Ctrl+K. The button shows the reader's own keys, and before hydration it shows
+⌘K. A result matches when every word typed is in its title, and titles that start with the query
+come first.
+
+```tsx
+<DocsSearch pages={searchPages} version="0.x" />
+```
+
+A page can hold several copies, such as one in the header and one in a mobile menu. One ⌘K opens
+one copy's dialog: the copy whose button is on screen, as a copy hidden with `display: none` has
+none, or else the first. Set `listen={false}` on a copy that must never open on ⌘K. Picking a
+result goes there through the router's `navigate`, which follows only web pages, so a result
+whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
+other docs components.
+
+### Version select
+
+`VersionSelect` shows "Version 0.x" for the version being read, on the server too, and lists
+`versions`, each with the URL of the same page in that version, or `null` when it has none. A
+version with no URL is listed but cannot be picked. Picking one goes there through the router's
+`navigate`, which follows only web pages. The list marks the latest version, and is drawn light.
+
 ### Shell blocks
 
 `ShellCode`, `ShellInline` and `ShellCommandLine` colour a command's first word, flags, strings,
@@ -678,13 +744,43 @@ const loom: ShellCli = {
 <ShellCliProvider cli={loom}>{page}</ShellCliProvider>
 ```
 
+In a console block, a line that starts with `$ ` is a command and the lines after it are its
+output. A command goes on to the next line after a trailing `\`, `|`, `||` or `&&`, and over a
+heredoc's lines to its end word. `shellCopyText` gives what Copy copies: the commands without their
+prompts or output. Lines may end in `\n`, `\r\n` or `\r`.
+
 ### Code blocks
 
-`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal; any
-other is coloured by Shiki, which loads in the browser the first time a block needs it, with one
-grammar per language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP, Python and shell.
-Other languages show plain. A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and
-shows on every block with that tab.
+`CodeBlock` takes `code` and `lang`, or `tabs`. A shell or console block draws as a terminal (see
+Shell blocks) and never reaches Shiki. Any other is coloured by Shiki's core and its JavaScript
+regex engine, which load in the browser the first time a block needs them, with one grammar per
+language: YAML, JSON, Markdown, TypeScript, TSX, JavaScript, PHP and Python. Other languages show
+plain. (`HighlightedCode` on its own colours a shell language, or `shellscript`, with Shiki's shell
+grammar.) A grammar or Shiki itself that fails to load is tried again by the next block.
+
+A reader's tab choice (TypeScript, say) is kept under `docs-tabs` and shows on every block with that
+tab; a tab picked on one block shows there until a choice is kept after it, so a tab without a label
+can be picked too. Every tab's panel stays mounted, so a console tab types once per page load. Copy
+says Copy failed where the browser gives no clipboard, as on plain http.
+
+Each docs control shows the same focus ring: 2px of solid `docs-accent`, outside the control. The
+accent is under 3:1 on the terminal, so a control on a terminal, such as Copy or a tab, turns white
+while it has focus, with the ring inside it; a tab's panel rings its whole block.
+
+### Compare
+
+`Compare` shows the wrong way and the right way side by side, or stacked on a phone. Each side
+takes `lang` and `code`, a `title`, which may be React content, and a `file` to show over the code:
+
+```tsx
+<Compare
+  wrong={{ title: 'Without --handoff', lang: 'text', code: wrongRun }}
+  right={{ title: 'With --handoff', file: 'notes/run.txt', lang: 'text', code: rightRun }}
+/>
+```
+
+Each side is a figure named by its title, after the word Wrong or Right, so a screen reader hears
+which side is which. A side without a title shows the word.
 
 ### Command cards
 
@@ -692,12 +788,29 @@ shows on every block with that tab.
 mode is kept under `docs-command-mode`. The builder checks `<url>` and `<n>` values. Add checks for
 your own placeholders with `valueChecks`, such as `{ run: { test: /^r-\d+$/, want: 'a run id' } }`.
 
+A usage of several lines, one for each form of the command, builds from the line that fits what
+the reader gave: with `loom status <run> [--json]` and `loom status --all [--json]`, ticking `--all`
+turns `<run>` off, and typing a run turns `--all` off. A field that is off stays in the tab order
+and says why. The builder puts a value in single quotes unless it is a plain word, so a shell
+expands nothing in it, `!` included, and says when an argument's value starts with `-`, which the
+command would read as an option.
+
 ### Diagrams
 
 A diagram takes its spec as text in `source`, in the small language that its parser reads, such
-as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, so a mistake
-shows on the page. A host that reads or builds a spec itself passes it as `spec`, and can call the
-parser in a test to check each diagram on its pages.
+as `parseFlow` for a `FlowDiagram`. A spec that does not parse shows as plain text, under it the
+line that fits no statement or what the flow lacks, such as a parallel stage with no branches. A
+host that reads or builds a spec itself passes it as `spec`, which is checked the same way, and
+can call `readFlow` (or `flowProblem` for a spec it built) in a test to check each diagram on its
+pages.
+
+The routes set the drawing, not the order of the lines: a stage goes a row below the stages that
+lead to it, and a route back to a stage above is a dashed loop at the right. A route's label goes
+on its line, or beside a loop's, with 6px clear of stages, group borders, arrowheads and other
+labels. In a narrow figure, as on a phone, the drawing moves left to make that room, or a loop's
+label goes over its arrow, on two lines if it must; a drawing wider than the figure scrolls. A
+flow that would play for longer than 10 seconds plays faster. Screen readers read the flow as text:
+each stage with its kind, and each route with its label.
 
 ```tsx
 <FlowDiagram

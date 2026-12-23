@@ -1,7 +1,11 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+
 import { describe, expect, it } from 'vitest';
 
 import {
     allOptions,
+    argNote,
+    argProblem,
     canAdd,
     chosenOptions,
     commandLine,
@@ -204,7 +208,7 @@ describe('the builder form', () => {
         form = fill(form, '-f', 'bugfix');
 
         expect(built(start, form)).toBe(
-            'loom start -f bugfix --title "Add a --version flag"',
+            "loom start -f bugfix --title 'Add a --version flag'",
         );
     });
 
@@ -235,7 +239,7 @@ describe('the builder form', () => {
         form = fill(form, '--after', 'r-0002', 2);
 
         expect(built(start, form)).toBe(
-            'loom start --title "Fix it" --after r-0001 --after r-0002',
+            "loom start --title 'Fix it' --after r-0001 --after r-0002",
         );
     });
 
@@ -264,13 +268,13 @@ describe('the builder form', () => {
         const form = fill(emptyForm(start), '--title', 'Fix it');
 
         expect(built(start, tick(form, '--worktree'))).toBe(
-            'loom start --title "Fix it" --worktree',
+            "loom start --title 'Fix it' --worktree",
         );
         expect(
             problems(start, stateOf(start, tick(form, '--worktree'))),
         ).toEqual([]);
         expect(built(start, fill(form, '--worktree', 'fix/login'))).toBe(
-            'loom start --title "Fix it" --worktree fix/login',
+            "loom start --title 'Fix it' --worktree fix/login",
         );
     });
 
@@ -362,15 +366,182 @@ describe('the builder form', () => {
     });
 });
 
+/**
+ * Values a reader might be asked to paste into the builder: each hides a
+ * command, a history expansion or a quote that would end the quoting.
+ */
+/** What a shell reads outside single quotes, an escaped character left out. */
+function outsideQuotes(quoted: string): string {
+    let outside = '';
+    let inside = false;
+
+    for (let n = 0; n < quoted.length; n++) {
+        const char = quoted[n]!;
+
+        if (char === "'") {
+            inside = !inside;
+        } else if (!inside && char === '\\') {
+            n++;
+        } else if (!inside) {
+            outside += char;
+        }
+    }
+
+    return outside;
+}
+
+const HOSTILE = [
+    '; echo INJECTED-RAN; !# #',
+    'fix it!now',
+    'https://a.b/;{echo,INJECTED-RAN};!##',
+    '$(echo INJECTED-RAN)',
+    '`echo INJECTED-RAN`',
+    "it's; echo INJECTED-RAN",
+    '"; echo INJECTED-RAN #',
+    'a\\b',
+    '=foo',
+    '~root',
+    '!!',
+    "'",
+    'line one\nline two',
+];
+
 describe('shellQuote', () => {
-    it('leaves a plain word, and quotes the rest', () => {
+    it('leaves a plain word, and puts the rest in single quotes', () => {
         expect(shellQuote('r-0001')).toBe('r-0001');
-        expect(shellQuote('https://example.com/a?b=1')).toBe(
-            '"https://example.com/a?b=1"',
-        );
-        expect(shellQuote('say "hi" for $5 `now`')).toBe(
-            '"say \\"hi\\" for \\$5 \\`now\\`"',
-        );
-        expect(shellQuote('')).toBe('""');
+        expect(shellQuote('result=pass')).toBe('result=pass');
+        expect(shellQuote('https://example.com/a?b=1')).toBe("'https://example.com/a?b=1'");
+        expect(shellQuote('say "hi" for $5 `now`')).toBe("'say \"hi\" for $5 `now`'");
+        expect(shellQuote("it's")).toBe("'it'\\''s'");
+        expect(shellQuote('')).toBe("''");
+    });
+
+    it('quotes a value that starts with =, which zsh would expand', () => {
+        expect(shellQuote('=foo')).toBe("'=foo'");
+    });
+
+    it('leaves no ! outside single quotes, where history expansion would read it', () => {
+        for (const value of HOSTILE) {
+            expect(outsideQuotes(shellQuote(value)), value).toMatch(/^[A-Za-z0-9_./:@%+=,-]*$/);
+        }
+    });
+
+    it('gives each hostile value back whole through sh, and runs nothing else', () => {
+        for (const value of HOSTILE) {
+            const out = execFileSync('/bin/sh', ['-c', `printf '[%s]' ${shellQuote(value)}`], { encoding: 'utf8' });
+
+            expect(out, value).toBe(`[${value}]`);
+        }
+    });
+
+    it('runs no command hidden in a value when pasted into an interactive bash', () => {
+        const lines = HOSTILE.filter((value) => !value.includes('\n'))
+            .map((value) => `printf '[%s]\\n' ${shellQuote(value)}`)
+            .join('\n');
+        const run = spawnSync('bash', ['--norc', '--noprofile', '-i'], {
+            input: `set -o histexpand\n${lines}\nexit\n`,
+            encoding: 'utf8',
+            timeout: 15_000,
+        });
+
+        // printf shows each value whole, INJECTED-RAN within it; a line of
+        // its own is an echo that ran.
+        expect(run.stdout.split('\n')).not.toContain('INJECTED-RAN');
+        expect(run.stderr).not.toContain('event not found');
+
+        for (const value of HOSTILE.filter((each) => !each.includes('\n'))) {
+            expect(run.stdout, value).toContain(`[${value}]`);
+        }
+    });
+});
+
+
+/** Made up: one command, two usage lines with different arguments. */
+const STATUS = 'loom status <run> [--json]\nloom status --all [--json]';
+
+describe('a command of several usage lines with different arguments', () => {
+    const status = parseUsage(STATUS)!;
+    const typed = (form: FormState, run: string): FormState => ({ ...form, args: { ...form.args, run: [run] } });
+
+    it('needs <run> only on the line that has it, so --all alone is ready', () => {
+        const form = tick(emptyForm(status), '--all');
+
+        expect(problems(status, stateOf(status, form))).toEqual([]);
+        expect(built(status, form)).toBe('loom status --all');
+        expect(built(status, tick(form, '--json'))).toBe('loom status --all --json');
+    });
+
+    it('reads usage lines that end in \\r\\n as those that end in \\n', () => {
+        expect(parseUsage(STATUS.replace('\n', '\r\n'))).toEqual(status);
+    });
+
+    it('still needs <run> when no option says otherwise', () => {
+        const form = emptyForm(status);
+
+        expect(problems(status, stateOf(status, form))).toEqual(['Fill in <run>.']);
+        expect(built(status, form)).toBe('loom status <run>');
+    });
+
+    it('turns --all off once <run> is filled in, so a typed run is never dropped', () => {
+        const form = typed(emptyForm(status), 'r-1');
+
+        expect(fieldNote(status, form, '--all')).toEqual({ off: true, note: 'Not with <run>' });
+        expect(fieldNote(status, form, '--json')).toBeNull();
+        expect(built(status, form)).toBe('loom status r-1');
+    });
+
+    it('turns <run> off once --all is ticked, and says why', () => {
+        const form = tick(emptyForm(status), '--all');
+
+        expect(argNote(status, form, 'run')).toEqual({ off: true, note: 'Not with --all' });
+        expect(argNote(status, emptyForm(status), 'run')).toBeNull();
+    });
+
+    it('says when a run and --all are both given, and keeps both in the command', () => {
+        const form = tick(typed(emptyForm(status), 'r-1'), '--all');
+        const state = stateOf(status, form);
+
+        expect(problems(status, state)).toEqual(['<run> does not go with --all.']);
+        expect(commandLine(status, state)).toContain('r-1');
+    });
+});
+
+describe('the values a reader gives', () => {
+    it('says a value of an argument cannot start with -, which the command would read as an option', () => {
+        const next = parseUsage('loom next <run> [--json]')!;
+        const form: FormState = { ...emptyForm(next), args: { run: ['--help'] } };
+
+        expect(problems(next, stateOf(next, form))).toEqual([
+            '<run>: Give a value that does not start with -.',
+        ]);
+        expect(argProblem('run', '--help')).toBe('Give a value that does not start with -');
+        expect(argProblem('run', 'r-1')).toBeNull();
+    });
+
+    it("checks a value the same way each time, with a host's check that has the g flag", () => {
+        const global = { run: { test: /^r-\d+$/g, want: 'a run id' } };
+
+        expect(valueProblem('run', 'r-1', global)).toBeNull();
+        expect(valueProblem('run', 'r-1', global)).toBeNull();
+        expect(valueProblem('run', 'r-1', global)).toBeNull();
+    });
+
+    it('reads a state without a field for an argument named like an Object method', () => {
+        const usage = parseUsage('loom x <constructor> [--json]')!;
+
+        expect(() => problems(usage, { args: {}, options: {} })).not.toThrow();
+        expect(problems(usage, { args: {}, options: {} })).toEqual(['Fill in <constructor>.']);
+        expect(commandLine(usage, { args: {}, options: {} })).toBe('loom x <constructor>');
+    });
+});
+
+describe('parseUsage on a long hostile placeholder', () => {
+    it('reads a value of 40,000 choices in linear time', () => {
+        const usage = `loom x --a <${'a|'.repeat(20_000)}a>=<v>`;
+        const begun = performance.now();
+        const parsed = parseUsage(usage);
+
+        expect(performance.now() - begun).toBeLessThan(1000);
+        expect(parsed?.forms[0]?.options[0]?.value?.choices).toBeNull();
     });
 });

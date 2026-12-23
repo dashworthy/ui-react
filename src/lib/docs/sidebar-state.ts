@@ -1,13 +1,23 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { useStored } from './stored';
 
 /** Group title => whether the reader left it open. */
 export type OpenGroups = Record<string, boolean>;
 
-/** Where a version keeps its sidebar's open groups. */
-export function sidebarKey(version: string): string {
-    return `docs-sidebar:${version}`;
+/**
+ * Where a version keeps its sidebar's open groups. A site that shares its
+ * origin with another site's docs names itself, such as `loom`, so the two
+ * keep their choices apart.
+ */
+export function sidebarKey(version: string, site?: string): string {
+    return site ? `docs-sidebar:${site}:${version}` : `docs-sidebar:${version}`;
+}
+
+/** Whether the reader left a group open: what is kept for its title, or open when nothing is. */
+export function isKeptOpen(groups: OpenGroups, title: string): boolean {
+    // Only the group's own entry: a title such as "constructor" must not read Object.prototype's.
+    return Object.hasOwn(groups, title) ? groups[title] : true;
 }
 
 export function parseOpenGroups(raw: string | null): OpenGroups {
@@ -50,4 +60,49 @@ export function useOpenGroups(
     );
 
     return [groups, remember];
+}
+
+/*
+ * The page on which the reader closed the group that holds it, by sidebar
+ * key. Every copy of the sidebar on the page, such as the desktop one and
+ * the mobile one, reads and writes the same value, which lasts while any
+ * copy is on the page and is forgotten when the last one goes. It is not
+ * kept in localStorage: the current page's group opens on each new page.
+ */
+const closedOn = new Map<string, string>();
+const closedOnListeners = new Set<() => void>();
+
+function subscribeClosedOn(listener: () => void): () => void {
+    closedOnListeners.add(listener);
+
+    return () => {
+        closedOnListeners.delete(listener);
+
+        if (closedOnListeners.size === 0) {
+            closedOn.clear();
+        }
+    };
+}
+
+/** The page on which the reader closed its own group, shared by every copy of the sidebar, and a setter. */
+export function useClosedOn(key: string): [string | null, (page: string | null) => void] {
+    const page = useSyncExternalStore(
+        subscribeClosedOn,
+        () => closedOn.get(key) ?? null,
+        () => null,
+    );
+    const set = useCallback(
+        (next: string | null) => {
+            if (next === null) {
+                closedOn.delete(key);
+            } else {
+                closedOn.set(key, next);
+            }
+
+            closedOnListeners.forEach((listener) => listener());
+        },
+        [key],
+    );
+
+    return [page, set];
 }

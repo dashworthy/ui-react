@@ -17,10 +17,12 @@ describe('termOf', () => {
 });
 
 describe('placeCard', () => {
-    const view = { width: 1000, height: 800, scrollX: 0, scrollY: 100 };
+    const view = { width: 1000, height: 800 };
+    // The page's corner, with the page scrolled down by 100px.
+    const page = { top: -100, left: 0 };
 
     it('puts the card under the term, in page coordinates', () => {
-        expect(placeCard({ top: 100, bottom: 120, left: 200 }, { width: 320, height: 150 }, view)).toEqual({
+        expect(placeCard({ top: 100, bottom: 120, left: 200 }, { width: 320, height: 150 }, view, page)).toEqual({
             top: 228,
             left: 200,
             above: false,
@@ -28,11 +30,17 @@ describe('placeCard', () => {
     });
 
     it('puts it over the term when there is no room below, and inside the window', () => {
-        expect(placeCard({ top: 700, bottom: 720, left: 900 }, { width: 320, height: 150 }, view)).toEqual({
+        expect(placeCard({ top: 700, bottom: 720, left: 900 }, { width: 320, height: 150 }, view, page)).toEqual({
             top: 642,
             left: 668,
             above: true,
         });
+    });
+
+    it('counts from a positioned element that holds the card', () => {
+        expect(
+            placeCard({ top: 100, bottom: 120, left: 200 }, { width: 320, height: 150 }, view, { top: 40, left: 60 }),
+        ).toEqual({ top: 88, left: 140, above: false });
     });
 });
 

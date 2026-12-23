@@ -4,7 +4,8 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { below, colourOf, compileDocsCss, onDocsBackgrounds, rulesFor } from '../../lib/docs/css-checks';
+import { below, docsColor } from '../../test-contrast';
+import { stylesheetFor, winner } from '../../lib/docs/cascade';
 import { lastObserver, stubIntersectionObserver } from '../../lib/docs/fake-intersection-observer';
 import { parseLanes } from '../../lib/docs/lanes-spec';
 import { LONGEST_PLAY_MS } from '../../lib/docs/use-scroll-in';
@@ -91,9 +92,8 @@ describe('Lanes', () => {
 
         // The lifelines stand at each column's centre in percent, which a gap between the columns would move off.
         const row = screen.getByText('Loom').closest('.grid') as HTMLElement;
-        const rules = await compileDocsCss(row.className.split(' '));
 
-        expect(rulesFor(row, rules).filter((rule) => /(^|[;{\s])(column-)?gap\s*:/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
+        expect(winner(row, ['column-gap', 'gap'], await stylesheetFor(row))).toBeNull();
     });
 
     it('draws a note in its lane, in the accent colour', () => {
@@ -117,7 +117,12 @@ describe('Lanes', () => {
         expect(loop).toHaveAttribute('aria-hidden', 'true');
         expect(loop.style.left).toBe('25%');
         expect(head).toHaveClass('rotate-180');
-        expect(below(3, [...onDocsBackgrounds('loop', colourOf(loop.className, 'border')), ...onDocsBackgrounds('loop head', colourOf(head.getAttribute('class') ?? '', 'text'))])).toEqual([]);
+        expect(
+            below(3, [
+                ['loop', docsColor(loop.className, 'border')],
+                ['loop head', docsColor(head.getAttribute('class') ?? '', 'text')],
+            ]),
+        ).toEqual([]);
         // The text, beside the loop, stops short of the next lifeline, or of the figure's edge.
         expect(label(first).style.textAlign).toBe('left');
         expect(label(first).style.marginLeft).toBe('calc(25% + 28px)');
@@ -155,10 +160,12 @@ describe('Lanes', () => {
         );
 
         const code = screen.getByText('loom next');
-        const rules = await compileDocsCss(['prose', 'docs-prose', 'not-prose', ...code.className.split(' ')]);
+        const sheet = await stylesheetFor(document.body);
+        // What docs.css's `:not(pre) > code` sets in an article.
+        const properties = ['color', 'background-color', 'font-size', 'font-weight', 'border-radius', 'padding-left', 'padding-top'];
 
         expect(code.tagName).toBe('CODE');
-        expect(rulesFor(code, rules).filter((rule) => rule.selector.includes('prose')).map((rule) => rule.selector)).toEqual([]);
+        expect(properties.filter((property) => winner(code, [property], sheet)?.selector.includes('prose'))).toEqual([]);
     });
 
     it('draws its arrows at 3:1 and its text at 4.5:1 on the light backgrounds', () => {
@@ -169,20 +176,22 @@ describe('Lanes', () => {
         const head = line.querySelector('svg') as SVGElement;
         const label = call.firstElementChild as HTMLElement;
 
+        const laneHead = screen.getByText('agent').className;
+
         expect(
             below(3, [
-                ...onDocsBackgrounds('arrow', colourOf(line.className, 'bg')),
-                ...onDocsBackgrounds('arrowhead', colourOf(head.getAttribute('class') ?? '', 'text')),
+                ['arrow', docsColor(line.className, 'bg')],
+                ['arrowhead', docsColor(head.getAttribute('class') ?? '', 'text')],
             ]),
         ).toEqual([]);
         expect(
             below(4.5, [
-                ...onDocsBackgrounds('label', colourOf(label.className, 'text')),
-                ...onDocsBackgrounds('code', colourOf(screen.getByText('loom next').className, 'text')),
-                ...onDocsBackgrounds('note', colourOf((note.firstElementChild as HTMLElement).className, 'text')),
+                ['label', docsColor(label.className, 'text')],
+                ['code', docsColor(screen.getByText('loom next').className, 'text')],
+                ['note', docsColor((note.firstElementChild as HTMLElement).className, 'text')],
+                ['lane head', docsColor(laneHead, 'text'), [docsColor(laneHead, 'bg')]],
             ]),
         ).toEqual([]);
-        expect(below(4.5, [['lane head', colourOf(screen.getByText('agent').className, 'text'), 'docs-ink', colourOf(screen.getByText('agent').className, 'bg')]])).toEqual([]);
     });
 
     it('gives each lane head its own key, so lanes with one label draw without a warning', () => {
@@ -268,11 +277,12 @@ describe('Lanes', () => {
 
     it('draws each border with a style and width of its own, so it shows in a shadow root', async () => {
         const readsTailwindBorderStyle = async (root: Element) => {
-            const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
-            const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+            const { rules } = await stylesheetFor(root);
 
             // Only Tailwind's @property rules set --tw-border-style, and a shadow root does not register them.
-            return rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector);
+            return rules
+                .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-border-style\s*\)/.test(declaration.value)))
+                .map((rule) => rule.selector);
         };
         const { container, unmount } = render(<Lanes source={'lanes: agent | loom\nagent -> agent: plans\nnote loom: waits\nagent -> loom: next'} />);
 
