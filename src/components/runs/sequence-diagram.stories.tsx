@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent } from 'storybook/test';
 import { SequenceDiagram } from './sequence-diagram';
 import {
     emptySequence,
@@ -68,17 +68,18 @@ export const WithAnswersAndSteering: Story = {
     args: { sequence: waitingSequence(now), onAnswer: fn(), onSteer: fn() },
 };
 
-/** Rows selectable, as a list box: Tab reaches the first, Down moves on, Enter selects. */
+/** Rows selectable, each by its select button: Tab reaches the first, Down moves on, Enter selects. */
 export const Selecting: Story = {
     args: { sequence: releaseSequence(now), onSelect: fn() },
     play: async ({ canvasElement, args }) => {
-        const canvas = within(canvasElement);
-        const [first, second] = canvas.getAllByRole('option');
+        /* Each row's select button, in order: the first takes Tab, and the arrow keys move between them. */
+        const [first, second] = canvasElement.querySelectorAll<HTMLElement>('[data-part="select"]');
 
-        first.focus();
+        await userEvent.tab();
+        await expect(first).toHaveFocus();
         await userEvent.keyboard('{ArrowDown}{Enter}');
 
-        await expect(second).toHaveAttribute('aria-selected', 'true');
+        await expect(second).toHaveAttribute('aria-current', 'true');
         await expect(args.onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'draft-edit' }));
     },
 };

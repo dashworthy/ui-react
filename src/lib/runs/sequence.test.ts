@@ -42,10 +42,11 @@ describe('sequenceColumns', () => {
 
     /*
      | A message may name someone the app left out of the participants. The
-     | diagram still draws it, in a column of its own at the end, named by its
-     | id, rather than dropping what the data holds.
+     | diagram still draws it, rather than dropping what the data holds, in one
+     | Unknown column at the end that every such id shares, so a message adds
+     | no column of its own (the words still name each by its id).
      */
-    it('adds a column, named by its id, for each id a message names that no participant has', () => {
+    it('adds one Unknown column for every id a message names that no participant has', () => {
         const sequence: RunSequence = {
             participants: [edit],
             messages: [message('a', 'edit', 'docs-build'), message('b', 'docs-build', 'other-run')],
@@ -53,8 +54,16 @@ describe('sequenceColumns', () => {
 
         expect(sequenceColumns(sequence)).toEqual([
             { participant: edit, implicit: false },
-            { participant: { id: 'docs-build', name: 'docs-build', kind: 'external' }, implicit: true },
-            { participant: { id: 'other-run', name: 'other-run', kind: 'external' }, implicit: true },
+            {
+                participant: {
+                    id: '',
+                    name: 'Unknown',
+                    kind: 'external',
+                    description: 'Each id a message names that the run does not list',
+                },
+                implicit: true,
+                role: 'unknown',
+            },
         ]);
     });
 });

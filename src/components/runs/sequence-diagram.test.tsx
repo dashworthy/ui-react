@@ -97,25 +97,38 @@ describe('SequenceDiagram columns', () => {
 
     /*
      | A message naming someone left out of the participants still has its
-     | two ends: a column of its own, named by the id, drawn dashed.
+     | two ends: one Unknown column, drawn dashed, that every such id shares,
+     | while the words name each by its id.
      */
-    it('adds a dashed column for an id a message names that no participant has', () => {
-        render(<SequenceDiagram sequence={{ participants: [worker('edit')], messages: [message('a', 'edit', 'docs-build')] }} />);
+    it('adds one dashed Unknown column for the ids a message names that no participant has', () => {
+        render(
+            <SequenceDiagram
+                sequence={{
+                    participants: [worker('edit')],
+                    messages: [message('a', 'edit', 'docs-build'), message('b', 'edit', 'other-run')],
+                }}
+            />,
+        );
 
         const heads = within(screen.getByRole('list', { name: 'Participants' })).getAllByRole('listitem');
 
-        expect(heads.map((head) => head.dataset.participantId)).toEqual(['edit', 'docs-build']);
+        expect(heads.map((head) => head.dataset.participantId)).toEqual(['edit', '']);
         expect(heads[1]).toHaveAttribute('data-implicit', 'true');
-        expect(heads[1]).toHaveTextContent('docs-build');
+        expect(heads[1]).toHaveAttribute('data-role', 'unknown');
+        expect(heads[1]).toHaveTextContent('Unknown');
+        expect(row('b')).toHaveTextContent('Edit to other-run, call: b.');
     });
 
-    it('draws a lifeline down every row under each participant', () => {
-        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'))} />);
+    /* The lifelines are one layer behind the rows, a line a column, not drawn again in every row. */
+    it('draws a lifeline under each participant, behind every row', () => {
+        render(<SequenceDiagram sequence={three(message('a', 'edit', 'verify'), message('b', 'verify', 'publish'))} />);
 
-        const lifelines = row('a').querySelectorAll<HTMLElement>('[data-part="lifeline"]');
+        const lifelines = document.querySelectorAll<HTMLElement>('[data-part="lifeline"]');
 
         expect([...lifelines].map((line) => line.style.gridColumn)).toEqual(['2', '3', '4']);
         expect(lifelines[0].querySelector('span')).toHaveClass('border-dashed');
+        expect(lifelines[0].closest('[data-part="lifelines"]')).toHaveAttribute('aria-hidden', 'true');
+        expect(row('a').querySelector('[data-part="lifeline"]')).toBeNull();
     });
 
     /*
@@ -201,27 +214,31 @@ describe('SequenceDiagram messages', () => {
 
     /*
      | A failed message is crossed where it would have arrived, in the
-     | destructive colour, and badged Failed with its detail beside.
+     | destructive colour for lines and text (3:1 or more in both themes),
+     | and badged Failed with its detail beside.
      */
     it('crosses a failed message at its receiver’s end', () => {
         render(<SequenceDiagram sequence={failedSequence(T0)} now={T0} />);
 
         expect(part('deploy', 'cross')).toBeInTheDocument();
         expect(part('deploy', 'arrowhead')).toBeNull();
-        expect(part('deploy', 'line')).toHaveClass('border-destructive');
-        expect(part('deploy', 'cross')).toHaveClass('text-destructive');
+        expect(part('deploy', 'line')).toHaveClass('border-destructive-foreground');
+        expect(part('deploy', 'cross')).toHaveClass('text-destructive-foreground');
         expect(within(row('deploy')).getByText('Failed')).toBeInTheDocument();
         expect(part('deploy', 'detail')).toHaveTextContent('deploy.sh: command not found');
         expect(part('build-deploy', 'cross')).toBeNull();
     });
 
+    /* Amber: the warning colour mixed with the foreground, for 3:1 on a light page (see the contrast tests). */
     it('draws a message waiting on a person amber, badged Needs you', () => {
         render(<SequenceDiagram sequence={waitingSequence(T0)} now={T0} />);
 
-        expect(part('review-ask', 'line')).toHaveClass('border-warning');
-        expect(part('review-ask', 'arrowhead')).toHaveClass('text-warning');
+        const amber = 'color-mix(in_oklab,var(--warning)_70%,var(--foreground))';
+
+        expect(part('review-ask', 'line')).toHaveClass(`border-[${amber}]`);
+        expect(part('review-ask', 'arrowhead')).toHaveClass(`text-[${amber}]`);
         expect(within(row('review-ask')).getByText('Needs you')).toBeInTheDocument();
-        expect(part('publish-wait', 'line')).not.toHaveClass('border-warning');
+        expect(part('publish-wait', 'line')).not.toHaveClass(`border-[${amber}]`);
         expect(within(row('publish-wait')).getByText('Waiting')).toBeInTheDocument();
     });
 
@@ -242,6 +259,7 @@ describe('SequenceDiagram messages', () => {
         expect(part('a', 'label')).toHaveTextContent('Rewrite');
     });
 
+    /* Faint by a thin line and a muted label, not by opacity, so each stays 3:1 and 4.5:1. */
     it('mutes a message stopped or not started', () => {
         render(
             <SequenceDiagram
@@ -253,9 +271,15 @@ describe('SequenceDiagram messages', () => {
             />,
         );
 
-        expect(part('a', 'message')).toHaveClass('opacity-60');
-        expect(part('b', 'message')).toHaveClass('opacity-60');
-        expect(part('c', 'message')).not.toHaveClass('opacity-60');
+        for (const id of ['a', 'b']) {
+            expect(part(id, 'line')).toHaveClass('border-t');
+            expect(part(id, 'line')).not.toHaveClass('border-t-2');
+            expect(part(id, 'label')).toHaveClass('text-muted-foreground');
+            expect(part(id, 'message')!.className).not.toMatch(/opacity-/);
+        }
+
+        expect(part('c', 'line')).toHaveClass('border-t-2');
+        expect(part('c', 'label')).not.toHaveClass('text-muted-foreground');
     });
 
     it('says when there are no messages yet, still heading the participants', () => {
@@ -543,7 +567,7 @@ describe('SequenceDiagram for a screen reader', () => {
             'Deploy to deploy.sh, call: ./deploy.sh. 1:57:04 PM, 3m 04s in. Failed: deploy.sh: command not found.',
         );
         expect(part('deploy', 'message')!.querySelector('[data-part="drawing"]')).toHaveAttribute('aria-hidden', 'true');
-        expect(row('deploy').querySelector('[data-part="lifeline"]')).toHaveAttribute('aria-hidden', 'true');
+        expect(document.querySelector('[data-part="lifelines"]')).toHaveAttribute('aria-hidden', 'true');
         expect(part('deploy', 'time')).toHaveAttribute('aria-hidden', 'true');
     });
 
@@ -557,11 +581,13 @@ describe('SequenceDiagram for a screen reader', () => {
         expect(screen.getByRole('region', { name: 'Release notes for 4.2' })).toBeInTheDocument();
     });
 
+    /* A row that is not selectable is no tab stop: it takes focus only when focus is given back to it after an answer or a steer. */
     it('lets a keyboard reach the diagram to scroll it when its rows are not selectable', () => {
         render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
 
         expect(screen.getByRole('region', { name: 'Sequence' })).toHaveAttribute('tabindex', '0');
-        expect(row('collect-draft')).not.toHaveAttribute('tabindex');
+        expect(row('collect-draft')).toHaveAttribute('tabindex', '-1');
+        expect(screen.queryByRole('button')).toBeNull();
         expect(screen.queryByRole('listbox')).toBeNull();
     });
 });
@@ -573,16 +599,25 @@ describe('SequenceDiagram selection', () => {
             message('b', 'verify', 'publish', { at: at(10) }),
             message('c', 'publish', 'edit', { at: at(20) }),
         );
-    const option = (id: string) => screen.getAllByRole('option').find((element) => element.dataset.messageId === id)!;
+    /** The select button of the message `id`'s row. */
+    const option = (id: string) => part(id, 'select')!;
+    const options = () => [...document.querySelectorAll<HTMLElement>('[data-part="select"]')];
 
-    it('makes the rows a list box of options when the app passes onSelect', () => {
+    /*
+     | With onSelect, each row has a select button, its words as its name,
+     | beside the row's own buttons: a row is not an option of a list box,
+     | whose children ARIA gives no roles of their own.
+     */
+    it('gives each row a select button when the app passes onSelect', () => {
         render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} timeZone="UTC" />);
 
-        const listbox = screen.getByRole('listbox', { name: 'Messages' });
+        const list = screen.getByRole('list', { name: 'Messages' });
 
-        expect(within(listbox).getAllByRole('option')).toHaveLength(3);
+        expect(within(list).getAllByRole('button')).toHaveLength(3);
+        expect(screen.queryByRole('listbox')).toBeNull();
+        expect(screen.queryByRole('option')).toBeNull();
         expect(option('a')).toHaveAccessibleName('Edit to Verify, call: a. 2:00:00 PM, at the start. Done.');
-        expect(option('a')).toHaveAttribute('aria-selected', 'false');
+        expect(option('a')).not.toHaveAttribute('aria-current');
         expect(screen.getByRole('region', { name: 'Sequence' })).not.toHaveAttribute('tabindex');
     });
 
@@ -595,8 +630,9 @@ describe('SequenceDiagram selection', () => {
         await user.click(part('b', 'label')!);
 
         expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }));
-        expect(option('b')).toHaveAttribute('aria-selected', 'true');
-        expect(option('a')).toHaveAttribute('aria-selected', 'false');
+        expect(option('b')).toHaveAttribute('aria-current', 'true');
+        expect(option('b')).toHaveFocus();
+        expect(option('a')).not.toHaveAttribute('aria-current');
     });
 
     it('does not select a row when one of its buttons is pressed', async () => {
@@ -621,18 +657,18 @@ describe('SequenceDiagram selection', () => {
     it('marks the row the app says is selected', () => {
         const { rerender } = render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId="c" />);
 
-        expect(option('c')).toHaveAttribute('aria-selected', 'true');
+        expect(option('c')).toHaveAttribute('aria-current', 'true');
 
         rerender(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId={null} />);
 
-        expect(screen.getAllByRole('option').filter((element) => element.getAttribute('aria-selected') === 'true')).toEqual([]);
+        expect(options().filter((element) => element.hasAttribute('aria-current'))).toEqual([]);
     });
 
     it('marks the row the app says is selected even when the app passes no onSelect', () => {
         render(<SequenceDiagram sequence={sequence()} selectedId="b" />);
 
         expect(row('b')).toHaveAttribute('aria-current', 'true');
-        expect(row('b')).toHaveClass('bg-accent');
+        expect(row('b')).toHaveClass('ring-2', 'ring-primary');
         expect(row('a')).not.toHaveAttribute('aria-current');
     });
 
@@ -643,27 +679,27 @@ describe('SequenceDiagram selection', () => {
 
         await user.click(part('b', 'label')!);
 
-        expect(screen.queryByRole('option')).toBeNull();
+        expect(options()).toEqual([]);
         expect(row('b')).not.toHaveAttribute('aria-current');
     });
 
     /*
-     | The list box is one stop on the Tab key: the selected row, or the
-     | first, takes focus, and the arrow keys, Home and End move it.
+     | The select buttons are one stop on the Tab key: the selected row's, or
+     | the first, takes focus, and the arrow keys, Home and End move it.
      */
     it('is one tab stop, moved through with the arrow keys, Home and End', async () => {
         const user = userEvent.setup();
 
         render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} />);
 
-        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([0, -1, -1]);
+        expect(options().map((element) => element.tabIndex)).toEqual([0, -1, -1]);
 
         await user.tab();
         expect(option('a')).toHaveFocus();
 
         await user.keyboard('{ArrowDown}');
         expect(option('b')).toHaveFocus();
-        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
+        expect(options().map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
 
         await user.keyboard('{End}');
         expect(option('c')).toHaveFocus();
@@ -678,7 +714,10 @@ describe('SequenceDiagram selection', () => {
         expect(option('a')).toHaveFocus();
     });
 
-    /* The run tree's focus outline, not a ring: a selected row keeps its own background beside it. */
+    /*
+     | The run tree's focus outline, not a ring: inside the row, 4px in, clear
+     | of the selected row's ring of the primary colour outside it (#26's C4).
+     */
     it('outlines a focused row and the region in the foreground’s colour, a row’s inside it', () => {
         const outlined = (element: HTMLElement) =>
             ['focus-visible:outline-2', 'focus-visible:outline-solid', 'focus-visible:outline-foreground'].every((name) =>
@@ -686,19 +725,20 @@ describe('SequenceDiagram selection', () => {
             ) && !/focus-visible:ring/.test(element.className);
         const { rerender } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} onSelect={vi.fn()} selectedId="collect-draft" />);
 
-        expect(outlined(row('collect-draft'))).toBe(true);
-        expect(row('collect-draft').className).toContain('focus-visible:-outline-offset-2');
-        expect(row('collect-draft').className).toContain('bg-accent');
+        expect(outlined(option('collect-draft'))).toBe(true);
+        expect(option('collect-draft').className).toContain('focus-visible:-outline-offset-4');
+        expect(row('collect-draft')).toHaveClass('ring-2', 'ring-primary');
 
         rerender(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
 
+        expect(outlined(row('collect-draft'))).toBe(true);
         expect(outlined(screen.getByRole('region', { name: 'Sequence' }))).toBe(true);
     });
 
     it('starts the tab stop on the row selected', () => {
         render(<SequenceDiagram sequence={sequence()} onSelect={vi.fn()} selectedId="b" />);
 
-        expect(screen.getAllByRole('option').map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
+        expect(options().map((element) => element.tabIndex)).toEqual([-1, 0, -1]);
     });
 
     it('selects the focused row with Enter or Space', async () => {
@@ -804,7 +844,7 @@ describe('SequenceDiagram answers and steering', () => {
 });
 
 describe('SequenceDiagram legend', () => {
-    it('keys the lines: a call, a reply, a failure and a wait on a person', () => {
+    it('keys the lines: a call, a reply, a running one, a failure, a wait on a person and a faint one', () => {
         const { container } = render(<SequenceDiagram sequence={releaseSequence(T0)} now={T0} />);
         const legend = container.querySelector('[data-slot="sequence-legend"]')!;
 
@@ -812,6 +852,8 @@ describe('SequenceDiagram legend', () => {
         expect(legend).toHaveTextContent('Reply');
         expect(legend).toHaveTextContent('Failed');
         expect(legend).toHaveTextContent('Needs you');
+        expect(legend).toHaveTextContent('Running');
+        expect(legend).toHaveTextContent('Stopped or not started');
         expect(legend).toHaveAttribute('aria-hidden', 'true');
     });
 });
