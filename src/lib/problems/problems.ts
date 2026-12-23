@@ -1,3 +1,4 @@
+import { markHiddenCharacters } from '../hidden-characters';
 import type {
     Problem,
     ProblemCounts,
@@ -158,7 +159,9 @@ export function lineOf(problem: Pick<Problem, 'line'>): number | undefined {
 
 /**
  * The line markers for the problems that have a line, a whole number from 1, in their order, each message led by its
- * field: the `{ line, severity, message }` a text view marks its lines with.
+ * field: the `{ line, severity, message }` a text view marks its lines with. Each message goes through
+ * markHiddenCharacters, as the list's text does, so it shows the characters that draw as nothing and is at most 500
+ * characters long.
  */
 export function problemLineMarkers(problems: readonly Problem[]): ProblemLineMarker[] {
     return problems.flatMap((problem) => {
@@ -170,7 +173,7 @@ export function problemLineMarkers(problems: readonly Problem[]): ProblemLineMar
                   {
                       line,
                       severity: severityOf(problem),
-                      message: problem.field ? `${problem.field}: ${problem.message}` : problem.message,
+                      message: markHiddenCharacters(problem.field ? `${problem.field}: ${problem.message}` : problem.message),
                   },
               ];
     });

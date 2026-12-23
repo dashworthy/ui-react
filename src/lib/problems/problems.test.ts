@@ -286,6 +286,17 @@ describe('problemLineMarkers', () => {
         ]);
     });
 
+    it('shows the characters that draw as nothing as marks, as the list does, and keeps the message short', () => {
+        const [marker] = problemLineMarkers([{ severity: 'error', message: 'No stage is named x\u202E.devas eb nac', field: 'To\u200B\u200B', line: 2 }]);
+
+        expect(marker.message).toBe('To⟨U+200B ×2⟩: No stage is named x⟨U+202E⟩.devas eb nac');
+        expect(problemLineMarkers([{ severity: 'error', message: 'm'.repeat(100_000), line: 2 }])[0].message.length).toBeLessThanOrEqual(500);
+    });
+
+    it('leaves alone a joiner that shapes a word', () => {
+        expect(problemLineMarkers([{ severity: 'error', message: 'نمی\u200Cشود', line: 2 }])[0].message).toBe('نمی\u200Cشود');
+    });
+
     it('marks a line whose problem has a level it does not know as an error', () => {
         expect(problemLineMarkers([{ severity: 'notice', message: 'm', line: 2 } as unknown as Problem])[0].severity).toBe('error');
     });
