@@ -139,6 +139,7 @@ describe('DiffView', () => {
         expect(document.activeElement).toHaveAttribute('tabindex', '-1');
         expect(document.activeElement).toHaveTextContent('line 1');
         expect(document.activeElement?.tagName).toBe('TR');
+        expect(document.activeElement?.className).toContain('focus-visible:outline-2');
     });
 
     it('colours an unchanged line as it reads in the new version, in both layouts', async () => {

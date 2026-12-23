@@ -187,12 +187,15 @@ export function DiffView({
         setExpanded({ for: folded, ids: new Set(expandedIds).add(id) });
         setFocusLine(first);
     };
-    /** Makes the row of the line to focus reachable by script, and focuses it as it appears. */
-    const focusProps = (target: boolean) => (target ? { tabIndex: -1, ref: focusRow } : {});
+    /** Makes the row of the line to focus reachable by script, focuses it as it appears, and shows its focus. */
+    const focusProps = (target: boolean, className?: string) => ({
+        className: cn(className, target && 'outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'),
+        ...(target ? { tabIndex: -1, ref: focusRow } : {}),
+    });
 
     const unifiedRows = (lines: DiffLine[]) =>
         lines.map((line, index) => (
-            <tr key={index} data-kind={line.kind} className={ROW_BACKGROUND[line.kind]} {...focusProps(line === focusLine)}>
+            <tr key={index} data-kind={line.kind} {...focusProps(line === focusLine, ROW_BACKGROUND[line.kind])}>
                 <td className={NUMBER_CELL}>{line.oldNumber}</td>
                 <td className={NUMBER_CELL}>{line.newNumber}</td>
                 <td className={MARK_CELL}>
