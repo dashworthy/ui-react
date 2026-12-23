@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
 import { CodeView } from './code-view';
 
 const FLOW = ['name: review # the flow', 'version: 7', 'stages:', '  - name: plan', ''].join('\n');
@@ -724,5 +725,52 @@ describe('CodeView cues that are not colour alone', () => {
         expect(screen.getByRole('region', { name: 'flow' }).className.split(' ')).toEqual(
             expect.arrayContaining(['focus-visible:ring-2', 'focus-visible:ring-foreground', 'focus-visible:ring-inset']),
         );
+    });
+});
+
+describe('CodeView copy inside a modal dialog', () => {
+    it.each([
+        ['with no clipboard API', () => {}],
+        ['when the clipboard refuses', () => void stubClipboard(() => Promise.reject(new Error('denied')))],
+    ])('copies the real code with the copy command from inside a modal dialog, or opens the box, %s', async (_, setUp) => {
+        const code = 'a: 1\rb: 2\r\nc: 3\n';
+        const setData = vi.fn();
+        let focused: { tag?: string; inDialog: boolean } = { inDialog: false };
+        setUp();
+        stubCopyCommand(() => {
+            focused = { tag: document.activeElement?.tagName, inDialog: document.activeElement?.closest('[role="dialog"]') != null };
+            fireEvent.copy(document.activeElement!, { clipboardData: { setData } });
+
+            return true;
+        });
+        render(
+            <Dialog open>
+                <DialogContent>
+                    <DialogTitle>Compiled flow</DialogTitle>
+                    <DialogDescription>v7</DialogDescription>
+                    <CodeView code={code} label="flow" />
+                </DialogContent>
+            </Dialog>,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        await screen.findByRole('button', { name: /^(Copied|Couldn't copy)$/ });
+
+        const copied = setData.mock.calls.some(([, text]) => text === code);
+
+        expect(copied || screen.queryByRole('textbox', { name: 'The code, to copy by hand' }) !== null).toBe(true);
+        expect(screen.getByRole('status')).toHaveTextContent(copied ? 'Copied to the clipboard.' : "Couldn't copy.");
+        // The off-screen box the command copies from sits inside the dialog, so its focus trap lets it take focus.
+        expect(focused).toEqual({ tag: 'TEXTAREA', inDialog: true });
+    });
+
+    it('opens the box when the copy command answers that it copied but its copy listener never ran', async () => {
+        stubCopyCommand(() => true);
+        render(<CodeView code={FLOW} label="flow" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+        expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy.");
+        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
     });
 });

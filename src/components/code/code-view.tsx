@@ -175,7 +175,8 @@ export function CodeView({
     // Past the view's cap on markers, each line with hidden characters gets one marker that counts them.
     const plan = useMemo(() => planMarkers(lines.map((tokens) => tokens.map((token) => token.text).join(''))), [lines]);
     const [wrap, setWrap] = useState(defaultWrap);
-    const { state, copy } = useCopy(code);
+    const root = useRef<HTMLDivElement>(null);
+    const { state, copy } = useCopy(code, root);
     // Counts the failed copies the box below the header is open for, so each one selects the code again.
     const [byHand, setByHand] = useState(0);
     const byHandBox = useRef<HTMLTextAreaElement>(null);
@@ -288,7 +289,7 @@ export function CodeView({
               : '';
 
     return (
-        <div className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
+        <div ref={root} className={cn('flex min-h-0 flex-col overflow-hidden rounded-md border bg-background text-sm text-foreground', className)}>
             <div className="flex items-center gap-2 border-b px-3 py-1">
                 <span id={labelId} className="min-w-0 truncate font-medium">
                     <Visible text={label} />

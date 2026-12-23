@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
+import { Button } from '../button';
 import { FLOW_V7, longFlow } from '../diff/flow-versions';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../dialog';
 import { CodeView } from './code-view';
 
 const meta = {
@@ -125,6 +127,28 @@ export const Empty: Story = {
         markers: [{ line: 1, severity: 'error', message: 'A flow needs at least one stage.' }],
         className: undefined,
     },
+};
+
+/**
+ * In a modal dialog, as a compiled flow opens from a list of versions. Where the clipboard API
+ * refuses the code, Copy's fallback copies from inside the view, so the dialog's focus trap lets it.
+ */
+export const InADialog: Story = {
+    args: { label: 'review-and-ship.yaml, v7, compiled', className: 'h-[50vh]' },
+    render: (args) => (
+        <Dialog defaultOpen>
+            <DialogTrigger asChild>
+                <Button variant="outline">Show the compiled flow</Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-3xl">
+                <DialogHeader>
+                    <DialogTitle>Compiled flow</DialogTitle>
+                    <DialogDescription>Version 7 of review-and-ship, compiled to one YAML.</DialogDescription>
+                </DialogHeader>
+                <CodeView {...args} />
+            </DialogContent>
+        </Dialog>
+    ),
 };
 
 /** 5,000 lines, all rendered: no windowing. Kept out of the story tests ('!test'): jsdom takes far longer than a browser to draw it. */
