@@ -3,18 +3,12 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-    below,
-    colourOf,
-    compileDocsCss,
-    focusOutline,
-    onDocsBackgrounds,
-    TERMINAL_BACKGROUND,
-} from '../../lib/docs/css-checks';
+import { stylesheetFor } from '../../lib/docs/cascade';
 import { FOCUS } from '../../lib/docs/tokens';
 import { parseTroubleshoot } from '../../lib/docs/troubleshoot-spec';
 import { ShellCliProvider } from './shell-code';
 import type { ShellCli } from './shell-code';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
 import { TroubleshootCards } from './troubleshoot';
 
 const loom: ShellCli = {
@@ -93,29 +87,34 @@ describe('TroubleshootCards', () => {
         render(<TroubleshootCards source={entries} />);
 
         const summary = row('The run has ended').querySelector('summary') as HTMLElement;
-        const ring = focusOutline(summary, await compileDocsCss(summary.className.split(/\s+/)));
 
-        expect(ring).toEqual({ style: 'solid', width: '2px', colour: 'var(--color-docs-accent)' });
-        expect(below(3, onDocsBackgrounds('focus ring', colourOf(summary.className, 'outline')))).toEqual([]);
+        // FOCUS.ring: a solid 2px docs-accent outline, with a white ring inside it.
+        expect(focusRingFaults(document.body)).toEqual([]);
+        expect(below(3, [['focus ring', docsColor(summary.className, 'focus-visible:outline')]])).toEqual([]);
     });
 
     it("draws its focus as the docs' controls do, from no Tailwind variable, so it shows in a shadow root", async () => {
         render(<TroubleshootCards source={entries} />);
 
         const summary = row('The run has ended').querySelector('summary') as HTMLElement;
-        const rules = await compileDocsCss(summary.className.split(/\s+/));
+        const { rules } = await stylesheetFor(summary);
 
         // Only Tailwind's @property rules set these, and a shadow root does not register them.
-        expect(rules.filter((rule) => /var\(\s*--tw-(?:outline-style|ring-[\w-]+)\s*\)/.test(rule.body)).map((rule) => rule.selector)).toEqual([]);
+        expect(
+            rules
+                .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-(?:outline-style|ring-[\w-]+)\s*\)/.test(declaration.value)))
+                .map((rule) => rule.selector),
+        ).toEqual([]);
         expect(summary).toHaveClass(...FOCUS.ring.split(' '));
     });
 
     it('draws each border with a style and width of its own, so it shows in a shadow root', async () => {
         const readsTailwindBorderStyle = async (root: Element) => {
-            const classes = [root, ...root.querySelectorAll('*')].flatMap((element) => (element.getAttribute('class') ?? '').split(/\s+/));
-            const rules = await compileDocsCss([...new Set(classes)].filter(Boolean));
+            const { rules } = await stylesheetFor(root);
 
-            return rules.filter((rule) => /var\(\s*--tw-border-style\s*\)/.test(rule.body)).map((rule) => rule.selector);
+            return rules
+                .filter((rule) => rule.declarations.some((declaration) => /var\(\s*--tw-border-style\s*\)/.test(declaration.value)))
+                .map((rule) => rule.selector);
         };
         const { container, unmount } = render(<TroubleshootCards source={entries} />);
 
@@ -227,28 +226,23 @@ describe('TroubleshootCards', () => {
 
         const details = row('The run has ended');
         const terminal = terminalOf('The run has ended');
-        const onTerminal = (name: string, colour: string): [string, string, string, string] => [
-            name,
-            colour,
-            'docs-terminal',
-            TERMINAL_BACKGROUND,
-        ];
-        const text = (element: Element) => colourOf(element.getAttribute('class') ?? '', 'text');
+        const onTerminal = ['docs-terminal'];
+        const text = (element: Element) => docsColor(element.getAttribute('class') ?? '', 'text');
 
         expect(
             below(4.5, [
-                ...onDocsBackgrounds('symptom', text(screen.getByText('The run has ended'))),
-                ...onDocsBackgrounds('fix', text(details.querySelector('p') as HTMLElement)),
-                onTerminal('terminal text', text(terminal)),
-                onTerminal('comment', text(screen.getByText('# start again'))),
-                onTerminal('output', text(screen.getByText('r-0003').parentElement as HTMLElement)),
-                onTerminal('error', text(screen.getByText(/✕ loom: run r-0002 has ended/))),
+                ['symptom', text(screen.getByText('The run has ended'))],
+                ['fix', text(details.querySelector('p') as HTMLElement)],
+                ['terminal text', text(terminal), onTerminal],
+                ['comment', text(screen.getByText('# start again')), onTerminal],
+                ['output', text(screen.getByText('r-0003').parentElement as HTMLElement), onTerminal],
+                ['error', text(screen.getByText(/✕ loom: run r-0002 has ended/)), onTerminal],
             ]),
         ).toEqual([]);
         expect(
             below(3, [
-                ...onDocsBackgrounds('open sign', text(details.querySelector('summary > span:last-child') as HTMLElement)),
-                onTerminal('dashed rule', colourOf((details.querySelector('[class*="border-top-style:dashed"]') as HTMLElement).className, 'border')),
+                ['open sign', text(details.querySelector('summary > span:last-child') as HTMLElement)],
+                ['dashed rule', docsColor((details.querySelector('[class*="border-top-style:dashed"]') as HTMLElement).className, 'border'), onTerminal],
             ]),
         ).toEqual([]);
     });
@@ -320,7 +314,7 @@ describe('TroubleshootCards', () => {
 
         const command = screen.getByText('status', { selector: 'code span' }).closest('code') as HTMLElement;
 
-        expect(command).toHaveClass('!bg-docs-terminal');
+        expect(command).toHaveClass('bg-docs-terminal');
         expect(command).toHaveTextContent('loom status');
         // Other code stays quiet.
         expect(screen.getByText('.loom/runs', { selector: 'code' })).toHaveClass('bg-[#f1f2f4]');
@@ -333,7 +327,7 @@ describe('TroubleshootCards', () => {
             </ShellCliProvider>,
         );
 
-        expect(screen.getByText('status', { selector: 'code span' }).closest('code')).toHaveClass('!bg-docs-terminal');
+        expect(screen.getByText('status', { selector: 'code span' }).closest('code')).toHaveClass('bg-docs-terminal');
     });
 
     it('takes entries the host read itself', () => {
