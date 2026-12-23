@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
 import { expect, fn, userEvent, within } from 'storybook/test';
+import { SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunLane } from '../../lib/runs/types';
 import { RunLanes } from './lanes';
 import type { RunLanesProps } from './lanes';
@@ -44,15 +45,21 @@ export const SeveralRuns: Story = {
     args: { lanes: projectLanes(now), windowMs: HALF_HOUR },
 };
 
-/** An app that answers: Approve and Reject show in the decision, and focus goes back to the block once pressed. */
+/**
+ * An app that answers: Approve and Reject show in the decision. A pointer's
+ * click counts once they have stood half a second; once one is pressed it
+ * says "Approving…", both take no other, and focus goes back to the block.
+ */
 export const WaitingWithAnswers: Story = {
     args: { onAnswer: fn() },
     play: async ({ canvasElement, args }) => {
         const canvas = within(canvasElement);
 
+        await new Promise((done) => setTimeout(done, SETTLE_MS + 100));
         await userEvent.click(canvas.getByRole('button', { name: 'Approve Sign-off' }));
 
-        await expect(args.onAnswer).toHaveBeenCalled();
+        await expect(args.onAnswer).toHaveBeenCalledTimes(1);
+        await expect(canvas.getByRole('button', { name: 'Approving Sign-off…' })).toHaveAttribute('aria-disabled', 'true');
         await expect(canvasElement.querySelector('[data-block-id="sign-off"]')).toHaveFocus();
     },
 };

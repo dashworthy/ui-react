@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunLane, RunPart, RunStatus } from '../../lib/runs/types';
 import { RunLanes } from './lanes';
 import { crewLanes, longNameLanes, projectLanes } from './lanes-fixtures';
@@ -55,6 +56,18 @@ const blockIds = (name: string) =>
     within(laneOf(name))
         .getAllByRole('listitem')
         .map((item) => item.dataset.blockId);
+
+/*
+ | A pointer's click on Approve or Reject counts only half a second after
+ | the button appeared or moved. The guard's clock moves on a second each
+ | time it is read, so the clicks here count; a test of the guard sets it
+ | itself.
+ */
+beforeEach(() => {
+    let ms = 0;
+
+    vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
+});
 
 afterEach(() => {
     vi.useRealTimers();
@@ -597,10 +610,6 @@ describe('RunLanes decisions', () => {
         expect(onAnswer).toHaveBeenCalledWith(lanes[3].blocks[0], 'approve', lanes[3]);
         expect(blockOf('sign-off')).toHaveFocus();
 
-        await userEvent.click(screen.getByRole('button', { name: 'Reject Sign-off' }));
-
-        expect(onAnswer).toHaveBeenLastCalledWith(lanes[3].blocks[0], 'reject', lanes[3]);
-
         const answered = lanes.map((each) =>
             each.id === 'reviewer'
                 ? { ...each, blocks: each.blocks.map((part) => ({ ...part, status: 'done' as const, end: at(0) })) }
@@ -1100,5 +1109,134 @@ describe('RunLanes with #26’s rules for ids and text', () => {
         expect(title('g')).not.toMatch(/[‎‏؜]/);
         expect(blockOf('g').querySelector('.sr-only')!.textContent).not.toMatch(/[⁦-⁩]/);
         expect(screen.getByRole('group', { name: 'Checks' })).toBeInTheDocument();
+    });
+});
+
+/*
+ | With #26's click guard and answer latch ([after #26 guard]; code M4,
+ | sec M1): a gate takes one answer, and a pointer's click counts only once
+ | the button has stood half a second where it is.
+ */
+describe('RunLanes answers, guarded', () => {
+    const gate = (id: string, start: number, extra: Partial<RunPart> = {}) =>
+        block(id, 'needs-person', start, undefined, { name: id, reason: `${id}?`, ...extra });
+    /** Sets the guard's clock to `ms` and keeps it there. */
+    const clockAt = (ms: number) => vi.mocked(clickClock.now).mockImplementation(() => ms);
+    const approve = (id: string) => within(decisionOf(id)).getByRole('button', { name: new RegExp(`^Approv(e|ing) ${id}`) });
+    const press = (button: HTMLElement, detail: number) => {
+        fireEvent.pointerDown(button);
+        fireEvent.click(button, { detail });
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('sends one answer for a double click on Approve, and takes no Reject after it until the gate moves on', async () => {
+        const onAnswer = vi.fn();
+
+        render(<RunLanes lanes={[lane('a', gate('g', 0))]} now={T0 + MINUTE} onAnswer={(part, answer) => onAnswer(part.id, answer)} />);
+
+        await userEvent.dblClick(approve('g'));
+        await userEvent.click(within(decisionOf('g')).getByRole('button', { name: 'Reject g' }));
+
+        expect(onAnswer.mock.calls).toEqual([['g', 'approve']]);
+        expect(approve('g')).toHaveAccessibleName('Approving g…');
+        expect(approve('g')).toHaveAttribute('aria-disabled', 'true');
+        expect(within(decisionOf('g')).getByRole('button', { name: 'Reject g' })).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    /* sec M1: the host moves an answered gate on, and the next gate's decision moves up into its place under the pointer. */
+    it('answers one gate for a double click when the next gate moves into the first one’s place', () => {
+        const onAnswer = vi.fn();
+        const lanes = (first: RunStatus) => [lane('a', gate('g1', 0, { status: first }), gate('g2', 10))];
+
+        clockAt(0);
+
+        const { rerender } = render(<RunLanes lanes={lanes('needs-person')} now={T0 + MINUTE} onAnswer={(part, answer) => onAnswer(part.id, answer)} />);
+
+        clockAt(1_000);
+        press(approve('g1'), 1);
+        rerender(<RunLanes lanes={lanes('running')} now={T0 + MINUTE} onAnswer={(part, answer) => onAnswer(part.id, answer)} />);
+        clockAt(1_100);
+        press(approve('g2'), 2);
+
+        expect(onAnswer.mock.calls).toEqual([['g1', 'approve']]);
+    });
+
+    it('takes no pointer click on an Approve that has just appeared, and a key press at once', () => {
+        const onAnswer = vi.fn();
+        const lanes = (status: RunStatus) => [lane('a', block('g', status, 0, undefined, { reason: 'Ship?' }))];
+
+        clockAt(0);
+
+        const { rerender } = render(<RunLanes lanes={lanes('running')} now={T0 + MINUTE} onAnswer={onAnswer} />);
+
+        clockAt(5_000);
+        rerender(<RunLanes lanes={lanes('needs-person')} now={T0 + MINUTE} onAnswer={onAnswer} />);
+        press(approve('g'), 1);
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        fireEvent.click(approve('g'), { detail: 0 });
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    /* sec M1: in a live window a decision drifts left as the window slides; a press just after it moved does not count. */
+    it('waits again when a decision drifts as a live window slides', () => {
+        const onAnswer = vi.fn();
+        let drift = 0;
+        const rect = HTMLElement.prototype.getBoundingClientRect;
+
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            return this.dataset.part === 'decision' ? DOMRect.fromRect({ x: 600 - drift, y: 100, width: 200, height: 30 }) : rect.call(this);
+        });
+
+        const lanes = [lane('a', block('r', 'running', 0), gate('g', 30))];
+
+        clockAt(0);
+
+        const { rerender } = render(<RunLanes lanes={lanes} now={T0 + MINUTE} windowMs={15 * MINUTE} onAnswer={onAnswer} />);
+
+        clockAt(2_000);
+        drift = 1.3;
+        rerender(<RunLanes lanes={lanes} now={T0 + MINUTE + SECOND} windowMs={15 * MINUTE} onAnswer={onAnswer} />);
+        clockAt(2_000 + SETTLE_MS - 100);
+        press(approve('g'), 1);
+
+        expect(onAnswer).not.toHaveBeenCalled();
+
+        clockAt(2_000 + SETTLE_MS + 100);
+        press(approve('g'), 1);
+
+        expect(onAnswer).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the host’s error on the gate it was for, and takes an answer again', async () => {
+        const onAnswer = vi.fn();
+        const lanes = [lane('a', gate('g', 0))];
+        const view = (answerError?: string) => (
+            <RunLanes lanes={lanes} now={T0 + MINUTE} onAnswer={(_part, answer) => onAnswer(answer)} answerError={answerError} />
+        );
+        const { rerender } = render(view());
+
+        await userEvent.click(approve('g'));
+        rerender(view('The gate was answered elsewhere.'));
+
+        expect(within(decisionOf('g').parentElement!).getByRole('alert')).toHaveTextContent('The answer was not taken');
+        expect(within(decisionOf('g').parentElement!).getByRole('alert')).toHaveTextContent('The gate was answered elsewhere.');
+        expect(approve('g')).not.toHaveAttribute('aria-disabled');
+
+        await userEvent.click(approve('g'));
+
+        expect(onAnswer.mock.calls).toEqual([['approve'], ['approve']]);
+    });
+
+    it('shows the host’s error over the lanes when nothing was sent', () => {
+        render(<RunLanes lanes={[lane('a', gate('g', 0))]} now={T0 + MINUTE} onAnswer={vi.fn()} answerError="The server is away." />);
+
+        const alert = screen.getByRole('alert');
+
+        expect(alert).toHaveTextContent('The server is away.');
+        expect(decisionOf('g').contains(alert)).toBe(false);
     });
 });

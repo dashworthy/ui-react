@@ -1,6 +1,8 @@
 import { ChevronLeftIcon } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties, KeyboardEvent } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react';
+import { useActionLatch } from '../../lib/runs/action-latch';
+import type { ActionLatch } from '../../lib/runs/action-latch';
 import { formatClockRange, formatClockTime, formatDuration, resolveTimeZone } from '../../lib/runs/format';
 import { HANDOFF_LIGHT_MS, useHandoffArrivals } from '../../lib/runs/handoffs';
 import { Isolated } from '../../lib/runs/isolated';
@@ -22,10 +24,13 @@ import { cutText, dataText, isolate, nodeName, plainText } from '../../lib/runs/
 import { spanMs, spanOf, toMs } from '../../lib/runs/time';
 import type { RunSpan } from '../../lib/runs/time';
 import type { RunAnswer, RunLane, RunMoment, RunNode, RunPart, RunStatus } from '../../lib/runs/types';
+import { SettleLayoutContext, useSettledClick } from '../../lib/runs/settled-click';
+import type { SettleLayout } from '../../lib/runs/settled-click';
 import { useNow } from '../../lib/runs/use-now';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
 import { Button } from '../button';
+import { NotTaken } from './run-tree-reason';
 import { useTreeItems } from './use-tree-items';
 
 export type RunLanesProps = {
@@ -71,9 +76,21 @@ export type RunLanesProps = {
     selectedId?: string | null;
     /**
      * Answers a block that needs a person. Approve and Reject show in its
-     * decision only when this is given.
+     * decision only when this is given. A gate takes one answer: a
+     * pointer's click counts once the buttons have stood half a second
+     * where they are, and after a press they say what is being sent and
+     * take no other until the app passes a new `answerError`, the gate moves
+     * on (its status changes, or it comes to another visit or attempt), or
+     * another run comes.
      */
     onAnswer?: (block: RunPart, answer: RunAnswer, lane: RunLane) => void;
+    /**
+     * Why the last answer sent was not taken: the host's message. It shows
+     * in an alert under the decision it was for, or over the lanes when
+     * nothing was sent in this run, and a value set or changed after a press
+     * lets that gate take an answer again.
+     */
+    answerError?: string | null;
     /** The lanes' accessible name; `Lanes` by default. */
     label?: string;
     /**
@@ -536,61 +553,170 @@ const Block = memo(function RunLanesBlock({
     );
 });
 
+/** The words on an answer's button, as it waits to be pressed and once it is being sent, as #26's dialog has them. */
+const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
+    approve: { text: 'Approve', sending: 'Approving' },
+    reject: { text: 'Reject', sending: 'Rejecting' },
+};
+
 /**
  * Under a block waiting on a person, what it asks, from where the block
  * starts as far as fits: with Approve and Reject when the app passes
  * `onAnswer`. Its text is for sighted people, its name and question each
- * isolated; the block says it in words.
+ * isolated; the block says it in words. A pointer's click on its buttons
+ * counts only once they have stood half a second where they are (see
+ * `useSettledClick`): after it appeared, after it moved in its lane's list
+ * (`place`), or after it drifted as a live window slid. A key press counts
+ * at once. While an answer sent waits (`sending`), both buttons say so and
+ * take no press. The host's message on it shows under it.
  */
 function Decision({
     placed,
+    place,
+    sending,
+    error,
     onAnswer,
-    onAnswered,
 }: {
     placed: Placed;
-    onAnswer?: RunLanesProps['onAnswer'];
-    onAnswered: (id: string) => void;
+    place: string;
+    sending: RunAnswer | null;
+    error: string | null;
+    onAnswer?: (entry: Entry, answer: RunAnswer) => void;
 }) {
-    const { entry, place } = placed;
-    const { block, lane } = entry;
-    const name = nodeName(block);
-    const reason = dataText(block.reason);
-    const answer = (choice: RunAnswer) => {
-        onAnswer!(block, choice, lane);
-        onAnswered(entry.key);
+    const { entry, place: spot } = placed;
+    const name = nodeName(entry.block);
+    const reason = dataText(entry.block.reason);
+    const box = useRef<HTMLDivElement>(null);
+    const settled = useSettledClick(place, box);
+    const press = (choice: RunAnswer) => (event: MouseEvent<HTMLButtonElement>) => {
+        if (sending === null && settled.counts(event)) {
+            onAnswer?.(entry, choice);
+        }
     };
 
     return (
-        <div
-            data-part="decision"
-            data-decision-for={entry.key}
-            className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-warning-foreground/70 bg-warning/10 px-2 py-1.5 text-xs dark:border-warning"
-            style={{ marginLeft: `max(0px, min(${place!.left}%, calc(100% - 22rem)))` }}
-        >
-            <p aria-hidden="true" className="min-w-0 flex-1">
-                <span className="font-medium">
-                    <Isolated>{name}</Isolated>
-                </span>{' '}
-                asks: {plainText(reason) ? <Isolated>{reason}</Isolated> : 'It does not say what it asks.'}
-            </p>
-            {onAnswer ? (
-                <span className="flex gap-1">
-                    <Button size="sm" className="h-7 px-2 text-xs" aria-label={`Approve ${plainText(name)}`} onClick={() => answer('approve')}>
-                        Approve
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        aria-label={`Reject ${plainText(name)}`}
-                        onClick={() => answer('reject')}
-                    >
-                        Reject
-                    </Button>
-                </span>
-            ) : null}
+        <div>
+            <div
+                ref={box}
+                data-part="decision"
+                data-decision-for={entry.key}
+                className="flex w-fit max-w-[22rem] flex-wrap items-center gap-2 rounded-md border border-warning-foreground/70 bg-warning/10 px-2 py-1.5 text-xs dark:border-warning"
+                style={{ marginLeft: `max(0px, min(${spot!.left}%, calc(100% - 22rem)))` }}
+            >
+                <p aria-hidden="true" className="min-w-0 flex-1">
+                    <span className="font-medium">
+                        <Isolated>{name}</Isolated>
+                    </span>{' '}
+                    asks: {plainText(reason) ? <Isolated>{reason}</Isolated> : 'It does not say what it asks.'}
+                </p>
+                {onAnswer ? (
+                    <span className="flex gap-1">
+                        {(['approve', 'reject'] as const).map((given) => {
+                            const words = ANSWER_BUTTONS[given];
+                            const sent = sending === given;
+
+                            return (
+                                <Button
+                                    key={given}
+                                    size="sm"
+                                    variant={given === 'approve' ? 'default' : 'outline'}
+                                    className="h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
+                                    aria-label={sent ? `${words.sending} ${plainText(name)}…` : `${words.text} ${plainText(name)}`}
+                                    aria-disabled={sending !== null || undefined}
+                                    onPointerDown={settled.onPointerDown}
+                                    onClick={press(given)}
+                                >
+                                    {sent ? `${words.sending}…` : words.text}
+                                </Button>
+                            );
+                        })}
+                    </span>
+                ) : null}
+            </div>
+            {error !== null ? <NotTaken title="The answer was not taken" text={error} /> : null}
         </div>
     );
+}
+
+/**
+ * A latch's target for an answer to a gate: its id, its attempt and visit,
+ * and its turn (see `useTurns`), so the same gate takes one, and one that
+ * moves on is another. It is JSON of text and numbers only, never of the
+ * host's objects, as #26's tree builds its own.
+ */
+function targetOf(entry: Entry, turn: number): string {
+    const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 1);
+
+    return JSON.stringify([entry.key, 'answer', count(entry.block.attempt), count(entry.block.visit), turn]);
+}
+
+/** The id of the block a target is for (see `targetOf`). */
+const targetKey = (target: string) => (JSON.parse(target) as [string])[0];
+
+type Turns = { runId: string | null; of: ReadonlyMap<string, { status: unknown; turn: number }> };
+
+/**
+ * How many times each block an answer was sent to has moved on (its status
+ * changed) since, by id, for the latch's targets, as #26's tree counts its
+ * nodes': a gate that comes back to waiting with no new attempt or visit
+ * takes an answer again. Only blocks answered are followed, and another
+ * run starts with none.
+ */
+function useTurns(byId: ReadonlyMap<string, Entry>, runId: string | null): { turnOf: (key: string) => number; note: (entry: Entry) => number } {
+    const [stored, setTurns] = useState<Turns>(() => ({ runId, of: new Map() }));
+    let turns = stored;
+
+    if (turns.runId !== runId) {
+        turns = { runId, of: new Map() };
+        setTurns(turns);
+    } else {
+        let of: Map<string, { status: unknown; turn: number }> | null = null;
+
+        for (const [key, was] of turns.of) {
+            const status = byId.get(key)?.block.status;
+
+            if (status !== was.status) {
+                of ??= new Map(turns.of);
+                of.set(key, { status, turn: was.turn + 1 });
+            }
+        }
+
+        if (of !== null) {
+            turns = { runId, of };
+            setTurns(turns);
+        }
+    }
+
+    /* What a press reads: the latest turns, as a second press may come before the next draw. */
+    const latest = useRef(turns);
+
+    useLayoutEffect(() => {
+        latest.current = turns;
+    });
+
+    const note = useCallback((entry: Entry) => {
+        const was = latest.current.of.get(entry.key);
+
+        if (was !== undefined) {
+            return was.turn;
+        }
+
+        const next = { ...latest.current, of: new Map(latest.current.of).set(entry.key, { status: entry.block.status, turn: 0 }) };
+
+        latest.current = next;
+        setTurns(next);
+
+        return 0;
+    }, []);
+    const of = turns.of;
+    const turnOf = useCallback((key: string) => of.get(key)?.turn ?? 0, [of]);
+
+    return { turnOf, note };
+}
+
+/** The host's message on the last answer sent, by the key of the block it went to. */
+function failureOf(latch: Pick<ActionLatch<unknown>, 'failure'>): { key: string; text: string } | null {
+    return latch.failure === null ? null : { key: targetKey(latch.failure.target), text: latch.failure.text };
 }
 
 /** What the lanes keep of the person's own doing, for one run: reset when another run comes (see `id`). */
@@ -631,6 +757,7 @@ export function RunLanes({
     onSelect,
     selectedId,
     onAnswer,
+    answerError,
     label = 'Lanes',
     timeZone,
     className,
@@ -822,6 +949,30 @@ export function RunLanes({
         }
     }, []);
     const setActiveId = useCallback((key: string) => setView((current) => ({ ...current, activeId: key })), []);
+
+    /*
+     | What was answered, held here by target (see `targetOf`), not in the
+     | decisions, so a decision drawn again still waits on what it sent,
+     | until the host passes a new error, the gate moves on, or another run
+     | comes.
+     */
+    const answers = useActionLatch<RunAnswer>(answerError, runId);
+    const { turnOf, note } = useTurns(byId, runId);
+    const latestAnswer = useRef(onAnswer);
+
+    latestAnswer.current = onAnswer;
+
+    const sendAnswer = answers.send;
+    const answer = useCallback(
+        (entry: Entry, given: RunAnswer) => {
+            if (sendAnswer(targetOf(entry, note(entry)), given, () => latestAnswer.current?.(entry.block, given, entry.lane))) {
+                setView((current) => ({ ...current, activeId: entry.key }));
+                focus(entry.key);
+            }
+        },
+        [sendAnswer, note, focus],
+    );
+    const answerFailure = failureOf(answers);
     const selectable = onSelect !== undefined || selectedId !== undefined;
     const selected = selectedId !== undefined ? selectedId : view.ownSelectedId;
     const firstDrawn = drawn.flat()[0]?.entry.key ?? null;
@@ -866,7 +1017,59 @@ export function RunLanes({
     });
 
     /* Each lane's track, measured, so a handoff's line meets its blocks. */
+    const frame = useRef<HTMLDivElement>(null);
     const scroller = useRef<HTMLDivElement>(null);
+
+    /*
+     | Where the decisions' guards measure from, and what tells them the
+     | layout may have moved: each commit here (a live window slides a
+     | decision with its block), a change of size, and a scroll along the
+     | lanes. They measure from the lanes' own box, so a decision that moves
+     | up into an answered one's place, or drifts, waits again, while a
+     | scroll of the page moves nothing.
+     */
+    const [layout] = useState(() => {
+        const checks = new Set<() => void>();
+        const value: SettleLayout = {
+            watch: (check) => {
+                checks.add(check);
+
+                return () => {
+                    checks.delete(check);
+                };
+            },
+            origin: () => frame.current,
+        };
+
+        return { value, run: () => checks.forEach((check) => check()) };
+    });
+
+    useLayoutEffect(() => layout.run());
+    useEffect(() => {
+        const along = scroller.current;
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
+        let pending = 0;
+        const onScroll = () => {
+            if (pending === 0) {
+                pending = requestAnimationFrame(() => {
+                    pending = 0;
+                    layout.run();
+                });
+            }
+        };
+
+        if (frame.current !== null) {
+            observer?.observe(frame.current);
+        }
+
+        along?.addEventListener('scroll', onScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            along?.removeEventListener('scroll', onScroll);
+            cancelAnimationFrame(pending);
+        };
+    }, [layout]);
     const body = useRef<HTMLDivElement>(null);
     const overlay = useRef<HTMLDivElement>(null);
     const tracks = useRef(new Map<string, HTMLElement>());
@@ -1042,9 +1245,20 @@ export function RunLanes({
         : undefined;
     const windowLength = timeWindow ? timeWindow.end - timeWindow.start : 1;
 
+    /* A message on nothing sent in this run, or on a gate whose decision is not drawn, has no decision to stand under. */
+    const decidedKeys = new Set(
+        drawn
+            .flat()
+            .filter((placed) => placed.entry.block.status === 'needs-person' && (plainText(placed.entry.block.reason) !== '' || onAnswer !== undefined))
+            .map((placed) => placed.entry.key),
+    );
+    const answerUnplaced = answerError && (answerFailure === null || !decidedKeys.has(answerFailure.key)) ? answerError : null;
+
     return (
-        <div data-slot="run-lanes" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
+        <SettleLayoutContext.Provider value={layout.value}>
+        <div ref={frame} data-slot="run-lanes" className={cn('@container flex min-w-0 flex-col gap-3', className)}>
             <Summary lanes={lanes} />
+            {answerUnplaced ? <NotTaken title="The answer was not taken" text={answerUnplaced} /> : null}
             <div ref={scroller} data-slot="run-lanes-scroller" className="overflow-x-auto pb-2">
                 <div className="min-w-[40rem] pr-6">
                     {timeWindow && axis ? <AxisRow timeWindow={timeWindow} axis={axis} timeZone={zone} /> : null}
@@ -1140,8 +1354,15 @@ export function RunLanes({
                                         </ol>
                                         {decisions.length > 0 ? (
                                             <div className="flex flex-col gap-1 pb-2">
-                                                {decisions.map((placed) => (
-                                                    <Decision key={placed.entry.key} placed={placed} onAnswer={onAnswer} onAnswered={moveTo} />
+                                                {decisions.map((placed, index) => (
+                                                    <Decision
+                                                        key={placed.entry.key}
+                                                        placed={placed}
+                                                        place={`${runId ?? ''}|${laneIndex}|${index}`}
+                                                        sending={answers.pending(targetOf(placed.entry, turnOf(placed.entry.key)))}
+                                                        error={answerFailure?.key === placed.entry.key ? answerFailure.text : null}
+                                                        onAnswer={onAnswer ? answer : undefined}
+                                                    />
                                                 ))}
                                             </div>
                                         ) : null}
@@ -1216,5 +1437,6 @@ export function RunLanes({
                 {told}
             </p>
         </div>
+        </SettleLayoutContext.Provider>
     );
 }
