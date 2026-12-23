@@ -56,3 +56,5 @@ export { DocsSidebar } from './components/docs/docs-sidebar';
 export type { DocsNavGroup, DocsNavItem, DocsPageIcon, DocsSidebarProps } from './components/docs/docs-sidebar';
 export { parseOpenGroups, sidebarKey, useOpenGroups } from './lib/docs/sidebar-state';
 export type { OpenGroups } from './lib/docs/sidebar-state';
+export { DocsSearch } from './components/docs/docs-search';
+export type { DocsSearchPage, DocsSearchProps } from './components/docs/docs-search';

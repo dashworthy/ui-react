@@ -9,6 +9,8 @@ import type {
     DocsNavItem,
     DocsPageIcon,
     DocsRouter,
+    DocsSearchPage,
+    DocsSearchProps,
     DocsSidebarProps,
     FieldTableNested,
     FieldTableProps,
@@ -63,4 +65,6 @@ export type DocsPublicTypes = [
     DocsNavItem,
     DocsPageIcon,
     OpenGroups,
+    DocsSearchProps,
+    DocsSearchPage,
 ];

@@ -51,6 +51,11 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the code and diff entries to their built files', () => {
+        expect(manifest.exports['./code']).toEqual({ types: './dist/code.d.ts', import: './dist/code.js' });
+        expect(manifest.exports['./diff']).toEqual({ types: './dist/diff.d.ts', import: './dist/diff.js' });
+    });
+
     it('maps the run-tree entry to its built files', () => {
         expect(manifest.exports['./run-tree']).toEqual({
             types: './dist/run-tree.d.ts',

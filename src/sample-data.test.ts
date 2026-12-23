@@ -185,6 +185,8 @@ const LABELS = [
     'Edge Start',
     // components/docs/steps.stories.tsx, once STOP_WORDS drops its leading "For": a product name
     'Claude Code',
+    // components/code/code-view.stories.tsx: Vitest's summary label, in the test run the PlainText story shows
+    'Test Files',
     // The run tree's labels, each the tree's own word and a sample stage's name, or a sample region and month
     'Fold Draft', // run-tree.test.tsx, run-tree-renders.test.tsx: a fold button's name
     'Unfold Draft', // run-tree.test.tsx: a fold button's name

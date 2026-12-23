@@ -49,6 +49,7 @@ describe('the docs entry', () => {
                 'parseOpenGroups',
                 'sidebarKey',
                 'useOpenGroups',
+                'DocsSearch',
             ].sort(),
         );
     });
