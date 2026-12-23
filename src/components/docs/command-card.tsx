@@ -1,5 +1,5 @@
-import { Fragment, useMemo } from 'react';
-import type { ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import {
     allOptions,
@@ -8,12 +8,14 @@ import {
     VALUE_CHECKS,
 } from '../../lib/docs/command-usage';
 import type { CommandUsage, ValueCheck } from '../../lib/docs/command-usage';
+import { FOCUS_RING_ON_DARK } from '../../lib/docs/focus-ring';
 import { useStored } from '../../lib/docs/stored';
 import { cn } from '../../lib/utils';
 import { CodeBlock, CopyButton } from './code-block';
 import {
     CommandBuilder,
     CommandPanel,
+    DESCRIPTION_CONTENT,
     OPTION_COLUMNS,
 } from './command-builder';
 import { isShell, ShellCode, shellCopyText } from './shell-code';
@@ -78,11 +80,20 @@ export function CommandCard({
         [valueChecks],
     );
     const building = parsed !== null && mode === 'build';
+    // The mode tabs are drawn again in the other mode's terminal: after a
+    // switch from this card, the pressed tab takes the focus back.
+    const refocus = useRef(false);
     const toggle = parsed && (
         <ModeTabs
             first={example ? 'Example' : 'Usage'}
             building={building}
-            onChange={(build) => setMode(build ? 'build' : null)}
+            refocus={refocus}
+            onChange={(build) => {
+                if (build !== building) {
+                    refocus.current = true;
+                    setMode(build ? 'build' : null);
+                }
+            }}
         />
     );
 
@@ -98,6 +109,8 @@ export function CommandCard({
             <div className="not-prose my-6 space-y-4">
                 {building ? (
                     <CommandBuilder
+                        // A new usage starts an empty form.
+                        key={usage}
                         usage={parsed}
                         options={options}
                         tabs={toggle}
@@ -144,12 +157,24 @@ export function CommandCard({
 function ModeTabs({
     first,
     building,
+    refocus,
     onChange,
 }: {
     first: string;
     building: boolean;
+    /** Set when a tab was pressed: the pressed tab takes the focus once drawn. */
+    refocus: RefObject<boolean>;
     onChange: (build: boolean) => void;
 }) {
+    const pressed = useRef<HTMLButtonElement>(null);
+
+    useEffect(() => {
+        if (refocus.current) {
+            refocus.current = false;
+            pressed.current?.focus();
+        }
+    }, [building, refocus]);
+
     return (
         <div
             role="group"
@@ -164,10 +189,14 @@ function ModeTabs({
             ).map(([build, label]) => (
                 <button
                     key={label}
+                    ref={building === build ? pressed : undefined}
                     type="button"
                     aria-pressed={building === build}
                     onClick={() => onChange(build)}
-                    className="h-7 rounded-[2px] px-2.5 font-mono text-[11px] text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:outline-none aria-pressed:bg-white/10 aria-pressed:text-white"
+                    className={cn(
+                        'h-7 rounded-[2px] px-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-400 transition-colors hover:text-slate-200 aria-pressed:bg-white/10 aria-pressed:text-white',
+                        FOCUS_RING_ON_DARK,
+                    )}
                 >
                     {label}
                 </button>
@@ -192,13 +221,14 @@ function CommandTerminal({
     joined: boolean;
 }) {
     const shell = isShell(lang, code);
+    const text = code.replace(/\r\n?/g, '\n');
 
     return (
         <TerminalWindow
             label={label}
             tabs={tabs}
             className={joined ? 'rounded-b-none' : undefined}
-            actions={<CopyButton code={shell ? shellCopyText(code) : code} />}
+            actions={<CopyButton code={shell ? shellCopyText(code) : text} />}
         >
             {shell ? (
                 <ShellCode
@@ -208,15 +238,14 @@ function CommandTerminal({
                 />
             ) : (
                 <pre className="overflow-x-auto px-4 py-4 font-mono text-[13px] leading-[1.75] text-slate-200 sm:px-5">
-                    <code>{code}</code>
+                    <code>{text}</code>
                 </pre>
             )}
         </TerminalWindow>
     );
 }
 
-const CELL =
-    '[&_code]:rounded-[2px] [&_code]:bg-[#f1f2f4] [&_code]:px-[2px] [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:text-docs-ink [&_a]:text-docs-accent';
+const CELL = DESCRIPTION_CONTENT;
 
 /** The card's flags as written, each one's code first. */
 function FlagList({ flags }: { flags: readonly CommandCardOption[] }) {
@@ -256,7 +285,7 @@ function OptionSyntax({ syntax }: { syntax: string }) {
                         {piece}
                     </span>
                 ) : (
-                    <span key={n} className="text-slate-400">
+                    <span key={n} className="text-slate-500">
                         {piece}
                     </span>
                 ),

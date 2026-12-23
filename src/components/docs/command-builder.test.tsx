@@ -4,6 +4,9 @@ import type { Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { below, LIGHT, textPairs, themeTokenClasses } from '../../lib/docs/colour-contrast';
+import type { Pair } from '../../lib/docs/colour-contrast';
+import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
 import { describeOption } from './command-builder';
 import { CommandCard, COMMAND_MODE_KEY } from './command-card';
@@ -93,15 +96,33 @@ function type(input: HTMLInputElement, text: string) {
     });
 }
 
+/** A field by its name; jsdom's selectors misread a name such as `<run> 2`. */
 const field = (label: string) =>
-    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    [...host.querySelectorAll('input')].find((input) => input.getAttribute('aria-label') === label)!;
+
+/** The texts an element is described by, in order. */
+const describedBy = (element: Element) =>
+    (element.getAttribute('aria-describedby') ?? '')
+        .split(/\s+/)
+        .filter((id) => id !== '')
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ');
+
+/** Made up: one command, two usage lines with different arguments. */
+const STATUS = 'loom status <run> [--json]\nloom status --all [--json]';
 
 describe('CommandCard', () => {
     it('renders the usage on the server, with the toggle on Usage', () => {
         const html = renderToString(card());
+        const server = document.createElement('div');
 
-        expect(html).toContain('Build it');
-        expect(html).toContain('aria-pressed="true"');
+        server.innerHTML = html;
+
+        const tab = (name: string) =>
+            [...server.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
+
+        expect(tab('Usage')).toHaveAttribute('aria-pressed', 'true');
+        expect(tab('Build it')).toHaveAttribute('aria-pressed', 'false');
         expect(html).not.toContain('The command');
     });
 
@@ -126,7 +147,7 @@ describe('CommandCard', () => {
 
         type(field('--title'), 'Add a --version flag');
 
-        expect(output()).toBe('loom start --title "Add a --version flag"');
+        expect(output()).toBe("loom start --title 'Add a --version flag'");
         expect(host.textContent).not.toContain('Give --title a value.');
         expect(host.textContent).toContain('Ready to run.');
         expect(copy()?.disabled).toBe(false);
@@ -205,12 +226,12 @@ describe('CommandCard', () => {
         act(() => button('Build it')!.click());
         type(field('--input'), 'Fix the login');
 
-        expect(field('--input-file').disabled).toBe(true);
+        expect(field('--input-file')).toHaveAttribute('aria-disabled', 'true');
         expect(host.textContent).toContain('Not with --input');
 
         type(field('--input'), '');
 
-        expect(field('--input-file').disabled).toBe(false);
+        expect(field('--input-file')).not.toHaveAttribute('aria-disabled');
         expect(host.textContent).not.toContain('Not with --input');
     });
 
@@ -257,8 +278,12 @@ describe('CommandCard', () => {
 
         expect(output()).toBe('loom example --runs --details');
         expect(field('--runs').checked).toBe(true);
-        expect(field('--runs').disabled).toBe(true);
-        expect(host.textContent).toContain('Needed by --details');
+        expect(field('--runs')).toHaveAttribute('aria-disabled', 'true');
+        expect(describedBy(field('--runs'))).toContain('Needed by --details');
+
+        act(() => field('--runs').click());
+
+        expect(field('--runs').checked).toBe(true);
     });
 
     it('shows a run and the options under Usage, not the syntax line', () => {
@@ -382,5 +407,232 @@ describe('CommandCard with React content', () => {
 
         expect(after()).toContain('Ready to run.');
         expect(after({ run })).toContain('<run>: Give a run id, such as r-0001.');
+    });
+});
+
+describe('CommandCard modes', () => {
+    it('keeps the focus on the pressed tab when the mode changes', () => {
+        act(() => root.render(card()));
+        act(() => button('Build it')!.focus());
+        act(() => button('Build it')!.click());
+
+        expect(button('Build it')).toHaveAttribute('aria-pressed', 'true');
+        expect(document.activeElement).toBe(button('Build it'));
+
+        act(() => button('Usage')!.focus());
+        act(() => button('Usage')!.click());
+
+        expect(document.activeElement).toBe(button('Usage'));
+    });
+
+    it('starts an empty form when the usage changes', () => {
+        act(() => root.render(card('loom next <run> [--json]')));
+        act(() => button('Build it')!.click());
+        act(() => field('--json').click());
+
+        expect(output()).toBe('loom next <run> --json');
+
+        act(() => root.render(card('loom status [--json] [--all]')));
+
+        expect(output()).toBe('loom status');
+    });
+});
+
+describe('CommandBuilder with several usage lines', () => {
+    it('turns <run> off once --all is ticked, says why, and is ready to run', () => {
+        act(() => root.render(card(STATUS)));
+        act(() => button('Build it')!.click());
+        act(() => field('--all').click());
+
+        expect(output()).toBe('loom status --all');
+        expect(copy()?.disabled).toBe(false);
+        expect(field('<run>')).toHaveAttribute('aria-disabled', 'true');
+        expect(describedBy(field('<run>'))).toContain('Not with --all');
+    });
+
+    it('turns --all off once a run is typed, so the run is never dropped', () => {
+        act(() => root.render(card(STATUS)));
+        act(() => button('Build it')!.click());
+        type(field('<run>'), 'r-1');
+        act(() => field('--all').click());
+
+        expect(output()).toBe('loom status r-1');
+        expect(field('--all').checked).toBe(false);
+        expect(field('--all')).toHaveAttribute('aria-disabled', 'true');
+        expect(describedBy(field('--all'))).toContain('Not with <run>');
+    });
+});
+
+describe('CommandBuilder fields', () => {
+    it('keeps a field that is off in the tab order, says why, and takes no change', () => {
+        act(() => root.render(card()));
+        act(() => button('Build it')!.click());
+        type(field('--input'), 'Fix the login');
+
+        const off = field('--input-file');
+
+        expect(off.disabled).toBe(false);
+        expect(off).toHaveAttribute('aria-disabled', 'true');
+        expect(describedBy(off)).toContain('Not with --input');
+
+        type(off, 'notes.md');
+
+        expect(field('--input-file').value).toBe('');
+        expect(output()).toBe("loom start --title <title> --input 'Fix the login'");
+    });
+
+    it("ties a value's problem to its field", () => {
+        act(() => root.render(<CommandCard usage="loom next <run> [--json]" options={[]} valueChecks={{ run }} />));
+        act(() => button('Build it')!.click());
+        type(field('<run>'), '12');
+
+        expect(field('<run>')).toHaveAttribute('aria-invalid', 'true');
+        expect(describedBy(field('<run>'))).toContain('Give a run id, such as r-0001');
+    });
+
+    it('says a run cannot start with -, which the command would read as an option', () => {
+        act(() => root.render(<CommandCard usage="loom next <run> [--json]" options={[]} />));
+        act(() => button('Build it')!.click());
+        type(field('<run>'), '--help');
+
+        expect(host.textContent).toContain('<run>: Give a value that does not start with -.');
+        expect(field('<run>')).toHaveAttribute('aria-invalid', 'true');
+        expect(copy()?.disabled).toBe(true);
+    });
+
+    it('gives an argument that can repeat a field for each value', () => {
+        act(() => root.render(card('loom wait <run>... [--json]')));
+        act(() => button('Build it')!.click());
+        type(field('<run>'), 'r-1');
+        act(() => button('Another <run>')!.click());
+        type(field('<run> 2'), 'r-2');
+
+        expect(output()).toBe('loom wait r-1 r-2');
+    });
+
+    it('says in words that a value can be left out, not only in its placeholder', () => {
+        act(() => root.render(card()));
+        act(() => button('Build it')!.click());
+
+        const branch = field('--worktree <branch>');
+
+        expect(branch.placeholder).toBe('<branch>');
+        expect(describedBy(branch)).toContain('optional');
+    });
+});
+
+describe('CommandCard colours and focus', () => {
+    /** The text on the light panel under the terminal, each on white and on the docs surface of a field that is off. */
+    const panelPairs = (): Pair[] =>
+        textPairs(host, ['white', 'docs-surface'], {
+            skip: (element) => element.getAttribute('role') === 'group',
+        });
+
+    it('keeps the options list and the form at 4.5:1, placeholders too', () => {
+        act(() => root.render(card(USAGE, EXAMPLE)));
+
+        const list = panelPairs();
+
+        act(() => button('Build it')!.click());
+        type(field('--input'), 'Fix the login');
+
+        const form = panelPairs();
+
+        expect(list.length).toBeGreaterThan(10);
+        expect(form.some((pair) => pair.name.includes('(placeholder)'))).toBe(true);
+        expect(below(4.5, [...list, ...form])).toEqual([]);
+    });
+
+    it('rings every control with the one solid accent ring, on white where the terminal is dark', () => {
+        act(() => root.render(card()));
+        act(() => button('Build it')!.click());
+        act(() => button('Another --after')!.click());
+
+        const controls = [...host.querySelectorAll<HTMLElement>('input, select, button')];
+
+        expect(controls.length).toBeGreaterThan(10);
+
+        for (const control of controls) {
+            const classes = control.className.split(/\s+/);
+            const dark = control.closest('[role="group"][aria-label="The command"]') !== null;
+
+            expect(classes, control.getAttribute('aria-label') ?? control.textContent ?? '').toEqual(
+                expect.arrayContaining([
+                    'focus-visible:outline-2',
+                    'focus-visible:outline-solid',
+                    'focus-visible:outline-docs-accent',
+                    ...(dark
+                        ? ['focus-visible:bg-white!', 'focus-visible:text-docs-ink!', 'focus-visible:-outline-offset-2']
+                        : ['focus-visible:outline-offset-2']),
+                ]),
+            );
+            expect(classes.filter((name) => /ring|outline-none/.test(name))).toEqual([]);
+        }
+    });
+
+    it('underlines the links in descriptions at all times', () => {
+        const linked: CommandCardOption[] = [
+            {
+                syntax: '--json',
+                description: (
+                    <>
+                        Shows the same as <a href="/docs/json">JSON</a>.
+                    </>
+                ),
+            },
+        ];
+        /** Whether the link sits in an element that underlines its links, not only on hover. */
+        const underlined = () => {
+            for (let element = host.querySelector('a')?.parentElement; element; element = element.parentElement) {
+                if ((element.getAttribute('class') ?? '').split(/\s+/).includes('[&_a]:underline')) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        act(() => root.render(<CommandCard usage="loom status [--json]" options={linked} />));
+
+        expect(underlined()).toBe(true);
+
+        act(() => button('Build it')!.click());
+
+        expect(underlined()).toBe(true);
+    });
+
+    it('draws in the docs colours, not the app theme', () => {
+        act(() => root.render(card(USAGE, EXAMPLE)));
+
+        const list = themeTokenClasses(host);
+
+        act(() => button('Build it')!.click());
+
+        expect([...list, ...themeTokenClasses(host)]).toEqual([]);
+        expect(below(3, LIGHT.map((on) => ({ name: 'ring', colour: 'var(--docs-accent)', on })))).toEqual([]);
+    });
+});
+
+describe('CommandCard examples and the server', () => {
+    it('shows an example written on Windows with plain line ends', () => {
+        act(() => root.render(card(USAGE, 'r-0001 waits at build\r\nr-0002 waits at plan')));
+
+        expect(host.querySelector('pre')?.textContent).toBe('r-0001 waits at build\nr-0002 waits at plan');
+    });
+
+    it('renders on the server and hydrates without a mismatch, in either mode', async () => {
+        const usage = await serverThenHydrate(card(USAGE, EXAMPLE));
+
+        expect(usage.problems).toEqual([]);
+        usage.unmount();
+
+        window.localStorage.setItem(COMMAND_MODE_KEY, 'build');
+        resetStored();
+
+        const build = await serverThenHydrate(card(USAGE, EXAMPLE));
+
+        expect(build.problems).toEqual([]);
+        expect(build.container).toHaveTextContent('loom start --title <title>');
+        build.unmount();
     });
 });

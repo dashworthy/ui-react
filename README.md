@@ -411,6 +411,13 @@ which side is which. A side without a title shows the word.
 mode is kept under `docs-command-mode`. The builder checks `<url>` and `<n>` values. Add checks for
 your own placeholders with `valueChecks`, such as `{ run: { test: /^r-\d+$/, want: 'a run id' } }`.
 
+A usage of several lines, one for each form of the command, builds from the line that fits what
+the reader gave: with `loom status <run> [--json]` and `loom status --all [--json]`, ticking `--all`
+turns `<run>` off, and typing a run turns `--all` off. A field that is off stays in the tab order
+and says why. The builder puts a value in single quotes unless it is a plain word, so a shell
+expands nothing in it, `!` included, and says when an argument's value starts with `-`, which the
+command would read as an option.
+
 ## Develop
 
 ```bash
