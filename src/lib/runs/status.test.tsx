@@ -139,3 +139,44 @@ describe('RunStatusBadge', () => {
         expect(container.querySelector('[data-slot="badge"]')).toHaveClass('ml-2', 'bg-success');
     });
 });
+
+/*
+ | A status comes from a host's data, and a host may send one this library
+ | does not know yet (`paused`), or a key of a plain object. Each draws a
+ | neutral icon and its own name, cut at 40 characters, and ranks below
+ | every status the library knows.
+ */
+describe('a status the library does not know', () => {
+    const unknown = ['paused', '__proto__', 'constructor', 'hasOwnProperty', 'valueOf', 'toString'] as unknown as RunStatus[];
+
+    it.each(unknown)('draws %s with a neutral icon and its own name', (status) => {
+        render(<RunStatusBadge status={status} />);
+
+        const badge = screen.getByText(status).closest('[data-slot="badge"]')!;
+
+        expect(badge).toHaveAttribute('data-status', status);
+        expect(badge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+        expect(statusLabel(status)).toBe(status);
+        expect(statusBadgeVariant(status)).toBe('outline');
+        expect(statusAccentClass(status)).toBe('border-l-border');
+        expect(typeof statusIcon(status)).toBe('object');
+        expect(isLive(status)).toBe(false);
+        expect(isEnded(status)).toBe(false);
+    });
+
+    it('cuts a long name at 40 characters', () => {
+        const status = 'a-status-from-a-server-newer-than-this-library' as RunStatus;
+
+        expect(statusLabel(status)).toBe('a-status-from-a-server-newer-than-this-…');
+        expect(statusLabel(status)).toHaveLength(40);
+    });
+
+    it('ranks below every status it knows', () => {
+        for (const status of unknown) {
+            expect(mostUrgent([status, 'done'])).toBe('done');
+            expect(mostUrgent(['not-started', status])).toBe('not-started');
+        }
+
+        expect(mostUrgent(unknown)).toBe('paused');
+    });
+});

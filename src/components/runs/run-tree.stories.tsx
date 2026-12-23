@@ -41,9 +41,9 @@ export const Cancelled: Story = { args: { run: cancelledRun(now) } };
 export const NotStarted: Story = { args: { run: notStartedRun() } };
 
 /**
- * Parts that carry cost, tokens, context and tools, and an app that answers
- * and steers, so Approve, Reject, Stop and Retry show. Mill passes none of
- * these.
+ * Parts that carry cost, tokens, context and tools, and a host that answers
+ * and steers, so Approve, Reject, Stop and Retry show. A host that passes
+ * none of these shows none of them.
  */
 export const WithUsageAndSteering: Story = {
     args: { run: researchRun(now), onAnswer: fn(), onSteer: fn() },
@@ -102,12 +102,16 @@ export const ReasonOfAFailure: Story = {
     },
 };
 
-/** Down, Right and Left walk the tree from the root, as the tree pattern has it. */
+/**
+ * Tab lands on the root, and Down, Right and Left walk the tree from it, as
+ * the tree pattern has it.
+ */
 export const KeyboardWalk: Story = {
     play: async ({ canvasElement }) => {
         const canvas = within(canvasElement);
 
-        canvas.getByRole('treeitem', { name: 'Release notes for 4.2, Needs you' }).focus();
+        await userEvent.tab();
+        await expect(canvas.getByRole('treeitem', { name: 'Release notes for 4.2, Needs you' })).toHaveFocus();
         await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowRight}');
 
         await expect(canvas.getByRole('treeitem', { name: 'Outline, Done' })).toHaveFocus();

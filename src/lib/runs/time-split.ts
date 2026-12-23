@@ -11,12 +11,14 @@ export const TIME_SLICE_KINDS: readonly TimeSliceKind[] = ['needs-person', 'wait
 /**
  * A slice's time as of `now`: its `ms`, grown by the time since the moment it
  * has been growing since. It never shrinks, as a viewer's clock may lag the
- * server's, and a moment that cannot be read grows it by nothing.
+ * server's, and a moment that cannot be read grows it by nothing. With no
+ * now (null on a server and while hydrating, see `useNow`), it grows by
+ * nothing either: its time is the `ms` counted so far.
  */
-export function sliceMs(slice: TimeSlice, now: number): number {
+export function sliceMs(slice: TimeSlice, now: number | null): number {
     const since = toMs(slice.growingSince);
 
-    return since === null ? slice.ms : slice.ms + Math.max(now - since, 0);
+    return since === null || now === null ? slice.ms : slice.ms + Math.max(now - since, 0);
 }
 
 /**

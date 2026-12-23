@@ -33,6 +33,16 @@ describe('sliceMs', () => {
         expect(sliceMs({ id: 'a', name: 'Working', ms: 5_000, growingSince: T0 }, T0 - 1_000)).toBe(5_000);
         expect(sliceMs({ id: 'a', name: 'Working', ms: 5_000, growingSince: 'soon' }, T0)).toBe(5_000);
     });
+
+    /* useNow gives no now on a server and while hydrating: a growing slice is then its counted time, not grown from nothing. */
+    it('grows a slice by nothing while there is no now', () => {
+        expect(sliceMs({ id: 'a', name: 'Needs you', ms: 5_000, growingSince: T0 - 60_000 }, null)).toBe(5_000);
+    });
+
+    /* A date with no time of day is no moment, as #26 reads moments: the slice is not growing. */
+    it('grows a slice by nothing from a date with no time of day', () => {
+        expect(sliceMs({ id: 'a', name: 'Needs you', ms: 5_000, growingSince: '2026-12-22' }, T0)).toBe(5_000);
+    });
 });
 
 describe('apportion', () => {

@@ -304,7 +304,8 @@ export function notStartedRun(): RunNode {
 
 /**
  * A run whose parts carry cost, tokens, context and tools, as a run of
- * model-backed workers can (Loom's events carry none of these).
+ * model-backed workers can (a host whose events carry none of these passes
+ * none).
  */
 export function researchRun(now: number): RunNode {
     const start = now - 200 * SECOND;
