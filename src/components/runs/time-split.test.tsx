@@ -18,10 +18,10 @@ const rows = () =>
             row.querySelector('[data-part="share"]')!.textContent,
         ]);
 
-/** The strip's ticks, as the slice id each is coloured for (`''` for an empty tick). */
+/** The strip's ticks, as the slice id each is coloured for (`more` for the parts summed together, `''` for an empty tick). */
 const ticks = (container: HTMLElement) =>
     [...container.querySelectorAll<HTMLElement>('[data-slot="time-split-strip"] [data-part="tick"]')].map(
-        (tick) => tick.dataset.slice ?? '',
+        (tick) => tick.dataset.slice ?? (tick.dataset.more === 'true' ? 'more' : ''),
     );
 
 const counts = (values: readonly string[]) =>
@@ -76,10 +76,37 @@ describe('TimeSplit', () => {
         expect(shares.reduce((sum, share) => sum + share, 0)).toBe(100);
     });
 
-    it('gives a part with any time at least 1%, so no time spent reads as none', () => {
-        render(<TimeSplit slices={[slice('Working', 994 * MINUTE), slice('a', 3 * MINUTE), slice('b', 3 * MINUTE)]} />);
+    /*
+     | No minimum share: a part under 0.5% reads `<1%` and draws no tick, but
+     | keeps its row, and no point is taken from the largest part for it.
+     */
+    it('writes <1% for a part under 0.5%, draws it no tick, and keeps its row', () => {
+        const { container } = render(
+            <TimeSplit slices={[slice('Working', 994 * MINUTE), slice('a', 3 * MINUTE), slice('b', 3 * MINUTE)]} />,
+        );
 
-        expect(rows().map(([, , share]) => share)).toEqual(['98%', '1%', '1%']);
+        expect(rows().map(([name, , share]) => [name, share])).toEqual([
+            ['Working', '99%'],
+            ['a', '<1%'],
+            ['b', '<1%'],
+        ]);
+        expect(counts(ticks(container))).toEqual({ Working: 60 });
+    });
+
+    /* The review's case: a 2 h gate and 24 stage visits of 33 s. The gate is 90.09% of the time, 54.05 of 60 ticks. */
+    it('shows a long gate beside many short parts at its share, in the legend and in the strip', () => {
+        const { container } = render(
+            <TimeSplit
+                slices={[
+                    slice('Sign-off', 120 * MINUTE, { kind: 'needs-person' }),
+                    ...Array.from({ length: 24 }, (_, index) => slice(`stage-${index}`, 33_000)),
+                ]}
+            />,
+        );
+
+        expect(rows()[0]).toEqual(['Sign-off', '2h 00m', '90%']);
+        expect(rows().slice(1).every(([, , share]) => share === '<1%')).toBe(true);
+        expect(counts(ticks(container))['Sign-off']).toBe(54);
     });
 
     /*
@@ -127,6 +154,32 @@ describe('TimeSplit', () => {
         expect(strip).toEqual([...Array<string>(15).fill('gate'), ...Array<string>(45).fill('work')]);
     });
 
+    /* A host's number, perhaps from a setting: 2³² would throw, and a million would draw a million spans. */
+    it('draws at most 100 ticks', () => {
+        const slices = [slice('a', MINUTE)];
+        const { container, rerender } = render(<TimeSplit slices={slices} ticks={2 ** 32} />);
+
+        expect(ticks(container)).toHaveLength(100);
+
+        rerender(<TimeSplit slices={slices} ticks={1_000_000} />);
+        expect(ticks(container)).toHaveLength(100);
+
+        rerender(<TimeSplit slices={slices} ticks={100} />);
+        expect(ticks(container)).toHaveLength(100);
+    });
+
+    /* 100 ticks of 2 px with 1 px gaps take 299 px, so they fit a 320 px screen. */
+    it('lets its ticks shrink to 2 px, with 1 px between them', () => {
+        const { container } = render(<TimeSplit slices={[slice('a', MINUTE)]} ticks={100} />);
+
+        expect(container.querySelector('[data-slot="time-split-strip"]')).toHaveClass('gap-px');
+        expect(
+            [...container.querySelectorAll('[data-part="tick"]')].every(
+                (tick) => tick.classList.contains('min-w-[2px]') && tick.classList.contains('flex-1'),
+            ),
+        ).toBe(true);
+    });
+
     it('draws as many ticks as the app asks for, and 60 for a number it cannot use', () => {
         const slices = [slice('a', MINUTE), slice('b', 2 * MINUTE)];
         const { container, rerender } = render(<TimeSplit slices={slices} ticks={30} />);
@@ -151,10 +204,12 @@ describe('TimeSplit', () => {
 
     /*
      | A kind colours its part as the run views colour the status it stands
-     | for: a person's turn in the warning colour, a wait in the muted one,
-     | work in the info colour; commands take a chart colour of their own.
+     | for: a person's turn in amber, a wait in the muted colour, work in
+     | the info colour; commands take a chart colour of their own. Parts
+     | with no kind share one neutral colour, never a kind's: the legend's
+     | order and the pointer tell them apart.
      */
-    it('colours a part by its kind, and parts with no kind with the chart colours in order', () => {
+    it('colours a part by its kind, and every part with no kind in one neutral colour that is no kind’s', () => {
         const { container } = render(
             <TimeSplit
                 slices={[
@@ -171,26 +226,20 @@ describe('TimeSplit', () => {
             [...swatch.classList].find((name) => name.startsWith('bg-')),
         );
 
-        expect(swatches).toEqual([
-            'bg-warning',
-            'bg-muted-foreground',
-            'bg-chart-4',
-            'bg-info',
-            'bg-chart-1',
-            'bg-chart-2',
-            'bg-chart-3',
-            'bg-chart-4',
-            'bg-chart-5',
-            'bg-chart-1/60',
-        ]);
+        const kinds = swatches.slice(0, 4);
+        const kindless = swatches.slice(4);
+
+        expect(new Set(kinds).size).toBe(4);
+        expect(new Set(kindless).size).toBe(1);
+        expect(kinds).not.toContain(kindless[0]);
 
         const gateTick = container.querySelector<HTMLElement>('[data-part="tick"][data-slice="Needs you"]')!;
 
-        expect(gateTick).toHaveClass('bg-warning');
+        expect(gateTick).toHaveClass(kinds[0]!);
     });
 
     /* A newer server may send a kind this library does not know, or a host a key of a plain object: drawn as no kind, not dropped. */
-    it('draws a part of a kind it does not know as one with no kind, in the chart colours', () => {
+    it('draws a part of a kind it does not know as one with no kind, in the neutral colour', () => {
         const { container } = render(
             <TimeSplit
                 slices={[
@@ -206,11 +255,12 @@ describe('TimeSplit', () => {
             ['Idle', '1m 00s', '33%'],
             ['Proto', '1m 00s', '33%'],
         ]);
-        expect(
-            [...container.querySelectorAll<HTMLElement>('[data-part="swatch"]')].map((swatch) =>
-                [...swatch.classList].find((name) => name.startsWith('bg-')),
-            ),
-        ).toEqual(['bg-info', 'bg-chart-1', 'bg-chart-2']);
+        const swatches = [...container.querySelectorAll<HTMLElement>('[data-part="swatch"]')].map((swatch) =>
+            [...swatch.classList].find((name) => name.startsWith('bg-')),
+        );
+
+        expect(swatches[1]).toBe(swatches[2]);
+        expect(swatches[1]).not.toBe(swatches[0]);
         expect(screen.getByText('3m 00s')).toHaveAttribute('data-part', 'total');
     });
 
@@ -387,6 +437,55 @@ describe('TimeSplit', () => {
         expect(screen.getByText('b', { selector: '[data-part="name"] *' }).closest('li')).not.toHaveAttribute(
             'data-active',
         );
+    });
+
+    /*
+     | A run of very many parts lists its 50 largest, in the split's order,
+     | and sums the rest into one row and one group of ticks, so a tick
+     | redraws at most 51 rows.
+     */
+    it('lists the 50 largest parts and sums the rest into one row', () => {
+        const many = Array.from({ length: 100_000 }, (_, index) => slice(`s${index}`, (index + 1) * 1_000));
+        const { container } = render(<TimeSplit slices={many} />);
+        const listed = rows();
+
+        expect(listed).toHaveLength(51);
+        expect(listed[0]![0]).toBe('s99950');
+        expect(listed[49]![0]).toBe('s99999');
+        expect(listed[50]![0]).toBe('99,950 more parts');
+        expect(container.querySelectorAll('[data-part="tick"]').length).toBe(60);
+        expect(counts(ticks(container))['more']).toBeGreaterThan(50);
+    });
+
+    /* One part over the 50 is listed by name, as summing it would take a row too. */
+    it('lists 51 parts by name, and sums from 52', () => {
+        const many = (count: number) => Array.from({ length: count }, (_, index) => slice(`s${index}`, (index + 1) * 1_000));
+        const { rerender } = render(<TimeSplit slices={many(51)} />);
+
+        expect(rows()).toHaveLength(51);
+        expect(rows().at(-1)![0]).toBe('s50');
+
+        rerender(<TimeSplit slices={many(52)} />);
+        expect(rows()).toHaveLength(51);
+        expect(rows().at(-1)![0]).toBe('2 more parts');
+    });
+
+    /* Ids are meant to be unique: as the run tree keeps a node's first id, the split keeps a slice's. */
+    it('keeps the first slice of an id, with no duplicate keys, and lights one row', () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const { container } = render(
+            <TimeSplit slices={[slice('a', MINUTE, { name: 'One' }), slice('a', MINUTE, { name: 'Two' }), slice('b', MINUTE, { name: 'Three' })]} />,
+        );
+
+        try {
+            expect(rows().map(([name]) => name)).toEqual(['One', 'Three']);
+            expect(error).not.toHaveBeenCalled();
+
+            fireEvent.pointerEnter(screen.getByText('One', { selector: '[data-part="name"] *' }).closest('li')!);
+            expect(container.querySelectorAll('li[data-active="true"]')).toHaveLength(1);
+        } finally {
+            error.mockRestore();
+        }
     });
 
     it('takes the app’s class names', () => {
