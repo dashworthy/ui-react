@@ -5,10 +5,9 @@ import { Isolated } from '../../lib/runs/isolated';
 import { changedSteps, describeChanges, drawnCounts, indexTimeline, listKey, passedSteps, STEP_BUDGET } from '../../lib/runs/run-timeline';
 import type { StepState, TimelineEntry, TimelineIndex } from '../../lib/runs/run-timeline';
 import { useActionLatch } from '../../lib/runs/action-latch';
-import { SettleLayoutContext } from '../../lib/runs/settled-click';
-import type { SettleLayout } from '../../lib/runs/settled-click';
-import { isEnded, RunStatusBadge, statusLabel } from '../../lib/runs/status';
-import { plainText } from '../../lib/runs/text';
+import { SettleLayoutContext, useSettleLayout } from '../../lib/runs/settled-click';
+import { isEnded, isLive, RunStatusBadge, statusLabel } from '../../lib/runs/status';
+import { dataText, plainText } from '../../lib/runs/text';
 import { toMs } from '../../lib/runs/time';
 import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
 import type { RunAnswer, RunMoment, RunStatus, RunSteer, RunTimelineStep } from '../../lib/runs/types';
@@ -31,7 +30,7 @@ import {
     TimelineContext,
 } from './run-timeline-step';
 import type { OpenKind, OpenSets, TimelineClock, TimelineContextValue } from './run-timeline-step';
-import { NotTaken } from './run-tree-reason';
+import { BUTTON_FOCUS, NotTaken } from './run-tree-reason';
 
 export type RunTimelineProps = {
     /**
@@ -67,30 +66,35 @@ export type RunTimelineProps = {
     /**
      * Answers a gate that waits. Approve and Reject show on it only when this
      * is given. A gate takes one answer: after a press its buttons say what is
-     * being sent, and take no other until the app passes a new `answerError`,
-     * or the gate moves on to another visit or attempt, or its step's status
-     * changes (it went on, and may come back to wait), or another run comes.
-     * A new run object for the same gate does not count, nor does a change to
+     * being sent, and take no other until the host says it was not taken
+     * (`answerError`), or the gate moves on to another visit or attempt, or
+     * another run comes. A new run object for the same gate does not count,
+     * nor does its step going on and coming back to wait, a change to
      * `error`, to the step's reason or to the question.
      */
     onAnswer?: (step: RunTimelineStep, answer: RunAnswer) => void;
     /**
-     * Why the last answer sent was not taken: the host's message. It shows in
-     * an alert of its own beside the gate whose answer it was, and a value
-     * set or changed after a press lets that gate take an answer again.
+     * Why the last answer sent was not taken: the host's message. Pass null as
+     * you send, and the message when the send fails, so the same message
+     * again counts. It is for the gate answered last: it shows in an alert of
+     * its own beside that gate's step (over the timeline when the step is not
+     * drawn), and lets that gate take an answer again. A value that is not
+     * text, such as an `Error`, is no message.
      */
     answerError?: string | null;
     /**
      * Steers a step: Stop on a live step, Retry on a failed or stopped one.
      * The buttons show only when this is given. After a press, Retry says
-     * "Retrying…" and takes no other until the step's status or attempt
-     * changes, or the app passes a new `steerError`.
+     * "Retrying…" and takes no other until the host says it was not taken, or
+     * the step moves on (from failed or stopped to live and back, or another
+     * attempt or visit); Stop says "Stopping…" for 3 s.
      */
     onSteer?: (step: RunTimelineStep, steer: RunSteer) => void;
     /**
-     * Why the last Stop or Retry was not taken: the host's message. It shows
-     * in an alert of its own beside the step it was for, and a value set or
-     * changed after a press lets Retry take a press again.
+     * Why the last Stop or Retry was not taken: the host's message, null as
+     * you send and the message when the send fails, as `answerError`. It is
+     * for the step steered last: it shows beside that step, and lets its
+     * Retry take a press again.
      */
     steerError?: string | null;
     /**
@@ -192,13 +196,14 @@ type TimelineView = {
     /** How many more of a list the reader asked to draw, past the budget, by `listKey`. */
     more: ReadonlyMap<string, number>;
     /**
-     * How many times each step a gate's answer was sent to has moved on (its
-     * status changed) since, by key, with its status as last seen: a gate's
-     * identity holds it, so a step that comes back to wait where it was,
-     * with no new attempt or visit, takes an answer again, as the run
-     * tree's latches do. Only the steps answered are followed.
+     * How many times each step a retry was sent to has moved on since, by
+     * key, with the steering button it last showed (see `steerGroup`), as
+     * the run tree's turns: a step that goes from Retry to Stop and back
+     * (failed, retried, failed again) with no new attempt or visit takes a
+     * Retry again, while one that turns from failed to stopped has not
+     * moved on. Only the steps retried are followed.
      */
-    turns: ReadonlyMap<string, { status: unknown; turn: number }>;
+    turns: ReadonlyMap<string, { group: SteerGroup; turn: number }>;
     /** What a screen reader was told of the last changes. */
     heard: string;
     /**
@@ -274,14 +279,14 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
               };
 
     const steps = changed ? new Set([...view.steps, ...newlyOpening, ...reopening]) : view.steps;
-    let turns: Map<string, { status: unknown; turn: number }> | null = null;
+    let turns: Map<string, { group: SteerGroup; turn: number }> | null = null;
 
     for (const [key, was] of view.turns) {
-        const status = index.entries.get(key)?.step.status;
+        const group = steerGroup(index.entries.get(key)?.step.status);
 
-        if (status !== was.status) {
+        if (group !== was.group) {
             turns ??= new Map(view.turns);
-            turns.set(key, { status, turn: was.turn + 1 });
+            turns.set(key, { group, turn: was.turn + 1 });
         }
     }
 
@@ -296,6 +301,17 @@ function nextView(view: TimelineView, index: TimelineIndex): TimelineView {
         turns: turns ?? view.turns,
         unheard,
     };
+}
+
+/** Which steering button a status shows: Stop while live, Retry once failed or stopped, none otherwise. */
+type SteerGroup = 'stop' | 'retry' | null;
+
+function steerGroup(status: unknown): SteerGroup {
+    if (isLive(status as RunStatus)) {
+        return 'stop';
+    }
+
+    return isEnded(status as RunStatus) && status !== 'done' ? 'retry' : null;
 }
 
 /** How many of the levels over the step the timeline is drawn from are named above it. */
@@ -323,8 +339,7 @@ function LevelsAbove({ index, from, openFrom }: { index: TimelineIndex; from: Ti
     }
 
     const more = from.depth - 1 - named.length;
-    const link =
-        'cursor-pointer rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground';
+    const link = cn('cursor-pointer rounded-sm underline underline-offset-2 hover:text-foreground', BUTTON_FOCUS);
     const between = <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />;
 
     return (
@@ -509,12 +524,18 @@ export function RunTimeline({
     /*
      | What was sent, by target (see `sentTarget`), held here, not in the
      | buttons, as the run tree's is: a gate drawn again (its question or its
-     | step's name changed) still waits on what was sent, and a second Stop
-     | sends nothing, until the host passes a new error, the step moves on,
-     | or another run comes.
+     | step's name changed) still waits on what was sent, and so does a Retry
+     | drawn again, until the host passes a message, the step moves on, or
+     | another run comes. A host's message is text: anything else, such as
+     | an `Error`, is no message. Stop is held by its button, not here (see
+     | `SteerButtons`): the latch only says which step a message on it is for.
      */
-    const answers = useActionLatch<RunAnswer>(answerError, runId);
-    const steers = useActionLatch<RunSteer['type']>(steerError, runId);
+    const answerSaid = dataText(answerError) || null;
+    const steerSaid = dataText(steerError) || null;
+    const answers = useActionLatch<RunAnswer>(answerSaid, runId);
+    const steers = useActionLatch<RunSteer['type']>(steerSaid, runId);
+    /* Each Stop is a target of its own, as no Stop is held. */
+    const stops = useRef(0);
 
     const [settled, setSettled] = useState(false);
     const latest = useRef({ onSelect, onAnswer, onSteer, runId, turns: view.turns });
@@ -526,66 +547,56 @@ export function RunTimeline({
     useEffect(() => setSettled(true), []);
 
     /*
-     | Where the guards of the buttons that answer or steer measure from, and
-     | what tells them the layout may have moved: each commit here, each
-     | change of size of the timeline or its list (a failure opened in full,
-     | a time that wraps), and a scroll of its steps. They measure from the
-     | timeline's own box, over its scroller, as the run tree's do: an alert
-     | that goes in over the steps, or a scroll of them, moves every button,
-     | while a scroll of the page does not.
+     | The guards of the buttons that answer or steer, as the run tree's (see
+     | `useSettleLayout`): they measure from the viewport, after each commit
+     | here while the pointer is over the timeline, and each time it changes
+     | size, and take each place afresh on a scroll and as the pointer comes
+     | in. So a step that grows above a button, an alert over the steps, or
+     | the host's page growing above the timeline makes it wait, and a
+     | scroll does not.
      */
     const root = useRef<HTMLDivElement>(null);
-    const scroller = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLOListElement>(null);
-    const [layout] = useState(() => {
-        const checks = new Set<() => void>();
-        const value: SettleLayout = {
-            watch: (check) => {
-                checks.add(check);
-
-                return () => {
-                    checks.delete(check);
-                };
-            },
-            origin: () => root.current,
-        };
-
-        return { value, run: () => checks.forEach((check) => check()) };
-    });
-
-    useLayoutEffect(() => layout.run());
+    const settle = useSettleLayout(root);
 
     const select = useCallback((step: RunTimelineStep, key: string) => {
         setView((current) => ({ ...current, ownSelectedKey: key }));
         latest.current.onSelect?.(step);
     }, []);
     const sendAnswer = answers.send;
-    /** Follows a step something is sent to, so its turn moves on with its status (see `TimelineView.turns`). */
-    const follow = useCallback(
-        (key: string, step: RunTimelineStep) =>
-            setView((current) =>
-                current.turns.has(key) ? current : { ...current, turns: new Map(current.turns).set(key, { status: step.status, turn: 0 }) },
-            ),
-        [],
-    );
     const answer = useCallback(
-        (gate: string, key: string, step: RunTimelineStep, given: RunAnswer) => {
-            follow(key, step);
+        (gate: string, step: RunTimelineStep, given: RunAnswer) => {
             sendAnswer(gate, given, () => latest.current.onAnswer?.(step, given));
         },
-        [follow, sendAnswer],
+        [sendAnswer],
     );
     const turns = view.turns;
-    const turnOf = useCallback((key: string) => turns.get(key)?.turn ?? 0, [turns]);
     const sendSteer = steers.send;
     const steer = useCallback(
         (key: string, step: RunTimelineStep, given: RunSteer) => {
             const { runId: run, turns: now } = latest.current;
+            let turn = now.get(key)?.turn ?? 0;
 
-            follow(key, step);
-            sendSteer(sentTarget(run, key, given.type, step, now.get(key)?.turn ?? 0), given.type, () => latest.current.onSteer?.(step, given));
+            if (given.type === 'stop') {
+                stops.current += 1;
+                turn = stops.current;
+            } else if (!now.has(key)) {
+                /* Follows the step retried, so its turn moves on with its steering button (see `TimelineView.turns`). */
+                setView((current) =>
+                    current.turns.has(key)
+                        ? current
+                        : { ...current, turns: new Map(current.turns).set(key, { group: steerGroup(step.status), turn: 0 }) },
+                );
+            }
+
+            sendSteer(sentTarget(run, key, given.type, step, turn), given.type, () => latest.current.onSteer?.(step, given));
         },
-        [follow, sendSteer],
+        [sendSteer],
+    );
+    const retryPending = steers.pending;
+    const retrying = useCallback(
+        (key: string, step: RunTimelineStep) => retryPending(sentTarget(runId, key, 'retry', step, turns.get(key)?.turn ?? 0)) !== null,
+        [retryPending, runId, turns],
     );
     const nameOf = useCallback((id: string) => index?.names.get(id) ?? null, [index]);
     const toggle = useCallback(
@@ -644,7 +655,7 @@ export function RunTimeline({
     const base = drawnFrom === null ? 0 : drawnFrom.depth - 1;
     const tops = useMemo(() => (drawnFrom !== null ? [drawnFrom] : (index?.root.children ?? [])), [drawnFrom, index]);
     const topList = drawnFrom !== null ? listKey('from', drawnFrom.key) : listKey('steps', index?.root.key ?? '');
-    const drawn = useMemo(
+    const { counts: drawn, keys: drawnKeys } = useMemo(
         () => drawnCounts(tops, topList, { steps: view.steps, attempts: view.attempts }, view.more, base),
         [tops, topList, view.steps, view.attempts, view.more, base],
     );
@@ -664,7 +675,7 @@ export function RunTimeline({
             more,
             base,
             answer: answering ? answer : undefined,
-            turnOf,
+            retrying,
             sentAnswer: answers.pending,
             answerError: placedFailure(answers.failure),
             steer: steering ? steer : undefined,
@@ -686,7 +697,7 @@ export function RunTimeline({
             base,
             answering,
             answer,
-            turnOf,
+            retrying,
             answers.pending,
             answers.failure,
             steering,
@@ -747,11 +758,11 @@ export function RunTimeline({
 
     const showsLoading = loading && run === null;
     const hasSteps = tops.length > 0;
-    /* A message on nothing sent in this run, or on a step no longer in it, has no step to stand beside. */
-    const unplaced = (text: string | null | undefined, failure: { target: string } | null) =>
-        text && (failure === null || !index?.entries.has(targetKey(failure.target))) ? text : null;
-    const answerUnplaced = unplaced(answerError, answers.failure);
-    const steerUnplaced = unplaced(steerError, steers.failure);
+    /* A message on nothing sent in this run, or on a step not drawn (closed in, over the budget, above where the timeline is drawn from, or gone), shows over the timeline. */
+    const unplaced = (text: string | null, failure: { target: string } | null) =>
+        text && (failure === null || !drawnKeys.has(targetKey(failure.target))) ? text : null;
+    const answerUnplaced = unplaced(answerSaid, answers.failure);
+    const steerUnplaced = unplaced(steerSaid, steers.failure);
     const listId = JSON.stringify([runId, drawnFrom?.key ?? null]);
 
     /* Once drawn from another step, the first step drawn takes focus: its name, or the step itself. */
@@ -768,39 +779,13 @@ export function RunTimeline({
         (name?.closest('[data-step-id]') === first ? name : first)?.focus();
     });
 
-    useEffect(() => {
-        const along = scroller.current;
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => layout.run());
-        let pending = 0;
-        const onScroll = () => {
-            if (pending === 0) {
-                pending = requestAnimationFrame(() => {
-                    pending = 0;
-                    layout.run();
-                });
-            }
-        };
-
-        for (const part of [root.current, list.current]) {
-            if (part !== null) {
-                observer?.observe(part);
-            }
-        }
-
-        along?.addEventListener('scroll', onScroll, { passive: true });
-
-        return () => {
-            observer?.disconnect();
-            along?.removeEventListener('scroll', onScroll);
-            cancelAnimationFrame(pending);
-        };
-    }, [layout, listId, hasSteps]);
-
     return (
         <TimelineContext.Provider value={context}>
-            <SettleLayoutContext.Provider value={layout.value}>
+            <SettleLayoutContext.Provider value={settle.layout}>
                 <div
                     ref={root}
+                    onPointerEnter={settle.onPointerEnter}
+                    onPointerLeave={settle.onPointerLeave}
                     data-slot="run-timeline"
                     aria-busy={showsLoading || undefined}
                     className={cn('flex min-h-0 min-w-0 flex-col gap-3 text-sm', className)}
@@ -825,7 +810,7 @@ export function RunTimeline({
                     {showsLoading ? <Loading /> : null}
                     {index !== null && drawnFrom !== null ? <LevelsAbove index={index} from={drawnFrom} openFrom={openFrom} /> : null}
                     {run !== null && index !== null && hasSteps ? (
-                        <div ref={scroller} data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
+                        <div data-slot="run-timeline-scroller" className="min-h-0 flex-1 overflow-y-auto p-2">
                             <HistoryContext.Provider value={drawnFrom?.history ?? false}>
                                 <ol
                                     key={listId}

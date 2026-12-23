@@ -38,8 +38,7 @@ import { FOLD_DEPTH, spanAt } from '../../lib/runs/tree';
 import type { RunAnswer, RunStatus, RunSteer, RunTimelineStep, SequenceParticipantKind } from '../../lib/runs/types';
 import { cn } from '../../lib/utils';
 import { Badge } from '../badge';
-import { Button } from '../button';
-import { NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
+import { AnswerButtons, BUTTON_FOCUS, NotTaken, SteerButtons, useHandBackFocus } from './run-tree-reason';
 
 /**
  * The moment the timeline's times are written as of. Each time reads it
@@ -88,10 +87,10 @@ export type TimelineContextValue = {
     more: (list: string) => void;
     /** The depth over the drawing's first level: 0 for the run, else one less than the step it is drawn from. */
     base: number;
-    /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`), `key` its step's entry's. */
-    answer?: (gate: string, key: string, step: RunTimelineStep, answer: RunAnswer) => void;
-    /** How many times a step answered has moved on since, by its entry's key, for its gate's identity (see `TimelineView.turns`). */
-    turnOf: (key: string) => number;
+    /** Sends a gate's answer, unless one sent to it waits still: `gate` is its identity (see `Gate`). */
+    answer?: (gate: string, step: RunTimelineStep, answer: RunAnswer) => void;
+    /** True while a retry sent to a step, by its entry's key, still waits on the host. */
+    retrying: (key: string, step: RunTimelineStep) => boolean;
     /** The answer sent to a gate that still waits on the host, or null (see `useActionLatch`). */
     sentAnswer: (gate: string) => RunAnswer | null;
     /** The host's message on the last answer sent, and the key of the step it was for; null for none. */
@@ -377,7 +376,7 @@ function Failure({ text }: { text: string }) {
                     aria-expanded={open}
                     aria-controls={id}
                     onClick={() => setOpen((current) => !current)}
-                    className="mt-0.5 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+                    className={cn('mt-0.5 cursor-pointer rounded-sm text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground', BUTTON_FOCUS)}
                 >
                     Show all
                 </button>
@@ -449,11 +448,12 @@ function Handoff({ handoff }: { handoff: StepTexts['handoff'] }) {
 }
 
 /**
- * A latch's target for what is sent to a step: the run, the step's key, what
- * was sent (`answer`, `stop` or `retry`), its attempt and visit, and its
- * turn (how many times it has moved on since it was first sent to), so the
- * same gate or step takes one, and one that moves on is another. It is JSON
- * of text and numbers only, never of the host's objects.
+ * A latch's target for what is sent to a step, as the run tree's: the run,
+ * the step's key, what was sent (`answer`, `stop` or `retry`), its attempt
+ * and visit, and `turn`: for Retry, how often the step has moved on (see
+ * `TimelineView.turns`); for Stop, the press, as no Stop is held; for an
+ * answer, 0, as a gate takes another only on another visit or attempt. It
+ * is JSON of text and numbers only, never of the host's objects.
  */
 export function sentTarget(runId: string | null, key: string, sent: string, step: RunTimelineStep, turn: number): string {
     const visit = typeof step.visit === 'number' && Number.isFinite(step.visit) ? step.visit : 1;
@@ -461,36 +461,28 @@ export function sentTarget(runId: string | null, key: string, sent: string, step
     return JSON.stringify([runId, key, sent, attemptNumber(step), visit, turn]);
 }
 
-/** The words on an answer's button, as it waits to be pressed and once it is being sent. */
-const ANSWER_BUTTONS: Record<RunAnswer, { text: string; sending: string }> = {
-    approve: { text: 'Approve', sending: 'Approving…' },
-    reject: { text: 'Reject', sending: 'Rejecting…' },
-};
-
 /**
- * Approve and Reject on a waiting gate. The first press sends its answer,
- * and both buttons then say what is being sent and take no other, until
- * the app passes a new `answerError` or the gate moves on (another visit,
- * attempt or run, or its step's status changed since the press: `gate`,
- * its identity, changes). The timeline holds what
- * was sent, so these buttons drawn again for the same gate (its question or
- * its step's name changed) still wait. Its step keys it by all of these and
- * the run, so a new gate, another run's, or a renamed step's has buttons of
- * its own, and focus does not stay on them. A pointer's click counts only
- * once the buttons have stood half a second where they are (see
+ * Approve and Reject on a waiting gate: the run views' shared
+ * `AnswerButtons`. The first press sends its answer, and both buttons then
+ * say what is being sent and take no other, until the host passes a
+ * message after the press, or the gate moves on (another visit, attempt or
+ * run: `gate`, its identity, changes). The timeline holds what was sent,
+ * so these buttons drawn again for the same gate (its question or its
+ * step's name changed) still wait. Its step keys it by all of these and the
+ * run, so a new gate, another run's, or a renamed step's has buttons of its
+ * own, and focus does not stay on them. A pointer's click counts only once
+ * the buttons have stood half a second where they are (see
  * `useSettledClick`). Once the gate moves on, focus goes back to its step.
  */
 function GateAnswers({
     step,
     stepName,
-    entryKey,
     gate,
     place,
     handBack,
 }: {
     step: RunTimelineStep;
     stepName: string;
-    entryKey: string;
     gate: string;
     place: string;
     handBack: () => void;
@@ -498,42 +490,20 @@ function GateAnswers({
     const { answer, sentAnswer } = useTimeline();
     const buttons = useRef<HTMLDivElement>(null);
     const settled = useSettledClick(place, buttons);
-    const sending = sentAnswer(gate);
     const attempt = attemptNumber(step);
-    const name = attempt > 1 ? `${stepName}, attempt ${attempt}` : stepName;
 
     useHandBackFocus([buttons], handBack);
 
-    const press = (given: RunAnswer) => (event: MouseEvent<HTMLButtonElement>) => {
-        if (settled.counts(event)) {
-            answer?.(gate, entryKey, step, given);
-        }
-    };
-
     return (
-        <>
-            <div ref={buttons} data-part="answers" className="mt-2 flex gap-2">
-                {(['approve', 'reject'] as const).map((given) => {
-                    const words = ANSWER_BUTTONS[given];
-                    const isSending = sending === given;
-
-                    return (
-                        <Button
-                            key={given}
-                            size="sm"
-                            variant={given === 'approve' ? 'default' : 'outline'}
-                            className="h-7 px-2 text-xs aria-disabled:cursor-progress aria-disabled:opacity-60"
-                            aria-label={isSending ? `${words.sending.slice(0, -1)} ${name}…` : `${words.text} ${name}`}
-                            aria-disabled={sending !== null || undefined}
-                            onPointerDown={settled.onPointerDown}
-                            onClick={press(given)}
-                        >
-                            {isSending ? words.sending : words.text}
-                        </Button>
-                    );
-                })}
-            </div>
-        </>
+        <div ref={buttons} data-part="answers" className="mt-2 flex gap-2">
+            <AnswerButtons
+                sending={sentAnswer(gate)}
+                settled={settled}
+                onAnswer={(given) => answer?.(gate, step, given)}
+                name={attempt > 1 ? `${stepName}, attempt ${attempt}` : stepName}
+                size="sm"
+            />
+        </div>
     );
 }
 
@@ -591,7 +561,7 @@ function Gate({
     place: string;
     handBack: () => void;
 }) {
-    const { answer, runId, turnOf } = useTimeline();
+    const { answer, runId } = useTimeline();
     const history = useContext(HistoryContext);
     const question = gate.question ? (
         <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -621,8 +591,7 @@ function Gate({
                         key={JSON.stringify([runId, entryKey, attemptNumber(step), step.visit ?? 1, gate.question, stepName])}
                         step={step}
                         stepName={stepName}
-                        entryKey={entryKey}
-                        gate={sentTarget(runId, entryKey, 'answer', step, turnOf(entryKey))}
+                        gate={sentTarget(runId, entryKey, 'answer', step, 0)}
                         place={place}
                         handBack={handBack}
                     />
@@ -692,7 +661,7 @@ function Disclosure({
             aria-controls={open ? controls : undefined}
             aria-label={shown === null ? label : `${label}, most urgent: ${statusLabel(shown)}`}
             onClick={onToggle}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+            className={cn('inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground', BUTTON_FOCUS)}
         >
             <ChevronRightIcon
                 aria-hidden="true"
@@ -732,7 +701,7 @@ function OpenFromHere({ entry, name, onOpen }: { entry: TimelineEntry; name: str
             aria-label={label(name)}
             title={label(isolate(name))}
             onClick={onOpen}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+            className={cn('inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground', BUTTON_FOCUS)}
         >
             <ChevronsDownIcon aria-hidden="true" className="size-3.5" />
             Open from here · {entry.nested} more
@@ -762,7 +731,7 @@ export function MoreSteps({ rest, what, label, onMore }: { rest: number; what: [
                 type="button"
                 aria-label={`Show ${next} more of ${label}`}
                 onClick={onMore}
-                className="cursor-pointer rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground"
+                className={cn('cursor-pointer rounded-sm underline underline-offset-2 hover:text-foreground', BUTTON_FOCUS)}
             >
                 Show {next} more
             </button>
@@ -828,7 +797,7 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
     const selected = selectedKey === key;
     /* What the run has yet to reach reads quieter than what happened, in a muted colour still 4.5:1 or more. */
     const ahead = step.status === 'not-started';
-    const { select, toggle, openFrom, more, steer, steerCount, answerError, steerError } = timeline;
+    const { select, toggle, openFrom, more, steer, steerCount, retrying, answerError, steerError } = timeline;
     const steerHere = useCallback((node: RunTimelineStep, given: RunSteer) => steer?.(key, node, given), [steer, key]);
     /** A click on the step selects it; one on its buttons, or on a step under it, does not. */
     const onClick = select
@@ -884,7 +853,8 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                                 title={titleText}
                                 onClick={() => select(step, key)}
                                 className={cn(
-                                    'max-w-full cursor-pointer truncate rounded-sm text-left font-medium outline-none hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground',
+                                    'max-w-full cursor-pointer truncate rounded-sm text-left font-medium hover:underline',
+                                    BUTTON_FOCUS,
                                     ahead && 'text-muted-foreground',
                                 )}
                             >
@@ -926,7 +896,14 @@ export const StepItem = memo(function StepItem({ entry, passed, open, selectedKe
                 <Handoff handoff={texts.handoff} />
                 {gate ? <Gate step={step} stepName={name} entryKey={key} gate={gate} place={place} handBack={handBack} /> : null}
                 {steer && !history ? (
-                    <SteerButtons node={step} onSteer={steerHere} handBackFocus={handBack} place={place} failures={steerCount} />
+                    <SteerButtons
+                        node={step}
+                        onSteer={steerHere}
+                        handBackFocus={handBack}
+                        place={place}
+                        failures={steerCount}
+                        retrying={retrying(key, step)}
+                    />
                 ) : null}
                 {answerError !== null && answerError.key === key && !history ? (
                     <NotTaken title="The answer was not taken" text={answerError.text} />

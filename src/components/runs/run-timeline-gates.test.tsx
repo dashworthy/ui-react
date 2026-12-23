@@ -6,6 +6,7 @@ import { clickClock } from '../../lib/runs/settled-click';
 import type { RunStatus, RunTimelineStep } from '../../lib/runs/types';
 import { RunTimeline } from './run-timeline';
 import { releaseTimeline } from './run-timeline-fixtures';
+import { STOP_HOLD_MS } from './run-tree-reason';
 
 /** 2 PM UTC on Tuesday, December 22nd 2026. */
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
@@ -43,6 +44,21 @@ beforeEach(() => {
 afterEach(() => {
     vi.restoreAllMocks();
 });
+
+/*
+ | A pointer's press and click on a button, with no pointer moving over or
+ | out before it, as #26's tree tests press: user-event's own click comes
+ | in from outside the page each time, which takes every button's place
+ | afresh (see `useSettleLayout`).
+ */
+const press = (element: HTMLElement) => {
+    fireEvent.pointerDown(element);
+    fireEvent.pointerUp(element);
+    fireEvent.click(element, { detail: 1 });
+};
+
+/** The pointer comes over the timeline, as it does before it rests on a button. */
+const pointerOver = (element: HTMLElement) => fireEvent.pointerOver(element);
 
 const answered = (onAnswer: ReturnType<typeof vi.fn>) =>
     (onAnswer.mock.calls as [RunTimelineStep, string][]).map(([answeredStep, answer]) => [answeredStep.name, answer]);
@@ -416,13 +432,14 @@ describe('RunTimeline buttons that moved on the screen', () => {
         const { rerender } = render(<RunTimeline run={steps('failed')} now={T0 + 20_000} onAnswer={onAnswer} />);
 
         settle();
+        pointerOver(step('ship'));
         rerender(<RunTimeline run={steps('running')} now={T0 + 20_000} onAnswer={onAnswer} />);
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship' }));
+        press(screen.getByRole('button', { name: 'Approve Ship' }));
 
         expect(onAnswer).not.toHaveBeenCalled();
 
         settle();
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Ship' }));
+        press(screen.getByRole('button', { name: 'Approve Ship' }));
 
         expect(answered(onAnswer)).toEqual([['Ship', 'approve']]);
     });
@@ -457,17 +474,18 @@ describe('RunTimeline buttons that moved on the screen', () => {
         const { rerender } = render(<RunTimeline run={steps(1)} now={T0 + 30_000} onAnswer={onAnswer} />);
 
         settle();
+        pointerOver(step('prod'));
         rerender(<RunTimeline run={steps(3)} now={T0 + 30_000} onAnswer={onAnswer} />);
 
         expect(drawnParts()).toBe(3);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Production' }));
+        press(screen.getByRole('button', { name: 'Approve Staging' }));
+        press(screen.getByRole('button', { name: 'Approve Production' }));
 
         expect(onAnswer).not.toHaveBeenCalled();
     });
 
-    /* A move the timeline did not draw, such as Show all opening a failure above: its list's size changes. */
+    /* A move the timeline did not draw, such as a host's banner above it closing: its size changes. */
     it('waits again when its list changes size and a gate moves without the run changing', async () => {
         const resized: Array<() => void> = [];
 
@@ -493,9 +511,10 @@ describe('RunTimeline buttons that moved on the screen', () => {
             placeOnScreen((element) => (element.closest('[data-step-id="staging"]') === null ? 0 : 100 + shift));
             render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
             settle();
+            pointerOver(step('staging'));
             shift = 180;
             act(() => resized.forEach((resize) => resize()));
-            await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+            press(screen.getByRole('button', { name: 'Approve Staging' }));
 
             expect(onAnswer).not.toHaveBeenCalled();
         } finally {
@@ -506,10 +525,11 @@ describe('RunTimeline buttons that moved on the screen', () => {
 
 describe('RunTimeline buttons that a scroll moved', () => {
     /*
-     | As the run tree's (#26): the guards measure from the timeline's own
-     | box, so a scroll of its steps moves every button in them, as an
-     | alert that goes in over them does, while a scroll of the page does
-     | not. Inside the scroller, the list and its buttons go up together.
+     | As the run tree's (#26): a scroll never makes a button wait. Each
+     | guard takes where its button stands afresh, so a gate a scroll of the
+     | steps brings under the pointer takes a press at once, while a shift
+     | of the layout still makes it wait. Inside the scroller, the list and
+     | its buttons go up together.
      */
     const gates = () =>
         run([
@@ -517,7 +537,6 @@ describe('RunTimeline buttons that a scroll moved', () => {
             node('prod', 'needs-person', { name: 'Production', start: at(20), gate: { question: 'Deploy 4.2 to production?' } }),
         ]);
     const scroller = () => document.querySelector<HTMLElement>('[data-slot="run-timeline-scroller"]')!;
-    const aFrameGoes = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     let scrolled = 0;
 
     beforeEach(() => {
@@ -529,29 +548,15 @@ describe('RunTimeline buttons that a scroll moved', () => {
         });
     });
 
-    it('waits again when the timeline’s steps scroll a gate to where the pointer is', async () => {
+    it('takes a scroll of its steps as no move, so a gate the scroll brings under the pointer takes a press at once', () => {
         const onAnswer = vi.fn();
 
         render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
         settle();
+        pointerOver(step('prod'));
         scrolled = 80;
         fireEvent.scroll(scroller());
-        await aFrameGoes();
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
-
-        expect(onAnswer).not.toHaveBeenCalled();
-    });
-
-    it('takes a press half a second after the scroll, as it learns of the scroll as it happens', async () => {
-        const onAnswer = vi.fn();
-
-        render(<RunTimeline run={gates()} now={T0} onAnswer={onAnswer} />);
-        settle();
-        scrolled = 80;
-        fireEvent.scroll(scroller());
-        await aFrameGoes();
-        settle();
-        await userEvent.click(screen.getByRole('button', { name: 'Approve Staging' }));
+        press(screen.getByRole('button', { name: 'Approve Staging' }));
 
         expect(answered(onAnswer)).toEqual([['Staging', 'approve']]);
     });
@@ -684,34 +689,64 @@ describe('RunTimeline answers that come back', () => {
     });
 
     /*
-     | As the run tree's latches (#26): a gate whose step moves on and comes
-     | back to wait where it was, with no new attempt or visit, takes a
-     | press again.
+     | As the run tree's gates (#26): a gate takes another answer only on
+     | another visit or attempt, so one whose step goes on and comes back to
+     | wait where it was still waits on what was sent.
      */
-    it('takes an answer again once its step has moved on and come back to wait', async () => {
+    it('stays pending when its step moves on and comes back to wait, with no new visit or attempt', async () => {
         const onAnswer = vi.fn();
-        const shown = waiting();
-        const { rerender } = render(<RunTimeline run={shown} now={T0} onAnswer={onAnswer} />);
+        const { rerender } = render(<RunTimeline run={waiting()} now={T0} onAnswer={onAnswer} />);
 
         settle();
         await userEvent.click(approve());
-        rerender(<RunTimeline run={{ ...shown }} now={T0} onAnswer={onAnswer} />);
-
-        expect(approve()).toHaveAttribute('aria-disabled', 'true');
-
         rerender(<RunTimeline run={run([node('sign-off', 'running', { name: 'Sign-off', start: at(0) })])} now={T0} onAnswer={onAnswer} />);
         rerender(<RunTimeline run={waiting()} now={T0} onAnswer={onAnswer} />);
 
-        expect(approve()).not.toHaveAttribute('aria-disabled');
-        expect(approve()).toHaveTextContent('Approve');
+        expect(approve()).toHaveAttribute('aria-disabled', 'true');
 
         settle();
         await userEvent.click(approve());
 
-        expect(answered(onAnswer)).toEqual([
-            ['Sign-off', 'approve'],
-            ['Sign-off', 'approve'],
+        expect(answered(onAnswer)).toEqual([['Sign-off', 'approve']]);
+    });
+
+    /* As the run tree's (#26): a message is text, and an Error passed as one is no message. */
+    it('takes an Error passed as answerError as no message, and draws on', async () => {
+        const onAnswer = vi.fn();
+        const shown = waiting();
+        const view = (answerError?: unknown) => <RunTimeline run={shown} now={T0} onAnswer={onAnswer} {...({ answerError } as object)} />;
+        const { rerender } = render(view());
+
+        settle();
+        await userEvent.click(approve());
+        rerender(view(new Error('The server did not take the answer.')));
+
+        expect(approve()).toHaveAttribute('aria-disabled', 'true');
+        expect(document.querySelector('[data-part="not-taken"]')).toBeNull();
+    });
+
+    /* As the run tree's (#26): a message for a step not drawn, as its branch is closed, shows over the timeline. */
+    it('shows a message over the timeline when the step it is for is not drawn', async () => {
+        const onAnswer = vi.fn();
+        const nested = run([
+            node('release', 'running', {
+                name: 'Release',
+                start: at(0),
+                children: [node('sign-off', 'needs-person', { name: 'Sign-off', start: at(1), gate: { question: 'Publish the notes?' } })],
+            }),
         ]);
+        const view = (answerError?: string) => <RunTimeline run={nested} now={T0} onAnswer={onAnswer} {...({ answerError } as object)} />;
+        const { rerender } = render(view());
+
+        settle();
+        await userEvent.click(approve());
+        await userEvent.click(screen.getByRole('button', { name: '1 sub-step of Release' }));
+        rerender(view('The server did not take the answer.'));
+
+        const alert = document.querySelector<HTMLElement>('[data-part="not-taken"]')!;
+
+        expect(alert).toHaveTextContent('The server did not take the answer.');
+        expect(alert.closest('[data-step-id]')).toBeNull();
     });
 
     /* As the run tree's (#26): the host's message stands beside the step it was for, though the step has moved on since. */
@@ -790,43 +825,70 @@ describe('RunTimeline Retry while the host waits', () => {
         expect(within(step('build')).getByRole('alert')).toHaveTextContent('The server did not take the retry.');
     });
 
-    /* As the run tree's (#26): one latch holds Stop as it holds Retry, so a second Stop sends nothing until the host answers. */
-    it('sends one Stop until the host moves the step on or says it was not taken', async () => {
+    /*
+     | As the run tree's (#26): Stop is out of the latch. After a press it
+     | says "Stopping…" and takes no other for STOP_HOLD_MS, then takes a
+     | press again, though the host has said nothing. A message on it
+     | stands beside its step.
+     */
+    it('says Stopping… and takes no other Stop for 3 s, then takes one again though the host said nothing', () => {
         const onSteer = vi.fn();
         const live = run([node('build', 'running', { start: at(0) })]);
-        const view = (shown: RunTimelineStep, steerError?: string) => (
-            <RunTimeline
-                run={shown}
-                now={T0 + 10_000}
-                onSteer={(steered, steer) => onSteer(steered.id, steer.type)}
-                {...({ steerError } as object)}
-            />
+        const view = (steerError?: string) => (
+            <RunTimeline run={live} now={T0 + 10_000} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} {...({ steerError } as object)} />
         );
-        const stop = () => screen.getByRole('button', { name: 'Stop build' });
-        const { rerender } = render(view(live));
+
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        try {
+            const { rerender } = render(view());
+
+            settle();
+            press(screen.getByRole('button', { name: 'Stop build' }));
+            settle();
+            press(screen.getByRole('button', { name: 'Stopping build…' }));
+
+            expect(onSteer.mock.calls).toEqual([['build', 'stop']]);
+
+            act(() => vi.advanceTimersByTime(STOP_HOLD_MS));
+            settle();
+            press(screen.getByRole('button', { name: 'Stop build' }));
+
+            expect(onSteer.mock.calls).toEqual([
+                ['build', 'stop'],
+                ['build', 'stop'],
+            ]);
+
+            rerender(view('The server did not stop it.'));
+
+            expect(within(step('build')).getByRole('alert')).toHaveTextContent('The server did not stop it.');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    /* As the run tree's (#26): Retry's turn follows its button, so a failed step turned stopped still waits on its retry. */
+    it('stays Retrying… when a failed step turns stopped, and takes a Retry again once it ran and failed again', () => {
+        const onSteer = vi.fn();
+        const shown = (status: RunStatus) => run([node('build', status, { start: at(0), end: status === 'running' ? null : at(5) })]);
+        const view = (status: RunStatus) => <RunTimeline run={shown(status)} now={T0 + 10_000} onSteer={(steered, steer) => onSteer(steered.id, steer.type)} />;
+        const { rerender } = render(view('failed'));
 
         settle();
-        await userEvent.click(stop());
-        settle();
-        await userEvent.click(stop());
+        press(screen.getByRole('button', { name: 'Retry build' }));
+        rerender(view('stopped'));
 
-        expect(onSteer.mock.calls).toEqual([['build', 'stop']]);
+        expect(screen.getByRole('button', { name: 'Retrying build…' })).toHaveAttribute('aria-disabled', 'true');
 
-        rerender(view(live, 'The server did not stop it.'));
+        rerender(view('running'));
+        rerender(view('failed'));
         settle();
-        await userEvent.click(stop());
+        press(screen.getByRole('button', { name: 'Retry build' }));
 
         expect(onSteer.mock.calls).toEqual([
-            ['build', 'stop'],
-            ['build', 'stop'],
+            ['build', 'retry'],
+            ['build', 'retry'],
         ]);
-
-        rerender(view(run([node('build', 'waiting', { start: at(0) })]), 'The server did not stop it.'));
-        rerender(view(live, 'The server did not stop it.'));
-        settle();
-        await userEvent.click(stop());
-
-        expect(onSteer.mock.calls).toHaveLength(3);
     });
 });
 

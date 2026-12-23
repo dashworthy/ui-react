@@ -592,8 +592,15 @@ export type OpenLists = {
     readonly attempts: ReadonlySet<string>;
 };
 
+/** What a view draws (see `drawnCounts`): how many of each open list's entries, by `listKey`, and the key of every entry drawn. */
+export type DrawnLists = {
+    readonly counts: ReadonlyMap<string, number>;
+    readonly keys: ReadonlySet<string>;
+};
+
 /**
- * How many of each open list's entries a view draws, by `listKey`: breadth
+ * How many of each open list's entries a view draws, by `listKey`, and
+ * which entries those are: breadth
  * first from the list at the top, every list draws what is left of
  * `STEP_BUDGET`, and as many more as the person asked for in it (`more`).
  * A list it reaches with none left draws none: its step shows it folded,
@@ -608,7 +615,7 @@ export function drawnCounts(
     open: OpenLists,
     more: ReadonlyMap<string, number>,
     base: number,
-): Map<string, number> {
+): DrawnLists {
     const counts = new Map<string, number>();
     const queue: TimelineEntry[] = [];
     let left = STEP_BUDGET;
@@ -643,5 +650,5 @@ export function drawnCounts(
         }
     }
 
-    return counts;
+    return { counts, keys: new Set(queue.map((entry) => entry.key)) };
 }
