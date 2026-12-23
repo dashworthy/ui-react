@@ -32,7 +32,10 @@ import { DocsLink } from './docs-router';
 const OPEN_DELAY = 120;
 const CLOSE_DELAY = 160;
 
-/* The card's borders set their own style and width: `border` and `border-t` read a variable that a shadow root never gets. */
+/*
+ * The card's borders set their own style and width, and its shadow is a box-shadow of its own: `border`, `border-t` and
+ * shadow-[…] read variables that a shadow root never gets.
+ */
 
 /** A word of the glossary, for its term card. */
 export type TermDefinition = {
@@ -371,7 +374,7 @@ export function TermCards({ terms, glossary, children }: TermCardsProps) {
                             visibility: place ? 'visible' : 'hidden',
                         }}
                         // The card is the docs' own, not the article's, though it sits in the article.
-                        className="not-prose absolute z-50 block w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-4 py-3.5 text-left font-sans font-normal whitespace-normal not-italic shadow-[0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
+                        className="not-prose absolute z-50 block w-[320px] max-w-[calc(100vw-24px)] rounded-[2px] border-solid [border-width:1px] border-docs-line bg-white px-4 py-3.5 text-left font-sans font-normal whitespace-normal not-italic [box-shadow:0_12px_32px_-12px_rgba(10,37,64,0.28)] motion-safe:animate-in motion-safe:fade-in-0"
                     >
                         <p className="font-mono text-[11px] tracking-wide text-slate-500 uppercase">Term</p>
                         <p className="mt-1 font-docs-heading text-[18px] leading-tight font-medium tracking-[-0.01em] text-docs-ink">
