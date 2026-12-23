@@ -448,7 +448,9 @@ const placedFailure = (failure: { target: string; text: string } | null) =>
  * question and how it was answered, and is marked while it waits; earlier
  * attempts fold under their step, as history with nothing to press, and
  * sub-steps under theirs, opening at first where something runs, waits or
- * failed, down to eight levels. A step that arrives goes where its start
+ * failed, down to eight levels. It draws at most 64 levels and 2,000 steps
+ * at a time: a deeper step opens the timeline from itself, and a longer
+ * list says how many more it holds. A step that arrives goes where its start
  * puts it, keeping what the reader opened, and a screen reader hears each
  * change of status, three at a time, never a clock's tick.
  *

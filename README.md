@@ -858,10 +858,10 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
 | `run` | The root step; its children are the steps. Null while it loads. |
 | `onSelect` | Called with a step (a sub-step or an earlier attempt too) when it is clicked, or on Enter or Space on its name. Without it, steps are not selectable and their names are not buttons. |
 | `selectedId` | The selected step's id, when the app holds the selection (`null` for none). It marks one step: the one the person selected when it has this id, else the run's own step with it, else the first earlier attempt's. Without it, the timeline remembers the last step selected. |
-| `onAnswer` | Shows Approve and Reject on a gate that waits. A gate takes one answer (see Gates below). |
-| `answerError` | Why the last answer sent was not taken: the host's message. It shows in an alert of its own beside that gate, and a value set or changed after the press lets the gate take an answer again. |
-| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…" and takes no other until the step's status or attempt changes, or a new `steerError` comes. |
-| `steerError` | Why the last Stop or Retry was not taken: the host's message. It shows in an alert of its own beside that step, and a value set or changed after the press lets Retry take a press again. |
+| `onAnswer` | Shows Approve and Reject on a gate that waits. A gate takes one answer (see Gates below, and [Buttons](#buttons)). |
+| `answerError` | Why the last answer sent was not taken: the host's message. It shows in an alert of its own beside that gate's step, and a value set or changed after the press lets the gate take an answer again. |
+| `onSteer` | Shows Stop on a live step and Retry on a failed or stopped one. After a press, Retry says "Retrying…", and neither sends again until the step moves on (its status, attempt or visit changes) or a new `steerError` comes. |
+| `steerError` | Why the last Stop or Retry was not taken: the host's message. It shows in an alert of its own beside that step, and a value set or changed after the press lets the step take a press again. |
 | `now` | The app's clock, such as its server's time. Without it, the viewer's clock. See server rendering below. |
 | `defaultExpanded` | Ids of the steps whose sub-steps show at first, as well as those that open by themselves (see below). |
 | `timeZone` | The zone the times of day are written in; pass the adapter's `timezone`. A moment on another day than now has its date in front. |
@@ -880,8 +880,11 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
   ("Approve Deploy, attempt 2"). A gate takes one answer: once one is pressed, both buttons are
   disabled, and the one pressed says "Approving…" or "Rejecting…". They stay so until the app
   passes a new `answerError` (a value set or changed after the press), or the gate moves on to
-  another visit or attempt, or another run comes. A new run object for the same gate does not
-  count, and neither does `error`, Try again, or a change to the step's reason or the question.
+  another visit or attempt, or its step's status changes (it went on, and may come back to wait
+  where it was), or another run comes. A new run object for the same gate does not count, and
+  neither does `error`, Try again, or a change to the step's reason or the question. The host's
+  message stands beside the gate's step, even once the step has moved on, and over the timeline
+  when the step is no longer in the run.
   An answered gate shows Approved or Rejected, who answered, when, and their reason. An `answer` that is neither `approve` nor `reject` shows as
   "Answered" with its text, cut to 40 characters, and an empty one is no answer, so the gate still
   waits. A `needs-person` step with no `gate` shows its `reason` as the question.
@@ -893,21 +896,37 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
   a button that counts them. Closed, the button shows the icon and the words of the most urgent
   status under it. A branch with something running, waiting, needing a person or failed opens by
   itself, down to 8 levels under the run; if the reader closes it, it stays closed until a step
-  under it newly needs a person or fails. A step 64 levels under the run, or deeper, starts closed,
-  its button saying how many more are nested, and opens one level at a time: React commits nested
-  elements by recursion, so a chain drawn open overflows the stack a few hundred levels down.
+  under it newly needs a person or fails.
+- **Depth.** The timeline decides how deep it draws as it draws, as the run tree does, so a run
+  that comes back nested deeper in an update is never drawn open first. A step 64 levels under
+  the step the timeline is drawn from opens neither its sub-steps nor its earlier attempts in
+  place, whatever the app or the run opened. Its button says how many more are nested and offers
+  "Open from here", which draws the timeline from that step, under a row with "Back to the top",
+  how many levels lie between, and the three steps just above it; focus goes to the step. As the
+  run moves on, a step 64 levels under the run or deeper stays open only if the reader opened it.
+  So the timeline never draws more than 64 levels: React commits nested elements by recursion,
+  so a chain drawn open overflows the stack a few hundred levels down.
+- **Width.** The timeline draws at most 2,000 steps at a time, as the run tree draws at most
+  2,000 cards, counted breadth first: the run's own steps, then what is open under them. A list
+  drawn in part says how many more it holds, with a button that draws up to 2,000 more. A branch
+  the count reaches with none left shows folded, with its count, and a press draws it. So a run
+  of 30,000 steps, or a step's 50,000 earlier attempts opened, draws 2,000, and a tick stays
+  short.
 - **Live updates.** Map again whenever the run changes and pass the new run. The timeline keeps
   what is open and selected by each step's place in the run: its id among the run's own steps, or
   its id and its earlier attempt's, never a bare id, so a step in an earlier attempt that shares an
   id with a live one is apart from it. It does not scroll. Steps keep to the order they started,
   so a step that arrives late with an earlier start goes in by its start, not at the end.
-- **Buttons that just appeared or moved.** Approve, Reject, Stop and Retry take a pointer's click
-  only when its press began half a second or more after the button appeared, or after it last
-  moved on the screen: when a step goes in above it, or one above grows or shrinks (sub-steps
-  that go in, a failure that goes, Show all). A press that began before a move never counts, so a
-  click meant for what was there before does not land on it. A click with no press on the button
-  before it, from the keyboard or a screen reader (Firefox's has no pointer events), counts at
-  once. The second click of a double click on Stop or Retry never counts.
+- **Buttons that just appeared or moved.** Approve, Reject, Stop and Retry share the run tree's
+  guards (see [Buttons](#buttons)). A pointer's click counts only when its press began half a
+  second or more after the button appeared, or after it last moved on the screen, measured from
+  the timeline's own box: when a step goes in above it, one above grows or shrinks (sub-steps
+  that go in, a failure that goes, Show all), an alert or the row of levels goes in over the
+  steps, or the steps scroll. A scroll of the page does not count. A press that began before a
+  move never counts, so a click meant for what was there before does not land on it. A click
+  with no press on the button before it, from the keyboard or a screen reader (Firefox's has no
+  pointer events), counts at once. The second click of a double click on Stop or Retry never
+  counts.
 - **Screen readers** hear each change of status, politely, but never a clock tick and nothing on
   the first load. Changes are gathered for a second and then told together, each step once, as
   it then is: the first three, each cut to 200 characters, and how many more. A waiting gate that
@@ -917,11 +936,17 @@ It takes a run tree's `RunNode` as it is. A `RunTimelineStep` is a `RunNode` tha
   heard, and its steps and buttons are drawn anew, so focus does not stay on the last run's
   buttons. A gate's buttons are drawn anew too when its step's name changes, or another step
   takes its id.
-- **Text from the data.** Names, captions, handoffs, questions, answers and reasons are each
-  isolated (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left override in one does
-  not reorder the words after it, and the bidirectional controls are left out of tooltips and
-  labels. A name cut short has its whole text in its tooltip, and a failure longer than three lines
-  has a Show all button.
+- **Text from the data.** Each text a step or the run carries (its name, caption, reason and
+  activity, who ran it, its handoff, and its gate's question, who answered and why) is made text
+  once, as the run is indexed: a string as it is, a number written out, and anything else (null,
+  an object, an `Error`) as no text, so a host's mistake draws nothing rather than unmount the
+  page. A step with no name is named by its id, and so is a run with no name in the list's label.
+  Each is isolated where it shows (`dir="auto"` with `unicode-bidi: isolate`), so a right-to-left
+  override in one does not reorder the words after it. Tooltips and labels leave out the
+  bidirectional controls and marks, and a tooltip that joins text from the data with the
+  timeline's own words, such as a handoff's, sets the data apart with U+2068 and U+2069. A name
+  cut short has its whole text in its tooltip, and a failure longer than three lines has a Show
+  all button.
 - **Server rendering.** A server's clock and zone are not the viewer's. Without `now`, a step
   shows no "ago" and a live step no running time, and the times of day are written in `timeZone`,
   or UTC without one, until the page has hydrated; then the browser fills them in, on the viewer's
