@@ -65,6 +65,15 @@ Import the theme after Tailwind in your app's stylesheet:
 
 Dark mode follows a `dark` class on an ancestor (usually `<html>`).
 
+Form controls (`Input`, `Textarea`, `SelectTrigger`, `Checkbox`, the `InputOTP` slots and
+`SidebarInput`) draw their border in `--control`: `#737373` in light and `#a1a1a1` in dark, each
+3:1 or more against the page and the control's fill, as WCAG 1.4.11 asks of a control's only
+boundary. A disabled control, and a read-only field, is filled with `--muted` instead of faded, so
+its border keeps that contrast. A focused field that is invalid keeps its red border and draws a
+solid red ring. A theme that sets its own colours and leaves out `--control` gets
+`--muted-foreground`. `--input` still fills a `SelectTrigger` in dark mode, and draws the outline
+buttons, toggles and the calendar's month and year pickers.
+
 ## Adapter
 
 The grid and widgets never talk to a server or router directly. Wrap them in a
@@ -210,15 +219,21 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 ```
 
 - `onConfirm(reason, { signal })` returns a Promise (or any thenable). While it is pending, the
-  dialog says it is working and sends nothing more; a held Ctrl+Enter sends once. When the promise
-  resolves, the dialog closes and focus goes back to what opened it. Each opening sends once: a
-  press after its send resolved, or after Cancel, sends nothing, however late the host closes the
-  dialog. When the promise rejects, the dialog stays open with the reason as typed and says why.
-- Cancel, Escape and the close button abandon a pending send: the dialog closes, `signal` aborts,
-  and the send's result is dropped when it comes. A press outside the dialog does not abandon it.
-  Settle the promise on every outcome: one that never settles leaves the dialog working until the
-  user abandons it. With Inertia, settle in `onFinish` too, as a 500 or a lost connection calls
-  neither `onSuccess` nor `onError`:
+  dialog says it is working, the reason is read-only (and filled grey), and it sends nothing more;
+  a held Ctrl+Enter sends once. When the promise resolves, the dialog closes and focus goes back to
+  what opened it. Each opening sends once: a press after its send resolved sends nothing, however
+  late the host closes the dialog. When the promise rejects, the dialog stays open with the reason
+  as typed and says why.
+- Cancel, Escape and the close button (and, with nothing pending, a press outside) ask the host to
+  close the dialog, and from then on the opening sends nothing, however late the host closes it:
+  Confirm is disabled. A controlled host that ignores `onOpenChange(false)` keeps the dialog open;
+  editing the reason then lets it send again.
+- Cancel, Escape and the close button abandon a pending send: `signal` aborts, and the send's result
+  is dropped when it comes. A press outside the dialog does not abandon it. Abandoning does not undo
+  a request the server has already received, so reload what it may have changed (with Inertia,
+  `router.reload()`). Settle the promise on every outcome: one that never settles leaves the dialog
+  working until the user abandons it. With Inertia, settle in `onFinish` too, as a 500 or a lost
+  connection calls neither `onSuccess` nor `onError`:
 
   ```tsx
   onConfirm={(reason, { signal }) =>
@@ -246,15 +261,28 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   }
   ```
 
+- Reject any other refusal with words that say why: an `Error`, a string, or a body whose own
+  `message` says it, as a Laravel 422's body does for an error on another field (such as `from`).
 - A refused send shows, in order: the reason's message the rejection carries (Inertia's errors
   bag, `{ reason }`, or a Laravel 422's body, `{ errors: { reason: ['…'] } }`); `error`, if it
-  changed since the send; the rejection's own words (an `Error`'s message or a string); `error`
-  again, unchanged, if it changed earlier in this opening; and last "That didn't work. Try again."
+  changed since the send; the rejection's own words (an `Error`'s message, a string, or a plain
+  object's `message`); and last "That didn't work. Try again." Only an object's own properties
+  count, never ones it inherits.
 - `error` is the host's message about the reason, such as Inertia's `errors.reason`. Only a message
-  that changes while the dialog is open is its own: one already set as it opens belongs to an
-  earlier opening or another action, and never shows.
+  that changes after this opening has sent is its own: one set before then belongs to an earlier
+  opening, an abandoned send or another action, and never shows. A message that comes while a later
+  send is pending cannot be told from that send's, so a host that does not abort its request on
+  `signal` drops a late result itself:
+
+  ```ts
+  onError: (errors) => {
+    if (!signal.aborted) setErrors(errors);
+  },
+  ```
+
 - `keepOpen` keeps the dialog open after a resolved send, its reason emptied for another, as for
-  notes added one after another. Cancel, Escape and the close button close it.
+  notes added one after another; its status says "Sent.", and a press before the emptied reason is
+  touched sends nothing. Cancel, Escape and the close button close it.
 - Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
   A host that closes the dialog during a send abandons it, as above.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
@@ -303,15 +331,25 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
 - Each action shows only when its callback is given. Publish is offered on a draft and roll back
   on a version older than the published one; the published version offers neither. Both open a
   `ReasonDialog`, and a refusal shows in it as that dialog's `onConfirm` describes. After a publish
-  or roll back, focus goes to the version's row, which draws a solid outline as it has focus.
+  or roll back, or when the dialog closes on a version that no longer offers its action, focus goes
+  to the version's row, which draws a solid outline as it has focus.
 - Confirm checks the action again: a version no longer newer (to publish) or older (to roll back)
   than the published one, or an action whose callback the host has taken away, is refused in the
   dialog, and nothing is sent. `onPublish` and `onRollback` also get `{ from, signal }`. `from` is
-  the published version as the dialog opened (null for none): send it, so the server can refuse a
-  move when its pointer is no longer `from` (a compare-and-set). `signal` aborts when the user
-  abandons the send.
-- `reasonError` reaches only the dialog open as it changes: a message left from an earlier action
-  never shows in another.
+  the published version the dialog names ("Version 3 replaces version 2"; null for none): send it,
+  so the server can refuse a move when its pointer is no longer `from` (a compare-and-set). If
+  `published` has moved since the dialog opened, Confirm is refused once ("The published version is
+  now version 1."), the dialog names the new version, and the next Confirm sends it as `from`.
+  `signal` aborts when the user abandons the send.
+- When the server refuses a compare-and-set, reject with words, so the dialog can say why: an
+  `Error`, a string, or a Laravel 422's body, whose `message` holds the first error. An Inertia
+  errors bag shows only its `reason`, so reject a refused `from` as
+  `reject(errors.from ? new Error(errors.from) : errors)`. After an abandoned send, reload the
+  versions: its request may still have moved the pointer.
+- `reasonError` reaches only the dialog open as it changes, once that dialog has sent: a message
+  left from an earlier action, or one that comes late from an abandoned send, never shows in
+  another. A late one can still show while a later send is pending, so drop it with
+  `if (!signal.aborted)` when the request is not aborted.
 - Authors, movers and reasons are isolated (`<bdi>`), so a name that ends in a direction mark
   cannot reorder the time that follows it.
 - Compare: tick two versions and choose Compare; `onCompare` gets the older one first. A ticked
