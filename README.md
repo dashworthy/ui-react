@@ -849,7 +849,9 @@ none, or else the first. Set `listen={false}` on a copy that must never open on 
 result goes there through the router's `navigate`, which follows only web pages, so a result
 whose URL is `javascript:` goes nowhere. The dialog is drawn light, in the docs colours, like the
 other docs components. In a shadow root, the dialog opens inside that root, where the docs CSS and
-the host's `--docs-*` colours are.
+the host's `--docs-*` colours are, and works as it does in the document: focus starts in the search
+box, Tab stays in the dialog, the results scroll, and the rest of the root is hidden from assistive
+technology while it is open.
 
 ### Version select
 
