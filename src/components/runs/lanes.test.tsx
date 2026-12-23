@@ -171,7 +171,7 @@ describe('RunLanes text alternative', () => {
 
 describe('RunLanes window', () => {
     /*
-     | Mill shows the last half hour. A block that began before it shows
+     | A host may show the last half hour. A block that began before it shows
      | only its part inside it, marked as cut; one that ended before it is
      | not drawn, but is still in its lane's list, so a screen reader hears
      | the whole lane.
@@ -329,6 +329,32 @@ describe('RunLanes handoffs', () => {
         ]);
     });
 
+    /* Ids are meant to be unique: a block whose id came earlier, in any lane, is the one a handoff names. */
+    it('takes the first block of an id for the giver it names', () => {
+        const lanes = [
+            lane('a', block('x', 'done', 0, 30)),
+            lane('b', block('x', 'done', 0, 30), block('y', 'done', 40, 60, { handoff: { from: 'x', text: 'notes' } })),
+        ];
+
+        render(<RunLanes lanes={lanes} now={T0} />);
+
+        expect(blockOf('y')).toHaveTextContent('Handed work by x, in a: notes.');
+    });
+
+    /*
+     | The lanes are read as one tree for the handoffs' light, and the tree
+     | keeps the first node of each id: a block lights whatever its id, even
+     | one a lane or the tree's root might have taken.
+     */
+    it.each(['lanes', 'lane:a', 'a'])('lights a block whose id is %s when it is handed work', (id) => {
+        const handed = (handoff: RunPart['handoff']) => [lane('a', block('x', 'done', 0, 30), block(id, 'running', 30, undefined, { handoff }))];
+        const { rerender } = render(<RunLanes lanes={handed(null)} now={T0} />);
+
+        rerender(<RunLanes lanes={handed({ from: 'x', text: 'go' })} now={T0} />);
+
+        expect(blockOf(id)).toHaveAttribute('data-lit', 'true');
+    });
+
     it('draws no handoff from a giver it does not hold', () => {
         const lanes = [lane('a', block('z', 'done', 0, 30, { handoff: { from: 'elsewhere', text: 'a brief' } }))];
         const { container } = render(<RunLanes lanes={lanes} now={T0} />);
@@ -373,7 +399,7 @@ describe('RunLanes decisions', () => {
     /*
      | A block waiting on a person carries its decision: what it asks shows
      | under it. Approve and Reject show only when the app passes onAnswer;
-     | Mill passes none, as it does not answer gates.
+     | a host that does not answer gates passes none.
      */
     it('shows what a waiting block asks, with no answers, when the app passes no onAnswer', () => {
         render(<RunLanes lanes={crewLanes(T0)} now={T0} />);

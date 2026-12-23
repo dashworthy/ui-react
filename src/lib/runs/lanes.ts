@@ -25,19 +25,21 @@ export function lanesLive(lanes: readonly RunLane[]): boolean {
  * no end counting as an instant at its start). It starts `windowMs` before
  * that, when the app gives a length, or else at the first start, so all of
  * the lanes' time shows. With a length and nothing started, it ends at now;
- * with neither, there is nothing to show.
+ * with neither, there is nothing to show. With no now (null, see `useNow`),
+ * a live block counts as an instant at its start and the window is not
+ * live, and with nothing started there is nothing to show.
  */
-export function lanesWindow(lanes: readonly RunLane[], now: number, windowMs?: number): LanesWindow | null {
+export function lanesWindow(lanes: readonly RunLane[], now: number | null, windowMs?: number): LanesWindow | null {
     const length = windowMs !== undefined && Number.isFinite(windowMs) && windowMs > 0 ? windowMs : null;
     const spans = lanes
-        .flatMap((lane) => lane.blocks.map((block) => spanOf(block, now)))
+        .flatMap((lane) => lane.blocks.map((block) => spanOf(block, now ?? Number.NEGATIVE_INFINITY)))
         .filter((span): span is RunSpan => span !== null);
 
     if (spans.length === 0) {
-        return length === null ? null : { start: now - length, end: now, live: false };
+        return length === null || now === null ? null : { start: now - length, end: now, live: false };
     }
 
-    const live = spans.some((span) => span.live);
+    const live = now !== null && spans.some((span) => span.live);
     const end = Math.max(...spans.map((span) => span.end ?? span.start));
     const start = length === null ? Math.min(...spans.map((span) => span.start)) : end - length;
 

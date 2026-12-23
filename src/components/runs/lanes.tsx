@@ -19,7 +19,7 @@ export type RunLanesProps = {
     lanes: readonly RunLane[];
     /**
      * How much time shows, in milliseconds, ending at now while anything is
-     * live and at the last end otherwise (Mill shows the last half hour).
+     * live and at the last end otherwise (a host may show the last half hour).
      * Without it, all of the lanes' time shows. A block that ran past the
      * window's start is cut at it; one wholly outside is not drawn, but its
      * lane still lists it for a screen reader.
@@ -67,6 +67,12 @@ type Placed = {
     place: SpanPlace | null;
 };
 
+/**
+ * The id of the tree the lanes are read as for their handoffs' light: one
+ * no block's id is, as the tree keeps only the first node of each id.
+ */
+const LANES_ROOT_ID = '\u0000lanes';
+
 /** The width of the lanes' name column; the tracks start after it. */
 const NAME_COLUMN = 'grid grid-cols-[11rem_minmax(0,1fr)]';
 
@@ -105,12 +111,12 @@ function sentence(text: string): string {
     return /[.?!]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 }
 
-/** A block's time, as a person reads it. */
-function timeText(span: RunSpan, timeZone: string | undefined): string {
+/** A block's time, as a person reads it; a live block's length only once there is a now. */
+function timeText(span: RunSpan, timeZone: string | undefined, hasNow: boolean): string {
     const from = `From ${formatClockTime(span.start, timeZone)}`;
 
     if (span.live) {
-        return `${from}, still going, ${formatDuration(spanMs(span)!)}.`;
+        return hasNow ? `${from}, still going, ${formatDuration(spanMs(span)!)}.` : `${from}, still going.`;
     }
 
     if (span.end === null) {
@@ -149,6 +155,7 @@ function describeBlock(
     timeWindow: LanesWindow | null,
     givers: ReadonlyMap<string, Placed>,
     timeZone: string | undefined,
+    hasNow: boolean,
 ): string {
     const { block, lane, span } = placed;
     const visit = [
@@ -167,7 +174,7 @@ function describeBlock(
 
     return [
         `${statusLabel(block.status)}.`,
-        span ? timeText(span, timeZone) : null,
+        span ? timeText(span, timeZone, hasNow) : null,
         windowText(placed, timeWindow),
         visit.length > 0 ? sentence(visit.join(', ').replace(/^./, (first) => first.toUpperCase())) : null,
         block.activity ? sentence(block.activity) : null,
@@ -411,7 +418,9 @@ function Decision({
  * drawn from the block that gave it to the block given it, between lanes
  * or along one. A block waiting on a person carries its decision. The view
  * shows the time the app asks for, or all of it, and a wide view scrolls
- * sideways in its own box.
+ * sideways in its own box. With no now (see `useNow`), a live block is
+ * drawn as a mark at its start, with no running length and no now line,
+ * until the viewer's clock comes.
  */
 export function RunLanes({
     lanes,
@@ -426,33 +435,40 @@ export function RunLanes({
 }: RunLanesProps) {
     const idBase = useId();
     const now = useNow(lanesLive(lanes), clock);
+    const hasNow = now !== null;
     const timeWindow = lanesWindow(lanes, now, windowMs);
     const placedLanes: Placed[][] = lanes.map((lane, laneIndex) =>
         lane.blocks.map((block) => {
-            const span = spanOf(block, now);
+            const span = spanOf(block, now ?? Number.NEGATIVE_INFINITY);
 
             return { block, lane, laneIndex, span, place: span && timeWindow ? placeSpan(span, timeWindow) : null };
         }),
     );
-    const byId = new Map(placedLanes.flat().map((placed) => [placed.block.id, placed]));
+    /** Each block by id: the first of any blocks that share one, as the run model keeps it. */
+    const byId = new Map<string, Placed>();
+
+    placedLanes.flat().forEach((placed) => {
+        if (!byId.has(placed.block.id)) {
+            byId.set(placed.block.id, placed);
+        }
+    });
     /** The blocks drawn in each lane, in time order. */
     const drawn = placedLanes.map((placedBlocks) =>
         placedBlocks.filter((placed) => placed.place !== null).sort((a, b) => a.span!.start - b.span!.start),
     );
     const drawnIds = drawn.flat().map((placed) => placed.block.id);
 
-    /* The lanes as one tree, so the handoff light of ./run-tree serves them as well. */
+    /*
+     | The lanes' blocks as one tree, so the handoff light of ./run-tree
+     | serves them as well. The tree keeps the first node of each id, so it
+     | holds the blocks alone, under a root whose id no block has.
+     */
     const root = useMemo<RunNode>(
         () => ({
-            id: 'lanes',
+            id: LANES_ROOT_ID,
             name: label,
             status: 'done',
-            children: lanes.map((lane) => ({
-                id: `lane:${lane.id}`,
-                name: lane.name,
-                status: 'done',
-                children: lane.blocks.map((block) => ({ ...block })),
-            })),
+            children: lanes.flatMap((lane) => lane.blocks.map((block) => ({ ...block }))),
         }),
         [lanes, label],
     );
@@ -692,7 +708,7 @@ export function RunLanes({
                                                 <Block
                                                     key={placed.block.id}
                                                     placed={placed}
-                                                    description={describeBlock(placed, timeWindow, byId, timeZone)}
+                                                    description={describeBlock(placed, timeWindow, byId, timeZone, hasNow)}
                                                     tabStop={placed.block.id === tabStop}
                                                     selected={placed.block.id === selected}
                                                     selectable={selectable}

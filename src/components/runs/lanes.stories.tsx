@@ -33,7 +33,7 @@ type Story = StoryObj<typeof meta>;
 export const Live: Story = {};
 
 /**
- * Four runs of a project over the last half hour, a lane each, as Mill
+ * Four runs of a project over the last half hour, a lane each, as a host
  * shows its runs in flight: stage visits hand on along each lane. The
  * oldest run's first stage ended before the half hour, so it is not drawn,
  * and its second is cut at the window's start.
@@ -42,7 +42,7 @@ export const SeveralRuns: Story = {
     args: { lanes: projectLanes(now), windowMs: HALF_HOUR },
 };
 
-/** A waiting block carries its decision; with no onAnswer, as in Mill, it shows what it asks and nothing to press. */
+/** A waiting block carries its decision; with no onAnswer, as from a host that does not answer gates, it shows what it asks and nothing to press. */
 export const WaitingWithoutAnswers: Story = {};
 
 /** An app that answers: Approve and Reject show in the decision, and focus goes back to the block once pressed. */

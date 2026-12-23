@@ -54,6 +54,19 @@ describe('lanesWindow', () => {
         expect(lanesWindow(lanes, T0 + 120 * SECOND)).toEqual({ start: T0, end: T0 + 120 * SECOND, live: true });
     });
 
+    /* On a server, and while a page hydrates, there is no now (see `useNow`): a live block is an instant at its start. */
+    it('counts a live block as an instant at its start, and is not live, with no now', () => {
+        const lanes = [lane('a', block('x', 'done', 0, 60)), lane('b', block('y', 'running', 90))];
+
+        expect(lanesWindow(lanes, null)).toEqual({ start: T0, end: T0 + 90 * SECOND, live: false });
+        expect(lanesWindow(lanes, null, 30 * MINUTE)).toEqual({
+            start: T0 + 90 * SECOND - 30 * MINUTE,
+            end: T0 + 90 * SECOND,
+            live: false,
+        });
+        expect(lanesWindow([lane('a', block('x', 'not-started'))], null, 30 * MINUTE)).toBeNull();
+    });
+
     it('ends at the last end once nothing is live', () => {
         const lanes = [lane('a', block('x', 'done', 0, 60)), lane('b', block('y', 'failed', 30, 90))];
 
@@ -61,7 +74,7 @@ describe('lanesWindow', () => {
     });
 
     /*
-     | The app's `windowMs`, such as Mill's last half hour, sets how much
+     | The app's `windowMs`, such as a host's last half hour, sets how much
      | time shows: it ends where the window would anyway, and starts that
      | long before.
      */

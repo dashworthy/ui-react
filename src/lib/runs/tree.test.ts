@@ -3,10 +3,12 @@ import {
     countStatuses,
     findNode,
     flattenRun,
+    indexRun,
     pathBetween,
     rollUpSpan,
     rollUpTotals,
     runsLive,
+    spanAt,
 } from './tree';
 import type { RunNode, RunStatus } from './types';
 
@@ -182,8 +184,8 @@ describe('rollUpTotals', () => {
     });
 
     /*
-     | Loom's events carry no cost or tokens, so a tree mapped from them has
-     | none, and a view must show none rather than $0.00.
+     | A host whose events carry no cost or tokens maps a tree with none, and
+     | a view must show none rather than $0.00.
      */
     it('has no total of what no node carries', () => {
         expect(rollUpTotals(run)).toEqual({ cost: null, tokens: null });
@@ -268,27 +270,183 @@ describe('runsLive', () => {
 
 describe('pathBetween', () => {
     it('goes between siblings through their parent', () => {
-        expect(pathBetween(run, 'plan', 'ship')).toEqual(['plan', 'run', 'ship']);
+        expect(pathBetween(indexRun(run), 'plan', 'ship')).toEqual(['plan', 'run', 'ship']);
     });
 
     it('goes down from a node to one under it', () => {
-        expect(pathBetween(run, 'run', 'check')).toEqual(['run', 'build', 'check']);
+        expect(pathBetween(indexRun(run), 'run', 'check')).toEqual(['run', 'build', 'check']);
     });
 
     it('goes up from a node to one over it', () => {
-        expect(pathBetween(run, 'write', 'run')).toEqual(['write', 'build', 'run']);
+        expect(pathBetween(indexRun(run), 'write', 'run')).toEqual(['write', 'build', 'run']);
     });
 
     it('goes between cousins through their nearest shared ancestor', () => {
-        expect(pathBetween(run, 'check', 'plan')).toEqual(['check', 'build', 'run', 'plan']);
+        expect(pathBetween(indexRun(run), 'check', 'plan')).toEqual(['check', 'build', 'run', 'plan']);
     });
 
     it('is the node alone from a node to itself', () => {
-        expect(pathBetween(run, 'ship', 'ship')).toEqual(['ship']);
+        expect(pathBetween(indexRun(run), 'ship', 'ship')).toEqual(['ship']);
     });
 
     it('has no path to a node not in the tree', () => {
-        expect(pathBetween(run, 'plan', 'nowhere')).toBeNull();
-        expect(pathBetween(run, 'nowhere', 'plan')).toBeNull();
+        expect(pathBetween(indexRun(run), 'plan', 'nowhere')).toBeNull();
+        expect(pathBetween(indexRun(run), 'nowhere', 'plan')).toBeNull();
+    });
+});
+
+/*
+ | Ids are meant to be unique, but a run's data comes from a host, and an id
+ | given twice must neither hang nor crash a view. Each id keeps its first
+ | node, depth first; a later node with the same id is left out, with what
+ | is under it, so a node that holds itself ends too.
+ */
+describe('a run whose ids repeat', () => {
+    const repeated = node('r', 'running', {
+        children: [
+            node('a', 'done', { children: [node('a', 'failed', { children: [node('x', 'done')] })] }),
+            node('b', 'done'),
+            node('a', 'failed'),
+        ],
+    });
+
+    it('keeps the first node of an id and leaves out a later one, with what is under it', () => {
+        expect(flattenRun(repeated).map((part) => `${part.id}:${part.status}`)).toEqual([
+            'r:running',
+            'a:done',
+            'b:done',
+        ]);
+        expect(countStatuses(repeated)).toMatchObject({ total: 2, done: 2, failed: 0 });
+        expect(findNode(repeated, 'x')).toBeNull();
+    });
+
+    it('indexes each id once, its parent the first node’s, and names the ids given twice', () => {
+        const index = indexRun(repeated);
+
+        expect([...index.nodes.keys()]).toEqual(['r', 'a', 'b']);
+        expect(index.nodes.get('a')).toMatchObject({ parent: 'r', depth: 1, position: 0, size: 0 });
+        expect(index.nodes.get('b')).toMatchObject({ parent: 'r', depth: 1, position: 1 });
+        expect(index.nodes.get('r')!.children.map((child) => child.id)).toEqual(['a', 'b']);
+        expect(index.duplicates).toEqual(['a', 'a']);
+    });
+
+    it('ends on a node that holds itself', () => {
+        const looped = { id: 'a', name: 'a', status: 'running' as const, children: [] as RunNode[] };
+
+        looped.children.push(looped);
+
+        expect(flattenRun(looped)).toEqual([looped]);
+        expect(countStatuses(looped).total).toBe(0);
+        expect(rollUpTotals(looped)).toEqual({ cost: null, tokens: null });
+        expect(rollUpSpan(looped, at(10))).toBeNull();
+    });
+});
+
+/** A chain `depth` nodes under its root, each the only child of the one over it, the last running. */
+const chain = (depth: number): RunNode => {
+    let current = node(`n${depth}`, 'running', { start: at(depth), cost: 1 });
+
+    for (let level = depth - 1; level >= 0; level -= 1) {
+        current = node(`n${level}`, 'running', { start: at(level), children: [current] });
+    }
+
+    return current;
+};
+
+/** A run `count` children wide, each finished, a second long. */
+const wide = (count: number): RunNode =>
+    node('root', 'running', {
+        start: at(0),
+        children: Array.from({ length: count }, (_, i) =>
+            node(`n${i}`, 'done', { start: at(i % 1_000), end: at((i % 1_000) + 1), cost: 1 }),
+        ),
+    });
+
+/*
+ | A run's JSON can nest as deep as a host sends it, so no helper recurses
+ | over run data or spreads its moments into one call: either overflows the
+ | stack on a run deep or wide enough.
+ */
+describe('a run deep or wide', () => {
+    it('walks a chain 100,000 deep without overflowing the stack', () => {
+        const deep = chain(100_000);
+
+        expect(flattenRun(deep)).toHaveLength(100_001);
+        expect(countStatuses(deep)).toMatchObject({ total: 100_000, running: 1 });
+        expect(rollUpSpan(deep, at(200_000))).toEqual({ start: at(0), end: at(200_000), live: true });
+        expect(rollUpTotals(deep)).toEqual({ cost: 1, tokens: null });
+        expect(runsLive(deep)).toBe(true);
+        expect(pathBetween(indexRun(deep), 'n100000', 'n0')).toHaveLength(100_001);
+    });
+
+    it('rolls up a run 100,000 wide', () => {
+        const flat = wide(100_000);
+
+        expect(rollUpSpan(flat, at(5_000))).toEqual({ start: at(0), end: at(5_000), live: true });
+        expect(rollUpSpan(flat.children![0], at(5_000))).toEqual({ start: at(0), end: at(1), live: false });
+        expect(rollUpTotals(flat)).toEqual({ cost: 100_000, tokens: null });
+        expect(countStatuses(flat)).toMatchObject({ total: 100_000, done: 100_000 });
+    });
+
+    /*
+     | A view takes every card's span on each tick. From the index that is
+     | one pass over the run, so a chain four times as long costs about four
+     | times as much, not sixteen. Timed as the best of five, on a machine
+     | that may be busy, so the bound is loose: under ten times.
+     */
+    it('indexes a run, and spans every node in it, in time linear in its size', () => {
+        const tick = (run: RunNode) => {
+            const best = { ms: Number.POSITIVE_INFINITY };
+
+            for (let round = 0; round < 5; round += 1) {
+                const started = performance.now();
+                const index = indexRun(run);
+
+                index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
+                best.ms = Math.min(best.ms, performance.now() - started);
+            }
+
+            return best.ms;
+        };
+        const [t500, t1000, t2000] = [tick(chain(500)), tick(chain(1_000)), tick(chain(2_000))];
+
+        console.info(`index and spans: chain 500 ${t500.toFixed(2)} ms, 1000 ${t1000.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
+        expect(t2000).toBeLessThan(Math.max(t500, 0.5) * 10);
+
+        const started = performance.now();
+        const index = indexRun(wide(100_000));
+
+        index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
+        console.info(`index and spans: flat 100,000 ${(performance.now() - started).toFixed(2)} ms`);
+        expect(index.nodes.size).toBe(100_001);
+    });
+
+    /*
+     | Counted rather than timed: indexing reads each node a fixed number of
+     | times, however deep it sits.
+     */
+    it('reads each node of a chain a fixed number of times to index it and span every node', () => {
+        const reads = new Map<string, number>();
+        const counted = (part: RunNode): RunNode =>
+            new Proxy(part, {
+                get(target, key, receiver) {
+                    reads.set(target.id, (reads.get(target.id) ?? 0) + 1);
+
+                    return Reflect.get(target, key, receiver);
+                },
+            });
+        let current = counted(node('n2000', 'running', { start: at(2_000) }));
+
+        for (let level = 1_999; level >= 0; level -= 1) {
+            current = counted(node(`n${level}`, 'running', { start: at(level), children: [current] }));
+        }
+
+        reads.clear();
+
+        const index = indexRun(current);
+
+        index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
+
+        expect(Math.max(...reads.values())).toBeLessThanOrEqual(30);
     });
 });

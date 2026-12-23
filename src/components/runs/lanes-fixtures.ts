@@ -149,7 +149,7 @@ function stages(
 }
 
 /**
- * Four runs of a project over the last half hour, a lane each, as Mill
+ * Four runs of a project over the last half hour, a lane each, as a host
  * shows its runs in flight: one waits at a gate, one waits on another run,
  * one is running its tests, and one failed and ended. The oldest run began
  * 40 minutes ago, so its first stage ended before the half hour and its
