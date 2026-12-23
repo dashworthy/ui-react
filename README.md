@@ -238,7 +238,7 @@ operator reference.
 
 `@dashworthy/ui-react/docs` holds the components of a documentation site. A site writes its pages
 as JSX and uses these components for the parts that are more than text: code blocks, field
-tables, diagrams, folder trees, the sidebar, search and the "On this page" list. They share links that go through
+tables, diagrams, folder trees, lanes, the sidebar, search and the "On this page" list. They share links that go through
 the site's router, the figure frame, the terminal window and the article styles in `docs.css`.
 Each component has stories under **Docs** in Storybook.
 
