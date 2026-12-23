@@ -75,13 +75,13 @@ const button = (name: string) =>
     );
 
 const output = () =>
-    host.querySelector('section[aria-label="The command"] pre')?.textContent;
+    host.querySelector('[role="group"][aria-label="The command"] pre')?.textContent;
 
 /** The Copy button of the built command's terminal. */
 const copy = () =>
     [
         ...host.querySelectorAll<HTMLButtonElement>(
-            'section[aria-label="The command"] button',
+            '[role="group"][aria-label="The command"] button',
         ),
     ].find((b) => b.textContent?.includes('Copy'));
 

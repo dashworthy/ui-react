@@ -2,15 +2,17 @@ import type {
     HighlighterCore,
     ThemeRegistration,
     ThemedToken,
-} from 'shiki/core';
+} from '@shikijs/core';
 
 import { TERMINAL_PALETTE as P } from '../../components/docs/terminal';
 
 /**
  * Shiki, loaded on demand in the browser, with one theme in the terminal
  * palette. Each language's grammar loads the first time a block uses it.
+ * Only Shiki's core and its JavaScript regex engine are loaded: no bundled
+ * themes, and no Oniguruma WASM.
  */
-const theme: ThemeRegistration = {
+export const DOCS_THEME: ThemeRegistration = {
     name: 'docs-night',
     type: 'dark',
     colors: {
@@ -112,20 +114,21 @@ const theme: ThemeRegistration = {
     ],
 };
 
-const aliases: Record<string, string> = {
-    sh: 'shellscript',
-    bash: 'shellscript',
-    shell: 'shellscript',
-    zsh: 'shellscript',
-    yml: 'yaml',
-    md: 'markdown',
-    ts: 'typescript',
-    mts: 'typescript',
-    js: 'javascript',
-    mjs: 'javascript',
-    jsx: 'javascript',
-    py: 'python',
-};
+/** Short names a block may give, by name: a Map, so `constructor` names nothing. */
+const aliases = new Map<string, string>([
+    ['sh', 'shellscript'],
+    ['bash', 'shellscript'],
+    ['shell', 'shellscript'],
+    ['zsh', 'shellscript'],
+    ['yml', 'yaml'],
+    ['md', 'markdown'],
+    ['ts', 'typescript'],
+    ['mts', 'typescript'],
+    ['js', 'javascript'],
+    ['mjs', 'javascript'],
+    ['jsx', 'javascript'],
+    ['py', 'python'],
+]);
 
 /** Each language a block may name, and where its grammar comes from. */
 export const LANGUAGES: Record<string, () => Promise<unknown>> = {
@@ -142,7 +145,7 @@ export const LANGUAGES: Record<string, () => Promise<unknown>> = {
 
 /** The Shiki language a block's lang names, or null when the docs do not colour it. */
 export function languageOf(lang: string): string | null {
-    const name = aliases[lang] ?? lang;
+    const name = aliases.get(lang) ?? lang;
 
     return Object.hasOwn(LANGUAGES, name) ? name : null;
 }
@@ -150,38 +153,51 @@ export function languageOf(lang: string): string | null {
 let highlighter: Promise<HighlighterCore> | null = null;
 const loaded = new Map<string, Promise<void>>();
 
+/**
+ * Shiki, made once. A load that fails, such as a chunk the network dropped,
+ * is not kept: the next block tries again.
+ */
 function load(): Promise<HighlighterCore> {
     highlighter ??= (async () => {
         const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] =
             await Promise.all([
-                import('shiki/core'),
-                import('shiki/engine/javascript'),
+                import('@shikijs/core'),
+                import('@shikijs/engine-javascript'),
             ]);
 
         return createHighlighterCore({
-            themes: [theme],
+            themes: [DOCS_THEME],
             langs: [],
             engine: createJavaScriptRegexEngine(),
         });
-    })();
+    })().catch((error: unknown) => {
+        highlighter = null;
+        throw error;
+    });
 
     return highlighter;
 }
 
+/** Shiki with a language's grammar loaded; a grammar that fails to load is tried again next time. */
 async function withLanguage(name: string): Promise<HighlighterCore> {
     const shiki = await load();
     let ready = loaded.get(name);
 
     if (!ready) {
-        ready = LANGUAGES[name]().then((grammar) =>
-            shiki.loadLanguage(
-                (
-                    grammar as {
-                        default: Parameters<HighlighterCore['loadLanguage']>[0];
-                    }
-                ).default,
-            ),
-        );
+        ready = LANGUAGES[name]()
+            .then((grammar) =>
+                shiki.loadLanguage(
+                    (
+                        grammar as {
+                            default: Parameters<HighlighterCore['loadLanguage']>[0];
+                        }
+                    ).default,
+                ),
+            )
+            .catch((error: unknown) => {
+                loaded.delete(name);
+                throw error;
+            });
         loaded.set(name, ready);
     }
 
@@ -190,6 +206,12 @@ async function withLanguage(name: string): Promise<HighlighterCore> {
     return shiki;
 }
 
+/**
+ * Code as Shiki colours it, a list of tokens for each line, or null for a
+ * language the docs do not colour. Lines may end in `\n`, `\r\n` or `\r`;
+ * a line end at the very end makes no empty last line, as the plain code
+ * shows none.
+ */
 export async function highlight(
     code: string,
     lang: string,
@@ -200,7 +222,13 @@ export async function highlight(
         return null;
     }
 
+    const text = code.replace(/\r\n?/g, '\n');
     const shiki = await withLanguage(name);
+    const lines = shiki.codeToTokensBase(text, { lang: name, theme: 'docs-night' });
 
-    return shiki.codeToTokensBase(code, { lang: name, theme: 'docs-night' });
+    if (text.endsWith('\n') && lines.at(-1)?.length === 0) {
+        lines.pop();
+    }
+
+    return lines;
 }

@@ -32,6 +32,24 @@ describe('HighlightedCode', () => {
         expect(container.querySelector('code')).toHaveTextContent('name: change # the flow');
     });
 
+    it('shows code it coloured before in colour at once, as when a tab or card mounts it again', async () => {
+        const first = render(<HighlightedCode code="name: change # the flow" lang="yaml" />);
+
+        await screen.findByText('name');
+        first.unmount();
+
+        render(<HighlightedCode code="name: change # the flow" lang="yaml" />);
+
+        // No waiting: the first paint is in colour.
+        expect(screen.getByText('name')).toHaveStyle({ color: '#38bdf8' });
+    });
+
+    it('shows text written on Windows without its \\r', () => {
+        const { container } = render(<HighlightedCode code={'{"seq":1}\r\n{"seq":2}'} lang="jsonl" />);
+
+        expect(container.querySelector('code')?.textContent).toBe('{"seq":1}\n{"seq":2}');
+    });
+
     it('keeps a language it does not colour plain', async () => {
         const { container } = render(<HighlightedCode code={'{"seq":1}'} lang="jsonl" />);
 
