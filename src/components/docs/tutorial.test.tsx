@@ -7,8 +7,9 @@ import { renderToString } from 'react-dom/server';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { contrast, iconsBelow, outlinesBelow, textBelow } from '../../lib/docs/colour-check';
 import { resetStored } from '../../lib/docs/stored';
+import { below, docsColor, focusRingFaults } from '../../test-contrast';
+import type { ContrastPair } from '../../test-contrast';
 import {
     PageFooter,
     progressKey,
@@ -316,21 +317,54 @@ describe('the colours', () => {
         );
     }
 
-    it('keeps text at 4.5:1, icons at 3:1 and one solid accent focus outline, on the page, the surface and white', () => {
-        // The page's text colour, which an article's headings take; no background, so each of the three is checked.
-        const { container } = render(
-            <div className="text-docs-ink">
-                <Parts />
-            </div>,
-        );
+    /** The colours a reader sees, with what each is drawn on: the page's three backgrounds unless it has its own. */
+    function colours(): { text: ContrastPair[]; icons: ContrastPair[] } {
+        const button = marks()[0]!;
+        const buttonColour = docsColor(button.className, 'text');
+        const buttonFill = [docsColor(button.className, 'bg')];
+        const item = screen.getByText('git').closest('li')!;
+        const links = screen.getAllByRole('link');
 
-        const check = () => [...textBelow(container), ...iconsBelow(container), ...outlinesBelow(container)];
+        return {
+            text: [
+                ['step label', docsColor(screen.getAllByText('Step 1 of 2')[0]!.className, 'text')],
+                [`button "${button.textContent}"`, buttonColour, buttonFill],
+                ['bar label', docsColor(screen.getByText(/of 2 steps done/).className, 'text')],
+                ['intro label', docsColor(screen.getByText('You need').className, 'text'), ['white']],
+                ['intro item', docsColor(item.className, 'text'), ['white']],
+                ['intro code', docsColor(item.className, '[&_code]:text'), [docsColor(item.className, '[&_code]:bg')]],
+                ...links.map((link): ContrastPair => [`link "${link.textContent}"`, docsColor(link.className, 'text')]),
+            ],
+            // Each icon takes the colour of the text beside it.
+            icons: [
+                [`button "${button.textContent}" icon`, buttonColour, buttonFill],
+                ...links.map((link): ContrastPair => [`link "${link.textContent}" icon`, docsColor(link.className, 'text')]),
+            ],
+        };
+    }
+
+    it('keeps text at 4.5:1 and icons at 3:1, on the page, the surface and white, before and after a step is marked', () => {
+        render(<Parts />);
+
+        const check = () => {
+            const { text, icons } = colours();
+
+            return [...below(4.5, text), ...below(3, icons)];
+        };
 
         expect(check()).toEqual([]);
 
         act(() => marks()[0]!.click());
 
+        expect(marks()[0]).toHaveAttribute('aria-pressed', 'true');
         expect(check()).toEqual([]);
+    });
+
+    it('draws the docs focus, FOCUS.ring, on each button and link', () => {
+        const { container } = render(<Parts />);
+
+        expect(container.querySelectorAll('a[href], button').length).toBe(4);
+        expect(focusRingFaults(container)).toEqual([]);
     });
 
     it("draws the bar's share done at 3:1 against its track", () => {
@@ -339,9 +373,7 @@ describe('the colours', () => {
         const track = screen.getByRole('progressbar');
         const fill = track.firstElementChild!;
 
-        expect(track).toHaveClass('bg-docs-line');
-        expect(fill).toHaveClass('bg-docs-accent');
-        expect(contrast('var(--docs-accent)', 'var(--docs-line)')).toBeGreaterThanOrEqual(3);
+        expect(below(3, [['share done', docsColor(fill.className, 'bg'), [docsColor(track.className, 'bg')]]])).toEqual([]);
     });
 });
 
