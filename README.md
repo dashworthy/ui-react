@@ -359,7 +359,9 @@ read-only: no dragging, resizing or editing.
 
 A row is a `TimelineRow`: `id`, `name`, `bars` (each a `RunPart`, the fields of a `RunNode`
 without `children`) and `children` (rows). A bar's `start` and `end` are read as the run tree reads
-them. Row ids are unique across the timeline, and so are bar ids. If a row id repeats, the first row
+them. Row ids are unique across the timeline, and so are bar ids; an id is a string, or a finite
+number, which the timeline holds as its text (`onSelect` still gets your own objects). If a row id
+repeats, the first row
 with it, depth first, is drawn, and a later one is left out with the rows under it; a repeated bar
 id likewise keeps its first bar. Both come with a warning in development. A row sent without
 `bars`, or with `bars: null`, has none.
@@ -383,13 +385,16 @@ id likewise keeps its first bar. Both come with a warning in development. A row 
   or cell, and an hour they go through twice has both. Times carry their date when the window
   crosses midnight in the zone, so a ten-minute run at 11:55 PM is dated.
 - **Live runs.** While a bar is live, the axis leaves room ahead of now and grows by a tenth when
-  now comes close to its end, so most ticks of the clock move only the live bars.
+  now comes close to its end, so most ticks of the clock move only the live bars. A live bar's
+  growing end is marked by an edge in the foreground colour, 3:1 or more against its fill and the
+  page; nothing pulses or loops.
 - **Zoom.** Zoom in and Zoom out halve and double the time each pixel shows, up to about 400px a
   second or an axis a million pixels wide, whichever comes first, keeping the moment in the
   middle of the view in the middle; the axis then scrolls sideways in its own box, under the row
   panel, and only the ticks near the part in view are drawn. Zoomed into a live run, the axis
-  keeps its scale as the run grows, and what is in view stays where it is. Fit shows the whole
-  run again.
+  keeps its scale as the run grows, and what is in view stays where it is; it is never narrower
+  than it fits. Rows of another run (another first row, or another first start) start at Fit.
+  Fit shows the whole run again.
 - **Lanes.** A bar is drawn at least 4px wide, and bars are packed into lanes by what they are
   drawn over, so a gate answered within its second and a command that starts in that second sit
   in two lanes. A bar's label stays beside the row panel while the bar runs on past it.
@@ -398,11 +403,16 @@ id likewise keeps its first bar. Both come with a warning in development. A row 
 - **Collapsing.** A row with rows under it has a button that collapses it. Collapsed, the button
   counts the rows inside and shows the most urgent status among their bars. Collapsing never
   rescales the axis.
+- **Many rows.** The first 2,000 rows shown are drawn, in reading order (the rows in a collapsed
+  row do not count). After them, a "Show 2,000 more rows" button draws the next 2,000 and says how
+  many it drew; when it draws the last, the focus goes to the first of them. Rows of another run
+  start at 2,000 again. As the axis scrolls, only the labels of the rows in view are moved.
 - **Tooltips.** A bar's tooltip, on hover or focus, gives its name, status, start, end, length,
   and why it failed or what it asks. On a touch screen, where a tooltip does not open, a tap on a
-  bar opens the same details in a popover (and selects the bar, with `onSelect`). A bar's
-  accessible name holds the same times, and its description the reason, so nothing is only in
-  the tooltip.
+  bar opens the same details in a popover (and selects the bar, with `onSelect`). A tooltip holds
+  the first 280 characters of a reason; the popover holds all of it, scrolling within the screen.
+  A bar's accessible name holds the same times, and its description all of the reason, so nothing
+  is only in the tooltip.
 - **Colours.** Each bar has its status's colour and icon, an edge that stands 3:1 or more against
   the page in both themes, and a label 4.5:1 or more on its fill. A status this library does not
   know is drawn plainly, with a neutral icon.
