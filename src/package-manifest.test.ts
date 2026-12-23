@@ -43,6 +43,21 @@ describe('package manifest', () => {
         expect(names.filter((name) => name.startsWith('@dashworthy/'))).toEqual([]);
     });
 
+    // useEffectEvent, which the data hook, the grid and its views use, is stable only from React 19.2.
+    it.each(['react', 'react-dom'])('needs %s 19.2.0 or later', (name) => {
+        const range = manifest.peerDependencies?.[name] ?? '';
+        const lowest = /^(?:>=|\^|~)?\s*(\d+)\.(\d+)\.(\d+)$/.exec(range.trim());
+
+        expect(lowest, `${name} peer range "${range}" has one lowest version`).not.toBeNull();
+
+        const [major, minor] = lowest!.slice(1).map(Number);
+
+        expect(
+            major > 19 || (major === 19 && minor >= 2),
+            `${name} peer range "${range}" allows versions before 19.2.0`,
+        ).toBe(true);
+    });
+
     it('builds every exported module from a tsup entry', () => {
         const entries = (tsupConfig as Options).entry as string[];
         const built = Object.values(manifest.exports)
