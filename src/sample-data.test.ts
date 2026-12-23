@@ -183,6 +183,11 @@ const LABELS = [
     'Warning Stage',
     'Node Start',
     'Edge Start',
+    // components/docs/command-filter.stories.tsx, field-table.stories.tsx, steps.stories.tsx: a docs heading or label
+    // in a story's demo text, a verb or a pronoun and a product name
+    'Install Loom',
+    'Your Playwright',
+    'For Claude Code',
     // Stylesheets
     'Instrument Sans', // theme.css: a font family
     'Apple Color Emoji', // theme.css: a font family
