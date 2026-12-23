@@ -16,15 +16,10 @@ describe('the docs entry', () => {
                 'TerminalWindow',
                 'choiceClass',
                 'choiceText',
-                'isAnimated',
-                'jsonTokens',
                 'lineStyle',
                 'outputTokens',
                 'specLines',
-                'stateOf',
                 'useDocsRouter',
-                'useReveal',
-                'useScrollIn',
                 'useStored',
                 'writeStored',
                 'Callout',
@@ -46,8 +41,11 @@ describe('the docs entry', () => {
         );
     });
 
-    it('keeps the test helper and the animation helpers out', () => {
-        for (const name of ['resetStored', 'END', 'progress', 'rise', 'paint', 'typed', 'Caret']) {
+    it('keeps the test helper, the animation hooks and helpers, and the JSON colourer out', () => {
+        const internal = ['resetStored', 'END', 'progress', 'rise', 'paint', 'typed', 'Caret'];
+        const forTheDocsOwnComponents = ['useReveal', 'stateOf', 'isAnimated', 'useScrollIn', 'jsonTokens'];
+
+        for (const name of [...internal, ...forTheDocsOwnComponents]) {
             expect(api, name).not.toHaveProperty(name);
         }
     });
