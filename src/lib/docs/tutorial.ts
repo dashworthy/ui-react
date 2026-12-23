@@ -8,9 +8,13 @@ import { useStored } from './stored';
  * "On this page" rail follow each other.
  */
 
-/** Where a tutorial keeps its finished steps. */
-export function progressKey(version: string, page: string): string {
-    return `docs-progress:${version}:${page}`;
+/**
+ * Where a tutorial keeps its finished steps. A site that shares its origin
+ * with another site's docs names itself, such as `loom`, so the two keep
+ * their progress apart.
+ */
+export function progressKey(version: string, page: string, site?: string): string {
+    return site ? `docs-progress:${site}:${version}:${page}` : `docs-progress:${version}:${page}`;
 }
 
 /** The finished steps' ids, from what localStorage holds. */

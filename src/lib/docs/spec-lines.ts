@@ -10,7 +10,9 @@ export function specLines(code: string): { caption: string | null; lines: string
     const lines: string[] = [];
 
     for (const raw of code.split('\n')) {
-        const line = raw.replace(/\s+$/, '');
+        // trimEnd trims what /\s+$/ did, in linear time: that pattern is
+        // quadratic on a long run of spaces inside a line.
+        const line = raw.trimEnd();
         const m = /^\s*caption:\s*(.+)$/.exec(line);
 
         if (m) {

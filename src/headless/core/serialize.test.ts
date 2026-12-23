@@ -16,28 +16,28 @@ describe('filter serialization strips ids and matches the PHP wire shape', () =>
   it('serializeFilterSet emits { filters, filter_set_operator } with no ids', () => {
     const set = addFilterToSet<Fields>(
       createFilterSet<Fields>({ operator: FilterSetOperator.And }, gen('s')),
-      createFilter<Fields>({ field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' }, gen('f')),
+      createFilter<Fields>({ field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' }, gen('f')),
     );
     expect(serializeFilterSet(set)).toEqual({
       filter_set_operator: 'and',
-      filters: [{ field: 'column_users.name', value: 'acme', filter_operator: 'contains' }],
+      filters: [{ field: 'column_Name', value: 'acme', filter_operator: 'contains' }],
     });
   });
 
   it('serializeFilterSets matches the backend contract fixture', () => {
     const setA = addFilterToSet<Fields>(
       createFilterSet<Fields>({ operator: FilterSetOperator.And }, gen('sa')),
-      createFilter<Fields>({ field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' }, gen('fa')),
+      createFilter<Fields>({ field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' }, gen('fa')),
     );
     const setB = addFilterToSet<Fields>(
       createFilterSet<Fields>({ operator: FilterSetOperator.Or }, gen('sb')),
-      createFilter<Fields>({ field: 'column_users.id', operator: FilterOperator.In, value: [1, 2, 3] }, gen('fb')),
+      createFilter<Fields>({ field: 'column_ID', operator: FilterOperator.In, value: [1, 2, 3] }, gen('fb')),
     );
     // Exact shape produced by FilterData/FilterSetData::toArray() on the PHP side.
     expect(serializeFilterSets([setA, setB])).toEqual({
       filter_sets: [
-        { filter_set_operator: 'and', filters: [{ field: 'column_users.name', value: 'acme', filter_operator: 'contains' }] },
-        { filter_set_operator: 'or', filters: [{ field: 'column_users.id', value: [1, 2, 3], filter_operator: 'in' }] },
+        { filter_set_operator: 'and', filters: [{ field: 'column_Name', value: 'acme', filter_operator: 'contains' }] },
+        { filter_set_operator: 'or', filters: [{ field: 'column_ID', value: [1, 2, 3], filter_operator: 'in' }] },
       ],
     });
   });
@@ -46,14 +46,14 @@ describe('filter serialization strips ids and matches the PHP wire shape', () =>
     const set = updateFilterInSet<Fields>(
       addFilterToSet<Fields>(
         createFilterSet<Fields>({ operator: FilterSetOperator.And }, gen('s')),
-        createFilter<Fields>({ field: 'column_users.name', operator: FilterOperator.Contains, value: 'acme' }, gen('f')),
+        createFilter<Fields>({ field: 'column_Name', operator: FilterOperator.Contains, value: 'acme' }, gen('f')),
       ),
       'f',
       { value: undefined },
     );
     expect(serializeFilterSet(set)).toEqual({
       filter_set_operator: 'and',
-      filters: [{ field: 'column_users.name', value: null, filter_operator: 'contains' }],
+      filters: [{ field: 'column_Name', value: null, filter_operator: 'contains' }],
     });
   });
 });
@@ -62,13 +62,13 @@ describe('sort serialization', () => {
   it('serializeSorts renames operator -> sort_operator and preserves precedence', () => {
     expect(
       serializeSorts([
-        { field: 'column_users.created_at', operator: SortOperator.Desc },
-        { field: 'column_users.name', operator: SortOperator.Asc },
+        { field: 'column_Joined', operator: SortOperator.Desc },
+        { field: 'column_Name', operator: SortOperator.Asc },
       ]),
     ).toEqual({
       sorts: [
-        { field: 'column_users.created_at', sort_operator: 'desc' },
-        { field: 'column_users.name', sort_operator: 'asc' },
+        { field: 'column_Joined', sort_operator: 'desc' },
+        { field: 'column_Name', sort_operator: 'asc' },
       ],
     });
   });
