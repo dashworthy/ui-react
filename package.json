@@ -53,7 +53,11 @@
       "import": "./dist/diff.js"
     },
     "./theme.css": "./src/theme.css",
-    "./docs.css": "./src/docs.css"
+    "./docs.css": "./src/docs.css",
+    "./run-tree": {
+      "types": "./dist/run-tree.d.ts",
+      "import": "./dist/run-tree.js"
+    }
   },
   "files": [
     "dist",

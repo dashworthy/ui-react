@@ -14,6 +14,7 @@ export default defineConfig({
       '@dashworthy/ui-react/problems': resolve(__dirname, 'src/problems.ts'),
       '@dashworthy/ui-react/code': resolve(__dirname, 'src/code.ts'),
       '@dashworthy/ui-react/diff': resolve(__dirname, 'src/diff.ts'),
+      '@dashworthy/ui-react/run-tree': resolve(__dirname, 'src/run-tree.ts'),
       '@dashworthy/ui-react': resolve(__dirname, 'src/index.ts'),
     },
   },

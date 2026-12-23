@@ -45,6 +45,17 @@
     --color-success-foreground: var(--success-foreground);
     --color-info: var(--info);
     --color-info-foreground: var(--info-foreground);
+    /* The info colour for a line or a ring drawn on the background: 3:1 or more against it in both themes. */
+    --color-info-line: var(--info-line);
+    /* A lit line's pulse: down to 0.8 opacity, where --info-line still stands 3:1 or more against the background. */
+    --animate-lit-pulse: lit-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+
+    @keyframes lit-pulse {
+        50% {
+            opacity: 0.8;
+        }
+    }
+
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
 
@@ -98,6 +109,8 @@
     --font-docs-heading: var(--docs-font-heading);
 }
 
+/* The colours, set on :host too, as the docs colours are, so a shadow root that holds this file draws them. */
+:host,
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -119,6 +132,7 @@
     --success-foreground: oklch(0.985 0 0);
     --info: oklch(0.546 0.245 262.881);
     --info-foreground: oklch(0.985 0 0);
+    --info-line: oklch(0.546 0.245 262.881);
     --warning: oklch(0.769 0.188 70.08);
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.922 0 0);
@@ -177,6 +191,8 @@
     --docs-font-heading: var(--font-sans);
 }
 
+/* Dark, on a .dark ancestor or on a shadow root's host with the class. */
+:host(.dark),
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
@@ -198,6 +214,7 @@
     --success-foreground: oklch(0.985 0 0);
     --info: oklch(0.424 0.199 265.638);
     --info-foreground: oklch(0.985 0 0);
+    --info-line: oklch(0.623 0.214 259.815);
     --warning: oklch(0.666 0.179 58.318);
     --warning-foreground: oklch(0.205 0 0);
     --border: oklch(0.269 0 0);
