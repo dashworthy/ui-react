@@ -77,3 +77,5 @@ export type { CodeBlockProps, CodeTab } from './components/docs/code-block';
 export { HighlightedCode } from './components/docs/highlighted-code';
 export { Compare } from './components/docs/compare';
 export type { CompareSide } from './components/docs/compare';
+export { COMMAND_MODE_KEY, CommandCard } from './components/docs/command-card';
+export type { CommandCardOption, CommandCardProps, ValueCheck } from './components/docs/command-card';

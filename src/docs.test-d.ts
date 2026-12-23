@@ -3,6 +3,8 @@ import type {
     CalloutVariant,
     CodeBlockProps,
     CodeTab,
+    CommandCardOption,
+    CommandCardProps,
     CommandFilterGroup,
     CommandFilterProps,
     CommandFilterRow,
@@ -36,6 +38,7 @@ import type {
     TokenColour,
     TutorialIntroProps,
     TutorialProviderProps,
+    ValueCheck,
     VersionSelectProps,
 } from './docs';
 
@@ -79,4 +82,7 @@ export type DocsPublicTypes = [
     CodeBlockProps,
     CodeTab,
     CompareSide,
+    CommandCardOption,
+    CommandCardProps,
+    ValueCheck,
 ];

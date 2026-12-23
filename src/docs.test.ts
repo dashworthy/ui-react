@@ -67,6 +67,9 @@ describe('the docs entry', () => {
                 'HighlightedCode',
                 // Comparisons.
                 'Compare',
+                // Command cards.
+                'COMMAND_MODE_KEY',
+                'CommandCard',
             ].sort(),
         );
     });
