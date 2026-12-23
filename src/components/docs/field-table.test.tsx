@@ -249,6 +249,22 @@ describe('FieldTable, drawn', () => {
         expect(winner(link, ['text-decoration-line', 'text-decoration'], await stylesheetFor(container))?.value).toBe('underline');
     });
 
+    it('keeps the width of its columns as a nested table opens', async () => {
+        const { container } = render(<FieldTable head={head} rows={rows} />);
+        const open = screen.getByRole('button', { name: 'Show the fields of Routes' });
+
+        await userEvent.click(open);
+
+        // jsdom draws nothing, so the test reads the CSS a browser would lay the table out by. The open
+        // table spans every column; in a table that sizes its columns by their content, what such a cell
+        // holds widens them, so it must ask for no width of its own: width 0, and at least the row's width.
+        const nested = document.getElementById(open.getAttribute('aria-controls')!)!.querySelector('td')!.firstElementChild!;
+        const sheet = await stylesheetFor(container);
+
+        expect(winner(nested, ['width'], sheet)?.value).toBe('0');
+        expect(winner(nested, ['min-width'], sheet)?.value).toBe('100%');
+    });
+
     it("keeps its code chips in an article, whose own table code is bare", async () => {
         const { container } = render(
             <article className="prose docs-prose">
