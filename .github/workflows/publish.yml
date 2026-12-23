@@ -1,0 +1,257 @@
+name: publish
+
+# Publishes @dashworthy/ui-react to GitHub Packages when a release is published,
+# and moves latest when a pre-release becomes a release.
+#
+# build         contents: read, packages: read. Reads the registry with the
+#               read-only token and runs the release guard, before any
+#               dependency's code runs. Then, with no token: npm ci, npm test, a
+#               check that the working tree is still clean, and npm pack into a
+#               folder the Pack step makes. Uploads the tarball, kept 7 days.
+# publish       contents: read, packages: write. Its own sparse checkout of the
+#               release commit: scripts/, package.json, and the other files npm
+#               packs from outside dist/. No setup-node, no npm ci. Under the
+#               publish lock, the release guard checks the tag and the
+#               first-parent line again, reads the release's pre-release flag
+#               from GitHub and the registry, chooses the dist-tag, checks the
+#               tarball strictly against the files from this checkout, rebuilds
+#               it with "private" lifted, and publishes it by its absolute path
+#               with --ignore-scripts and a fresh npm config. npm reads a
+#               relative path such as release/x.tgz as a GitHub repository.
+# check-latest  On "released", with no lock and the read-only token: whether
+#               latest must move to a release that was a pre-release.
+# move-latest   Only when check-latest says so, under the same lock: reads the
+#               registry again, and moves latest and the version's line tag.
+#
+# scripts/release-guard.mjs refuses a release whose tag is not v and
+# package.json's version, or whose commit is not on 0.x's first-parent line, and
+# chooses the dist-tag:
+#   next              a version with a pre-release part, such as 0.2.0-next.1,
+#                     or a release marked as a pre-release on GitHub
+#   latest            a version above the registry's latest, or the first version.
+#                     Its line's tag moves to it too.
+#   release-0.<minor> any other version while the major is 0, and
+#   release-<major>   from 1.0 on, so latest never moves backwards.
+# next and a line's tag only move forward: an older version is refused.
+#
+# A registry answer of 404 counts as "never published" only while the
+# repository variable RELEASE_FIRST_PUBLISH is true; delete it after the first
+# publish, or the next release refuses.
+#
+# Every run: step here runs against a fixture in scripts/workflow-steps.test.ts, which refuses a
+# key it does not model. No env at the workflow or job level: each step names what it holds.
+
+on:
+  release:
+    types: [published, released]
+
+permissions:
+  contents: read
+
+# A run: step with no shell runs as bash -e, where a command that fails before a pipe does not
+# fail the step. shell: bash runs it as bash --noprofile --norc -eo pipefail.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.event.action == 'published'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    name: Build, test and pack
+
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      # Every branch and tag, so the guard can check that the commit is on 0.x's first-parent line.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # The read token, which can only read packages, in the one step that uses it, before npm ci.
+      # The checkout also got the job's token, read-only, and kept no credentials. npm view runs
+      # with a fresh npm config. A 404 refuses unless RELEASE_FIRST_PUBLISH is true.
+      - name: Read the registry
+        id: registry
+        run: node scripts/release-guard.mjs registry >> "$GITHUB_OUTPUT"
+        env:
+          PACKAGES_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_FIRST_PUBLISH: ${{ vars.RELEASE_FIRST_PUBLISH }}
+
+      # Before npm ci, so a release off 0.x's line runs no dependency's code: the release's tag,
+      # the clean working tree, the tag on HEAD, origin/0.x's first-parent line, and the dist-tag.
+      - name: Release guard
+        run: node scripts/release-guard.mjs ci
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_REGISTRY: ${{ steps.registry.outputs.registry }}
+
+      # npm ci also runs the prepare script, which builds dist/.
+      - name: Install dependencies
+        run: npm ci
+
+      # Typecheck, vitest (every story renders), tsup build of dist/, Storybook build.
+      - name: Test Suite
+        run: npm test
+
+      - name: Check the working tree
+        run: node scripts/release-guard.mjs clean
+
+      # npm pack does not make its --pack-destination folder, so the step makes it, outside the
+      # checkout. mkdir without -p fails if anything made it first. npm pack runs prepare (a tsup
+      # build) even with --ignore-scripts. The tarball keeps "private": true; the publish job lifts it.
+      - name: Pack
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/release"
+
+      # Kept 7 days: a publish job re-run after that has no tarball, and needs the whole run again.
+      - name: Upload the tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    name: Publish to GitHub Packages
+
+    permissions:
+      contents: read
+      packages: write
+
+    # One publish or move-latest job at a time, across releases, so two never act on the same
+    # dist-tags. GitHub keeps one job waiting per group: a third cancels the waiting one, which then
+    # needs a re-run.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+
+    steps:
+      # The release scripts, package.json and every other file npm packs from outside dist/ come
+      # from git, not from the build, which ran dependency code: the tarball's copies must match
+      # them. No setup-node and no npm ci: the runner's own Node and npm. The checkout gets the
+      # job's token and keeps no credentials. A sparse checkout fetches no other file, so the guard
+      # runs no git status here.
+      - name: Checkout the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /package.json
+            /README.md
+            /LICENSE.md
+            /src/theme.css
+            /src/docs.css
+          sparse-checkout-cone-mode: false
+
+      - name: Download the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      # The only step with the write token. It also reads the release from GitHub's API, with
+      # GITHUB_API_URL and GITHUB_REPOSITORY from the runner, for its pre-release flag now:
+      # RELEASE_PRERELEASE is the flag when the release was published.
+      - name: Publish
+        run: node scripts/release-guard.mjs publish "$RUNNER_TEMP/release"
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_FIRST_PUBLISH: ${{ vars.RELEASE_FIRST_PUBLISH }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # GitHub sends "released", not "published", when a pre-release becomes a release, and also with
+  # every release published as a release. Then the published run's publish job chooses the
+  # dist-tag, and latest stays. check-latest finds out which, with no lock, so only a move takes a
+  # place in the publish group. A version above latest that is not published yet gets a warning,
+  # as its own publish job may still be building it; a version at or below latest gets a plain
+  # note.
+  check-latest:
+    if: github.event.action == 'released'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    name: Check whether latest moves to a release that was a pre-release
+
+    permissions:
+      contents: read
+      packages: read
+
+    outputs:
+      move: ${{ steps.check.outputs.move }}
+
+    steps:
+      - name: Checkout the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Check latest
+        id: check
+        run: node scripts/release-guard.mjs check-latest >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PACKAGES_READ_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  move-latest:
+    needs: check-latest
+    if: needs.check-latest.outputs.move == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    name: Move latest to a release that was a pre-release
+
+    permissions:
+      contents: read
+      packages: write
+
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout the release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Move latest
+        run: node scripts/release-guard.mjs move-latest
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
