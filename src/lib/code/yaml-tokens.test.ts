@@ -385,6 +385,25 @@ describe('tokenizeYaml and explicit keys', () => {
         ]);
     });
 
+    it('reads a key written on the lines after a lone `?`, or running over several lines, or as a block scalar, as key text up to its `:`', () => {
+        const key = '\u092e\u0902\u200d\u091c\u0942\u0930\u0940';
+
+        expect(kinds(tokenizeYaml(`?\n  ${key}\n: true`))).toEqual([['punctuation:?'], [`key:${key}`], ['punctuation::', 'boolean:true']]);
+        expect(kinds(tokenizeYaml(`approval:\n  ?\n    "${key}"\n  : true\n`))[2]).toEqual([`key:"${key}"`]);
+        expect(kinds(tokenizeYaml(`? first\n  ${key}_x\n: 1\n`))).toEqual([['punctuation:?', 'key:first'], [`key:${key}_x`], ['punctuation::', 'number:1'], []]);
+        expect(kinds(tokenizeYaml(`? |\n  ${key}\n  second\n: 1\nnext: 2\n`))).toEqual([
+            ['punctuation:?', 'block:|'],
+            [`key:${key}`],
+            ['key:second'],
+            ['punctuation::', 'number:1'],
+            ['key:next', 'punctuation::', 'number:2'],
+            [],
+        ]);
+        expect(kinds(tokenizeYaml(`? "a\n  ${key}"\n: 1\n`))).toEqual([['punctuation:?', 'key:"a'], [`key:${key}"`], ['punctuation::', 'number:1'], []]);
+        // The key ends at the `:` or the next node at the `?`'s indent: what follows is read as before.
+        expect(kinds(tokenizeYaml('? k\n: v\nother: text\n'))).toEqual([['punctuation:?', 'key:k'], ['punctuation::', 'string:v'], ['key:other', 'punctuation::', 'string:text'], []]);
+    });
+
     it('leaves a `?` that is part of a scalar alone', () => {
         expect(kinds(tokenizeYaml('?x: 1\nask: why?\nq: ? not here\n'))).toEqual([
             ['key:?x', 'punctuation::', 'number:1'],

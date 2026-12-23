@@ -4,6 +4,7 @@ import {
     MAX_MARKERS_PER_VIEW,
     MAX_RUNS_PER_LINE,
     firstHiddenMarker,
+    isNarrow,
     hasHiddenCharacters,
     hiddenRuns,
     markerPlainText,
@@ -516,5 +517,17 @@ describe('hidden markers on the shared rule, with what a code view adds', () => 
         expect(hasHiddenCharacters(key)).toBe(false);
         expect(hasHiddenCharacters(key, [[0, key.length]])).toBe(true);
         expect(hasHiddenCharacters('a\r\nb')).toBe(false);
+    });
+});
+
+describe('the characters a view trusts to be one column wide', () => {
+    it('trusts ASCII, Latin, Greek, Cyrillic and combining marks, and nothing else', () => {
+        for (const text of ['  - run: make test', 'caf\u00e9 na\u00efve \u0153uvre', '\u03b1\u03b2\u03b3 \u0416\u0436', 'e\u0301\u0307', '\t\r\n', '']) {
+            expect(isNarrow(text), text).toBe(true);
+        }
+
+        for (const text of ['\ufdfd', 'x\u6f22', '\u2e3b', '\u{12000}', '\uff21', '\u{1F600}', '\u0645', '\u092e', '\u27e8tags\u27e9', '\u2026']) {
+            expect(isNarrow(text), text).toBe(false);
+        }
     });
 });

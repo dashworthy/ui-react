@@ -6,13 +6,17 @@ export { tokenizePlain } from './tokens';
 /**
  * What runs on from one line to the next. Each ends at the first non-blank line indented no
  * deeper than the node it belongs to, so one unclosed quote or bracket can't colour the rest of a
- * file. A block scalar of the document itself (indent -1) runs to the next document marker.
+ * file. A block scalar of the document itself (indent -1) runs to the next document marker. An
+ * explicit key (`? `) runs on over the lines indented deeper than its `?`, up to its `:`, and every
+ * scalar in it is key text; `key` marks a block scalar or quote that is that key, and a flow whose
+ * `?` has its key still to come.
  */
 type Carry =
     | { kind: 'none' }
-    | { kind: 'block'; indent: number }
-    | { kind: 'quote'; quote: '"' | "'"; indent: number; flow?: { depth: number; indent: number } }
-    | { kind: 'flow'; depth: number; indent: number };
+    | { kind: 'block'; indent: number; key?: boolean }
+    | { kind: 'quote'; quote: '"' | "'"; indent: number; flow?: { depth: number; indent: number }; key?: boolean }
+    | { kind: 'flow'; depth: number; indent: number; key?: boolean }
+    | { kind: 'key'; indent: number };
 
 const DOCUMENT_MARKER = /^(?:---|\.\.\.)(?=\s|$)/;
 const BYTE_ORDER_MARK = '\ufeff';
@@ -144,21 +148,24 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     at = leading;
 
     if (carry.kind === 'block') {
-        out.push('string', line.slice(at));
+        out.push(carry.key ? 'key' : 'string', line.slice(at));
 
         return { tokens: out.tokens, carry };
     }
+
+    // A line inside an explicit key that runs on from its `?`: every scalar on it is key text.
+    const keyLine = carry.kind === 'key';
 
     if (carry.kind === 'quote') {
         const end = closeQuote(line, at, carry.quote);
 
         if (end === -1) {
-            out.push('string', line.slice(at));
+            out.push(carry.key ? 'key' : 'string', line.slice(at));
 
             return { tokens: out.tokens, carry };
         }
 
-        out.push('string', line.slice(at, end));
+        out.push(carry.key ? 'key' : 'string', line.slice(at, end));
         at = end;
         // A quote inside a flow collection hands the line back to the flow once it closes.
         carry = carry.flow ? { kind: 'flow', depth: carry.flow.depth, indent: carry.flow.indent } : NONE;
@@ -174,8 +181,11 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     let onlyDashes = true;
     // In a flow, a colon right after a quoted key needs no space after it, as in JSON: {"a":1}.
     let jsonColon = -1;
-    // After the explicit-key indicator (`? `), the next scalar is a key, with or without a colon after it.
-    let explicitKey = false;
+    // After the explicit-key indicator (`? `), the next scalar is a key, with or without a colon after
+    // it, on this line or (in a flow) the next one.
+    let explicitKey = carry.kind === 'flow' && carry.key === true;
+    // The column of this line's `?`, from which the key may run on over the next lines.
+    let questionAt = -1;
 
     // A document marker starts its line, after a byte order mark if there is one.
     if (depth === 0 && (at === 0 || (at === 1 && line[0] === BYTE_ORDER_MARK)) && isDocumentMarker(line)) {
@@ -212,6 +222,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         if (char === '?' && (line[at + 1] === undefined || isSpace(line[at + 1])) && (depth === 0 ? onlyDashes : startsFlowNode(out.tokens))) {
             out.push('punctuation', '?');
             explicitKey = true;
+            questionAt = depth === 0 ? at : -1;
             onlyDashes = false;
             nodeIndent = at;
             hasNode = true;
@@ -260,7 +271,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
 
             if (rest === line.length || (line[rest] === '#' && rest > markerEnd)) {
                 out.push('block', line.slice(at, markerEnd));
-                next = { kind: 'block', indent: !hasNode && leading === 0 ? -1 : nodeIndent };
+                next = { kind: 'block', indent: !hasNode && leading === 0 ? -1 : nodeIndent, key: explicitKey || keyLine };
                 at = markerEnd;
                 continue;
             }
@@ -270,15 +281,16 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
             const end = closeQuote(line, at + 1, char);
 
             if (end === -1) {
-                out.push('string', line.slice(at));
+                const key = explicitKey || keyLine;
+                out.push(key ? 'key' : 'string', line.slice(at));
                 const flow = depth > 0 ? { depth, indent: flowIndent } : undefined;
 
-                return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: flow ? flowIndent : nodeIndent, flow } };
+                return { tokens: out.tokens, carry: { kind: 'quote', quote: char, indent: flow ? flowIndent : nodeIndent, flow, key } };
             }
 
             const colon = skipSpaces(line, end);
             const isJsonKey = depth > 0 && line[colon] === ':';
-            const isKey = explicitKey || isJsonKey || endsKey(line, colon, depth > 0);
+            const isKey = explicitKey || keyLine || isJsonKey || endsKey(line, colon, depth > 0);
             out.push(isKey ? 'key' : 'string', line.slice(at, end));
             jsonColon = isJsonKey ? colon : -1;
             explicitKey = false;
@@ -330,7 +342,7 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
         }
 
         const text = line.slice(at, stop);
-        const isKey = explicitKey || endsKey(line, end, depth > 0);
+        const isKey = explicitKey || keyLine || endsKey(line, end, depth > 0);
         out.push(isKey ? 'key' : scalarKind(text), text);
         explicitKey = false;
 
@@ -343,10 +355,19 @@ function tokenizeLine(line: string, carried: Carry): { tokens: CodeToken[]; carr
     }
 
     if (depth > 0) {
-        return { tokens: out.tokens, carry: { kind: 'flow', depth, indent: flowIndent } };
+        return { tokens: out.tokens, carry: { kind: 'flow', depth, indent: flowIndent, key: explicitKey || undefined } };
     }
 
-    return { tokens: out.tokens, carry: next };
+    if (next.kind !== 'none') {
+        return { tokens: out.tokens, carry: next };
+    }
+
+    // An explicit key runs on over the next lines indented deeper than its `?`, up to its `:`.
+    if (questionAt >= 0) {
+        return { tokens: out.tokens, carry: { kind: 'key', indent: questionAt } };
+    }
+
+    return { tokens: out.tokens, carry: keyLine ? carry : next };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { ChevronsDown, ChevronsRight, ChevronsUp, TriangleAlert } from 'lucide-react';
-import { Fragment, useCallback, useState } from 'react';
+import { Fragment, memo, useCallback, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import {
     MAX_MARKERS_PER_TEXT,
@@ -8,6 +8,7 @@ import {
     firstHiddenMarker,
     fromHereOn,
     hiddenRuns,
+    isNarrow,
     markerPlainText,
     markerSpoken,
     markerText,
@@ -217,37 +218,105 @@ export function CharacterProbe({ probe }: { probe: RefObject<HTMLSpanElement | n
     );
 }
 
+/** What a view measured of its rows: the columns its region shows, and the drawn width of each row it could not trust to count. */
+export type Edge = { columns: number; measured: ReadonlyMap<string, number> };
+
+const UNMEASURED: Edge = { columns: 0, measured: new Map() };
+
 /**
- * How many columns of code a scroll region shows from its left edge: its width less the cells before
- * the code (the first `codeCell` in it), over one character of the probe. 0 while not `active` or not
- * laid out, so no row gets a cue. Answers it and the function that measures it again, which a view
- * calls once and on each resize (one ResizeObserver for the view), never per row.
+ * The drawn width of a row's code, in columns, read from the browser: from the cell's left to the
+ * right of what it draws, the cue left out. Undefined where the browser gives no box (jsdom).
+ */
+function drawnWidth(cell: HTMLElement, character: number): number | undefined {
+    const range = document.createRange();
+    const cue = cell.querySelector('[data-overflow]');
+    range.setStart(cell, 0);
+
+    if (cue) {
+        range.setEndBefore(cue);
+    } else {
+        range.setEnd(cell, cell.childNodes.length);
+    }
+
+    if (typeof range.getBoundingClientRect !== 'function') {
+        return undefined;
+    }
+
+    return Math.ceil((range.getBoundingClientRect().right - cell.getBoundingClientRect().left) / character);
+}
+
+/**
+ * What a scroll region shows and holds, for the cue on a row wider than it. `columns` is how many
+ * columns of code it shows from its left edge: its width less the cells before the code (the first
+ * `codeCell` in it), over one character of the probe. `measured` is the drawn width of each row whose
+ * code cell has `data-measure` (a row with a character outside the narrow set), keyed by that value.
+ * Both are 0 and empty until laid out, so no row gets a cue. The function it answers measures
+ * again, with `rows` when the drawn rows changed; a view calls it in a layout effect, so the cue is
+ * in the first paint, and on each resize (one ResizeObserver for the view), never per row. While not
+ * `active`, as side by side, it measures nothing and sets nothing.
  */
 export function useEdge(
     region: RefObject<HTMLElement | null>,
     probe: RefObject<HTMLElement | null>,
     codeCell: string,
     active: boolean,
-): [number, () => void] {
-    const [edge, setEdge] = useState(0);
-    const measure = useCallback(() => {
-        const box = region.current;
-        const sample = probe.current;
+): [Edge, (rows: boolean) => void] {
+    const [edge, setEdge] = useState<Edge>(UNMEASURED);
+    const lastCharacter = useRef(0);
+    const measure = useCallback(
+        (rows: boolean) => {
+            const box = region.current;
+            const sample = probe.current;
 
-        if (!active || !box || !sample) {
-            setEdge(0);
+            if (!active || !box || !sample) {
+                return;
+            }
 
-            return;
-        }
+            const character = sample.getBoundingClientRect().width / PROBE.length;
 
-        const character = sample.getBoundingClientRect().width / PROBE.length;
-        const cell = box.querySelector(codeCell);
-        const left = cell ? cell.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft : 0;
+            if (!(character > 0)) {
+                return;
+            }
 
-        setEdge(character > 0 && box.clientWidth > left ? Math.floor((box.clientWidth - left) / character) : 0);
-    }, [region, probe, codeCell, active]);
+            const cell = box.querySelector(codeCell);
+            const left = cell ? cell.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft : 0;
+            const columns = box.clientWidth > left ? Math.floor((box.clientWidth - left) / character) : 0;
+            // A row's drawn width does not change with the region's: read the rows again only when they or the font did.
+            const readRows = rows || character !== lastCharacter.current;
+            let measured: Map<string, number> | undefined;
+            lastCharacter.current = character;
+
+            if (readRows) {
+                measured = new Map();
+
+                for (const row of box.querySelectorAll<HTMLElement>('td[data-measure]')) {
+                    const width = drawnWidth(row, character);
+
+                    if (width !== undefined) {
+                        measured.set(row.dataset.measure!, width);
+                    }
+                }
+            }
+
+            setEdge((previous) =>
+                previous.columns === columns && measured === undefined ? previous : { columns, measured: measured ?? previous.measured },
+            );
+        },
+        [region, probe, codeCell, active],
+    );
 
     return [edge, measure];
+}
+
+/**
+ * Whether a row's code draws past the region's edge, and how wide it is: the counted width for a
+ * row of narrow characters, else the width the browser drew it at (`key` in `edge.measured`), and the
+ * counted width until then. Undefined for a row that fits, or while the view is not laid out.
+ */
+export function overflow(model: LineModel, key: string, edge: Edge): number | undefined {
+    const columns = model.narrow ? model.columns : (edge.measured.get(key) ?? model.columns);
+
+    return edge.columns > 0 && columns > edge.columns ? columns : undefined;
 }
 
 /**
@@ -255,11 +324,12 @@ export function useEdge(
  * while the row runs on past it, so a command pushed out of view by narrow characters is still
  * signalled. Its title and screen-reader text say which line, and how wide it is.
  */
-function EdgeCue({ line, columns }: { line: number; columns: number }) {
+export function EdgeCue({ line, columns }: { line: number; columns: number }): ReactNode {
     const words = `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
 
+    // border-solid: its own border style, so the border draws without Tailwind's inherited --tw-border-style.
     return (
-        <span data-overflow="" title={words} className={cn(CHIP, 'sticky right-0 ml-1 bg-background align-middle')}>
+        <span data-overflow="" title={words} className={cn(CHIP, 'sticky right-0 ml-1 border-solid bg-background align-middle')}>
             <ChevronsRight aria-hidden className="inline size-3" />
             <span className="sr-only">{words}</span>
         </span>
@@ -455,30 +525,23 @@ function pieces(tokens: CodeToken[], marks: WordSegment[] | undefined): Piece[] 
 }
 
 /**
- * Draws one line's tokens in their colours. With `marks` from a word diff, the changed words sit
- * in `<del>` (removed) or `<ins>` (added) on a stronger background. The line draws at most `budget`
- * markers (its share of the view's), and its other runs as plain text. A joiner inside a YAML key
- * is always marked. With `carriageReturn`, a lone CR ends the line, and is marked at its end. With
- * `edge` (the columns its view shows), a line drawn wider than that ends in a cue that stays at the
- * view's right edge, naming it as line `number`.
+ * One line as the views draw it, worked out once: its tokens cut where changed words start and end
+ * and where markers go, the runs of changed and unchanged pieces, how many columns it draws (plain
+ * text to tab stops, a marker as wide as its text), and whether all its plain text is narrow, so
+ * that width can be trusted. Nothing in it depends on the view's width.
  */
-export function CodeTokens({
-    tokens,
-    marks,
-    markAs,
-    budget = Infinity,
-    carriageReturn = false,
-    edge = 0,
-    number = 0,
-}: {
-    tokens: CodeToken[];
-    marks?: WordSegment[];
-    markAs?: 'added' | 'removed';
-    budget?: number;
-    carriageReturn?: boolean;
-    edge?: number;
-    number?: number;
-}): ReactNode {
+export type LineModel = { runs: Piece[][]; drawnOf: Map<Piece, Drawn[]>; columns: number; narrow: boolean };
+
+/**
+ * Works out how a line's tokens draw (see LineModel). With `marks` from a word diff, the changed
+ * words are their own pieces. The line draws at most `budget` markers (its share of the view's), and
+ * its other runs as plain text. A joiner inside a YAML key is always marked. With `carriageReturn`,
+ * a lone CR ends the line, and is marked at its end.
+ */
+export function lineModel(
+    tokens: CodeToken[],
+    { marks, budget = Infinity, carriageReturn = false }: { marks?: WordSegment[]; budget?: number; carriageReturn?: boolean } = {},
+): LineModel {
     const line = carriageReturn ? [...tokens, { kind: 'text' as const, text: '\r' }] : tokens;
     const all = pieces(line, marks);
     const runs: Piece[][] = [];
@@ -495,12 +558,20 @@ export function CodeTokens({
 
     const texts = all.map((piece) => piece.text);
     const drawn = cutPieces(texts, hiddenRuns(texts.join(''), { budget, keys: keyRanges(tokens) }));
-    const drawnOf = new Map(all.map((piece, index) => [piece, drawn[index]]));
-    const columns = edge > 0 ? drawnColumns(drawn) : 0;
+    const narrow = drawn.every((parts) => parts.every((part) => typeof part !== 'string' || isNarrow(part)));
 
+    return { runs, drawnOf: new Map(all.map((piece, index) => [piece, drawn[index]])), columns: drawnColumns(drawn), narrow };
+}
+
+/**
+ * Draws one line from its model, in its colours. Changed words sit in `<del>` (removed) or `<ins>`
+ * (added) on a stronger background. Memoised, so a view that draws again (on a resize, for its
+ * right-edge cue) does not draw a line whose model has not changed.
+ */
+export const CodeLine = memo(function CodeLine({ model, markAs }: { model: LineModel; markAs?: 'added' | 'removed' }): ReactNode {
     const draw = (piece: Piece, index: number) => {
         const className = TOKEN_CLASSES[piece.kind];
-        const parts = drawnOf.get(piece)!;
+        const parts = model.drawnOf.get(piece)!;
 
         if (parts.length === 0) {
             return null;
@@ -515,7 +586,7 @@ export function CodeTokens({
         );
     };
 
-    const drawnRuns = runs.map((run, index) => {
+    return model.runs.map((run, index) => {
         if (!run[0].changed) {
             return <Fragment key={index}>{run.map(draw)}</Fragment>;
         }
@@ -531,13 +602,21 @@ export function CodeTokens({
             </Mark>
         );
     });
+});
 
-    return columns > edge && edge > 0 ? (
-        <>
-            {drawnRuns}
-            <EdgeCue line={number} columns={columns} />
-        </>
-    ) : (
-        drawnRuns
-    );
+/** Draws one line's tokens in their colours: lineModel, then CodeLine, for a view that keeps no models. */
+export function CodeTokens({
+    tokens,
+    marks,
+    markAs,
+    budget = Infinity,
+    carriageReturn = false,
+}: {
+    tokens: CodeToken[];
+    marks?: WordSegment[];
+    markAs?: 'added' | 'removed';
+    budget?: number;
+    carriageReturn?: boolean;
+}): ReactNode {
+    return <CodeLine model={lineModel(tokens, { marks, budget, carriageReturn })} markAs={markAs} />;
 }

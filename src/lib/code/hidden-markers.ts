@@ -200,6 +200,16 @@ const codeOf = (code: number) => `U+${code.toString(16).toUpperCase().padStart(4
 const isMark = (code: number) => code >= 0x300 && MARK.test(String.fromCodePoint(code));
 
 /**
+ * Text a view trusts to draw one column a character in the code font: ASCII, Latin, Greek and
+ * Cyrillic (not their full-width forms), and combining marks at none. Any other character, such as
+ * U+FDFD or a CJK ideograph, can draw wider, so a view measures a row that holds one.
+ */
+const NARROW = /^(?:(?![\uFF00-\uFFEF])[\u0000-\u007F\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}])*$/u;
+
+/** Whether every character of `text` is one a view trusts to draw one column wide (see NARROW). */
+export const isNarrow = (text: string): boolean => NARROW.test(text);
+
+/**
  * The column after `text`, drawn from `column` as the views draw code: a tab to the next tab stop, a
  * combining mark at no column, a line break back to column 0, and any other character at one.
  * `widest` answers the widest column reached, past a line break too.

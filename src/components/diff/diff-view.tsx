@@ -1,5 +1,5 @@
 import { UnfoldVertical } from 'lucide-react';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CodeLanguage, CodeToken } from '../../lib/code/tokens';
 import { firstHiddenMarker, planMarkers } from '../../lib/code/hidden-markers';
 import { diffLines, foldUnchanged, markChangedWords, openFolds, pairChanges } from '../../lib/diff/line-diff';
@@ -7,7 +7,9 @@ import type { DiffLine, FoldedRow, LineEnding, PairedRow, ShownRow, WordSegment 
 import { cn } from '../../lib/utils';
 import {
     CharacterProbe,
+    CodeLine,
     CodeTokens,
+    EdgeCue,
     HiddenCharactersNotice,
     LINES_PER_PAGE,
     ShowMoreLines,
@@ -15,10 +17,13 @@ import {
     codeLines,
     firstHiddenInCode,
     keyRanges,
+    lineModel,
     lineText,
+    overflow,
     textsDrawnAsText,
     useEdge,
 } from '../code/code-tokens';
+import type { LineModel } from '../code/code-tokens';
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 
 export type DiffViewMode = 'unified' | 'split';
@@ -53,7 +58,7 @@ const ENDING_NAMES: Record<LineEnding, string> = { lf: 'LF', crlf: 'CRLF', cr: '
  * Whether the element is narrower than side by side needs, from a ResizeObserver; wide until
  * measured. The same observer, the view's only one, tells `onResize` of each resize.
  */
-function useNarrow(onResize: () => void): [React.RefObject<HTMLDivElement | null>, boolean] {
+function useNarrow(onResize: (rows: boolean) => void): [React.RefObject<HTMLDivElement | null>, boolean] {
     const ref = useRef<HTMLDivElement | null>(null);
     const [narrow, setNarrow] = useState(false);
     const resized = useRef(onResize);
@@ -73,7 +78,7 @@ function useNarrow(onResize: () => void): [React.RefObject<HTMLDivElement | null
                 setNarrow(width < SPLIT_MIN_WIDTH);
             }
 
-            resized.current();
+            resized.current(false);
         });
         observer.observe(element);
 
@@ -208,9 +213,9 @@ const count = (value: number) => value.toLocaleString('en-US');
  * A line's code: its tokens, its changed words, and a note when it has no final newline. A removed
  * line is coloured as the old version reads; an unchanged or added line as the new version reads.
  */
-function LineCode({ line, sides, side, edge = 0 }: { line: DiffLine; sides: Sides; side?: 'old' | 'new'; edge?: number }) {
-    // Side by side, a lone CR is marked only on the side whose line it ends; in one column, once.
-    const carriageReturn = line.carriageReturn !== undefined && (side === undefined || line.carriageReturn === 'both' || line.carriageReturn === side);
+function LineCode({ line, sides, side }: { line: DiffLine; sides: Sides; side: 'old' | 'new' }) {
+    // Side by side, a lone CR is marked only on the side whose line it ends.
+    const carriageReturn = line.carriageReturn !== undefined && (line.carriageReturn === 'both' || line.carriageReturn === side);
 
     return (
         <>
@@ -220,17 +225,58 @@ function LineCode({ line, sides, side, edge = 0 }: { line: DiffLine; sides: Side
                 markAs={line.kind === 'removed' ? 'removed' : 'added'}
                 budget={sides.budgets.get(line) ?? 0}
                 carriageReturn={carriageReturn}
-                edge={edge}
-                number={(line.kind === 'removed' ? line.oldNumber : line.newNumber) ?? 0}
             />
-            {line.kind !== 'equal' && line.noNewline && (
-                <>
-                    {' '}
-                    <span className="select-none font-sans text-code-line-number italic">No newline at end of file</span>
-                </>
-            )}
+            <NoNewline line={line} />
         </>
     );
+}
+
+/** The note on a changed last line that has no final newline. */
+function NoNewline({ line }: { line: DiffLine }) {
+    return line.kind !== 'equal' && line.noNewline ? (
+        <>
+            {' '}
+            <span className="select-none font-sans text-code-line-number italic">No newline at end of file</span>
+        </>
+    ) : null;
+}
+
+/** The key a unified row's code cell has for its drawn width, when the view reads it (data-measure). */
+const measureKey = (line: DiffLine) => `${line.oldNumber ?? ''}:${line.newNumber ?? ''}`;
+
+/**
+ * One line in one column, as a row: both line numbers, the + or −, its code from its model, and the
+ * right-edge cue when it draws `cue` columns, past the region's edge. Memoised on plain values and
+ * the line's model, so when the region resizes only the rows whose cue comes or goes draw again,
+ * and not their code (CodeLine).
+ */
+const UnifiedRow = memo(function UnifiedRow({ line, model, focusTarget, cue }: { line: DiffLine; model: LineModel; focusTarget: boolean; cue: number | undefined }) {
+    return (
+        <tr data-kind={line.kind} {...focusProps(focusTarget, ROW_BACKGROUND[line.kind])}>
+            <td className={NUMBER_CELL}>{line.oldNumber}</td>
+            <td className={NUMBER_CELL}>{line.newNumber}</td>
+            <td className={MARK_CELL}>
+                <ChangeMark line={line} />
+            </td>
+            {/* A row with characters outside the narrow set may draw wider than it counts: the view reads its drawn width (data-measure). */}
+            <td className={CODE_CELL} data-measure={model.narrow ? undefined : measureKey(line)}>
+                <CodeLine model={model} markAs={line.kind === 'removed' ? 'removed' : 'added'} />
+                <NoNewline line={line} />
+                {cue !== undefined && <EdgeCue line={(line.kind === 'removed' ? line.oldNumber : line.newNumber) ?? 0} columns={cue} />}
+            </td>
+        </tr>
+    );
+});
+
+/**
+ * Makes the row of the line to focus reachable by script, marks it for the effect that focuses it, and shows its focus.
+ * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
+ */
+function focusProps(target: boolean, className?: string) {
+    return {
+        className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground'),
+        ...(target ? { tabIndex: -1, 'data-focus-target': '' } : {}),
+    };
 }
 
 /** A row that stands for folded unchanged lines, with a button that shows them. */
@@ -276,12 +322,16 @@ export function DiffView({
     const [ownMode, setOwnMode] = useState<DiffViewMode>(defaultMode);
     const region = useRef<HTMLDivElement>(null);
     const probe = useRef<HTMLSpanElement>(null);
-    // In one column, a row wider than the region gets a cue at its right edge. Side by side wraps each line inside its half, so none needs one.
-    const [edgeOfView, measureEdge] = useEdge(region, probe, 'tr[data-kind] > td:last-child', true);
-    const [rootRef, narrow] = useNarrow(measureEdge);
+    // The view's one ResizeObserver tells the edge's measure of each resize (see useEdge below).
+    const measureOnResize = useRef<(rows: boolean) => void>(() => {});
+    const [rootRef, narrow] = useNarrow((rows) => measureOnResize.current(rows));
     const chosen = heldMode ?? ownMode;
     const shown: DiffViewMode = narrow ? 'unified' : chosen;
-    const edge = shown === 'unified' ? edgeOfView : 0;
+    // In one column, a row wider than the region gets a cue at its right edge. Side by side wraps each
+    // line inside its half, so none needs one, and the view measures nothing there.
+    const [edge, measureEdge] = useEdge(region, probe, 'tr[data-kind] > td:last-child', shown === 'unified');
+    measureOnResize.current = measureEdge;
+
     const diff = useMemo(() => diffLines(oldText, newText), [oldText, newText]);
     const folded = useMemo(() => foldUnchanged(diff.lines, context), [diff, context]);
     const [expanded, setExpanded] = useState<{ for: FoldedRow[]; ids: Set<number> }>({ for: folded, ids: new Set() });
@@ -319,10 +369,31 @@ export function DiffView({
         }
     }, [focusRequest]);
 
-    // Measured once more when the rows or the layout change, as the line numbers before the code can widen.
-    useEffect(() => {
-        measureEdge();
-    }, [rows, shown, measureEdge]);
+    // How each unified line draws, worked out once: nothing in it depends on the region's width.
+    const models = useMemo(() => {
+        const out = new Map<DiffLine, LineModel>();
+
+        for (const row of cut.drawn) {
+            if (row.kind === 'line') {
+                out.set(
+                    row.line,
+                    lineModel(tokensOf(row.line, tokens), {
+                        marks: words.marks.get(row.line),
+                        budget: plan.budgets.get(row.line) ?? 0,
+                        carriageReturn: row.line.carriageReturn !== undefined,
+                    }),
+                );
+            }
+        }
+
+        return out;
+    }, [cut, tokens, words, plan]);
+
+    // Measured before the first paint and when the drawn rows or the layout change, in a layout
+    // effect, as the line numbers before the code can widen and new rows may need reading.
+    useLayoutEffect(() => {
+        measureEdge(true);
+    }, [models, shown, measureEdge]);
 
     const numberWidth = `calc(${String(Math.max(tokens.old.length, tokens.new.length)).length}ch + 1rem)`;
 
@@ -364,27 +435,19 @@ export function DiffView({
             setFocusRequest({ line: cut.firstLeft });
         }
     };
-    /**
-     * Makes the row of the line to focus reachable by script, marks it for the effect that focuses it, and shows its focus.
-     * outline-none sets the outline style to none, so focus-visible:outline-solid gives it back.
-     */
-    const focusProps = (target: boolean, className?: string) => ({
-        className: cn(className, target && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground'),
-        ...(target ? { tabIndex: -1, 'data-focus-target': '' } : {}),
-    });
+    const unifiedRow = (line: DiffLine) => {
+        const model = models.get(line)!;
 
-    const unifiedRow = (line: DiffLine) => (
-        <tr key={`line-${line.oldNumber ?? ''}-${line.newNumber ?? ''}`} data-kind={line.kind} {...focusProps(line === focusLine, ROW_BACKGROUND[line.kind])}>
-            <td className={NUMBER_CELL}>{line.oldNumber}</td>
-            <td className={NUMBER_CELL}>{line.newNumber}</td>
-            <td className={MARK_CELL}>
-                <ChangeMark line={line} />
-            </td>
-            <td className={CODE_CELL}>
-                <LineCode line={line} sides={sides} edge={edge} />
-            </td>
-        </tr>
-    );
+        return (
+            <UnifiedRow
+                key={`line-${line.oldNumber ?? ''}-${line.newNumber ?? ''}`}
+                line={line}
+                model={model}
+                focusTarget={line === focusLine}
+                cue={overflow(model, measureKey(line), edge)}
+            />
+        );
+    };
 
     const splitSide = (line: DiffLine | undefined, side: 'old' | 'new') => {
         // A side with no line here (the other side added or removed one) is greyed across its cells.

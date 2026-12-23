@@ -1,5 +1,5 @@
 import { Check, CircleX, Copy, Info, TriangleAlert, WrapText } from 'lucide-react';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
 import { MAX_MARKERS_PER_TEXT, MAX_MARKERS_PER_VIEW, firstHiddenMarker, planMarkers } from '../../lib/code/hidden-markers';
 import { linesEndingInCarriageReturn } from '../../lib/code/tokens';
@@ -9,7 +9,8 @@ import { Button } from '../button';
 import { Toggle } from '../toggle';
 import {
     CharacterProbe,
-    CodeTokens,
+    CodeLine,
+    EdgeCue,
     HiddenCharactersNotice,
     LINES_PER_PAGE,
     ShowMoreLines,
@@ -17,10 +18,13 @@ import {
     codeLines,
     firstHiddenInCode,
     keyRanges,
+    lineModel,
     lineText,
+    overflow,
     textsDrawnAsText,
     useEdge,
 } from './code-tokens';
+import type { LineModel } from './code-tokens';
 import { useCopy } from './use-copy';
 
 export type CodeMarkerSeverity = 'error' | 'warning' | 'info';
@@ -130,8 +134,8 @@ function MarkerNote({ marker, place, className, budget }: { marker: CodeMarker; 
     );
 }
 
-/** A marker's message in a row of its own, under the line it is about. */
-function MarkerRow({ marker, place, wrap, budget }: { marker: CodeMarker; place?: string; wrap: boolean; budget: number }) {
+/** A marker's message in a row of its own, under the line it is about. Memoised, so a view that draws again for its cue leaves it alone. */
+const MarkerRow = memo(function MarkerRow({ marker, place, wrap, budget }: { marker: CodeMarker; place?: string; wrap: boolean; budget: number }) {
     return (
         <tr data-marker={marker.severity} className="select-none">
             <td />
@@ -140,7 +144,59 @@ function MarkerRow({ marker, place, wrap, budget }: { marker: CodeMarker; place?
             </td>
         </tr>
     );
-}
+});
+
+/**
+ * One line of the code as a row: its number, its code from its model, and the right-edge cue when
+ * it draws `cue` columns, past the region's edge. Memoised on plain values, so when the region
+ * resizes only the rows whose cue comes or goes draw again, and not their code (CodeLine).
+ */
+const CodeRow = memo(function CodeRow({
+    number,
+    model,
+    wrap,
+    highlighted,
+    current,
+    focusTarget,
+    severity,
+    cue,
+    register,
+}: {
+    number: number;
+    model: LineModel;
+    wrap: boolean;
+    highlighted: boolean;
+    current: boolean;
+    focusTarget: boolean;
+    severity: CodeMarkerSeverity | undefined;
+    cue: number | undefined;
+    register: (number: number, row: HTMLTableRowElement | null) => void;
+}) {
+    return (
+        <tr
+            ref={(row) => register(number, row)}
+            data-line={number}
+            data-highlighted={highlighted || undefined}
+            data-severity={severity}
+            aria-current={current ? 'location' : undefined}
+            tabIndex={focusTarget ? -1 : undefined}
+            className={cn(
+                (highlighted || current) && 'bg-code-highlight',
+                // A bar in the gutter, as the tint alone is too faint to see: wider on the current line.
+                current ? 'shadow-[inset_5px_0_0] shadow-code-key' : highlighted && 'shadow-[inset_3px_0_0] shadow-code-line-number',
+                focusTarget && 'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground',
+            )}
+        >
+            <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
+            {/* A row with characters outside the narrow set may draw wider than it counts: the view reads its drawn width (data-measure). */}
+            <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')} data-measure={model.narrow ? undefined : number}>
+                <CodeLine model={model} />
+                {cue !== undefined && <EdgeCue line={number} columns={cue} />}
+                {highlighted && <span className="sr-only select-none"> (highlighted)</span>}
+            </td>
+        </tr>
+    );
+});
 
 /** The row that stands for the messages past MAX_MESSAGES_PER_LINE on one line, or after the code, and names their severities. */
 function MoreMessagesRow({ hidden, where }: { hidden: CodeMarker[]; where: string }) {
@@ -235,6 +291,11 @@ export function CodeView({
 
         return planMarkers(drawn.map(lineText), { keys: (index) => keyRanges(drawn[index]) });
     }, [lines, start, end, carriageReturns]);
+    // How each drawn line draws, worked out once: nothing in it depends on the region's width.
+    const models = useMemo(
+        () => lines.slice(start, end).map((tokens, index) => lineModel(tokens, { budget: plan.budgets[index], carriageReturn: carriageReturns.has(start + index + 1) })),
+        [lines, start, end, plan, carriageReturns],
+    );
     const [wrap, setWrap] = useState(defaultWrap);
     const root = useRef<HTMLDivElement>(null);
     const { state, copy } = useCopy(code, root);
@@ -329,10 +390,19 @@ export function CodeView({
         setFocusRequest({ line: start });
     };
 
-    // How many columns of code the region shows, for the cue on a row wider than that: measured once,
-    // when the lines change, and on each resize of the region, with one ResizeObserver. Wrapped lines need none.
+    // How many columns of code the region shows, and how wide the rows it cannot count draw, for the
+    // cue on a row wider than the region: measured before the first paint and when the drawn rows
+    // change, in a layout effect, and on each resize of the region, with one ResizeObserver. Wrapped
+    // lines need none.
     const probe = useRef<HTMLSpanElement>(null);
     const [edge, measureEdge] = useEdge(region, probe, 'tr[data-line] > td:last-child', !wrap);
+    const registerRow = useCallback((number: number, row: HTMLTableRowElement | null) => {
+        if (row) {
+            rowsByLine.current.set(number, row);
+        } else {
+            rowsByLine.current.delete(number);
+        }
+    }, []);
 
     useEffect(() => {
         const box = region.current;
@@ -341,16 +411,15 @@ export function CodeView({
             return;
         }
 
-        measureEdge();
-        const observer = new ResizeObserver(() => measureEdge());
+        const observer = new ResizeObserver(() => measureEdge(false));
         observer.observe(box);
 
         return () => observer.disconnect();
     }, [measureEdge]);
 
-    useEffect(() => {
-        measureEdge();
-    }, [lines, measureEdge]);
+    useLayoutEffect(() => {
+        measureEdge(true);
+    }, [models, measureEdge]);
 
     // Scrolls the code's own region (never the page) to centre the line: once when scrollToLine
     // changes, or when its line first appears, and not again each time the code changes. A view
@@ -431,7 +500,8 @@ export function CodeView({
         }
 
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && event.target === byHandBox.current) {
+            // composedPath()[0], not target: inside a shadow root, the window sees the host as the target.
+            if (event.key === 'Escape' && event.composedPath()[0] === byHandBox.current) {
                 event.preventDefault();
                 setByHand(0);
                 copyButton.current?.focus();
@@ -550,7 +620,7 @@ export function CodeView({
                                     </td>
                                 </tr>
                             )}
-                            {lines.slice(start, end).map((tokens, index) => {
+                            {models.map((model, index) => {
                                 const number = start + index + 1;
                                 const isHighlighted = highlighted.has(number);
                                 const isCurrent = number === scrollToLine;
@@ -560,39 +630,17 @@ export function CodeView({
 
                                 return (
                                     <Fragment key={number}>
-                                        <tr
-                                            ref={(row) => {
-                                                if (row) {
-                                                    rowsByLine.current.set(number, row);
-                                                } else {
-                                                    rowsByLine.current.delete(number);
-                                                }
-                                            }}
-                                            data-line={number}
-                                            data-highlighted={isHighlighted || undefined}
-                                            data-severity={severity}
-                                            aria-current={isCurrent ? 'location' : undefined}
-                                            tabIndex={isFocusTarget ? -1 : undefined}
-                                            className={cn(
-                                                (isHighlighted || isCurrent) && 'bg-code-highlight',
-                                                // A bar in the gutter, as the tint alone is too faint to see: wider on the current line.
-                                                isCurrent ? 'shadow-[inset_5px_0_0] shadow-code-key' : isHighlighted && 'shadow-[inset_3px_0_0] shadow-code-line-number',
-                                                isFocusTarget &&
-                                                    'outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground',
-                                            )}
-                                        >
-                                            <td className="w-px select-none whitespace-nowrap px-3 text-right align-top tabular-nums text-code-line-number">{number}</td>
-                                            <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')}>
-                                                <CodeTokens
-                                                    tokens={tokens}
-                                                    budget={plan.budgets[index]}
-                                                    carriageReturn={carriageReturns.has(number)}
-                                                    edge={edge}
-                                                    number={number}
-                                                />
-                                                {isHighlighted && <span className="sr-only select-none"> (highlighted)</span>}
-                                            </td>
-                                        </tr>
+                                        <CodeRow
+                                            number={number}
+                                            model={model}
+                                            wrap={wrap}
+                                            highlighted={isHighlighted}
+                                            current={isCurrent}
+                                            focusTarget={isFocusTarget}
+                                            severity={severity}
+                                            cue={wrap ? undefined : overflow(model, String(number), edge)}
+                                            register={registerRow}
+                                        />
                                         {markerRows(lineMarkers, wrap, `on line ${number}`, 'line', messageBudget)}
                                     </Fragment>
                                 );
