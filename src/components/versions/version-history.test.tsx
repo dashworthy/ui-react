@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { UiAdapterProvider } from '../../adapter';
@@ -500,11 +500,55 @@ describe('VersionHistory', () => {
             expect(onPublish).not.toHaveBeenCalled();
             expect(dialog).toHaveAccessibleDescription(description);
 
+            // Past the next frame and 300ms after the refusal: a new press.
+            await act(() => new Promise((done) => setTimeout(done, 400)));
             await user.click(within(dialog).getByRole('button', { name: 'Publish version 3' }));
 
             expect(onPublish).toHaveBeenCalledWith(v3, 'The gate asks the right question now', sentFrom(now));
         },
     );
+
+    it('sends nothing on a second single click made before the pointer refusal has settled', async () => {
+        const onPublish = vi.fn();
+        const { user, rerender } = renderHistory({ published: 2, onPublish });
+
+        await user.click(screen.getByRole('button', { name: 'Publish version 3' }));
+        const dialog = screen.getByRole('dialog', { name: 'Publish version 3' });
+        await user.type(within(dialog).getByRole('textbox', { name: 'Reason' }), 'The gate asks the right question now');
+        rerender({ published: 1, onPublish });
+        const confirm = within(dialog).getByRole('button', { name: 'Publish version 3' });
+
+        // A double-click whose pointer moved more than 2 px: the browser counts two single clicks.
+        fireEvent.click(confirm, { detail: 1 });
+        await act(() => new Promise((done) => setTimeout(done, 120)));
+        fireEvent.click(confirm, { detail: 1 });
+        await act(async () => {});
+
+        expect(onPublish).not.toHaveBeenCalled();
+        expect(within(dialog).getByRole('alert')).toHaveTextContent('The published version is now version 1.');
+    });
+
+    it('draws a version number the host passed as a string as a number, in the compare hint and the dialog', async () => {
+        const flip = '\u202E';
+        const odd = { ...v3, number: `3${flip}` as unknown as number };
+        const { user } = renderHistory({ versions: [v1, odd], published: null, onPublish: vi.fn(), onCompare: vi.fn() });
+
+        for (const box of screen.getAllByRole('checkbox')) {
+            await user.click(box);
+        }
+        expect(screen.getByText(/picked\.$/).textContent).not.toContain(flip);
+        expect(screen.getByRole('list').textContent).not.toContain(flip);
+
+        const publish = screen.queryAllByRole('button', { name: /^Publish/ }).filter((b) => b.textContent !== 'Publish version 1');
+        expect(publish).not.toEqual([]);
+
+        for (const button of publish) {
+            expect(button.textContent).not.toContain(flip);
+            await user.click(button);
+            expect(screen.getByRole('dialog').textContent).not.toContain(flip);
+            await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+        }
+    });
 
     it("shows a Laravel 422 body's message when the server refuses the move", async () => {
         const message = 'Version 2 is no longer the published version. Reload to see the current one.';

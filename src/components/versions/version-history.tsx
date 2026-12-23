@@ -124,6 +124,14 @@ const LOAD_FAILED = "Couldn't load more versions. Try again.";
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
     typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
 
+/**
+ * A version number as drawn: always a number, so a host's unchecked string cannot carry a direction
+ * mark or other words into a label or a sentence.
+ */
+function numberText(number: number): string {
+    return String(Number(number));
+}
+
 /** "No runs", "1 run" or "4 runs". */
 function runs(count: number): string {
     if (count === 0) {
@@ -243,16 +251,16 @@ export function VersionHistory({
         if (send === undefined) {
             throw new Error(
                 kind === 'publish'
-                    ? `Version ${version.number} can no longer be published here.`
-                    : `Version ${version.number} can no longer be rolled back to here.`,
+                    ? `Version ${numberText(version.number)} can no longer be published here.`
+                    : `Version ${numberText(version.number)} can no longer be rolled back to here.`,
             );
         }
 
         if (kind === 'publish' ? !isDraft(version.number) : !isOlder(version.number)) {
             throw new Error(
                 kind === 'publish'
-                    ? `Version ${version.number} is no longer newer than the published version.`
-                    : `Version ${version.number} is no longer older than the published version.`,
+                    ? `Version ${numberText(version.number)} is no longer newer than the published version.`
+                    : `Version ${numberText(version.number)} is no longer older than the published version.`,
             );
         }
 
@@ -264,7 +272,9 @@ export function VersionHistory({
             setAction((open) => (open === null ? null : { ...open, from: current }));
 
             throw new Error(
-                current === null ? 'No version is published now.' : `The published version is now version ${current}.`,
+                current === null
+                    ? 'No version is published now.'
+                    : `The published version is now version ${numberText(current)}.`,
             );
         }
 
@@ -332,9 +342,10 @@ export function VersionHistory({
 
     const compareHint =
         pickedVersions.length === 2
-            ? `Version ${pickedVersions[0].number} and version ${pickedVersions[1].number} picked.`
+            ? `Version ${numberText(pickedVersions[0].number)} and version ${numberText(pickedVersions[1].number)} ` +
+              'picked.'
             : pickedVersions.length === 1
-              ? `Version ${pickedVersions[0].number} picked. Pick one more to compare.`
+              ? `Version ${numberText(pickedVersions[0].number)} picked. Pick one more to compare.`
               : 'Pick two versions to compare.';
 
     const listName = `${id}-heading`;
@@ -391,13 +402,13 @@ export function VersionHistory({
                                 <div className="flex flex-wrap items-center gap-2">
                                     {onCompare !== undefined && (
                                         <Checkbox
-                                            aria-label={`Compare version ${version.number}`}
+                                            aria-label={`Compare version ${numberText(version.number)}`}
                                             checked={isPicked}
                                             disabled={!isPicked && picked.length === 2}
                                             onCheckedChange={(on) => togglePick(version.number, on === true)}
                                         />
                                     )}
-                                    <span className="font-medium">Version {version.number}</span>
+                                    <span className="font-medium">Version {numberText(version.number)}</span>
                                     {isPublished && <Badge variant="success">Published</Badge>}
                                     {draft && <Badge variant="outline">Draft</Badge>}
                                 </div>
@@ -416,7 +427,7 @@ export function VersionHistory({
                                     <div className="flex flex-wrap gap-2 pt-1">
                                         {onView !== undefined && (
                                             <Button size="sm" variant="outline" onClick={() => onView(version)}>
-                                                View<span className="sr-only"> version {version.number}</span>
+                                                View<span className="sr-only"> version {numberText(version.number)}</span>
                                             </Button>
                                         )}
                                         {canPublish && (
@@ -425,7 +436,7 @@ export function VersionHistory({
                                                 variant="outline"
                                                 onClick={() => startAction('publish', version)}
                                             >
-                                                Publish<span className="sr-only"> version {version.number}</span>
+                                                Publish<span className="sr-only"> version {numberText(version.number)}</span>
                                             </Button>
                                         )}
                                         {canRollback && (
@@ -434,7 +445,7 @@ export function VersionHistory({
                                                 variant="outline"
                                                 onClick={() => startAction('rollback', version)}
                                             >
-                                                Roll back<span className="sr-only"> to version {version.number}</span>
+                                                Roll back<span className="sr-only"> to version {numberText(version.number)}</span>
                                             </Button>
                                         )}
                                     </div>
@@ -475,11 +486,10 @@ export function VersionHistory({
                                 .map(({ move, index }) => (
                                     <li key={index} className="grid gap-1 text-sm">
                                         <span className="font-medium">
-                                            {/* As numbers, so a host's unchecked string cannot carry a direction mark. */}
                                             {move.kind === 'publish'
-                                                ? `Published version ${String(Number(move.to))}`
-                                                : `Rolled back to version ${String(Number(move.to))}`}
-                                            {move.from !== null && ` (was version ${String(Number(move.from))})`}
+                                                ? `Published version ${numberText(move.to)}`
+                                                : `Rolled back to version ${numberText(move.to)}`}
+                                            {move.from !== null && ` (was version ${numberText(move.from)})`}
                                         </span>
                                         <span className="text-muted-foreground">
                                             by <bdi>{move.by}</bdi>
@@ -508,19 +518,20 @@ export function VersionHistory({
                     }}
                     title={
                         action.kind === 'publish'
-                            ? `Publish version ${action.version.number}`
-                            : `Roll back to version ${action.version.number}`
+                            ? `Publish version ${numberText(action.version.number)}`
+                            : `Roll back to version ${numberText(action.version.number)}`
                     }
                     confirmLabel={
                         action.kind === 'publish'
-                            ? `Publish version ${action.version.number}`
-                            : `Roll back to version ${action.version.number}`
+                            ? `Publish version ${numberText(action.version.number)}`
+                            : `Roll back to version ${numberText(action.version.number)}`
                     }
                     // What the dialog sends as `from`: the published version as it opened, or as a refusal last said.
                     description={
                         action.from === null
-                            ? `Version ${action.version.number} becomes the published version.`
-                            : `Version ${action.version.number} replaces version ${action.from} as the published version.`
+                            ? `Version ${numberText(action.version.number)} becomes the published version.`
+                            : `Version ${numberText(action.version.number)} replaces version ` +
+                              `${numberText(action.from)} as the published version.`
                     }
                     variant={action.kind === 'rollback' ? 'destructive' : 'default'}
                     minLength={reasonMinLength}
