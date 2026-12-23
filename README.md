@@ -330,9 +330,10 @@ loads it with `location.assign`. That includes:
   non-ASCII space, which a router that trims the href would read as `javascript:`.
 
 Write links to your own pages as paths, not as full URLs. The link reads its address only from
-`href`. It drops every other prop that names an address: `href` in another case, such as `HREF`,
-and `xlink:href` or `xlinkHref` in any case, which an `<svg>` reads as the link. This holds for
-`DocsLink` and for the `Link` and `navigate` that `useDocsRouter()` gives back.
+`href`. It drops these props: `href` in any case other than the real prop's, such as `HREF`;
+`xlink:href` and `xlinkHref` in any case, which an `<svg>` reads as the link; and `ping` in any
+case, the addresses a click posts to. This holds for `DocsLink` and for the `Link` and `navigate`
+that `useDocsRouter()` gives back.
 
 ```tsx
 import type { ReactNode } from 'react';

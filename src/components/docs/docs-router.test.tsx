@@ -535,6 +535,38 @@ describe('an xlink:href prop in any case', () => {
     });
 });
 
+describe('a ping prop in any case', () => {
+    function RouterLink(props: DocsLinkProps) {
+        const { Link } = useDocsRouter();
+
+        return <Link {...props} />;
+    }
+
+    const hostLink = ({ href, children, ...props }: DocsLinkProps) => <a {...props} href={href}>{children}</a>;
+
+    it('drops a ping prop, which names addresses a click posts to', () => {
+        const extra = { ping: 'https://tracker.example/' } as Partial<DocsLinkProps>;
+
+        expect(renderToStaticMarkup(<DocsLink href="/docs/runs" {...extra}>Docs</DocsLink>)).not.toContain('ping=');
+    });
+
+    it.each(['ping', 'PING', 'Ping'])("drops %s through DocsLink, the router's Link and a host Link", (name) => {
+        // Typed as a link's props, as a caller that spreads a spec's keys would have it.
+        const extra = { [name]: 'https://tracker.example/' } as unknown as Partial<DocsLinkProps>;
+        const html = renderToStaticMarkup(
+            <>
+                <DocsLink href="/docs/runs" {...extra}>Docs</DocsLink>
+                <RouterLink href="https://example.com/docs" {...extra}>Router</RouterLink>
+                <DocsRouterProvider Link={hostLink}>
+                    <DocsLink href="/docs/runs" {...extra}>Host</DocsLink>
+                </DocsRouterProvider>
+            </>,
+        );
+
+        expect(html.toLowerCase()).not.toContain('ping=');
+    });
+});
+
 /** A host link component, made once, as a host's would be. */
 function HostLink({ href, children, ...props }: DocsLinkProps) {
     return (
