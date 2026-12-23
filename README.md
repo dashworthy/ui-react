@@ -62,8 +62,12 @@ steps:
       NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-React 19, React DOM 19 and Tailwind CSS 4 are peer dependencies, for every entry. At runtime the
-headless entry imports only React.
+Commit your app's lock file. It pins the exact version npm installed, so install from it with
+`npm ci` everywhere else, CI included.
+
+React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
+entry: the package uses `useEffectEvent`, which is stable from React 19.2. At runtime the headless
+entry imports only React.
 
 ## Theme
 
@@ -136,6 +140,29 @@ life, so a copy kept from an earlier render still reloads the page the grid show
 - A grid given only a `schemaUrl` has the handle from its first render. Before its schema
   arrives, and while a page grid waits for its saved views, `refetch()` settles without a request.
 
+`refetch()` keeps the selection, so a host that deletes selected rows drops them from it. It
+drops only the rows it removed, so when a delete fails partway, the rows already deleted are not
+left selected:
+
+```tsx
+const removed: GridRow[] = [];
+
+try {
+    for (const row of selected) {
+        await remove(row);
+        removed.push(row);
+    }
+} finally {
+    grid.current?.deselect(removed); // the rows not removed stay selected
+    await grid.current?.refetch();
+}
+```
+
+`deselect(rows)` drops the rows from the selection, matched by the schema's row key, including
+rows selected on another page, so they are no longer counted or acted on as selected. Rows that
+are not selected are ignored, and so are rows without the schema's row key. Before a `schemaUrl`
+grid's schema arrives, it does nothing.
+
 ### Cells
 
 | Column type | Cell |
@@ -180,9 +207,12 @@ this list (such as `T`, `e`, `U`), is printed as written.
 
 `@dashworthy/ui-react/headless` builds the `{ filter_sets, sorts }` payload that the
 [`dashworthy/visualizations`](https://github.com/dashworthy/visualizations) data endpoints accept.
-It renders nothing and sends nothing: you own the UI, and you send the body with
-`useVisualizationData` from the main entry, which posts through the adapter. The grid and widgets
+It renders nothing and sends nothing: you own the UI, and you send the body. The grid and widgets
 use the same hooks and operators; reach for the hooks only when they do not fit.
+
+To send the body, `useVisualizationData` posts it through the adapter. No headless entry has it:
+it is in the main entry, `@dashworthy/ui-react`, so importing it brings in the UI library and its
+dependencies, and it needs a `UiAdapterProvider` above it (it throws without one).
 
 - `useFilterSetBuilder`: build one filter set (filters and an `and`/`or` operator).
 - `useFilterSetManager`: hold a list of filter sets.
