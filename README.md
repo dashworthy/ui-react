@@ -166,6 +166,14 @@ ring. `theme.css` sets `--control` with its other colours, so a host that change
 still fills a `SelectTrigger` in dark mode, and draws the outline buttons, toggles and the
 calendar's month and year pickers.
 
+`Badge` and `Button` draw their shadow and their focus ring as box-shadows of their own, so they
+show in a shadow root too, where Tailwind's `shadow-*` and `ring-*` utilities draw nothing. A
+`shadow-*`, `inset-shadow-*`, ring width (`ring-2`, `focus-visible:ring-4`) or `inset-ring-*` in
+`className` still replaces them under the same variants, as `cn` takes either for the other. A ring
+colour alone (`focus-visible:ring-primary`) sets no box-shadow, so it no longer recolours the focus
+ring: set `--button-ring` or `--badge-ring` instead, as in
+`className="focus-visible:[--button-ring:var(--color-primary)]"`.
+
 ## Adapter
 
 The grid and widgets never talk to a server or router directly. Wrap them in a
