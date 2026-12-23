@@ -226,10 +226,11 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   a held Ctrl+Enter sends once. When the promise resolves, the dialog closes and focus goes back to
   what opened it. Each opening sends once: a press after its send resolved sends nothing, however
   late the host closes the dialog. When the promise rejects, the dialog stays open with the reason
-  as typed and says why. A press made before the refusal shows sends nothing: a click of any
-  kind, such as the second click of a double-click on Confirm, or a key, such as a second quick
-  Ctrl+Enter. An edit of the reason, or a moment's wait, lets it send again. A second click of a
-  double-click made after the wait is ignored once.
+  as typed and says why. A press made before the refusal shows, or within half a second of it,
+  sends nothing: a click of any kind, such as the second click of a double-click on Confirm, or a
+  key, such as a second quick Ctrl+Enter. An edit of the reason, or a moment's wait, lets it send
+  again. After the wait, the first click the system counts as a second or later click is ignored
+  once, unless an edit of the reason or a single click after the wait came first.
 - Cancel, Escape and the close button (and, with nothing pending, a press outside) ask the host to
   close the dialog, and from then on the opening sends nothing, however late the host closes it:
   Confirm is disabled. A controlled host that ignores `onOpenChange(false)` keeps the dialog open;
