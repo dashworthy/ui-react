@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { textPairs, themeTokenClasses } from '../../lib/docs/text-colours';
-import { below } from '../../test-contrast';
+import { below, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 import { resetStored } from '../../lib/docs/stored';
@@ -546,25 +546,14 @@ describe('CommandCard colours and focus', () => {
         expect(below(4.5, [...list, ...form])).toEqual([]);
     });
 
-    it('draws every control in the docs focus style, FOCUS.ring, and no other outline or ring', () => {
+    it('draws every control in the docs focus style, FOCUS.ring, with nothing beside it that undoes it or fades it in', () => {
         act(() => root.render(card()));
         act(() => button('Build it')!.click());
         act(() => button('Another --after')!.click());
 
-        const controls = [...host.querySelectorAll<HTMLElement>('input, select, button')];
-        const ring = FOCUS.ring.split(' ');
-
-        expect(controls.length).toBeGreaterThan(10);
-
-        for (const control of controls) {
-            const classes = control.className.split(/\s+/);
-
-            expect(classes, control.getAttribute('aria-label') ?? control.textContent ?? '').toEqual(expect.arrayContaining(ring));
-            expect(
-                classes.filter((name) => !ring.includes(name) && /^(?:ring|outline|shadow)/.test(name.split(':').at(-1) ?? '')),
-                control.getAttribute('aria-label') ?? control.textContent ?? '',
-            ).toEqual([]);
-        }
+        expect(host.querySelectorAll('input, select, button').length).toBeGreaterThan(10);
+        // A link in a description draws the ring through its parent's [&_a:focus-visible]: classes (below).
+        expect(focusRingFaults(host, 'a[href]')).toEqual([]);
     });
 
     it('rings a link in a description as FOCUS.ring rings a control, from no outline-2, which a shadow root cannot draw', () => {

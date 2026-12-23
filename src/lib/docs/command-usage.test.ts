@@ -393,7 +393,7 @@ function outsideQuotes(quoted: string): string {
 const HOSTILE = [
     '; echo INJECTED-RAN; !# #',
     'fix it!now',
-    'https://a.b/;{echo,INJECTED-RAN};!##',
+    'https://a.example/;{echo,INJECTED-RAN};!##',
     '$(echo INJECTED-RAN)',
     '`echo INJECTED-RAN`',
     "it's; echo INJECTED-RAN",

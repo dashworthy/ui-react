@@ -33,7 +33,7 @@ import type {
     ColumnFilterSet,
     GridColumnSchema,
     GridPrimaryAction,
-    GridRequestBody,
+    GridRequestFilterSet,
     GridRow,
     GridSchema,
     GridToolbarItem,
@@ -143,12 +143,12 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * floating filters in every data request, e.g. a dashboard widget's saved
      * filters. They are not shown in the grid's own filter controls.
      */
-    baseFilterSets?: GridRequestBody['filter_sets'];
+    baseFilterSets?: GridRequestFilterSet[];
     /** Receives the grid's handle, to reload its rows and deselect rows (see `ManagedDataGridHandle`). */
     ref?: Ref<ManagedDataGridHandle>;
 };
 
-const NO_BASE_FILTER_SETS: GridRequestBody['filter_sets'] = [];
+const NO_BASE_FILTER_SETS: GridRequestFilterSet[] = [];
 
 /** The page size of a grid whose page names none. */
 const DEFAULT_PAGE_SIZE = 50;
@@ -212,7 +212,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     // The caller may hand a fresh but equal array on every render, so the
     // request follows the sets' contents, not their identity.
     const baseFilterKey = JSON.stringify(baseFilterSets);
-    const stableBaseFilterSets = useMemo<GridRequestBody['filter_sets']>(
+    const stableBaseFilterSets = useMemo<GridRequestFilterSet[]>(
         () => JSON.parse(baseFilterKey),
         [baseFilterKey],
     );

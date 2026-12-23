@@ -2,6 +2,7 @@ import { Fragment, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 
 import { argWords, matches, matchingOptions } from '../../lib/docs/command-filter';
+import { followFragment } from '../../lib/docs/fragment';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
 import { DocsLink } from './docs-router';
@@ -69,9 +70,15 @@ function rowsOf(groups: CommandFilterGroup[]): Row[] {
     );
 }
 
-/** A command's link: a plain anchor to a section of this page, or the host's link to another page. */
+/**
+ * A command's link: the host's link to another page, or a plain anchor to a
+ * section of this page, which no router handles. In the light DOM the browser
+ * follows the anchor and scrolls to the section. In a shadow root the browser
+ * finds no fragment there, so followFragment scrolls to the section in the
+ * same root and puts its hash in the address.
+ */
 function RowLink({ href, ...props }: DocsLinkProps) {
-    return href.startsWith('#') ? <a href={href} {...props} /> : <DocsLink href={href} {...props} />;
+    return href.startsWith('#') ? <a href={href} onClick={followFragment} {...props} /> : <DocsLink href={href} {...props} />;
 }
 
 /**
@@ -137,7 +144,8 @@ export function CommandFilter({ groups }: CommandFilterProps) {
         }
 
         const all = links();
-        const at = all.indexOf(document.activeElement as HTMLAnchorElement);
+        // The key's target is the focused command; document.activeElement would be the host in a shadow root.
+        const at = all.indexOf(event.target as HTMLAnchorElement);
         const next = at + (event.key === 'ArrowDown' ? 1 : -1);
 
         event.preventDefault();
