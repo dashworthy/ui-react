@@ -98,6 +98,13 @@ describe('package manifest', () => {
         });
     });
 
+    it('maps the inbox entry to its built files', () => {
+        expect(manifest.exports['./inbox']).toEqual({
+            types: './dist/inbox.d.ts',
+            import: './dist/inbox.js',
+        });
+    });
+
     it('names no other dashworthy package', () => {
         const names = [
             ...Object.keys(manifest.dependencies ?? {}),
@@ -158,6 +165,7 @@ describe('package manifest', () => {
         expect(built).toContain('src/handoff.ts');
         expect(built).toContain('src/sequence.ts');
         expect(built).toContain('src/timeline.ts');
+        expect(built).toContain('src/inbox.ts');
         expect(built.filter((source) => !entries.includes(source))).toEqual([]);
     });
 });
