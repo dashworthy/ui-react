@@ -93,6 +93,58 @@ describe('GridTableBody', () => {
         expect(screen.getByText('No results.')).toBeInTheDocument();
     });
 
+    it('shows `empty` in place of "No results.", across every column, in a row the pointer does not tint', () => {
+        render(
+            <Harness
+                rows={[]}
+                tableColumns={[selectColumn, ...columns]}
+                status="ready"
+                onRetry={vi.fn()}
+                empty={<p>Nothing listed yet</p>}
+            />,
+        );
+
+        const cell = screen.getByText('Nothing listed yet').closest('td');
+
+        expect(screen.queryByText('No results.')).not.toBeInTheDocument();
+        expect(cell).toHaveAttribute('colspan', '2');
+        // The table's cells keep to one line; the slot's words may wrap.
+        expect(cell).toHaveClass('whitespace-normal');
+        expect(cell?.closest('tr')).toHaveClass('hover:bg-transparent');
+    });
+
+    it('shows the rows, not `empty`, when there are rows', () => {
+        render(
+            <Harness
+                rows={[{ id: 1, name: 'Ada' }]}
+                status="ready"
+                onRetry={vi.fn()}
+                empty={<p>Nothing listed yet</p>}
+            />,
+        );
+
+        expect(screen.getByText('Ada')).toBeInTheDocument();
+        expect(screen.queryByText('Nothing listed yet')).not.toBeInTheDocument();
+    });
+
+    it.each(['loading', 'failed', 'locked'] as const)(
+        'never shows `empty` while %s',
+        (status) => {
+            renderWithAdapter(
+                <Harness
+                    rows={[]}
+                    status={status}
+                    onRetry={vi.fn()}
+                    empty={<p>Nothing listed yet</p>}
+                />,
+            );
+
+            expect(
+                screen.queryByText('Nothing listed yet'),
+            ).not.toBeInTheDocument();
+        },
+    );
+
     it('opens a row on Enter when rows can be opened', async () => {
         const onRowClick = vi.fn();
         render(

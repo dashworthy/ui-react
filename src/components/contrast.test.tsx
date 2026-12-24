@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { OTPInputContext } from 'input-otp';
+import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { modeColor, over, paint, ratio, stateColor } from '../test-contrast';
 import type { Rgb, ThemeMode } from '../test-contrast';
@@ -12,6 +13,7 @@ import { FilterValueInput } from './grid/filter-value-input';
 import { GridQuickFilterChips } from './grid/grid-quick-filter';
 import { GridRowMenu } from './grid/grid-row-menu';
 import { GridSearchInput } from './grid/grid-search';
+import { schemaToColumnDefs } from '../lib/grid/schema-to-column-defs';
 import { Input } from './input';
 import { InputOTP, InputOTPGroup, InputOTPSlot } from './input-otp';
 import { Select, SelectTrigger, SelectValue } from './select';
@@ -483,5 +485,66 @@ describe("The grid's quick search, quick filter and row menu", () => {
         expect(classes).toContain('data-[highlighted]:outline-solid');
         expect(classes).toContain('data-[highlighted]:[outline-width:2px]');
         expect(belowOnSurfaces(outline as string, NON_TEXT, [fill as string, 'popover'])).toEqual([]);
+    });
+
+    it("draws a column's empty text at 4.5:1 on each row, in light and dark", () => {
+        const [column] = schemaToColumnDefs({
+            visualization_key: 'grids.prices',
+            columns: [
+                {
+                    field: 'column_price',
+                    header: 'Price',
+                    type: 'number',
+                    pin: 'none',
+                    is_row_key: false,
+                    is_sortable: false,
+                    is_filterable: false,
+                    is_hidden: false,
+                    meta: { empty_text: 'No price' },
+                },
+            ],
+            floating_filters: [],
+            default_sorts: [],
+        });
+        const cell = column.cell as (context: { getValue: () => unknown }) => ReactNode;
+
+        render(<>{cell({ getValue: () => null })}</>);
+
+        const text = stateColor(classesOf(screen.getByText('No price')), '', 'text');
+
+        expect(text).not.toBeNull();
+        expect(belowOnSurfaces(text as string, TEXT)).toEqual([]);
+    });
+
+    it("outlines a disabled item as any other, undimmed, and draws its reason's tooltip text at 4.5:1 on its fill, in light and dark", async () => {
+        render(
+            <GridRowMenu
+                row={{}}
+                label="Ada"
+                items={() => [{ label: 'Rename', disabled: true, disabledReason: 'Owners only', run: () => {} }]}
+            />,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Actions for Ada' }));
+
+        const item = await screen.findByRole('menuitem', { name: 'Rename' });
+        const classes = classesOf(item);
+        const outline = stateColor(classes, 'data-[highlighted]:', 'outline');
+        const fill = stateColor(classes, 'data-[highlighted]:', 'bg');
+
+        expect(classes).toContain('data-[highlighted]:outline-solid');
+        // Opacity would dim the focus outline with the words.
+        expect(classes.filter((token) => /(^|:)opacity-/.test(token))).toEqual([]);
+        expect(belowOnSurfaces(outline as string, NON_TEXT, [fill as string, 'popover'])).toEqual([]);
+
+        await userEvent.hover(item);
+
+        await screen.findByRole('tooltip');
+
+        const tooltip = classesOf(document.querySelector('[data-slot="row-menu-reason"]') as HTMLElement);
+        const tooltipFill = stateColor(tooltip, '', 'bg');
+
+        expect(tooltipFill).not.toBeNull();
+        expect(belowOnSurfaces(stateColor(tooltip, '', 'text') as string, TEXT, [tooltipFill as string])).toEqual([]);
     });
 });

@@ -17,12 +17,12 @@ import {
     useRef,
     useState,
 } from 'react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useUiAdapter } from '../../adapter';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';
 import { bindGridToolbarItems } from '../../lib/grid/bind-grid-toolbar-items';
-import { requestOf } from '../../lib/grid/datagrid-views';
+import { isSameViewState, requestOf } from '../../lib/grid/datagrid-views';
 import type { DatagridViewRoutes } from '../../lib/grid/datagrid-views';
 import { isFilterableType } from '../../lib/grid/filter-operators';
 import { activeRangeCount } from '../../lib/grid/floating-range-format';
@@ -148,7 +148,15 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     primaryAction?: GridPrimaryAction;
     /** Config items for the start (left) toolbar group. */
     toolbarStartItems?: GridToolbarItem<Row>[];
-    initialState?: { pageSize?: number };
+    /**
+     * How the grid opens: `pageSize` rows a page, and `quickFilter`, the
+     * label of the chip pressed at start. That chip is the page's own setup:
+     * the first request carries its filter, the person can still press All
+     * or another chip, Default goes back to it, and a saved view that sets
+     * its own filters wins over it (one that leaves them null keeps it). A
+     * label no option bears, or an embedded grid, presses none.
+     */
+    initialState?: { pageSize?: number; quickFilter?: string };
     toolbarStart?: React.ReactNode;
     /**
      * Called with the row behind a clicked (or keyboard-activated) table row.
@@ -191,6 +199,19 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
      * row's key.
      */
     rowLabel?: (row: Row) => string;
+    /**
+     * What the body shows when the grid holds no rows and nothing narrows
+     * them, such as the page's words and its add button. Narrowing is any
+     * filter set the person or a saved view set: search text, a pressed
+     * chip, a column or floating filter, an Advanced set. While anything
+     * narrows the rows the body says "No results." as before, so the slot
+     * never says a filtered list is empty. `baseFilterSets` are the page's
+     * own scope and do not count, and nor does the chip pressed at start
+     * (`initialState.quickFilter`), which is the page's own setup: word the
+     * slot for it. Never shown while the rows load, fail or are locked.
+     * Null, false or left out, "No results.".
+     */
+    empty?: ReactNode;
 };
 
 /** The row menu's items and label, which its cells read: the columns stay the same while the page's functions change. */
@@ -263,6 +284,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     quickFilter: givenQuickFilter,
     rowActions,
     rowLabel,
+    empty,
 }: ManagedDataGridTableProps<Row>) {
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
@@ -321,11 +343,19 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         return added;
     }, [searchFields, chipKey]);
 
+    // The chip pressed at start, as the field's column set: the page's own filter sets, read once.
+    const openingChip = quickFilter?.options.find(
+        (option) => option.label === initialState?.quickFilter,
+    );
     const tableState = useGridTableState({
         schema: activeSchema,
         pageSize: pageSizeOfPage,
         baseFilterKey,
         addedOperators,
+        openingFilterSets:
+            quickFilter && openingChip?.filter
+                ? withQuickFilter([], quickFilter.field, openingChip.filter)
+                : [],
     });
     const {
         sorting,
@@ -429,6 +459,16 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         : status === 'loading' && rows.length > 0
           ? 'ready'
           : status;
+
+    // The empty slot, only when the grid counts no rows at all and its own filter sets are none or the page's own (a chip pressed at start).
+    const filterSetsNow = tableState.viewState.filter_sets;
+    const isNarrowed =
+        filterSetsNow.length > 0 &&
+        !isSameViewState(
+            { ...tableState.openingViewState, filter_sets: filterSetsNow },
+            tableState.openingViewState,
+        );
+    const emptySlot = isNarrowed || meta?.total !== 0 ? undefined : empty;
 
     const { rowSelection, setRowSelection, selectedRows, deselect } =
         useRetainedSelection(rows as Row[], keyField);
@@ -822,6 +862,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                                     status={bodyStatus}
                                     onRetry={() => void refetch()}
                                     onRowClick={onRowClick}
+                                    empty={emptySlot}
                                 />
                             </RowMenuContext.Provider>
                         </Table>

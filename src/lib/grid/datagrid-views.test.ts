@@ -398,6 +398,26 @@ describe('tableStateOf', () => {
             ).filterSets,
         ).toEqual([verified]);
     });
+
+    describe("with the page's own filter sets", () => {
+        const own = [{ ...nameFilter, filters: [{ ...nameFilter.filters[0], value: 'own' }] }];
+
+        it('gives them for the built-in Default view', () => {
+            expect(tableStateOf(schema, null, 25, undefined, own).filterSets).toEqual(own);
+        });
+
+        it('keeps them under a view whose filters are null', () => {
+            expect(tableStateOf(schema, view(), 25, undefined, own).filterSets).toEqual(own);
+        });
+
+        it('clears them under a view whose filters are []', () => {
+            expect(tableStateOf(schema, view({ filter_sets: [] }), 25, undefined, own).filterSets).toEqual([]);
+        });
+
+        it("replaces them with a view's own filter sets", () => {
+            expect(tableStateOf(schema, view({ filter_sets: [nameFilter] }), 25, undefined, own).filterSets).toEqual([nameFilter]);
+        });
+    });
 });
 
 describe('viewStateOf', () => {

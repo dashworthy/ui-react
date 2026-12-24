@@ -313,38 +313,44 @@ describe('ManagedDataGrid row menu beside the body states', () => {
 /** Waits out the timers Radix moves focus in. */
 const settle = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
-describe.each(['light', 'shadow'] as const)('the row menu from the keyboard, in the %s DOM', (where) => {
-    async function opened(key = 'Enter') {
-        let root: Document | ShadowRoot = document;
-        let container: HTMLElement | undefined;
+/** Renders the grid in the document or in a shadow root, and opens the first row's menu from the keyboard with `key`. */
+async function openFromKeyboard(
+    where: 'light' | 'shadow',
+    { key = 'Enter', props = {} }: { key?: string; props?: Partial<Parameters<typeof ManagedDataGrid>[0]> } = {},
+) {
+    let root: Document | ShadowRoot = document;
+    let container: HTMLElement | undefined;
 
-        if (where === 'shadow') {
-            const shadowed = inShadow();
+    if (where === 'shadow') {
+        const shadowed = inShadow();
 
-            root = shadowed.shadow;
-            container = shadowed.mount;
-        }
-
-        const host = renderGrid({}, { container });
-        const scope = within(container ?? document.body);
-
-        await scope.findByText(SAMPLE_PEOPLE[0]);
-
-        const button = scope.getByRole('button', { name: `Actions for ${SAMPLE_PEOPLE[0]}` });
-
-        button.focus();
-        fireEvent.keyDown(button, { key });
-        await settle();
-
-        const menu = (root as ParentNode).querySelector<HTMLElement>('[role="menu"]')!;
-        const item = (name: string) => within(menu).getByRole('menuitem', { name });
-        const press = async (pressed: string) => {
-            fireEvent.keyDown(root.activeElement!, { key: pressed });
-            await settle();
-        };
-
-        return { ...host, root, button, menu, item, press };
+        root = shadowed.shadow;
+        container = shadowed.mount;
     }
+
+    const host = renderGrid(props, { container });
+    const scope = within(container ?? document.body);
+
+    await scope.findByText(SAMPLE_PEOPLE[0]);
+
+    const button = scope.getByRole('button', { name: `Actions for ${SAMPLE_PEOPLE[0]}` });
+
+    button.focus();
+    fireEvent.keyDown(button, { key });
+    await settle();
+
+    const menu = (root as ParentNode).querySelector<HTMLElement>('[role="menu"]')!;
+    const item = (name: string) => within(menu).getByRole('menuitem', { name });
+    const press = async (pressed: string) => {
+        fireEvent.keyDown(root.activeElement!, { key: pressed });
+        await settle();
+    };
+
+    return { ...host, root, button, menu, item, press };
+}
+
+describe.each(['light', 'shadow'] as const)('the row menu from the keyboard, in the %s DOM', (where) => {
+    const opened = (key?: string) => openFromKeyboard(where, { key });
 
     it('opens in the root its button is in, with the focus on the first item', async () => {
         const { root, menu, item } = await opened();
@@ -398,6 +404,213 @@ describe.each(['light', 'shadow'] as const)('the row menu from the keyboard, in 
     it('closes on Escape and gives the focus back to its button', async () => {
         const { root, button, press } = await opened();
 
+        await press('Escape');
+
+        expect((root as ParentNode).querySelector('[role="menu"]')).toBeNull();
+        expect(root.activeElement).toBe(button);
+    });
+});
+
+const REASON = 'Only an owner can rename a member';
+
+/** A row's items with a disabled one between two that run: Rename, said why by `reason` (null: no reason). */
+function withDisabled(reason: string | null = REASON) {
+    const send = vi.fn();
+    const rename = vi.fn();
+    const remove = vi.fn();
+    const rowActions = (_row: GridRow): RowMenuItem[] => [
+        { label: 'Send link', run: send },
+        { label: 'Rename', disabled: true, disabledReason: reason ?? undefined, run: rename },
+        { label: 'Remove', destructive: true, run: remove },
+    ];
+
+    return { send, rename, remove, rowActions };
+}
+
+describe('a disabled row menu item', () => {
+    /** Opens the first row's menu with the pointer. */
+    async function openWith(items: ReturnType<typeof withDisabled>) {
+        const host = renderGrid({ rowActions: items.rowActions });
+
+        await screen.findByText(SAMPLE_PEOPLE[0]);
+        await host.user.click(trigger(SAMPLE_PEOPLE[0]));
+
+        return { ...host, menu: await screen.findByRole('menu') };
+    }
+
+    it('stays in its place, marked aria-disabled, and is described by its reason', async () => {
+        const { menu } = await openWith(withDisabled());
+        const entries = within(menu).getAllByRole('menuitem');
+
+        expect(entries.map((entry) => entry.textContent)).toEqual(['Send link', 'Rename', 'Remove']);
+        expect(entries[1]).toHaveAttribute('aria-disabled', 'true');
+        expect(entries[1]).toHaveAccessibleDescription(REASON);
+        expect(entries[0]).not.toHaveAttribute('aria-disabled');
+        expect(entries[2]).not.toHaveAttribute('aria-disabled');
+    });
+
+    it('runs nothing and keeps the menu open when clicked, while the items around it still run', async () => {
+        const items = withDisabled();
+        const { user, onRowClick } = await openWith(items);
+
+        await user.click(screen.getByRole('menuitem', { name: 'Rename' }));
+
+        expect(items.rename).not.toHaveBeenCalled();
+        expect(onRowClick).not.toHaveBeenCalled();
+        expect(screen.getByRole('menu')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('menuitem', { name: 'Send link' }));
+
+        expect(items.send).toHaveBeenCalledWith(expect.objectContaining({ column_id: 1 }));
+        await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    });
+
+    it('shows its reason as a tooltip while the pointer is over it', async () => {
+        const { user } = await openWith(withDisabled());
+
+        await user.hover(screen.getByRole('menuitem', { name: 'Rename' }));
+
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(REASON);
+    });
+
+    it('keeps its reason showing when it is clicked', async () => {
+        const { user } = await openWith(withDisabled());
+        const rename = screen.getByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await screen.findByRole('tooltip');
+        await user.click(rename);
+
+        expect(screen.getByRole('tooltip')).toHaveTextContent(REASON);
+    });
+
+    it('closes its reason, and not the menu, when the pointer goes down on another item', async () => {
+        await openWith(withDisabled());
+
+        act(() => screen.getByRole('menuitem', { name: 'Rename' }).focus());
+        await screen.findByRole('tooltip');
+        await settle();
+        fireEvent.pointerDown(screen.getByRole('menuitem', { name: 'Send link' }));
+
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+        expect(screen.getByRole('menu')).toBeInTheDocument();
+    });
+
+    it('shows a reason as text, never as markup', async () => {
+        const markup = '<b>Owners</b> only';
+        const { user } = await openWith(withDisabled(markup));
+
+        await user.hover(screen.getByRole('menuitem', { name: 'Rename' }));
+
+        expect((await screen.findByRole('tooltip')).textContent).toBe(markup);
+        expect(document.querySelector('b')).toBeNull();
+    });
+
+    it('a reason that is not text does not throw', async () => {
+        const { menu } = await openWith(withDisabled(42 as unknown as string));
+        const rename = within(menu).getByRole('menuitem', { name: 'Rename' });
+
+        expect(rename).toHaveAttribute('aria-disabled', 'true');
+        expect(rename).not.toHaveAccessibleDescription();
+    });
+
+    it('shows no reason that is blank: no description and no tooltip', async () => {
+        const { user } = await openWith(withDisabled('   '));
+        const rename = screen.getByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await settle();
+
+        expect(rename).not.toHaveAttribute('aria-describedby');
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('shows no reason on an item that is not disabled, which still runs', async () => {
+        const run = vi.fn();
+        const { user } = renderGrid({ rowActions: () => [{ label: 'Rename', disabledReason: 'Owners only', run }] });
+
+        await screen.findByText(SAMPLE_PEOPLE[0]);
+        await user.click(trigger(SAMPLE_PEOPLE[0]));
+
+        const rename = await screen.findByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await settle();
+
+        expect(rename).not.toHaveAttribute('aria-disabled');
+        expect(rename).not.toHaveAccessibleDescription();
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+        await user.click(rename);
+
+        expect(run).toHaveBeenCalledWith(expect.objectContaining({ column_id: 1 }));
+    });
+
+    it('has no description and no tooltip without a reason, and still runs nothing', async () => {
+        const items = withDisabled(null);
+        const { user } = await openWith(items);
+        const rename = screen.getByRole('menuitem', { name: 'Rename' });
+
+        await user.hover(rename);
+        await user.click(rename);
+
+        expect(rename).toHaveAttribute('aria-disabled', 'true');
+        expect(rename).not.toHaveAccessibleDescription();
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        expect(items.rename).not.toHaveBeenCalled();
+    });
+});
+
+describe.each(['light', 'shadow'] as const)('a disabled row menu item from the keyboard, in the %s DOM', (where) => {
+    it('is reached by the arrow keys, shows its reason in a tooltip in the same root, and runs nothing on Enter or Space', async () => {
+        const items = withDisabled();
+        const { root, item, press, onRowClick } = await openFromKeyboard(where, { props: { rowActions: items.rowActions } });
+
+        await press('ArrowDown');
+
+        expect(root.activeElement).toBe(item('Rename'));
+
+        const tooltip = await waitFor(() => {
+            const shown = (root as ParentNode).querySelector('[role="tooltip"]');
+
+            expect(shown).not.toBeNull();
+
+            return shown as HTMLElement;
+        });
+
+        expect(tooltip).toHaveTextContent(REASON);
+
+        await press('Enter');
+        await press(' ');
+
+        expect(items.rename).not.toHaveBeenCalled();
+        expect(onRowClick).not.toHaveBeenCalled();
+        expect((root as ParentNode).querySelector('[role="menu"]')).not.toBeNull();
+
+        await press('ArrowDown');
+
+        expect(root.activeElement).toBe(item('Remove'));
+    });
+
+    it('keeps its reason showing in the same root when it is clicked, and runs nothing', async () => {
+        const items = withDisabled();
+        const { root, item, press } = await openFromKeyboard(where, { props: { rowActions: items.rowActions } });
+        const user = userEvent.setup();
+
+        await press('ArrowDown');
+        await waitFor(() => expect((root as ParentNode).querySelector('[role="tooltip"]')).not.toBeNull());
+        await user.click(item('Rename'));
+        await settle();
+
+        expect((root as ParentNode).querySelector('[role="tooltip"]')).not.toBeNull();
+        expect(items.rename).not.toHaveBeenCalled();
+    });
+
+    it('closes the menu on Escape while its reason shows, and gives the focus back to the button', async () => {
+        const items = withDisabled();
+        const { root, button, press } = await openFromKeyboard(where, { props: { rowActions: items.rowActions } });
+
+        await press('ArrowDown');
         await press('Escape');
 
         expect((root as ParentNode).querySelector('[role="menu"]')).toBeNull();
