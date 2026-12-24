@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inShadow } from '../../test-shadow';
 import { framesInJsdom } from '../../test-mermaid-frame';
 import type { FramesInJsdom } from '../../test-mermaid-frame';
-import { cachedMermaid, cleanSvg, errorText, isDark, keepMermaid, mermaidKey, RENDER_TIME_LIMIT, renderMermaid, watchClasses } from './mermaid';
+import { cachedMermaid, cleanSvg, errorText, isDark, keepMermaid, mermaidKey, RENDER_TIME_LIMIT, watchClasses } from './mermaid';
+import type { renderMermaid as RenderMermaid } from './mermaid';
 import { FRAME_SANDBOX, FRAME_START_LIMIT, FrameDidNotStart, frameDocument, framePolicy } from './mermaid-frame';
 
 /*
@@ -48,9 +49,13 @@ const standIn = {
 
 let frames: FramesInJsdom;
 const giveStandIn = (win: Window) => Object.assign(win, { mermaidStandIn: standIn });
+/** The module's renderMermaid, from a new copy of the module for each test. */
+let renderMermaid: typeof RenderMermaid;
 
-beforeEach(() => {
+beforeEach(async () => {
     frames = framesInJsdom(giveStandIn);
+    // A new copy for each test, so a frame or a queue of diagrams that a failed test left behind never reaches the next.
+    renderMermaid = await freshRender();
 });
 
 afterEach(() => {
@@ -169,6 +174,46 @@ describe('renderMermaid', () => {
         expect(first.isConnected).toBe(false);
         expect(await next).toEqual({ svg: expect.stringMatching(/^<svg id="ui-mermaid-\d+">/) });
         expect(frames.windows).toHaveLength(3);
+        expect(document.body.children).toHaveLength(0);
+    });
+
+    it('stops a diagram’s 10 seconds when it answers, so the next in its frame draws when it answers after them', async () => {
+        await renderMermaid(SOURCE, false, document, 0);
+        vi.useFakeTimers();
+
+        const started = { A: signal(), B: signal() };
+        const finish = { A: signal(), B: signal() };
+
+        stand.render = async (id, source) => {
+            const which = source.includes('A1') ? 'A' : 'B';
+
+            started[which].fire();
+            await finish[which].happened;
+
+            return { svg: `<svg id="${id}"></svg>` };
+        };
+
+        const drawn = { svg: expect.stringMatching(/^<svg id="ui-mermaid-\d+">/) };
+        const first = renderMermaid('flowchart TD\n    A1 --> A2', false, document, 0);
+        const second = renderMermaid('flowchart TD\n    B1 --> B2', false, document, 0);
+
+        // A answers at 9 seconds of the faked clock, and the page sends B then.
+        await started.A.happened;
+        await vi.advanceTimersByTimeAsync(RENDER_TIME_LIMIT - 1_000);
+        finish.A.fire();
+        expect(await first).toEqual(drawn);
+
+        // B answers at 11 seconds, after A's 10 would have run out.
+        await started.B.happened;
+        await vi.advanceTimersByTimeAsync(2_000);
+        finish.B.fire();
+        await frames.answered(3);
+
+        // Past B's own 10 seconds too: had its answer been dropped, B has failed by now, and the test does not wait for it.
+        await vi.advanceTimersByTimeAsync(RENDER_TIME_LIMIT);
+
+        expect(await second).toEqual(drawn);
+        expect(frames.windows).toHaveLength(2);
         expect(document.body.children).toHaveLength(0);
     });
 
@@ -333,13 +378,18 @@ describe('the diagram frame', () => {
     it('takes its channel from the page that made it, once, and lays out only the jobs that come on it', async () => {
         const sources: string[] = [];
         const laidOut = signal();
-        let finish: () => void = () => {};
+        const forgedLaidOut = signal();
+        const finish: (() => void)[] = [];
 
         stand.render = (id, source) => {
             sources.push(source);
             laidOut.fire();
 
-            return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}"></svg>` })));
+            if (source !== SOURCE) {
+                forgedLaidOut.fire();
+            }
+
+            return new Promise((resolve) => finish.push(() => resolve({ svg: `<svg id="${id}"></svg>` })));
         };
 
         const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };
@@ -379,12 +429,13 @@ describe('the diagram frame', () => {
             rogue.port1.postMessage(job);
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        finish();
-        await drawing;
+        // A job the frame took would be laid out within a few milliseconds of its message; the frame's own job is still drawing.
+        await Promise.race([forgedLaidOut.happened, new Promise((resolve) => setTimeout(resolve, 100))]);
         rogues.forEach((rogue) => rogue.port1.close());
-
         expect(sources).toEqual([SOURCE]);
+
+        finish.forEach((draw) => draw());
+        expect(await drawing).toEqual({ svg: expect.stringMatching(/^<svg id="ui-mermaid-\d+">/) });
     });
 });
 
