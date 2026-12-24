@@ -1,7 +1,7 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import { Badge } from '../../components/badge';
 import type { BadgeVariant } from '../../components/badge';
-import { cellText, chipSeverity, formatDateCell } from './cell-format';
+import { cellText, chipSeverity, formatDateCell, formatNumberCell } from './cell-format';
 import type { Severity } from './cell-format';
 import type { GridColumnSchema, GridRow, GridSchema } from './types';
 
@@ -32,7 +32,8 @@ function emptyTextOf(meta: GridColumnSchema['meta'] | null | undefined): string 
 /**
  * Render a cell value by column type. Booleans show Yes/No; a chip is a badge
  * in its value's severity; a date, datetime or time is formatted in
- * `timeZone` (see `formatDateCell`). An empty cell (null, undefined or an
+ * `timeZone` (see `formatDateCell`); a number by its column's
+ * `meta.number_format` (see `formatNumberCell`). An empty cell (null, undefined or an
  * empty string) shows the column's `meta.empty_text` in muted text, and
  * without one, null shows an em dash.
  */
@@ -71,6 +72,10 @@ function renderCell(
             timeZone,
             format: column.meta.format,
         });
+    }
+
+    if (column.type === 'number') {
+        return formatNumberCell(value, column.meta?.number_format);
     }
 
     return cellText(value);

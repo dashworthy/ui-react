@@ -438,6 +438,7 @@ your page's words and its add button. The grid adds no words of its own to it.
 | `boolean` | Yes or No |
 | `chip` | A badge in the value's severity: `meta.severity[value]`, else `meta.default_severity`, else `secondary` |
 | `date`, `datetime`, `time` | Formatted, in the adapter's `timezone` for moments |
+| `number`, with `meta.number_format` | Formatted with those `Intl.NumberFormat` options, such as $1,234.50 |
 | any, when null | An em dash |
 | any, when empty, with `meta.empty_text` | That text, muted, such as "No price" |
 
@@ -446,6 +447,26 @@ text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, st
 selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value
 such as 0 or false is not empty. Without `empty_text`, or with one that is blank or not text, a
 null cell shows the em dash, as before.
+
+A `number` column's `meta.number_format` holds the options `Intl.NumberFormat` takes, and its
+cells are formatted with them in `en-US`. For US dollars with two places at least and up to six:
+
+```php
+Number::make('price.input', 'Input per 1M tokens')->meta('number_format', [
+    'style' => 'currency',
+    'currency' => 'USD',
+    'minimumFractionDigits' => 2,
+    'maximumFractionDigits' => 6,
+]);
+```
+
+The grid then draws 0.075 as $0.075, 0 as $0.00 and 1234.5 as $1,234.50, while the server still
+sends, sorts and filters numbers. A finite number is formatted, and so is text that reads as a
+number, as a database sends a decimal column (`"0.075000"`). Any other value, a format that is
+not an object of options, and options `Intl` refuses (a `currency` style with no `currency`, or
+200 fraction digits) show the value as plain text, as a number column with no format does. An
+empty cell keeps its `empty_text` or em dash. visualizations' `->displayFormat()` (`meta.format`)
+is not read for numbers.
 
 Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
 `-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and

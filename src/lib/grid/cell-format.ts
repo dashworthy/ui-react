@@ -34,6 +34,51 @@ export function cellText(value: unknown): string {
     }
 }
 
+/** A number as a database may send it as text, as a decimal column does: digits, a point and an exponent. */
+const NUMBER_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** Each column's `meta.number_format` as Intl takes it, or null for options Intl refused. */
+const numberFormats = new WeakMap<object, Intl.NumberFormat | null>();
+
+/** The formatter for a column's `meta.number_format`, or null when it is not an object of options Intl takes. */
+function numberFormatOf(options: unknown): Intl.NumberFormat | null {
+    if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+        return null;
+    }
+
+    let format = numberFormats.get(options);
+
+    if (format === undefined) {
+        try {
+            format = new Intl.NumberFormat('en-US', options as Intl.NumberFormatOptions);
+        } catch {
+            format = null;
+        }
+
+        numberFormats.set(options, format);
+    }
+
+    return format;
+}
+
+/**
+ * The text a `number` cell shows for `value`: formatted with the column's `meta.number_format`, the options
+ * `Intl.NumberFormat` takes, such as `{ style: 'currency', currency: 'USD', minimumFractionDigits: 2 }` for $15.00. A
+ * finite number is formatted, and so is text that reads as one, as a database sends a decimal. A value that is neither,
+ * a format that is not an object of options, or options Intl refuses, show the value's plain text, as before.
+ */
+export function formatNumberCell(value: unknown, numberFormat: unknown): string {
+    const format = numberFormatOf(numberFormat);
+    const number =
+        typeof value === 'number'
+            ? value
+            : typeof value === 'string' && NUMBER_TEXT.test(value.trim())
+              ? Number(value)
+              : Number.NaN;
+
+    return format !== null && Number.isFinite(number) ? format.format(number) : cellText(value);
+}
+
 const isSeverity = (value: unknown): value is Severity =>
     typeof value === 'string' && (SEVERITIES as readonly string[]).includes(value);
 
