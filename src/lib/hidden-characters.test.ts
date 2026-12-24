@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HIDDEN_CHARACTER, isHiddenAt, markHiddenCharacters, READ_LIMIT } from './hidden-characters';
+import { cpuMs } from '../test-timing';
 
 const bidiControls = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c];
 const zeroWidth = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff];
@@ -53,11 +54,7 @@ describe('markHiddenCharacters', () => {
 
         it('reads a long text of hidden characters only so far', () => {
             const text = '\u200C\u200D'.repeat(1_000_000);
-            const start = performance.now();
-
-            markHiddenCharacters(text);
-
-            expect(performance.now() - start).toBeLessThan(200);
+            expect(cpuMs(() => markHiddenCharacters(text))).toBeLessThan(200);
         });
 
         it('gives the same text for two texts that differ only past the limit, cut there', () => {

@@ -24,6 +24,7 @@ import type {
     CommandUsage,
     FormState,
 } from './command-usage';
+import { cpuMs } from '../../test-timing';
 
 const START =
     'loom start [-f <flow>] --title <title> [--input <text> | --input-file <file>] [--link <url>] [--batch <id>] [--after <run>]... [--worktree [<branch>]]';
@@ -441,7 +442,8 @@ describe('shellQuote', () => {
         const run = spawnSync('bash', ['--norc', '--noprofile', '-i'], {
             input: `set -o histexpand\n${lines}\nexit\n`,
             encoding: 'utf8',
-            timeout: 15_000,
+            // Only for a bash that hangs: the wall clock, which a busy machine stretches, as long as testTimeout.
+            timeout: 120_000,
         });
 
         // printf shows each value whole, INJECTED-RAN within it; a line of
@@ -538,10 +540,9 @@ describe('the values a reader gives', () => {
 describe('parseUsage on a long hostile placeholder', () => {
     it('reads a value of 40,000 choices in linear time', () => {
         const usage = `loom x --a <${'a|'.repeat(20_000)}a>=<v>`;
-        const begun = performance.now();
-        const parsed = parseUsage(usage);
+        let parsed!: ReturnType<typeof parseUsage>;
 
-        expect(performance.now() - begun).toBeLessThan(1000);
+        expect(cpuMs(() => (parsed = parseUsage(usage)))).toBeLessThan(1000);
         expect(parsed?.forms[0]?.options[0]?.value?.choices).toBeNull();
     });
 });

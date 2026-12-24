@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { jsonTokens, outputTokens } from './terminal';
 import type { Token } from './terminal';
+import { cpuMs } from '../../test-timing';
 
 /** The docs entry's own source files, tests and stories left out. */
 function docsSources(): string[] {
@@ -65,14 +66,6 @@ function lookbehindTokens(text: string): Token[] {
     }
 
     return tokens;
-}
-
-/** How long `run` takes, in ms. */
-function timed(run: () => void): number {
-    const started = performance.now();
-    run();
-
-    return performance.now() - started;
 }
 
 /** Output lines made at random from the words that colour, the same lines on every run. */
@@ -258,7 +251,7 @@ describe('outputTokens', () => {
     ])('colours a line of %s in linear time', (_, line) => {
         let tokens: Token[] = [];
 
-        expect(timed(() => (tokens = outputTokens(line)))).toBeLessThan(1000);
+        expect(cpuMs(() => (tokens = outputTokens(line)))).toBeLessThan(1000);
         expect(tokens.map((token) => token.text).join('')).toBe(line);
     });
 
@@ -281,7 +274,7 @@ describe('jsonTokens', () => {
         const text = `x"${'\\"'.repeat(10_000)}`;
         let tokens: Token[] = [];
 
-        expect(timed(() => (tokens = jsonTokens(text)))).toBeLessThan(1000);
+        expect(cpuMs(() => (tokens = jsonTokens(text)))).toBeLessThan(1000);
         expect(tokens).toEqual([{ text, colour: 'output' }]);
     });
 

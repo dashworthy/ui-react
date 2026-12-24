@@ -617,7 +617,7 @@ describe('RunFleet budget', () => {
         expect(cardOf('batch-2001')).toHaveFocus();
         expect(announcer()).toHaveTextContent('1 more run shown.');
         expect(screen.queryByRole('button', { name: /^Show/ })).toBeNull();
-    }, 60_000);
+    });
 
     it('outlines a focused Show more as the run views’ buttons do, with a border of its own', () => {
         render(<RunFleet runs={manyRuns(T0, 2_001)} now={T0} />);
@@ -628,7 +628,7 @@ describe('RunFleet budget', () => {
             'focus-visible:outline-solid',
             'focus-visible:outline-foreground',
         );
-    }, 60_000);
+    });
 });
 
 describe('RunFleet with the run views’ rules for ids and text', () => {

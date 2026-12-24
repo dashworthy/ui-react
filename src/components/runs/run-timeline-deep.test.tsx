@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { STEP_BUDGET } from '../../lib/runs/run-timeline';
 import type { RunStatus, RunTimelineStep } from '../../lib/runs/types';
+import { cpuMs } from '../../test-timing';
 import { RunTimeline } from './run-timeline';
 import { CARD_BUDGET } from './run-tree';
 
@@ -202,22 +203,30 @@ describe('RunTimeline on deep runs', () => {
         const ids = Array.from({ length: 300 }, (_, index) => `n${index + 1}`);
         const firstClosed = () => document.querySelector<HTMLElement>('[data-part="disclosure"][aria-expanded="false"]');
 
+        const deep = () => document.querySelector<HTMLElement>('[data-opens-from]')!;
+
         render(<RunTimeline run={chain(300, 'done')} now={T0 + 20_000_000} defaultExpanded={ids} />);
 
-        for (let time = 0; time < 2; time += 1) {
-            const deep = document.querySelector<HTMLElement>('[data-opens-from]')!;
+        // Each press in place draws the next closed level, so the presses are what this test costs.
+        // They are made from n64 only; from n127, the timeline is opened from there with no presses.
+        fireEvent.click(deep());
 
-            fireEvent.click(deep);
+        expect(idsIn(screen.getByRole('list', { name: 'run' }))).toEqual(['n64']);
 
-            for (let closed = firstClosed(); closed !== null; closed = firstClosed()) {
-                fireEvent.click(closed);
-                expect(deepestLevel()).toBeLessThanOrEqual(64);
-            }
-
-            expect(deepestLevel()).toBe(64);
+        // Each press draws the next level, and at most 64 are drawn, so 64 presses are more than enough:
+        // a closed level left after them is one that pressing does not open, which would loop forever.
+        for (let press = 0; press < 64 && firstClosed() !== null; press += 1) {
+            fireEvent.click(firstClosed()!);
+            expect(deepestLevel()).toBeLessThanOrEqual(64);
         }
 
+        expect(firstClosed()).toBeNull();
+        expect(deepestLevel()).toBe(64);
+
+        fireEvent.click(deep());
+
         expect(idsIn(screen.getByRole('list', { name: 'run' }))).toEqual(['n127']);
+        expect(deepestLevel()).toBeLessThanOrEqual(64);
     });
 
     /*
@@ -254,19 +263,24 @@ describe('RunTimeline on deep runs', () => {
 
     /*
      | A tick writes again only the times shown, whatever is nested out of
-     | sight: one at depth 2,000 takes about what one at depth 500 does.
+     | sight: one at depth 2,000 takes about what one at depth 500 does. A
+     | ratio cannot see a cost both depths share, such as drawing every shown
+     | step again on each tick (about 10 ms, against 0.5 to 0.7 ms measured
+     | on a busy machine), so a tick also takes under 5 ms of CPU time.
      */
-    it('takes about as long to tick a live chain 2,000 deep as one 500 deep', () => {
+    it('takes about as long to tick a live chain 2,000 deep as one 500 deep, and under 5 ms of CPU time', () => {
         const tick = (depth: number) => {
             const run = chain(depth, 'running');
             const { rerender, unmount } = render(<RunTimeline run={run} now={T0 + 10_000_000} />);
             let best = Number.POSITIVE_INFINITY;
 
             for (let second = 1; second <= 5; second += 1) {
-                const started = performance.now();
-
-                act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />));
-                best = Math.min(best, performance.now() - started);
+                best = Math.min(
+                    best,
+                    cpuMs(() => {
+                        act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />));
+                    }),
+                );
             }
 
             unmount();
@@ -275,8 +289,9 @@ describe('RunTimeline on deep runs', () => {
         };
         const [t500, t2000] = [tick(500), tick(2_000)];
 
-        console.info(`timeline tick: chain 500 ${t500.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
+        console.info(`timeline tick, in CPU time: chain 500 ${t500.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
         expect(t2000).toBeLessThan(Math.max(t500, 2) * 5);
+        expect(t2000).toBeLessThan(5);
         expect(screen.queryByRole('list')).toBeNull();
     });
 });

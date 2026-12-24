@@ -15,18 +15,10 @@ import {
     splitHidden,
 } from './hidden-markers';
 import { markHiddenCharacters } from '../hidden-characters';
+import { cpuMs } from '../../test-timing';
 
 /** A text spelled in Unicode tag characters (U+E0020 to U+E007E), which draw as nothing. */
 const tags = (text: string) => [...text].map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)!)).join('');
-
-/** CPU time in milliseconds: a loaded machine stretches wall time, not this. */
-function cpu(run: () => unknown): number {
-    const start = process.cpuUsage();
-    run();
-    const used = process.cpuUsage(start);
-
-    return (used.user + used.system) / 1000;
-}
 
 describe('hidden characters', () => {
     it('finds bidirectional controls and zero-width characters, and nothing in plain text', () => {
@@ -264,8 +256,8 @@ describe('hidden characters', () => {
         const run = '\u200b'.repeat(1 << 20);
         const mixed = 'a\u200b'.repeat(1 << 19);
 
-        expect(cpu(() => splitHidden(run))).toBeLessThan(500);
-        expect(cpu(() => splitHidden(mixed))).toBeLessThan(1500);
+        expect(cpuMs(() => splitHidden(run))).toBeLessThan(500);
+        expect(cpuMs(() => splitHidden(mixed))).toBeLessThan(1500);
         expect(splitHidden(mixed).filter((part) => part.marker)).toHaveLength(MAX_MARKERS_PER_LINE + 1);
     });
 });
@@ -340,7 +332,7 @@ describe('hidden characters past a budget, in whitespace and in keys', () => {
         // A megabyte line, as a message or a label could be, draws 202 pieces at most, as markers or as text past a budget.
         const megabyte = `${tags('A')}x`.repeat(349_525);
         let parts: ReturnType<typeof splitHidden> = [];
-        const took = cpu(() => (parts = splitHidden(megabyte, { budget: 20 })));
+        const took = cpuMs(() => (parts = splitHidden(megabyte, { budget: 20 })));
 
         expect(parts.filter((part) => part.marker)).toHaveLength(MAX_RUNS_PER_LINE + 1);
         expect(parts.filter((part) => part.asText)).toHaveLength(MAX_RUNS_PER_LINE + 1 - 20);
@@ -380,8 +372,8 @@ describe('hidden characters past a budget, in whitespace and in keys', () => {
         // After the x, the first tab takes 3 columns: 11 tabs are 43.
         const many = `${`x${'\t'.repeat(11)}`.repeat(1 << 16)}x`;
 
-        expect(cpu(() => splitHidden(trailing))).toBeLessThan(500);
-        expect(cpu(() => splitHidden(many))).toBeLessThan(1500);
+        expect(cpuMs(() => splitHidden(trailing))).toBeLessThan(500);
+        expect(cpuMs(() => splitHidden(many))).toBeLessThan(1500);
         // Every run is found, and the first 200 are drawn; the one after them counts the rest, so the text after them stays in view.
         const runs = hiddenRuns(many);
         expect(runs).toHaveLength(1 << 16);
@@ -437,9 +429,9 @@ describe('hidden characters: marks in whitespace, whole payloads past a budget, 
         const marks = `x${'\u0301'.repeat(1 << 20)} y`;
         const many = `${`x${' \u0301'.repeat(40)}`.repeat(1 << 13)}x`;
 
-        expect(cpu(() => splitHidden(trailing))).toBeLessThan(500);
-        expect(cpu(() => splitHidden(marks))).toBeLessThan(500);
-        expect(cpu(() => hiddenRuns(many))).toBeLessThan(1500);
+        expect(cpuMs(() => splitHidden(trailing))).toBeLessThan(500);
+        expect(cpuMs(() => splitHidden(marks))).toBeLessThan(500);
+        expect(cpuMs(() => hiddenRuns(many))).toBeLessThan(1500);
         expect(hiddenRuns(many)).toHaveLength(1 << 13);
     });
 
@@ -454,7 +446,7 @@ describe('hidden characters: marks in whitespace, whole payloads past a budget, 
         // A megabyte of tag characters past the budget is one text, drawn whole.
         const megabyte = `x${tags('a'.repeat(1 << 19))}`;
         let parts: ReturnType<typeof splitHidden> = [];
-        expect(cpu(() => (parts = splitHidden(megabyte, { budget: 0 })))).toBeLessThan(1000);
+        expect(cpuMs(() => (parts = splitHidden(megabyte, { budget: 0 })))).toBeLessThan(1000);
         expect(parts).toHaveLength(2);
         expect(markerPlainText(parts[1].marker!)).toHaveLength(`⟨tags: ⟩`.length + (1 << 19));
     });

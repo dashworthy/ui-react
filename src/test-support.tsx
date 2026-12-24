@@ -98,7 +98,8 @@ export type ComposedStory = ComponentType & {
  * timer would never fire, so the `act` is empty, and covers an update the
  * story makes in a microtask after mount. Neither covers a later timer, such
  * as the fake adapter's answer after its 150 ms latency:
- * `src/stories.test.tsx` unmounts each story before that fires.
+ * `src/stories.test.tsx` unmounts each story before that fires, and waits
+ * for those answers (`allAnswered`) once it has drawn every story.
  */
 export async function renderStory(Story: ComposedStory) {
     const result = render(<Story />);

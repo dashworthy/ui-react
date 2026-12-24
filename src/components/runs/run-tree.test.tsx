@@ -1937,10 +1937,10 @@ describe('RunTree folding, decided as it draws', () => {
     });
 
     /*
-     | Each opening draws 65 new cards, so jsdom takes a tenth of a second
-     | for one on a busy machine: 100 here, 6,400 levels down, well past the
-     | 460 at which jsdom's React overflowed. The 1,000 in headless Chromium
-     | are in the PR's Round 2 notes.
+     | Each opening draws 65 new cards, which jsdom takes a tenth of a second
+     | to do alone, and ten times that on a busy machine: 20 here, 1,280
+     | levels down, well past the 460 at which jsdom's React overflowed. The
+     | 1,000 in headless Chromium are in the PR's Round 2 notes.
      */
     it('opens a branch at FOLD_DEPTH from there with Right, keeping focus on its card', async () => {
         const user = userEvent.setup();
@@ -1955,9 +1955,9 @@ describe('RunTree folding, decided as it draws', () => {
     });
 
     it('never draws past FOLD_DEPTH levels, however many times a deep branch is opened', () => {
-        const { container } = render(<RunTree run={deepChain(FOLD_DEPTH * 100 + FOLD_DEPTH)} now={T0} />);
+        const { container } = render(<RunTree run={deepChain(FOLD_DEPTH * 20 + FOLD_DEPTH)} now={T0} />);
 
-        for (let click = 0; click < 100; click += 1) {
+        for (let click = 0; click < 20; click += 1) {
             const deepest = items(container).at(-1)!;
 
             fireEvent.click(deepest.querySelector<HTMLElement>(':scope > [data-slot="run-tree-card"] [data-part="fold"]')!);
@@ -1965,7 +1965,36 @@ describe('RunTree folding, decided as it draws', () => {
             expect(deepestLevel(container)).toBeLessThanOrEqual(FOLD_DEPTH + 1);
         }
 
-        expect(top()).toHaveAttribute('data-node-id', `n${FOLD_DEPTH * 100}`);
+        expect(top()).toHaveAttribute('data-node-id', `n${FOLD_DEPTH * 20}`);
+    });
+
+    /*
+     | Drawn from there, n64 is the top card, and the person folds and opens
+     | it. Back at the top, n64 is FOLD_DEPTH levels down again, so it folds,
+     | though the person opened it: a person who did this level after level
+     | would otherwise draw a deeper tree each time.
+     */
+    it('keeps a branch the person opened folded once it is FOLD_DEPTH down again, after going back to the top', () => {
+        const { container } = render(<RunTree run={deepChain(300)} now={T0} />);
+        const foldOf = (id: string) =>
+            container.querySelector<HTMLElement>(`[data-node-id="${id}"] > [data-slot="run-tree-card"] [data-part="fold"]`)!;
+
+        fireEvent.click(screen.getByRole('button', { name: /^Open from n64, / }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+
+        fireEvent.click(foldOf('n64'));
+
+        expect(top()).toHaveAttribute('aria-expanded', 'false');
+
+        fireEvent.click(foldOf('n64'));
+
+        expect(top()).toHaveAttribute('aria-expanded', 'true');
+
+        fireEvent.click(within(screen.getByRole('navigation', { name: 'Levels above n64' })).getByRole('button', { name: 'Back to the top' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n0');
+        expect(deepestLevel(container)).toBe(FOLD_DEPTH + 1);
     });
 });
 

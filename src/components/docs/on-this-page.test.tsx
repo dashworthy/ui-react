@@ -7,6 +7,7 @@ import { resetStored } from '../../lib/docs/stored';
 import { below, docsColor, focusRingFaults } from '../../test-contrast';
 import type { ContrastPair } from '../../test-contrast';
 import { inShadow } from '../../test-shadow';
+import { cpuMs } from '../../test-timing';
 import { OnThisPage } from './on-this-page';
 import type { TocEntry } from './on-this-page';
 import { progressKey, StepHeading, TutorialProvider, useProgress } from './tutorial';
@@ -233,11 +234,7 @@ describe('OnThisPage', () => {
 
     it('strips a step number from a long, hostile title in linear time', () => {
         const hostile = `${'1'.repeat(200_000)}${' '.repeat(200_000)}x`;
-        const started = performance.now();
-
-        render(<OnThisPage toc={[{ id: 'a', title: hostile, level: 2, step: 1 }]} done={[]} />);
-
-        expect(performance.now() - started).toBeLessThan(2_000);
+        expect(cpuMs(() => render(<OnThisPage toc={[{ id: 'a', title: hostile, level: 2, step: 1 }]} done={[]} />))).toBeLessThan(2_000);
         expect(entry('a').textContent).toContain('x');
     });
 });

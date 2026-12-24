@@ -668,7 +668,7 @@ describe('BranchGraph budget', () => {
         expect(document.querySelectorAll('[data-item-id]')).toHaveLength(2_503);
         expect(document.activeElement?.getAttribute('data-item-id')).not.toBeNull();
         expect(document.querySelector('[data-slot="branch-graph-announcer"]')).toHaveTextContent('503 earlier items shown.');
-    }, 60_000);
+    });
 
     /*
      | A fan-out of 2,100 items, 100 of them started (five running), and
@@ -700,7 +700,7 @@ describe('BranchGraph budget', () => {
         expect(screen.queryByText('Nothing has started yet.')).toBeNull();
         // 103 items have a time (the run, split, the fork and 100 items): all fit in a budget of 2,000.
         expect(document.querySelectorAll('[data-drawn="true"]').length).toBe(103);
-    }, 120_000);
+    });
 
     it('draws every started item while the started items alone fit the budget', () => {
         const run = queued();
@@ -712,7 +712,7 @@ describe('BranchGraph budget', () => {
         // 2,003 items: 1,900 queued and 103 with a time. Only 100 of the 103 are drawn today, and the run's own lane is not.
         expect(document.querySelectorAll('[data-drawn="true"]').length).toBe(103);
         expect(document.querySelector('[data-item-id="run"]')?.getAttribute('data-drawn')).toBe('true');
-    }, 120_000);
+    });
 
     it('keeps focus in the graph when Show more adds only queued items, which are listed and not drawn, and says how many have not started', async () => {
         render(<BranchGraph run={queued()} now={T0 + 300 * SECOND} timeZone="UTC" />);
@@ -723,5 +723,5 @@ describe('BranchGraph budget', () => {
         expect(document.activeElement?.closest('[data-slot="branch-graph"]')).not.toBeNull();
         expect(document.querySelector('[data-slot="branch-graph-announcer"]')).toHaveTextContent('103 more items shown, 103 of them not started yet.');
         expect(document.querySelector('[data-slot="branch-graph-announcer"]')).not.toHaveTextContent('earlier');
-    }, 120_000);
+    });
 });

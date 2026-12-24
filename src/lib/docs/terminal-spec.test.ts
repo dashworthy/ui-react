@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseTerminal } from './terminal-spec';
+import { cpuMs } from '../../test-timing';
 
 describe('parseTerminal', () => {
     it('reads each mark as its kind of line', () => {
@@ -74,10 +75,7 @@ describe('parseTerminal', () => {
         };
 
         for (const [name, code] of Object.entries(hostile)) {
-            const start = performance.now();
-            parseTerminal(code);
-
-            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+            expect.soft(cpuMs(() => parseTerminal(code)), name).toBeLessThan(1000);
         }
     });
 

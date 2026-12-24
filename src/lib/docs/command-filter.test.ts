@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { argWords, filterWords, matches, matchingOptions } from './command-filter';
+import { cpuMs } from '../../test-timing';
 
 const row = (command: string, args: string, about: string, options: string[] = []) => ({
     program: 'loom',
@@ -76,13 +77,14 @@ describe('long or odd input', () => {
         const long = row('start', `<${'a'.repeat(100_000)} ${'<'.repeat(100_000)} ${'<a>'.repeat(30_000)}x`, 'a'.repeat(100_000), [
             `--${'a '.repeat(50_000)}`,
         ]);
-        const started = performance.now();
+        const took = cpuMs(() => {
+            expect(argWords(long.args)).toHaveLength(3);
+            expect(matches(long, `${'a'.repeat(50_000)}b`)).toBe(false);
+            expect(matches(long, `--${'a'.repeat(50_000)}b`)).toBe(false);
+            expect(matchingOptions(long, 'a '.repeat(50_000))).toHaveLength(1);
+            expect(filterWords(`--${' \u00a0\t\r\n'.repeat(50_000)}x`)).toEqual(['x']);
+        });
 
-        expect(argWords(long.args)).toHaveLength(3);
-        expect(matches(long, `${'a'.repeat(50_000)}b`)).toBe(false);
-        expect(matches(long, `--${'a'.repeat(50_000)}b`)).toBe(false);
-        expect(matchingOptions(long, 'a '.repeat(50_000))).toHaveLength(1);
-        expect(filterWords(`--${' \u00a0\t\r\n'.repeat(50_000)}x`)).toEqual(['x']);
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(took).toBeLessThan(1000);
     });
 });

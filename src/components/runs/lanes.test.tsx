@@ -992,7 +992,7 @@ describe('RunLanes with many blocks', () => {
         expect(screen.queryByRole('button', { name: /^Show .* more/ })).toBeNull();
         expect(document.querySelector('[data-slot="run-lanes-announcer"]')).toHaveTextContent('501 earlier blocks shown.');
         expect(blockOf('b0')).toHaveFocus();
-    }, 20_000);
+    });
 });
 
 describe('RunLanes keys, edges and phones', () => {
@@ -1383,7 +1383,7 @@ describe('RunLanes Show more and the budget', () => {
 
         expect(drawn()).toBeLessThanOrEqual(4_000);
         expect(drawn()).toBeGreaterThan(2_000);
-    }, 20_000);
+    });
 });
 
 /*
