@@ -182,11 +182,12 @@ does not install it for you, so an app that does not use the docs styles does no
 
 The `./markdown` entry's own dependencies are MIT (CodeMirror, Lezer, react-markdown, remark-gfm
 and mermaid), except DOMPurify, which is `MPL-2.0 OR Apache-2.0`: take it under Apache-2.0.
-Mermaid 12 depends on **elkjs** (`EPL-2.0 OR GPL-3.0-or-later`), the ELK layout a diagram asks for
-with `layout: elk`. A bundler puts it in a chunk of its own that loads only for such a diagram, but
-an app that imports `./markdown` ships it. EPL-2.0 is a weak copyleft licence: an app that ships
-elkjs to browsers keeps its licence notice and says where its source is
-(<https://github.com/kieler/elkjs>), as it does for any EPL-2.0 code.
+Diagrams are drawn with mermaid's single-file build, `mermaid/dist/mermaid.min.js`, which holds
+mermaid's own dependencies. Among them is **elkjs** (`EPL-2.0 OR GPL-3.0-or-later`), the ELK layout
+a diagram asks for with `layout: elk`; the build does not keep elkjs's licence notice. The build is
+in a chunk that loads with the first diagram, and an app that imports `./markdown` ships it.
+EPL-2.0 is a weak copyleft licence: an app that ships elkjs to browsers keeps its licence notice and
+says where its source is (<https://github.com/kieler/elkjs>), as it does for any EPL-2.0 code.
 
 ## Theme
 
@@ -1448,34 +1449,56 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   shadow root too. Code blocks are coloured by the docs'
   Shiki setup (`HighlightedCode`, the colours of the docs code blocks), which loads only when a
   block is drawn. The Write tab stays mounted, so the text keeps its undo history and selection.
-- **Images.** An image of the page's own site (a relative address) is shown, lazily and with
-  `referrerpolicy="no-referrer"`. An image of another site is shown only when its origin is in
-  `imageOrigins` (`MarkdownPreview` and `MarkdownEditor` both take it; default none), such as
-  `imageOrigins={['https://cdn.example.com']}`. Any other shows as a link with its alt text and
-  host, and is never fetched, so whoever wrote the markdown cannot learn who opened it.
-- **Diagrams.** A ` ```mermaid ` block is drawn as a diagram, with the mermaid library, which is
-  imported the first time a block is drawn: an app whose text never holds one never loads it. A
-  diagram that cannot be drawn shows why, in its place, with its source, and the rest of the
-  preview draws as before; mermaid's own error diagram is never drawn. Diagrams are drawn one at a
-  time, and one that takes more than 10 seconds is given up on, with that reason, so the next draws.
-  One that mermaid could not load, or that took too long, is tried again when it is next shown.
-  Diagrams are drawn in mermaid's `neutral` theme, or its `dark` theme inside a `.dark` element or
-  a shadow root whose host has the class, and again when that changes. Only the preview draws them:
-  the text is never changed. A diagram written by one person is safe to show another:
+- **Images.** An image with a relative address, which is the page's own site, is shown, lazily
+  and with `referrerpolicy="no-referrer"`. An image with an absolute address is shown only when
+  its origin is in `imageOrigins` (`MarkdownPreview` and `MarkdownEditor` both take it; default
+  none), such as `imageOrigins={['https://cdn.example.com']}`, and that goes for an absolute
+  address of the page's own site too: list the app's own origin to show those. The preview reads
+  no `window` to decide, so a server-rendered preview draws each image as the browser does. Any
+  other image shows its alt text and host, as a link to it, or as text inside a link it is
+  already in (such as a CI badge), and is never fetched, so whoever wrote the markdown cannot
+  learn who opened it.
+- **Diagrams.** A ` ```mermaid ` block is drawn as a diagram, with mermaid's single-file build,
+  which is imported the first time a block is drawn: an app whose text never holds one never loads
+  it. It is 5.5 MB (1.6 MB gzipped), in a chunk of its own. A diagram that cannot be drawn shows
+  why, in its place, with its source, and the rest of the preview draws as before; mermaid's own
+  error diagram is never drawn. Diagrams are drawn in mermaid's `neutral` theme, or its `dark`
+  theme inside a `.dark` element or a shadow root whose host has the class, and again when that
+  changes. Only the preview draws them: the text is never changed.
+
+  Mermaid never runs in the page. While it lays a diagram out it loads what the diagram names (an
+  image shape's image, a participant's icon, an image beside KaTeX math, a `url()` in a
+  `classDef`), so it lays each one out in a frame of its own, and nothing a diagram's author writes
+  makes a request, runs in the page or reaches its form:
+  - The frame is a hidden iframe, sandboxed with `allow-scripts` alone, so its origin is opaque: it
+    has no cookies, storage or reach into the page, and submits no form and opens no popup.
+  - Its Content-Security-Policy, before anything else in it, lets it load nothing: no image,
+    font, stylesheet, fetch, frame or worker, and no script but its own two, by a nonce. So an
+    image shape cannot be drawn ("The source image cannot be decoded."), and an icon, or math,
+    is left out.
+  - The page takes back only the frame's own messages, in the shape the frame sends, for the
+    diagram it sent, and cleans the SVG with DOMPurify before it is shown. It holds no link
+    (`click` and `link` lines do nothing), image, foreignObject, form control, frame, script or
+    event handler, and no address but a `#fragment` of the diagram. Its CSS keeps `url()`,
+    `src()` and `element()` only when they point at a `#fragment`, and never `image-set()`,
+    `-webkit-image-set()`, `image()` or `cross-fade()`, which list images to load.
   - Labels are SVG text (`htmlLabels: false`), so HTML in a label shows as the text it is.
-  - The SVG is cleaned with DOMPurify before it is shown. It holds no link (`click` and `link`
-    lines do nothing), image, foreignObject, form control, frame, script or event handler, no
-    address but a `#fragment` of the diagram, and no CSS that loads from elsewhere.
   - A diagram's own `%%{init}%%` directive or front matter cannot change any of this, or its
-    `securityLevel: 'strict'`, its limits, or its CSS, theme variables and fonts.
-  - Nothing is drawn on load (`startOnLoad: false`).
+    `securityLevel: 'strict'`, its limits, or its CSS, theme variables and fonts. Nothing is drawn
+    on load (`startOnLoad: false`).
+
+  Diagrams are drawn one at a time, in one frame, which is removed once none is left to draw. One
+  that takes more than 10 seconds is given up on, with that reason, and its frame thrown away with
+  mermaid's own queue in it, so the next diagram draws in a new frame. One that mermaid could not
+  load, or that took too long, is tried again when it is next shown. A srcdoc frame keeps its
+  page's Content-Security-Policy as well as its own: on a page whose policy limits `script-src`,
+  the frame's two inline scripts are blocked, and each diagram shows "The diagram frame did not
+  start." after 20 seconds. `frame-ancestors` does not touch the frame.
 - **Shadow roots.** The editor and the preview work inside an open shadow root that holds the
   theme and Tailwind's CSS. CodeMirror mounts its own styles in that root, the toolbar and the tabs
   move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
-  `@property` rule sets. Mermaid looks its elements up by id in the document, so it lays a diagram
-  out in a hidden element at the end of the document's body, removed after, with anything mermaid
-  put in the body itself, and the SVG, with the style mermaid scopes to its id, is shown in the
-  root.
+  `@property` rule sets. Mermaid lays a diagram out in its frame, at the end of the document's
+  body, and the SVG, with the style mermaid scopes to its id, is shown in the root.
 
 CodeMirror is used through its own packages (`@codemirror/view`, `state`, `commands`, `language`
 and `lang-markdown`), with no React wrapper: the editor needs its `root`, its read-only and
