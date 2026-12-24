@@ -212,9 +212,11 @@ describe('an install from git', () => {
         const tracked = execFileSync('git', ['ls-files', '-z', '--', 'src', '.storybook/fake-adapter.ts'], { cwd: root, encoding: 'utf8' })
             .split('\0')
             .filter((path) => path !== '');
-        const [pack] = JSON.parse(
+        // npm 10 and 11 print a list of packs, and npm 12 an object keyed by the package's name.
+        const packs = JSON.parse(
             execSync('npm pack --dry-run --json --ignore-scripts', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
-        ) as { files: { path: string }[] }[];
+        ) as { files: { path: string }[] }[] | Record<string, { files: { path: string }[] }>;
+        const [pack] = Array.isArray(packs) ? packs : Object.values(packs);
         const packed = new Set(pack.files.map((file) => file.path));
 
         expect(tracked).toEqual(expect.arrayContaining(['src/index.ts', 'src/grid.ts', 'src/theme.css', '.storybook/fake-adapter.ts']));
