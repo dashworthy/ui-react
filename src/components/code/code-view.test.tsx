@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
 import { inShadow } from '../../test-shadow';
 import { cpuMs } from '../../test-timing';
 import { CodeView } from './code-view';
+import { COPIED_FOR_MS } from './use-copy';
 
 const FLOW = ['name: review # the flow', 'version: 7', 'stages:', '  - name: plan', ''].join('\n');
 
@@ -27,6 +28,36 @@ function stubClipboard(writeText: (text: string) => Promise<void>) {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(writeText) }, configurable: true });
 
     return navigator.clipboard.writeText as ReturnType<typeof vi.fn>;
+}
+
+/*
+ | After a click on Copy, a test waits (findBy, waitFor) for what the copy draws: the copy ends after an
+ | await, outside act, and on a busy machine React can draw it, and focus the box, after the click has
+ | resolved. "Copied", "Couldn't copy" and the status go back after COPIED_FOR_MS, so a test that checks
+ | them holds that timer (holdCopyReset), and a test that only needs the button holds the element.
+ */
+
+/**
+ * Holds the copy button's reset, the timer of COPIED_FOR_MS that a copy starts, until the test lets it
+ * go, so "Copied" or "Couldn't copy" and the status stay however long a busy machine takes over the
+ * steps after the click. Every other timer runs. Gives the function that runs the held reset.
+ */
+function holdCopyReset(): () => void {
+    const held: (() => void)[] = [];
+    const start = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms === COPIED_FOR_MS) {
+            held.push(run);
+
+            return 0;
+        }
+
+        return start(run, ms, ...rest);
+    }) as typeof setTimeout);
+
+    onTestFinished(() => spy.mockRestore());
+
+    return () => act(() => held.splice(0).forEach((reset) => reset()));
 }
 
 /**
@@ -132,30 +163,32 @@ describe('CodeView', () => {
     });
 
     it('copies the code and says so politely', async () => {
+        holdCopyReset();
         const writeText = stubClipboard(() => Promise.resolve());
         render(<CodeView code={FLOW} label="flow" />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
         expect(writeText).toHaveBeenCalledWith(FLOW);
-        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.');
     });
 
     it('says when the code could not be copied, and gives the real code selected in a box to copy by hand', async () => {
         const code = `${FLOW}run: npm test\u202e # x\n`;
         stubClipboard(() => Promise.reject(new Error('denied')));
+        holdCopyReset();
         render(<CodeView code={code} label="flow" highlightLines={[1]} />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' }) as HTMLTextAreaElement;
+        const box = (await screen.findByRole('textbox', { name: 'The code, to copy by hand' })) as HTMLTextAreaElement;
 
+        await waitFor(() => expect(box).toHaveFocus());
         expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy. The code is selected in the box below: press Ctrl+C or ⌘C to copy it.");
         expect(screen.getByRole('button', { name: "Couldn't copy" })).toBeVisible();
         expect(box).toHaveAttribute('readonly');
         expect(box.value).toBe(code);
-        expect(box).toHaveFocus();
         expect([box.selectionStart, box.selectionEnd]).toEqual([0, code.length]);
 
         await userEvent.click(screen.getByRole('button', { name: 'Close the box' }));
@@ -169,7 +202,7 @@ describe('CodeView', () => {
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' });
+        const box = await screen.findByRole('textbox', { name: 'The code, to copy by hand' });
 
         expect(screen.getByText(WARNING).compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(box).toHaveAccessibleDescription(/hidden characters/);
@@ -182,9 +215,11 @@ describe('CodeView', () => {
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-        const box = screen.getByRole('textbox', { name: 'The code, to copy by hand' }) as HTMLTextAreaElement;
+        const box = (await screen.findByRole('textbox', { name: 'The code, to copy by hand' })) as HTMLTextAreaElement;
         const setData = vi.fn();
 
+        // Focused once the effect that selects all of it has run.
+        await waitFor(() => expect(box).toHaveFocus());
         // The box shows each line break as LF, as a textarea does, but a copy from it gives the code.
         expect(box.value).toBe('a: 1\nb: 2\nc: 3\n');
         fireEvent.copy(box, { clipboardData: { setData } });
@@ -193,6 +228,24 @@ describe('CodeView', () => {
         box.setSelectionRange(5, 11);
         fireEvent.copy(box, { clipboardData: { setData } });
         expect(setData).toHaveBeenLastCalledWith('text/plain', 'b: 2\r\nc');
+    });
+
+    it('keeps all of the code selected in the box when the view draws again, as when its button goes back to Copy', async () => {
+        const reset = holdCopyReset();
+        const code = 'a: 1\rb: 2\r\nc: 3\n';
+        stubClipboard(() => Promise.reject(new Error('denied')));
+        render(<CodeView code={code} label="flow" />);
+
+        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        const box = (await screen.findByRole('textbox', { name: 'The code, to copy by hand' })) as HTMLTextAreaElement;
+        await waitFor(() => expect(box).toHaveFocus());
+
+        reset();
+
+        const setData = vi.fn();
+        expect([box.selectionStart, box.selectionEnd]).toEqual([0, box.value.length]);
+        fireEvent.copy(box, { clipboardData: { setData } });
+        expect(setData).toHaveBeenLastCalledWith('text/plain', code);
     });
 
     it('copies with the browser\'s copy command when the clipboard refuses, putting the real code on the clipboard, and opens no box', async () => {
@@ -204,6 +257,7 @@ describe('CodeView', () => {
 
             return true;
         });
+        holdCopyReset();
         render(<CodeView code={code} label="flow" />);
         const button = screen.getByRole('button', { name: 'Copy' });
 
@@ -211,7 +265,7 @@ describe('CodeView', () => {
 
         expect(execCommand).toHaveBeenCalledWith('copy');
         expect(setData).toHaveBeenCalledWith('text/plain', code);
-        expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.');
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copied to the clipboard.'));
         expect(document.querySelector('textarea')).toBeNull();
         expect(button).toHaveFocus();
     });
@@ -224,36 +278,34 @@ describe('CodeView', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
         expect(execCommand).toHaveBeenCalledWith('copy');
-        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
+        expect(await screen.findByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
         expect(document.querySelectorAll('textarea')).toHaveLength(1);
     });
 
     it('says the code could not be copied where the browser has no clipboard', async () => {
+        holdCopyReset();
         render(<CodeView code={FLOW} label="flow" />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
+        expect(await screen.findByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
         expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy.");
-        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
     });
 
     it('goes back to Copy a moment after copying', async () => {
-        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const reset = holdCopyReset();
+        stubClipboard(() => Promise.resolve());
+        render(<CodeView code={FLOW} label="flow" />);
+        const copy = screen.getByRole('button', { name: 'Copy' });
 
-        try {
-            stubClipboard(() => Promise.resolve());
-            render(<CodeView code={FLOW} label="flow" />);
+        await userEvent.click(copy);
+        await waitFor(() => expect(copy).toHaveAccessibleName('Copied'));
 
-            await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
-            expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+        // The moment, COPIED_FOR_MS, is over.
+        reset();
 
-            await act(() => vi.advanceTimersByTimeAsync(2000));
-
-            expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
-            expect(screen.getByRole('status').textContent).toBe('');
-        } finally {
-            vi.useRealTimers();
-        }
+        expect(copy).toHaveAccessibleName('Copy');
+        expect(screen.getByRole('status').textContent).toBe('');
     });
 
     it('keeps every annotation out of a selection of the code: the table header, "(highlighted)", markers and messages', () => {
@@ -748,6 +800,7 @@ describe('CodeView copy inside a modal dialog', () => {
             </Dialog>,
         );
 
+        holdCopyReset();
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
         await screen.findByRole('button', { name: /^(Copied|Couldn't copy)$/ });
 
@@ -760,13 +813,14 @@ describe('CodeView copy inside a modal dialog', () => {
     });
 
     it('opens the box when the copy command answers that it copied but its copy listener never ran', async () => {
+        holdCopyReset();
         stubCopyCommand(() => true);
         render(<CodeView code={FLOW} label="flow" />);
 
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
+        expect(await screen.findByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
         expect(screen.getByRole('status')).toHaveTextContent("Couldn't copy.");
-        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveValue(FLOW);
     });
 });
 
@@ -1090,15 +1144,18 @@ describe('CodeView: marks in whitespace, rows past the edge, whole payloads, one
             </Dialog>,
         );
 
-        await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        const copy = screen.getByRole('button', { name: 'Copy' });
 
-        expect(screen.getByRole('textbox', { name: 'The code, to copy by hand' })).toHaveFocus();
+        await userEvent.click(copy);
+
+        const box = await screen.findByRole('textbox', { name: 'The code, to copy by hand' });
+        await waitFor(() => expect(box).toHaveFocus());
 
         await userEvent.keyboard('{Escape}');
 
         expect(screen.getByRole('dialog')).toBeInTheDocument();
         expect(screen.queryByRole('textbox', { name: 'The code, to copy by hand' })).toBeNull();
-        expect(screen.getByRole('button', { name: "Couldn't copy" })).toHaveFocus();
+        expect(copy).toHaveFocus();
     });
 });
 
@@ -1179,7 +1236,7 @@ describe('CodeView: explicit keys over several lines, wide characters, the cost 
             render(<CodeView code={'a: 1\n'} label="flow" />, { container: mount });
             const view = within(mount);
             await userEvent.click(view.getByRole('button', { name: 'Copy' }));
-            const box = view.getByRole('textbox', { name: 'The code, to copy by hand' });
+            const box = await view.findByRole('textbox', { name: 'The code, to copy by hand' });
 
             act(() => {
                 box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true, cancelable: true }));

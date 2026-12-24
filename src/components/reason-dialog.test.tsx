@@ -587,7 +587,7 @@ describe('ReasonDialog', () => {
         const labels: ReasonDialogLabels = {
             failed: 'Cela n’a pas marché. Réessayez.',
             counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
-            tooShort: (minLength) => `Donnez une raison d’au moins ${minLength} caractères.`,
+            tooShort: (minLength, invisibleNote) => `Donnez une raison d’au moins ${minLength} caractères.${invisibleNote === null ? '' : ` ${invisibleNote}`}`,
             invisibleNote: 'Les caractères invisibles ne comptent pas.',
             tooLong: (maxLength) => `Pas plus de ${maxLength} caractères.`,
             working: 'En cours…',
@@ -631,13 +631,35 @@ describe('ReasonDialog', () => {
         expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
     });
 
-    it("adds its own note on characters that draw nothing to a host's tooShort", async () => {
-        const { user, reason } = await openWithTrigger({ labels: { tooShort: () => 'Donnez une raison.' } });
+    it("gives a host's tooShort its note on characters that draw nothing, to join as the host's language does", async () => {
+        const tooShort = vi.fn((_minLength: number, invisibleNote: string | null) => `理由を書いてください。${invisibleNote ?? ''}`);
+        const { user, reason } = await openWithTrigger({ labels: { tooShort, invisibleNote: '見えない文字は数えません。' } });
+
+        await user.click(confirmButton());
+        expect(reason()).toHaveAccessibleDescription('理由を書いてください。');
+        expect(tooShort).toHaveBeenLastCalledWith(1, null);
 
         fireEvent.change(reason(), { target: { value: '\u200B' } });
-        await user.click(confirmButton());
+        expect(reason()).toHaveAccessibleDescription('理由を書いてください。見えない文字は数えません。');
+        expect(tooShort).toHaveBeenLastCalledWith(1, '見えない文字は数えません。');
+    });
 
-        expect(reason()).toHaveAccessibleDescription("Donnez une raison. Characters that draw nothing, such as emoji joiners, don't count.");
+    it('gives its labels the limits as numbers, whatever the host passes', async () => {
+        const labels = {
+            counter: vi.fn((length: number, maxLength: number) => `${length}/${maxLength}`),
+            tooShort: vi.fn(() => 'Trop court.'),
+            tooLong: vi.fn(() => 'Trop long.'),
+        };
+        const { user, reason } = await openWithTrigger({ minLength: '5' as unknown as number, maxLength: '10' as unknown as number, labels });
+
+        await user.type(reason(), 'Oui');
+        await user.click(confirmButton());
+        expect(labels.counter).toHaveBeenLastCalledWith(3, 10);
+        expect(labels.tooShort).toHaveBeenLastCalledWith(5, null);
+
+        fireEvent.change(reason(), { target: { value: 'Beaucoup trop long' } });
+        expect(labels.tooLong).toHaveBeenLastCalledWith(10);
+        expect(screen.getByText('18/10')).toBeInTheDocument();
     });
 
     it('keeps a long reason from pushing the title and buttons off screen', async () => {

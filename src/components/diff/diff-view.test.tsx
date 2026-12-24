@@ -803,6 +803,14 @@ const FRENCH: DiffViewLabels = {
         </>
     ),
     summary: (added, removed) => `${added} ajoutées, ${removed} supprimées`,
+    sides: (oldLabel, newLabel) => (
+        <>
+            de {oldLabel} à {newLabel}
+        </>
+    ),
+    hiddenCharacters: ({ example, drawnAsText, sample, perView, perLabel }) =>
+        `Ce texte contient des caractères cachés ou bidirectionnels, comme ${example}.` +
+        (drawnAsText > 0 ? ` Au-delà de ${perView} marqueurs dans la vue ou ${perLabel} dans un libellé, ${drawnAsText} de plus sont écrits en clair, comme ${sample}.` : ''),
     added: 'ajoutée',
     removed: 'supprimée',
     layout: 'Disposition',
@@ -844,6 +852,7 @@ describe('DiffView in the words its labels give', () => {
         expect(screen.getByRole('table', { name: 'Modifications de flow.yaml de v6 à v7' })).toBeInTheDocument();
         expect(screen.getByRole('region', { name: 'Modifications de flow.yaml de v6 à v7' })).toBeInTheDocument();
         expect(screen.getByText('2 ajoutées, 1 supprimées')).toHaveClass('sr-only');
+        expect(screen.getByText('de v6 à v7')).toBeVisible();
         expect(rows().slice(3, 5)).toEqual(['4||−supprimée|    model: opus', '|4|+ajoutée|    model: sonnet']);
         expect(headers()).toEqual(['Ligne de v6', 'Ligne de v7', 'Modification', 'Contenu']);
 
@@ -866,6 +875,21 @@ describe('DiffView in the words its labels give', () => {
         expect(rows()[1]).toBe('2||−supprimée|b Pas de saut de ligne en fin de fichier');
         await userEvent.click(screen.getByRole('radio', { name: 'Côte à côte' }));
         expect(rows()[1]).toMatch(/^2\|−supprimée\|b Pas de saut de ligne en fin de fichier\|/);
+    });
+
+    it('words its warning about hidden characters from labels, as French text with a narrow no-break space draws it', () => {
+        render(<DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={FRENCH} />);
+
+        expect(screen.getByText('Ce texte contient des caractères cachés ou bidirectionnels, comme ⟨U+202F⟩.')).toBeVisible();
+        expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    });
+
+    it('gives the warning about hidden characters how many it draws as plain text past its budgets, and one of them', () => {
+        const hiddenCharacters = vi.fn(FRENCH.hiddenCharacters);
+        render(<DiffView oldText="" newText={('\u0001\u0002'.repeat(10) + '\u0001\n').repeat(2000)} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters }} />);
+
+        expect(hiddenCharacters).toHaveBeenLastCalledWith({ example: '⟨U+0001⟩', drawnAsText: 40_000, sample: '⟨U+0002⟩', perView: 2000, perLabel: 20 });
+        expect(screen.getByText(/^Ce texte contient/)).toHaveTextContent('Au-delà de 2000 marqueurs dans la vue ou 20 dans un libellé, 40000 de plus sont écrits en clair, comme ⟨U+0002⟩.');
     });
 
     it('says why side by side is off in the words its labels give', () => {
@@ -918,6 +942,7 @@ describe('DiffView in the words its labels give', () => {
 
         expect(screen.getByRole('radio', { name: 'Unifiée' })).toBeInTheDocument();
         expect(screen.getByRole('radio', { name: 'Side by side' })).toBeInTheDocument();
+        expect(screen.getByText('v6 → v7')).toBeVisible();
         expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeInTheDocument();
     });
 });

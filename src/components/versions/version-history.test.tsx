@@ -990,13 +990,16 @@ describe('VersionHistory in the words its labels give', () => {
         expect(props.onRollback).not.toHaveBeenCalled();
     });
 
-    it('gives each label a version number as a number, whatever the host passes', () => {
+    it('gives each label a version number and a run count as numbers, whatever the host passes', () => {
         const version = vi.fn((number: number) => `v${number}`);
+        const runs = vi.fn((count: number) => `${count} exécutions`);
 
-        renderHistory({ labels: { version }, versions: [{ ...v3, number: '3' as unknown as number }] });
+        renderHistory({ labels: { version, runs }, versions: [{ ...v3, number: '3' as unknown as number, runCount: '0' as unknown as number }] });
 
         expect(version).toHaveBeenCalledWith(3);
         expect(version).not.toHaveBeenCalledWith('3');
+        expect(runs).toHaveBeenCalledWith(0);
+        expect(runs).not.toHaveBeenCalledWith('0');
     });
 
     it('keeps the English for each word its labels leave out', () => {
