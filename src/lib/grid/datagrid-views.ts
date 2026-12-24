@@ -94,7 +94,8 @@ export function sortDatagridViews(views: DatagridView[]): DatagridView[] {
 
 /**
  * The grid state a view opens with, laid over the page's own setup: the
- * schema's sorts and hidden columns, no filters, and the page's page size.
+ * schema's sorts and hidden columns, the page's own filter sets (`own`, such
+ * as a chip pressed at start; none by default), and the page's page size.
  * Pass null for the page's own setup alone (the built-in Default view).
  *
  * A part the view leaves null keeps the page's setup, and `[]` clears its
@@ -116,6 +117,7 @@ export function tableStateOf(
     > | null,
     pageSize: number,
     added?: ReadonlyMap<string, readonly FilterOperator[]>,
+    own: FilterSetPayload[] = [],
 ): GridTableState {
     const sortable = new Set(
         schema.columns.filter((c) => c.is_sortable).map((c) => c.field),
@@ -146,7 +148,7 @@ export function tableStateOf(
                 .filter((column) => column.is_hidden)
                 .map((column) => [column.field, false]),
         ),
-        filterSets: pruneFilterSets(view?.filter_sets ?? [], schema, added),
+        filterSets: view?.filter_sets ? pruneFilterSets(view.filter_sets, schema, added) : own,
         pageSize: view?.page_size ?? pageSize,
     };
 }

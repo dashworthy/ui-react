@@ -8,7 +8,7 @@ visualizations API.
 | Entry | What it holds |
 | --- | --- |
 | `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
-| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, saved views, filters and pager |
+| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
@@ -307,6 +307,12 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   Pressing the pressed chip goes back to that option. The chip pressed follows the field's filter:
   when the popover sets a filter no chip names, no chip is pressed. The chips are one Tab stop,
   and the arrow keys, Home and End move between them.
+- **`initialState.quickFilter`** names, by its label, the chip pressed when the grid opens, such
+  as `initialState={{ pageSize: 25, quickFilter: 'Active' }}`. It is the page's own setup: the
+  first request carries its filter, the person can still press All or another chip, the view
+  picker's Default goes back to it, and the grid opens with no unsaved changes. A saved view that
+  sets its own filters wins over it, `[]` included, which shows every row. A view whose filters
+  are null keeps it. A label no option bears, or an embedded grid, presses no chip.
 - A chip's filter that a text box cannot hold, such as `in [null]` or `notIn [null]`, goes through
   the column's popover and Advanced unchanged: each lists the chip's operator even when the
   column's type does not offer it, shows the value in words (`(none)` for null), and keeps it as
@@ -318,6 +324,12 @@ import { FilterOperator } from '@dashworthy/ui-react/headless';
   `rowActions(row)` gives when it opens, and each item's `run` gets the row. A `destructive` item
   takes the destructive colour, set off by a separator. A click or a key in the menu never opens
   the row (`onRowClick`) or selects it.
+- A **`disabled`** item stays in its place, in muted words, and the arrow keys still reach it, as
+  a menu's disabled items do (`aria-disabled`). No click, Enter or Space runs it, and the menu
+  stays open. Its `disabledReason`, when given, shows in a tooltip beside it while the pointer
+  or the focus is on it, opened in the menu's root, and is the item's accessible description. A
+  click leaves the reason showing, and Escape closes the menu as on any item. The item's focus
+  outline is drawn at full strength, so it still meets 3:1.
 
 The search and the chip are filters in the grid's one list, so a saved view keeps them with the
 other filters, applying the view shows the text and presses the chip again, and changing either
@@ -330,6 +342,46 @@ The box, the chips and the menu work inside a shadow root: the menu opens in the
 is in, and they move the keyboard focus there themselves. Their borders, outlines and shadows set
 each property alone, not through a Tailwind utility that reads a variable only `@property` sets.
 
+### The empty slot
+
+`empty` takes the body's place when the grid holds no rows and nothing narrows them, such as
+your page's words and its add button. The grid adds no words of its own to it.
+
+```tsx
+<ManagedDataGrid
+    schema={schema}
+    dataUrl={dataUrl}
+    search={search}
+    empty={
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p className="font-medium">No workers yet</p>
+            <Button size="sm" onClick={openAddWorker}>Add worker</Button>
+        </div>
+    }
+/>;
+```
+
+- The slot shows only when the data answers a `total` of 0 and the grid's own filter list is
+  empty: no search text, no pressed chip, and no column, floating or Advanced filter, whether the
+  person or a saved view set it. While any of those narrows the rows, the body says "No
+  results." as before, so the slot never says a filtered list is empty. Clearing them brings the
+  slot back once the new rows arrive.
+- `baseFilterSets` do not count. They are the page's own scope, which the person cannot see or
+  clear, so the slot's words are the page's to choose for that scope.
+- Nor does the chip pressed at start (`initialState.quickFilter`), which is the page's own setup:
+  under it the slot shows, and under any other chip "No results." does. A page that opens on a
+  chip words its slot for that chip, such as "No active workers", since the other chips may
+  still hold rows.
+- Loading, a failed request and a locked one keep their own states: skeleton rows, the failure
+  with Retry, and the confirm prompt. The slot never shows before the rows have answered.
+- The slot fills one cell across every column, under the header. The pointer does not tint it,
+  and its words may wrap. The toolbar stays, so the search and the page's add button stay where
+  they are.
+- `null`, `false` or no `empty` keeps "No results.", so a grid that passes no slot is unchanged.
+  An embedded grid shows the slot by the same rules.
+- `GridTableBody` takes the same `empty` prop and shows it whenever it has no rows. The grid
+  decides when to pass it.
+
 ### Cells
 
 | Column type | Cell |
@@ -338,6 +390,13 @@ each property alone, not through a Tailwind utility that reads a variable only `
 | `chip` | A badge in the value's severity: `meta.severity[value]`, else `meta.default_severity`, else `secondary` |
 | `date`, `datetime`, `time` | Formatted, in the adapter's `timezone` for moments |
 | any, when null | An em dash |
+| any, when empty, with `meta.empty_text` | That text, muted, such as "No price" |
+
+A column's `meta.empty_text` is what its empty cells show: null, undefined or an empty string. The
+text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, striped, hovered or
+selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value
+such as 0 or false is not empty. Without `empty_text`, or with one that is blank or not text, a
+null cell shows the em dash, as before.
 
 Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
 `-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and

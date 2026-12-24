@@ -1,5 +1,6 @@
 import { flexRender } from '@tanstack/react-table';
 import type { Table } from '@tanstack/react-table';
+import type { ReactNode } from 'react';
 import { ConfirmToView } from '../confirm-to-view';
 import type { GridRow } from '../../lib/grid/types';
 import type { FetchStatus } from '../../lib/use-visualization-data';
@@ -42,21 +43,34 @@ type Props<Row extends GridRow = GridRow> = {
     onRetry: () => void;
     /** Opens a row; omit it and rows stay inert, with no tab stop. */
     onRowClick?: (row: Row) => void;
+    /**
+     * What takes "No results."'s place when there are no rows, such as a
+     * page's empty state and its add button, in one cell across every
+     * column. The caller decides when it applies: ManagedDataGrid passes it
+     * only while nothing narrows the rows. Loading, failed and locked keep
+     * their own states. Null, false or left out, "No results.".
+     */
+    empty?: ReactNode;
 };
+
+/** Whether `empty` renders anything: null, undefined and booleans draw nothing. */
+const hasEmpty = (empty: ReactNode) =>
+    empty !== undefined && empty !== null && typeof empty !== 'boolean';
 
 /**
  * A grid's body: skeleton rows while loading, a button to confirm when the
- * data endpoint wants a fresh confirmation, the failure with a Retry, "No
- * results.", or the rows. A row opens on click or Enter/Space when
- * `onRowClick` is given; a click on the selection checkbox never opens it,
- * and neither does a click or a key in the row menu's cell, its menu
- * included, which React's events reach through the menu's portal.
+ * data endpoint wants a fresh confirmation, the failure with a Retry, the
+ * `empty` slot or "No results.", or the rows. A row opens on click or
+ * Enter/Space when `onRowClick` is given; a click on the selection checkbox
+ * never opens it, and neither does a click or a key in the row menu's cell,
+ * its menu included, which React's events reach through the menu's portal.
  */
 export function GridTableBody<Row extends GridRow = GridRow>({
     table,
     status,
     onRetry,
     onRowClick,
+    empty,
 }: Props<Row>) {
     const colCount = table.getVisibleLeafColumns().length;
     const rows = table.getRowModel().rows;
@@ -104,6 +118,16 @@ export function GridTableBody<Row extends GridRow = GridRow>({
                         >
                             Retry
                         </Button>
+                    </TableCell>
+                </TableRow>
+            ) : rows.length === 0 && hasEmpty(empty) ? (
+                // Not a row: the pointer does not tint it, and its words may wrap.
+                <TableRow className="hover:bg-transparent">
+                    <TableCell
+                        colSpan={colCount}
+                        className={cn('h-24 whitespace-normal', CELL_INSET)}
+                    >
+                        {empty}
                     </TableCell>
                 </TableRow>
             ) : rows.length === 0 ? (

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Mail, Trash2, UserCog } from 'lucide-react';
+import { Mail, Plus, Trash2, UserCog, Users } from 'lucide-react';
 import { FilterOperator, FilterSetOperator, SortOperator } from '../../headless';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
@@ -17,6 +17,7 @@ import type {
 } from '../../lib/grid/types';
 import type { FakeAdapterParameters } from '../../../.storybook/fake-adapter';
 import { firstNameOf, SAMPLE_PEOPLE } from '../../sample-people';
+import { Button } from '../button';
 import { ManagedDataGrid } from './managed-data-grid';
 
 const SCHEMA_URL = '/grids/users/schema';
@@ -151,8 +152,63 @@ export const Embedded: Story = {
     args: { variant: 'embedded' },
 };
 
+/** An empty grid with no `empty` slot: "No results.", as before the slot. */
 export const Empty: Story = {
     parameters: adapter({ [DATA_URL]: pageOf([]) }),
+};
+
+/** A page's empty slot: what the list will hold, and the page's add button. */
+const emptySlot = (
+    <div className="flex flex-col items-center gap-3 py-8 text-center">
+        <Users className="size-8 text-muted-foreground" aria-hidden />
+        <div className="flex flex-col gap-1">
+            <p className="font-medium">No users yet</p>
+            <p className="text-sm text-muted-foreground">Invite the first user, and they show here.</p>
+        </div>
+        <Button size="sm" onClick={fn().mockName('inviteUser')}>
+            <Plus />
+            Invite user
+        </Button>
+    </div>
+);
+
+const emptySlotArgs = {
+    empty: emptySlot,
+    search: { label: 'Search users', placeholder: 'Search name or email', fields: ['column_name', 'column_email'] },
+};
+
+/** No rows and nothing narrowing them: the page's slot takes the body's place. */
+export const EmptyWithSlot: Story = {
+    args: emptySlotArgs,
+    parameters: adapter({ [DATA_URL]: pageOf([]) }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(await canvas.findByRole('button', { name: 'Invite user' })).toBeInTheDocument();
+        await expect(canvas.queryByText('No results.')).not.toBeInTheDocument();
+    },
+};
+
+/** A search that matches no row: "No results.", never the slot, which would say the list is empty. */
+export const FilteredEmpty: Story = {
+    args: emptySlotArgs,
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findAllByText(NAMES[0]);
+        await userEvent.type(canvas.getByRole('searchbox', { name: 'Search users' }), 'no such user');
+        await expect(await canvas.findByText('No results.')).toBeInTheDocument();
+        await expect(canvas.queryByText('No users yet')).not.toBeInTheDocument();
+    },
+};
+
+/** The rows still loading: skeleton rows, not the slot. */
+export const EmptySlotWhileLoading: Story = {
+    args: emptySlotArgs,
+    parameters: adapter({ [DATA_URL]: 'pending' }),
+    play: async ({ canvasElement }) => {
+        await expect(within(canvasElement).queryByText('No users yet')).not.toBeInTheDocument();
+    },
 };
 
 export const LoadingSchema: Story = {
@@ -468,6 +524,80 @@ export const RowMenuOpen: Story = {
     play: async ({ canvasElement }) => {
         await userEvent.click(await within(canvasElement).findByRole('button', { name: `Actions for ${NAMES[0]}` }));
         await expect(await within(document.body).findByRole('menu')).toBeInTheDocument();
+    },
+};
+
+const ROLE_REASON = 'Only an owner can change a role';
+
+/** A member's items when changing the role is not this person's to do. */
+const memberActionsWithDisabled = (): RowMenuItem[] => [
+    { label: 'Send invite', icon: <Mail />, run: sendInvite },
+    { label: 'Change role', icon: <UserCog />, disabled: true, disabledReason: ROLE_REASON, run: changeRole },
+    { label: 'Remove', icon: <Trash2 />, destructive: true, run: removeMember },
+];
+
+/** A disabled item: in its place and reached by the keyboard, it runs nothing and says why in a tooltip. */
+export const RowMenuDisabledItem: Story = {
+    args: { ...membersArgs, rowActions: memberActionsWithDisabled },
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        await userEvent.click(await within(canvasElement).findByRole('button', { name: `Actions for ${NAMES[0]}` }));
+
+        const item = await within(document.body).findByRole('menuitem', { name: 'Change role' });
+
+        await userEvent.hover(item);
+        await expect(await within(document.body).findByRole('tooltip')).toHaveTextContent(ROLE_REASON);
+        await expect(item).toHaveAttribute('aria-disabled', 'true');
+    },
+};
+
+/** A page that opens on its Admin chip: the first rows are the admins, and All shows the rest. */
+export const ChipPressedAtStart: Story = {
+    args: { ...membersArgs, initialState: { quickFilter: 'Admin' } },
+    parameters: membersAdapter(),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await canvas.findByText(NAMES[0]);
+        await expect(within(canvas.getByRole('toolbar', { name: 'Role' })).getByRole('button', { name: 'Admin' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await expect(canvas.queryByText(NAMES[1])).not.toBeInTheDocument();
+    },
+};
+
+const PLANS_DATA_URL = '/grids/plans/data';
+
+/** Plans whose price is empty until it is set: the price column says so in muted words. */
+const plansSchema: GridSchema = {
+    visualization_key: 'grids.plans',
+    columns: [
+        { field: 'column_id', header: 'Id', type: 'number', pin: 'none', is_row_key: true, is_sortable: true, is_filterable: false, is_hidden: true, meta: {} },
+        { field: 'column_name', header: 'Plan', type: 'text', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: {} },
+        { field: 'column_price', header: 'Price', type: 'number', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: { empty_text: 'No price' } },
+        { field: 'column_seats', header: 'Seats', type: 'number', pin: 'none', is_row_key: false, is_sortable: true, is_filterable: true, is_hidden: false, meta: {} },
+    ],
+    floating_filters: [],
+    default_sorts: [],
+};
+
+const plans: GridRow[] = [
+    { column_id: 1, column_name: 'Starter', column_price: 0, column_seats: 3 },
+    { column_id: 2, column_name: 'Team', column_price: 24, column_seats: 25 },
+    { column_id: 3, column_name: 'Studio', column_price: null, column_seats: null },
+    { column_id: 4, column_name: 'Enterprise', column_price: null, column_seats: 500 },
+];
+
+/** A column's `meta.empty_text` in its empty cells; a column without one keeps the em dash, and 0 is a price. */
+export const EmptyCellText: Story = {
+    args: { schema: plansSchema, schemaUrl: undefined, dataUrl: PLANS_DATA_URL },
+    parameters: adapter({ [PLANS_DATA_URL]: pageOf(plans) }),
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(await canvas.findAllByText('No price')).toHaveLength(2);
+        await expect(canvas.getByText('—')).toBeInTheDocument();
     },
 };
 
