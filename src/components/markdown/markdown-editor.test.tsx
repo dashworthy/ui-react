@@ -730,6 +730,41 @@ describe('MarkdownEditor', () => {
 
             expect(dotTitles(container)).toEqual(['U+200C zero width non-joiner']);
         });
+
+        describe('a value from the app that changes a character past U+FFFF for another with the same high surrogate', () => {
+            /** The code point of each dot the editor draws after its value goes from `first` to `second`. */
+            function dotsAfter(first: string, second: string) {
+                const { container, rerender, unmount } = render(<MarkdownEditor aria-label="Instructions" value={first} onChange={() => {}} />);
+
+                rerender(<MarkdownEditor aria-label="Instructions" value={second} onChange={() => {}} />);
+
+                try {
+                    expect(textBox().view.state.doc.toString()).toBe(second);
+
+                    return [...container.querySelectorAll<HTMLElement>('.cm-specialChar')].map((dot) => codePoint(Number(dot.dataset.code)));
+                } finally {
+                    unmount();
+                }
+            }
+
+            it('names the new character, not the old one, when one tag character becomes another', () => {
+                expect(dotsAfter('x \u{E0044} y', 'x \u{E0045} y')).toEqual(['U+E0045']);
+            });
+
+            it('names the new character when a tag character becomes a variation selector', () => {
+                expect(dotsAfter('x \u{E0041} y', 'x \u{E0141} y')).toEqual(['U+E0141']);
+            });
+
+            it('draws no dot when a hidden character becomes one that shows', () => {
+                // A Duployan format control becomes a Duployan letter, and a musical format control a musical symbol.
+                expect(dotsAfter('x \u{1BCA0} y', 'x \u{1BC00} y')).toEqual([]);
+                expect(dotsAfter('x \u{1D173} y', 'x \u{1D172} y')).toEqual([]);
+            });
+
+            it('draws a dot when a character that shows becomes a hidden one', () => {
+                expect(dotsAfter('x \u{1BC00} y', 'x \u{1BCA0} y')).toEqual(['U+1BCA0']);
+            });
+        });
     });
 
     describe('labels', () => {
