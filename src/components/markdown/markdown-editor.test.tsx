@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DIAGRAM_BLOCK } from '../../lib/markdown/format';
+import { BETWEEN_LETTERS, codePoint, HIDING_CHARACTERS } from '../../test-hidden-characters';
 import { inShadow } from '../../test-shadow';
 import { MarkdownEditor } from './markdown-editor';
 import type { MarkdownEditorLabels, MarkdownEditorProps } from './markdown-editor';
@@ -695,6 +696,42 @@ describe('MarkdownEditor', () => {
         });
     });
 
+    describe('characters that hide text or reorder it', () => {
+        it('draws each zero-width, bidirectional, tag and control character but tab and line feed as a dot, as the code and diff views mark them', () => {
+            const { container, view } = renderEditor({ defaultValue: BETWEEN_LETTERS });
+            const dots = [...container.querySelectorAll<HTMLElement>('.cm-specialChar')];
+
+            expect(dots.map((dot) => codePoint(Number(dot.dataset.code)))).toEqual(HIDING_CHARACTERS.map(codePoint));
+            // CodeMirror's placeholder: a control picture for a C0 control, a dot for any other.
+            expect(dots.map((dot) => dot.textContent)).toEqual(HIDING_CHARACTERS.map((code) => (code < 0x20 ? String.fromCharCode(0x2400 + code) : '\u2022')));
+            expect(dots.every((dot, index) => dot.title.startsWith(codePoint(HIDING_CHARACTERS[index]!)))).toBe(true);
+            expect(dots.every((dot) => dot.getAttribute('aria-label') === dot.title)).toBe(true);
+            // Drawn, not changed: the text keeps every character.
+            expect(view.state.doc.toString()).toBe(BETWEEN_LETTERS);
+            expect(container.querySelector('.cm-content')!.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b-\u200f]|\u{e0041}/u);
+        });
+
+        it('draws a joiner or a selector as a dot unless it shapes a word or an emoji there, as the code and diff views do', () => {
+            const { container } = renderEditor({
+                // A family emoji, a red heart, a Persian word with a non-joiner, and then the same joiners inside Latin words.
+                defaultValue: '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u2764\uFE0F \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 re\u200Dquires app\u200Croval x\uFE0Fy',
+            });
+
+            expect(dotTitles(container)).toEqual(['U+200D zero width joiner', 'U+200C zero width non-joiner', 'U+FE0F variation selector-16']);
+        });
+
+        it('marks a joiner again as the text round it changes', () => {
+            const { container, view } = renderEditor({ defaultValue: '\u0645\u06CC\u200C\u062E' });
+
+            expect(dotTitles(container)).toEqual([]);
+
+            // The Arabic letter after the non-joiner becomes a Latin one: the joiner shapes nothing there.
+            act(() => view.dispatch({ changes: { from: 3, to: 4, insert: 'x' } }));
+
+            expect(dotTitles(container)).toEqual(['U+200C zero width non-joiner']);
+        });
+    });
+
     describe('labels', () => {
         it('words the toolbar, its titles, the tabs and the empty preview in the app’s language', async () => {
             const shortcut = vi.fn(FRENCH.shortcut);
@@ -809,18 +846,23 @@ describe('MarkdownEditor', () => {
             expect(dots.map((dot) => dot.textContent)).toEqual(['\u240d', '\u2022']);
         });
 
-        it('names each character it draws as a dot as CodeMirror’s own English does, when not given the word', () => {
+        it('names each character it draws as a dot by its code point, and its name where it has one, when not given the word', () => {
             const text = String.fromCodePoint(...DRAWN_AS_DOTS);
             const bare = new EditorView({
                 parent: document.body.appendChild(document.createElement('div')),
                 state: EditorState.create({ doc: text, extensions: [EditorState.lineSeparator.of('\n'), highlightSpecialChars()] }),
             });
-            const { container } = renderEditor({ defaultValue: text });
+            const { container } = renderEditor({ defaultValue: `${text}a\u2068b${String.fromCodePoint(0xe0041)}` });
+            const titles = dotTitles(container);
 
             try {
+                // Every character CodeMirror draws as a dot, the editor draws too.
                 expect(dotTitles(bare.dom)).toHaveLength(DRAWN_AS_DOTS.length);
-                expect(dotTitles(container)).toEqual(dotTitles(bare.dom));
-                expect(dotTitles(container)).toContain('Control character carriage return');
+                expect(titles.slice(0, DRAWN_AS_DOTS.length)).toEqual(DRAWN_AS_DOTS.map((code) => expect.stringMatching(new RegExp(`^${codePoint(code).replace('+', '\\+')}[ ,]`))));
+                expect(titles).toContain('U+000D carriage return');
+                expect(titles).toContain('U+202E right-to-left override');
+                expect(titles).toContain('U+0007 control character');
+                expect(titles.slice(DRAWN_AS_DOTS.length)).toEqual(['U+2068 first strong isolate', 'U+E0041 tag “A”']);
             } finally {
                 bare.destroy();
             }
@@ -848,7 +890,7 @@ describe('MarkdownEditor', () => {
                 );
             const dot = container.querySelector('.cm-specialChar')!;
 
-            expect(dot).toHaveAttribute('title', 'Control character carriage return');
+            expect(dot).toHaveAttribute('title', 'U+000D carriage return');
 
             // CodeMirror keeps a dot it has drawn while its character stays: the dot itself takes the new name.
             withLabels({ specialCharacter: FRENCH.specialCharacter });

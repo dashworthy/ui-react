@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { codePoint, HIDING_CHARACTERS, isTag, ONE_TO_A_LINE } from '../../test-hidden-characters';
 import { DiffView } from './diff-view';
 import type { DiffViewLabels } from './diff-view';
 
@@ -328,6 +329,15 @@ describe('DiffView and a selection of its text', () => {
 });
 
 describe('DiffView and what a text can hide', () => {
+    it('marks each zero-width, bidirectional, tag and control character but tab and line feed, as the markdown editor draws them', () => {
+        const { container } = render(<DiffView oldText="" newText={ONE_TO_A_LINE} oldLabel="v6" newLabel="v7" />);
+
+        expect(markersIn(container.querySelector('table')!).map((node) => node.getAttribute('data-hidden-character'))).toEqual(
+            HIDING_CHARACTERS.map((code) => (isTag(code) ? 'tags' : codePoint(code))),
+        );
+        expect(screen.getByText(WARNING)).toBeVisible();
+    });
+
     it('marks a lone carriage return only on the side whose line it ends, side by side, and once in one column', async () => {
         restore = reportWidth(1200);
         const { container } = render(<DiffView oldText={'a: 1\nb: 2\nc: 3\n'} newText={'a: 1\rb: 2\nc: 4\n'} oldLabel="v6" newLabel="v7" defaultMode="split" />);
