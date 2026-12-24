@@ -154,6 +154,7 @@ const LABELS = [
     // chart-widget.test.tsx, datagrid-widget.test.tsx, widgets/index.test.tsx, datagrid-views.test.ts,
     // filter-set-ownership.test.ts, filter-sort-draft.test.ts, saved-state.test.ts and chart-days.test.ts: a date column's header
     'Created At',
+    'Filter Email', // grid-table.stories.tsx, grid-table.test.tsx: a column's filter button
     // Tests only
     'Updated At', // floating-filter-sidebar.test.tsx, datagrid-views.test.ts, saved-state.test.ts: a date column's header and its filter's field
     'Clear Created At', // floating-filter-sidebar.test.tsx: a filter's clear button
@@ -188,6 +189,8 @@ const LABELS = [
     'Claude Code',
     // components/code/code-view.stories.tsx: Vitest's summary label, in the test run the PlainText story shows
     'Test Files',
+    // components/grid/grid-table.compiler.test.ts: the compiler its tests are about
+    'React Compiler',
     // The run tree's labels, each the tree's own word and a sample stage's name, or a sample region and month
     'Fold Draft', // run-tree.test.tsx, run-tree-renders.test.tsx: a fold button's name
     'Unfold Draft', // run-tree.test.tsx: a fold button's name

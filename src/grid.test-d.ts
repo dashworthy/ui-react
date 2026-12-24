@@ -7,6 +7,7 @@ import type {
     GridRowMenuProps,
     GridSearch,
     GridSearchInputProps,
+    GridTableProps,
     RowMenuItem,
 } from './grid';
 import {
@@ -15,6 +16,7 @@ import {
     GridQuickFilterChips,
     GridRowMenu,
     GridSearchInput,
+    GridTable,
     GridTableBody,
     ManagedDataGrid,
     tableStateOf,
@@ -105,3 +107,26 @@ export const openingOptions = {
     baseFilterKey: '[]',
     openingFilterSets: [],
 } satisfies Parameters<typeof useGridTableState>[0];
+
+// The table alone, for a host that draws its own toolbar: tsc fails here if the grid entry stops exporting GridTable or
+// its props, or if a host's own row type stops reaching its row callbacks.
+export const gridTableProps = {
+    schema: pageSchema,
+    rows: [] as Person[],
+    sorting: [{ id: 'column_Name', desc: false }],
+    onSortingChange: () => {},
+    filterSets: [],
+    onFilterSetsChange: () => {},
+    searchFields: ['column_Name'] as const,
+    columnVisibility: { column_Email: false },
+    status: 'ready',
+    onRetry: () => {},
+    onRowClick: (row: Person) => void row.column_Name.length,
+    empty: createElement('p', null, 'No workers yet'),
+    rowActions: (row: Person) => [{ label: `Open ${row.column_Name}`, run: (picked: Person) => void picked.column_Name.length }],
+    rowLabel: (row: Person) => row.column_Name,
+    rowActionsLabel: 'Row actions',
+    rowSelection: {},
+    onRowSelectionChange: () => {},
+} satisfies GridTableProps<Person>;
+export const gridTable = createElement(GridTable<Person>, gridTableProps);

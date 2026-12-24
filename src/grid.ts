@@ -10,6 +10,7 @@ export * from './components/grid/grid-quick-filter';
 export * from './components/grid/grid-row-menu';
 export * from './components/grid/grid-search';
 export * from './components/grid/grid-selection-count';
+export * from './components/grid/grid-table';
 export * from './components/grid/grid-table-body';
 export * from './components/grid/grid-view-picker';
 export * from './components/grid/managed-data-grid';

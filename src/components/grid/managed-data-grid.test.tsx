@@ -245,6 +245,32 @@ describe('ManagedDataGrid', () => {
         ).toHaveAttribute('aria-checked', 'false');
     });
 
+    it('names a column the schema sends without a header by its field in the columns menu, and toggles it', async () => {
+        // A schema read from the server is not checked against its type: a column whose header is null or missing
+        // is listed by its field, as the menu did when it read the table's columns.
+        const headerless: GridSchema = {
+            ...schema,
+            columns: schema.columns.map((column) =>
+                column.field === 'column_email'
+                    ? { ...column, header: null as never }
+                    : column,
+            ),
+        };
+
+        render(<ManagedDataGrid dataUrl="/grids/users/data" schema={headerless} />);
+        await screen.findByText('Ada');
+        await userEvent.click(screen.getByRole('button', { name: 'Columns' }));
+
+        const items = await screen.findAllByRole('menuitemcheckbox');
+
+        expect(items.map((item) => item.textContent)).toEqual(['Name', 'column_email']);
+
+        await userEvent.click(items[1]);
+
+        expect(screen.queryByText('bo@example.com')).not.toBeInTheDocument();
+        expect(items[1]).toHaveAttribute('aria-checked', 'false');
+    });
+
     it('applies a column filter set and includes it in the built request', async () => {
         render(<ManagedDataGrid dataUrl="/grids/users/data" schema={schema} />);
         await screen.findByText('Ada');

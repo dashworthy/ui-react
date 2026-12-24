@@ -64,6 +64,10 @@ const hasEmpty = (empty: ReactNode) =>
  * Enter/Space when `onRowClick` is given; a click on the selection checkbox
  * never opens it, and neither does a click or a key in the row menu's cell,
  * its menu included, which React's events reach through the menu's portal.
+ *
+ * It reads its rows and columns from `table`, which stays one object while
+ * its state changes, so the React Compiler must not memoize it: memoized, it
+ * would keep the rows it first read while `table` stayed the same.
  */
 export function GridTableBody<Row extends GridRow = GridRow>({
     table,
@@ -72,6 +76,8 @@ export function GridTableBody<Row extends GridRow = GridRow>({
     onRowClick,
     empty,
 }: Props<Row>) {
+    'use no memo';
+
     const colCount = table.getVisibleLeafColumns().length;
     const rows = table.getRowModel().rows;
 
