@@ -2,13 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { FOCUS } from '../../lib/docs/tokens';
 import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
 import { cpuMs } from '../../test-timing';
 import type { ContrastPair } from '../../test-contrast';
 import { inShadow } from '../../test-shadow';
+import { holdFadeOut, renderBetweenClickListeners } from '../../test-support';
 import { DocsRouterProvider } from './docs-router';
 import { DocsSearch, docsSearchFilter } from './docs-search';
 import type { DocsSearchPage } from './docs-search';
@@ -169,6 +170,19 @@ describe('DocsSearch', () => {
         await user.keyboard('{Enter}');
 
         expect(navigate.mock.calls).toEqual([['/docs/0.x/configuration']]);
+    });
+
+    it('stays open when its button is pressed again as it fades out', async () => {
+        onTestFinished(holdFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const { user } = await openSearch();
+
+        await user.click(screen.getByRole('button', { name: 'Close' }));
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        // Radix holds the press until its click, which opens the search again.
+        await user.click(searchButton());
+
+        expect(screen.getByRole('dialog', { name: 'Search the docs' })).toHaveAttribute('data-state', 'open');
     });
 });
 

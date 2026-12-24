@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { startTransition, useState } from 'react';
 import type { ReactElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { holdFadeOut, renderBetweenClickListeners } from '../test-support';
 import { Button } from './button';
 import { ReasonDialog } from './reason-dialog';
 import type { ReasonDialogLabels, ReasonDialogProps } from './reason-dialog';
@@ -855,6 +856,56 @@ describe('ReasonDialog', () => {
         expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
         rerender(<ReasonDialog {...props} open />);
 
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveFocus();
+    });
+
+    it('stays open, and sends, when the button beside it is pressed again as it fades out after Cancel', async () => {
+        // As Mill's Retire does: a button beside the dialog opens it, and the host holds its open state.
+        onTestFinished(holdFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const user = userEvent.setup();
+        const onConfirm = vi.fn();
+
+        function Host() {
+            const [open, setOpen] = useState(false);
+
+            return (
+                <>
+                    <Button onClick={() => setOpen(true)}>Retire</Button>
+                    <ReasonDialog open={open} onOpenChange={setOpen} title="Retire coder" confirmLabel="Retire coder" onConfirm={onConfirm} />
+                </>
+            );
+        }
+
+        render(<Host />);
+        const retire = screen.getByRole('button', { name: 'Retire' });
+
+        await user.click(retire);
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        // Radix holds the press until its click, which opens the dialog again.
+        await user.click(retire);
+
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), 'Still in use');
+        await user.click(screen.getByRole('button', { name: 'Retire coder' }));
+        expect(onConfirm).toHaveBeenCalledWith('Still in use', SENT);
+    });
+
+    it('stays open when its trigger is pressed again as it fades out after Cancel', async () => {
+        onTestFinished(holdFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const user = userEvent.setup();
+
+        render(<ReasonDialog title="Publish version 7" confirmLabel="Publish version 7" trigger={<Button>Publish</Button>} onConfirm={vi.fn()} />);
+        const publish = screen.getByRole('button', { name: 'Publish' });
+
+        await user.click(publish);
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        await user.click(publish);
+
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
         expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveFocus();
     });
 
