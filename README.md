@@ -602,7 +602,8 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   hold, `counter(length, maxLength)`, `tooLong(maxLength)` and `tooShort(minLength,
   invisibleNote)`. The limits come as numbers, whatever the host passed. When characters that draw
   nothing make up the counter, `tooShort` gets the `invisibleNote` (null otherwise), and joins it
-  as its language joins sentences; the English adds it after a space:
+  as its language joins sentences; the English adds it after a space. A `tooShort` that leaves its
+  second argument out drops the note:
 
   ```tsx
   labels={{
@@ -1406,11 +1407,13 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   the view draws it, hidden characters as markers, to place in the node it returns, as
   `name(oldLabel, newLabel, label)`, `sides(oldLabel, newLabel)` (the header's `v6 → v7`, whose
   arrow a right-to-left page may turn) and `lineColumn(side)` do (`lineColumn: (side) => <>Ligne de
-  {side}</>`, not a string). `hiddenCharacters` words the warning above a text with hidden
-  characters, such as French text with narrow no-break spaces: it gets the first marker as drawn,
-  how many runs are drawn as plain text past the budgets, one of them, and the budgets. The markers
-  themselves (`⟨U+202F⟩`, their titles and what a screen reader hears for them), which `CodeView`
-  draws too, stay English.
+  {side}</>`, not a string). `hiddenCharacters(warning)` words the warning above a text with hidden
+  characters, such as French text with narrow no-break spaces. `warning` (`HiddenCharactersWarning`)
+  holds `example`, the first marker as drawn (`⟨U+202F⟩`); `drawnAsText`, how many runs past the
+  budgets are drawn as plain text, 0 for none; `sample`, one of those, or undefined; and the budgets,
+  `perView` (2,000 markers in the lines) and `perLabel` (20 in a label). What it gives replaces the
+  English, even nothing. The markers themselves (`⟨U+202F⟩`, their titles and what a screen reader
+  hears for them), which `CodeView` draws too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and

@@ -468,9 +468,9 @@ export type HiddenCharactersWarning = {
     drawnAsText: number;
     /** One of those, as drawn, such as `⟨U+0002⟩`; undefined when there is none to show. */
     sample: string | undefined;
-    /** The most markers a view draws in its lines: MAX_MARKERS_PER_VIEW. */
+    /** The most markers a view draws in its lines: 2,000. */
     perView: number;
-    /** The most markers a label draws: MAX_MARKERS_PER_TEXT. */
+    /** The most markers a label draws: 20. */
     perLabel: number;
 };
 
@@ -510,7 +510,7 @@ export function hiddenCharactersWords({ example, drawnAsText, sample, perView, p
  * characters, or a run of whitespace wide enough to push text out of view; nothing when it has
  * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
  * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
- * `words` replaces the English (hiddenCharactersWords).
+ * `words`, when given, replaces the English (hiddenCharactersWords), even with nothing.
  */
 export function HiddenCharactersNotice({
     first,
@@ -531,7 +531,7 @@ export function HiddenCharactersNotice({
     return (
         <p className="flex items-start gap-1.5 border-b bg-code-marker-warning/15 px-3 py-1.5 text-xs text-foreground">
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-            <span>{words ?? hiddenCharactersWords(hiddenCharactersWarning(first, asText), messages)}</span>
+            <span>{words === undefined ? hiddenCharactersWords(hiddenCharactersWarning(first, asText), messages) : words}</span>
         </p>
     );
 }

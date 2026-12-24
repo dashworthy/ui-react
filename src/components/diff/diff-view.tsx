@@ -648,11 +648,9 @@ export function DiffView({
                     </span>
                 )}
             </div>
-            <HiddenCharactersNotice
-                first={notice.first}
-                asText={notice.asText}
-                words={notice.first && words.hiddenCharacters(hiddenCharactersWarning(notice.first, notice.asText))}
-            />
+            {notice.first && (
+                <HiddenCharactersNotice first={notice.first} asText={notice.asText} words={words.hiddenCharacters(hiddenCharactersWarning(notice.first, notice.asText))} />
+            )}
             {diff.identical ? (
                 <p className="px-3 py-2">{endingsDiffer ? words.onlyEndingsDiffer(endingsNote) : words.noChanges}</p>
             ) : (
