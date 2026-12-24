@@ -303,6 +303,7 @@ describe('CodeView', () => {
         await waitFor(() => expect(copy).toHaveAccessibleName('Copied'));
 
         // The moment, COPIED_FOR_MS, is over.
+        expect(COPIED_FOR_MS).toBe(2000);
         reset();
 
         expect(copy).toHaveAccessibleName('Copy');

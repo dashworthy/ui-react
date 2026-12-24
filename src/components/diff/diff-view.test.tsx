@@ -894,10 +894,17 @@ describe('DiffView in the words its labels give', () => {
         expect(screen.getByText(/^Ce texte contient/)).toHaveTextContent('Au-delà de 2000 marqueurs dans la vue ou 20 dans un libellé, 40000 de plus sont écrits en clair, comme ⟨U+0002⟩.');
     });
 
-    it("draws its hidden-character warning in what the host's label gives, even nothing, not the English", () => {
-        render(<DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => null }} />);
+    it.each([
+        ['null', null],
+        ['undefined', undefined],
+    ])("draws no hidden-character warning when the host's label gives nothing (%s), not the English, and still marks the character", (_name, nothing) => {
+        const { container } = render(
+            <DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => nothing }} />,
+        );
 
         expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+        expect(container.querySelector('[class*="bg-code-marker-warning"]')).toBeNull();
+        expect(container).toHaveTextContent('⟨U+202F⟩');
     });
 
     it('says why side by side is off in the words its labels give', () => {

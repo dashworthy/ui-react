@@ -63,6 +63,7 @@ const FRENCH: MarkdownEditorLabels = {
     preview: 'Aperçu',
     nothingToPreview: 'Rien à afficher.',
     newDiagram: 'flowchart LR\n    A[Début] --> B[Fin]',
+    linkAddress: 'adresse',
     specialCharacter: (code) => `Caractère de contrôle U+${hex(code)}`,
     selectionDeleted: 'Sélection supprimée',
     markdownPreview: { image: 'Illustration', imageNotLoaded: (host) => `Une image de ${host}, non chargée ici` },
@@ -755,6 +756,46 @@ describe('MarkdownEditor', () => {
 
             expect(onChange).toHaveBeenLastCalledWith(block);
             expect(view.state.selection.main.head).toBe(block.indexOf('B[Fin]') + 'B[Fin]'.length);
+        });
+
+        it('writes its own placeholder for a link’s address, selected to type over', async () => {
+            const { view, onChange } = renderEditor({ labels: FRENCH, defaultValue: 'voir ceci' });
+
+            select(view, 'ceci');
+            await userEvent.click(screen.getByRole('button', { name: 'Lien' }));
+
+            expect(onChange).toHaveBeenLastCalledWith('voir [ceci](adresse)');
+            expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('adresse');
+
+            select(view, 'voir');
+            await userEvent.click(screen.getByRole('button', { name: 'Lien' }));
+
+            expect(onChange).toHaveBeenLastCalledWith('[voir](adresse) [ceci](adresse)');
+        });
+
+        it('leaves CodeMirror alone when it is given a new labels object of the same words on each render', () => {
+            const words = (): Partial<MarkdownEditorLabels> => ({ ...FRENCH, shortcut: (label, key, mac) => FRENCH.shortcut(label, key, mac) });
+            const draw = (labels: Partial<MarkdownEditorLabels>) => (
+                <form>
+                    <MarkdownEditor aria-label="Instructions" name="instructions" defaultValue={'make this\rbold'} labels={labels} />
+                </form>
+            );
+            const { container, rerender } = render(draw(words()));
+            const { view } = textBox();
+            const dot = container.querySelector('.cm-specialChar');
+
+            select(view, 'this');
+
+            const dispatch = vi.spyOn(view, 'dispatch');
+
+            for (let n = 0; n < 3; n++) {
+                rerender(draw(words()));
+            }
+
+            expect(dispatch).not.toHaveBeenCalled();
+            expect(textBox().view).toBe(view);
+            expect(container.querySelector('.cm-specialChar')).toBe(dot);
+            expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe('this');
         });
 
         it('names each character it draws as a dot in the app’s language, as its title and to a screen reader', () => {

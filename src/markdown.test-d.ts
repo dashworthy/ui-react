@@ -30,6 +30,7 @@ describe('the markdown labels, by type', () => {
             | 'preview'
             | 'nothingToPreview'
             | 'newDiagram'
+            | 'linkAddress'
             | 'selectionDeleted'
         >();
     });

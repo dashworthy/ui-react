@@ -114,10 +114,22 @@ describe('the toolbar actions', () => {
 
     it('inserts the mermaid it is given in place of its own, as the editor’s newDiagram label words it', () => {
         const state = stateOf('before |after');
-        const after = marked(state.update(markdownAction(state, 'diagram', 'flowchart LR\n    A[Début] --> B[Fin]')).state);
+        const after = marked(state.update(markdownAction(state, 'diagram', { newDiagram: 'flowchart LR\n    A[Début] --> B[Fin]' })).state);
 
         expect(after).toBe('before \n```mermaid\nflowchart LR\n    A[Début] --> B[Fin]|\n```\nafter');
         expect(DIAGRAM_BLOCK).toBe('```mermaid\nflowchart TD\n    A[Start] --> B[Finish]\n```');
+    });
+
+    it('writes the placeholder it is given for a link’s address, as the editor’s linkAddress label words it', () => {
+        const linked = (text: string) => {
+            const state = stateOf(text);
+
+            return marked(state.update(markdownAction(state, 'link', { linkAddress: 'adresse' })).state);
+        };
+
+        expect(linked('voir «ceci» ici')).toBe('voir [ceci](«adresse») ici');
+        expect(linked('voir | ici')).toBe('voir [|](adresse) ici');
+        expect(linked('voir «https://example.com/a» ici')).toBe('voir [|](https://example.com/a) ici');
     });
 
     it('is one transaction, marked as formatting, that scrolls to the selection', () => {
