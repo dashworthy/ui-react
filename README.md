@@ -7,11 +7,11 @@ visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
-| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
+| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, `EmptyState`, `HintedInput`, `RecordHeader`, the adapter, `useVisualizationData` |
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager; `GridTable`, its table alone |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
-| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
+| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back; `VersionTimeline`, versions on a rail picked to compare; `VersionCompare`, two versions' changes with From and To |
 | `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
 | `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems, problems into line markers, and hidden characters into marks |
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
@@ -410,6 +410,9 @@ your page's words and its add button. The grid adds no words of its own to it.
 />;
 ```
 
+`EmptyState`, from the main entry, draws such words with an icon: see [Empty states, hinted
+inputs and record headers](#empty-states-hinted-inputs-and-record-headers).
+
 - The slot shows only when the data answers a `total` of 0 and the grid's own filter list is
   empty: no search text, no pressed chip, and no column, floating or Advanced filter, whether the
   person or a saved view set it. While any of those narrows the rows, the body says "No
@@ -438,6 +441,7 @@ your page's words and its add button. The grid adds no words of its own to it.
 | `boolean` | Yes or No |
 | `chip` | A badge in the value's severity: `meta.severity[value]`, else `meta.default_severity`, else `secondary` |
 | `date`, `datetime`, `time` | Formatted, in the adapter's `timezone` for moments |
+| `number`, with `meta.number_format` | Formatted with those `Intl.NumberFormat` options, such as $1,234.50 |
 | any, when null | An em dash |
 | any, when empty, with `meta.empty_text` | That text, muted, such as "No price" |
 
@@ -446,6 +450,26 @@ text is drawn muted, in `text-foreground/70`, which meets 4.5:1 on every row, st
 selected (`text-muted-foreground` does not on the last two), and as text, never as markup. A value
 such as 0 or false is not empty. Without `empty_text`, or with one that is blank or not text, a
 null cell shows the em dash, as before.
+
+A `number` column's `meta.number_format` holds the options `Intl.NumberFormat` takes, and its
+cells are formatted with them in `en-US`. For US dollars with two places at least and up to six:
+
+```php
+Number::make('price.input', 'Input per 1M tokens')->meta('number_format', [
+    'style' => 'currency',
+    'currency' => 'USD',
+    'minimumFractionDigits' => 2,
+    'maximumFractionDigits' => 6,
+]);
+```
+
+The grid then draws 0.075 as $0.075, 0 as $0.00 and 1234.5 as $1,234.50, while the server still
+sends, sorts and filters numbers. A finite number is formatted, and so is text that reads as a
+number, as a database sends a decimal column (`"0.075000"`). Any other value, a format that is
+not an object of options, and options `Intl` refuses (a `currency` style with no `currency`, or
+200 fraction digits) show the value as plain text, as a number column with no format does. An
+empty cell keeps its `empty_text` or em dash. visualizations' `->displayFormat()` (`meta.format`)
+is not read for numbers.
 
 Chip severities use theme colours: `success`, `info` and `warning` (new tokens, each with a
 `-foreground` for its text), `danger` the destructive colour, `primary`, `secondary`, and
@@ -717,6 +741,59 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   }}
   ```
 
+## Empty states, hinted inputs and record headers
+
+Three small pieces of a record's pages, from the main entry. Each writes only the words it is
+given.
+
+```tsx
+import { Badge, Button, EmptyState, HintedInput, RecordHeader } from '@dashworthy/ui-react';
+import { Bot, Plus } from 'lucide-react';
+
+<ManagedDataGrid
+  {...grid}
+  empty={
+    <EmptyState
+      icon={Bot}
+      title="No active workers"
+      description="A worker is the model, tools and instructions an agent stage runs with."
+      action={<Button onClick={openAdd}><Plus />Add worker</Button>}
+      testId="workers-empty"
+    />
+  }
+/>;
+
+<HintedInput
+  id="name"
+  label="Name"
+  hint="Unique among workers."
+  value={name}
+  onChange={setName}
+  error={errors.name}
+  disabled={saving}
+  maxLength={255}
+/>;
+
+<RecordHeader
+  title={worker.name}
+  badge={worker.retired && <Badge variant="secondary">Retired</Badge>}
+  description={`Worker · version ${latest.number}, saved by ${latest.savedBy}`}
+  actions={<Button variant="outline" onClick={retire}>Retire</Button>}
+/>;
+```
+
+- `EmptyState` is what an empty list says, such as a grid's `empty` slot: a lucide `icon` in a
+  muted tile, hidden from a screen reader, the `title`, the `description` in muted text, and an
+  optional `action` under them. Its words are centred and wrap. `testId` sets its `data-testid`.
+- `HintedInput` is one line of text with its `label` above, its `hint` below, and its `error`
+  under the hint. The input is described by the hint and the error (`<id>-hint` and
+  `<id>-error`), and marked `aria-invalid` while `error` is given. It is controlled: `onChange`
+  gets the new text, and `value` is what it shows. `disabled` and `maxLength` go to the input.
+- `RecordHeader` is a record page's heading row: `title` as the page's `h1`, with `badge` beside
+  it; `description` in grey below; and `actions` at the right, which wrap under the name on a
+  narrow screen.
+- `EmptyState` and `RecordHeader` take a `className` for their outer element.
+
 ## Version history
 
 `VersionHistory` (from `@dashworthy/ui-react/versions`) lists the saved versions of something
@@ -809,6 +886,78 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
     reasonDialog: { failed: 'Cela n’a pas fonctionné. Réessayez.' },
   }}
   ```
+
+### Version timeline and compare
+
+`VersionTimeline` and `VersionCompare` (from `@dashworthy/ui-react/versions`) draw a record's
+versions as a diff on top and its history below: Changes compares two versions, and Versions
+lists them on a rail, where pressing one compares it. Both hold no versions and no state of their
+own but Load more's: the host keeps From, To and the layout, and gives each side's text.
+
+```tsx
+import { VersionCompare, VersionTimeline } from '@dashworthy/ui-react/versions';
+import { diffLines } from '@dashworthy/ui-react/diff';
+
+const [{ from, to }, setPicked] = useState({ from: latest - 1, to: latest });
+const [mode, setMode] = useState<VersionCompareMode>('unified');
+const option = (v: Version) => ({ value: v.number, label: `Version ${v.number}` });
+
+<VersionCompare
+  fromOptions={[...versions.map(option), { value: 0, label: 'Empty' }]}
+  toOptions={versions.map(option)}
+  from={from}
+  to={to}
+  onFromChange={(value) => setPicked({ from: value, to })}
+  onToChange={(value) => setPicked({ from, to: value })}
+  oldText={textOf(from)} // '' for Empty
+  newText={textOf(to)}
+  mode={mode}
+  onModeChange={setMode}
+/>;
+
+<VersionTimeline
+  items={versions.map((v) => ({
+    number: v.number,
+    title: `Version ${v.number}`,
+    byline: `${v.savedBy} · ${ago(v.savedAt)}`,
+    reason: v.reason,
+    changes: diffLines(textOf(v.number - 1), textOf(v.number)), // { added, removed }
+  }))}
+  from={from}
+  to={to}
+  onPick={(number) => setPicked({ from: number - 1, to: number })}
+  hasMore={page.next_page_url !== null}
+  onLoadMore={loadNextPage} // a Promise
+/>;
+```
+
+- `VersionTimeline` lists `items` newest first, each a button with its title, a From or To tag,
+  its lines added and removed (+N −N, which a screen reader hears as `3 added, 1 removed`), its
+  byline and its reason. The host writes the title and byline, in its own words and time zone.
+  The version compared to is pressed (`aria-pressed`). The dots from just after From up to To
+  are filled, and From's is ringed, whichever way round they are. Pressing a version calls
+  `onPick` with its number, the pressed one too; the host chooses what to compare it with.
+- Load more shows while `hasMore` and `onLoadMore` are both given. Its promise should settle once
+  the older versions are in `items`: focus then moves to the first of them. While it is pending
+  the button is disabled with a spinner, and a rejection shows `loadFailed` by it, as an alert,
+  until the next try.
+- `VersionCompare` is a bordered block whose header holds the From and To selects, the lines
+  added and removed, and a Unified / Side by side group, each button pressed for its layout. The
+  body draws every line, with no unchanged run folded, on the diff entry's `diffLines`, and
+  tints and underlines the changed words (`markChangedWords`, and `pairChanges` side by side).
+  A value no option names is called by its number. From and To on one version say "No changes:
+  these are the same version.", and two versions with one text "No changes."
+- A hidden character in either text is drawn as a marker with its code point (`U+202E`) in its
+  place, never as itself, and a note above the diff names each version that holds one, once:
+  a C0 control but tab, line feed and carriage return, DEL and the C1 controls, the soft hyphen,
+  U+061C, U+180E, U+200B to U+200F, the bidirectional embeddings, overrides and isolates
+  (U+202A to U+202E, U+2066 to U+2069), U+2060 to U+2064, the byte order mark and the tag
+  characters. This set is not CodeView's and DiffView's: it marks a joiner wherever it is, and
+  leaves out the variation selectors and the other default-ignorable code points.
+- `labels` sets every word each writes, for an app in another language, or a host's own words,
+  such as a `holdsHidden` that says what the app does with such characters. Each one left out
+  stays English: `VersionTimelineLabels` and `VersionCompareLabels` list them. A count comes as a
+  number, and a version's name as the option's `label`. The `InFrench` stories give them all.
 
 ## Headless hooks
 

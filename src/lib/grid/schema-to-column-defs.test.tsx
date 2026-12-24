@@ -266,3 +266,87 @@ describe("a column's empty text", () => {
         expect(shown.querySelector('b')).toBeNull();
     });
 });
+
+describe("a number column's format", () => {
+    const DOLLARS = { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 };
+
+    /** The text of a `type` cell for `value`, in a column whose meta is `meta`. */
+    const textOf = (meta: Record<string, unknown>, value: unknown, type: GridColumnSchema['type'] = 'number') => {
+        const [column] = schemaToColumnDefs({
+            visualization_key: 'grids.prices',
+            columns: [
+                {
+                    field: 'column_price',
+                    header: 'Input per 1M tokens',
+                    type,
+                    pin: 'none',
+                    is_row_key: false,
+                    is_sortable: true,
+                    is_filterable: true,
+                    is_hidden: false,
+                    meta,
+                },
+            ],
+            floating_filters: [],
+            default_sorts: [],
+        });
+        const cell = column.cell as (context: { getValue: () => unknown }) => ReactNode;
+
+        return render(<>{cell({ getValue: () => value })}</>).container.textContent;
+    };
+
+    it.each([
+        [0.075, '$0.075'],
+        [0, '$0.00'],
+        [1234.5, '$1,234.50'],
+        [15, '$15.00'],
+        [0.00015, '$0.00015'],
+        [0.123456, '$0.123456'],
+        [-2.5, '-$2.50'],
+    ])('draws %s as %s under meta.number_format', (value, shown) => {
+        expect(textOf({ number_format: DOLLARS }, value)).toBe(shown);
+    });
+
+    it('draws a number the database sent as text, as a decimal column does, by the format too', () => {
+        expect(textOf({ number_format: DOLLARS }, '0.075000')).toBe('$0.075');
+        expect(textOf({ number_format: DOLLARS }, ' 1234.5 ')).toBe('$1,234.50');
+        expect(textOf({ number_format: DOLLARS }, '1e3')).toBe('$1,000.00');
+    });
+
+    it('draws a number column with no format as it did', () => {
+        expect(textOf({}, 15)).toBe('15');
+        expect(textOf({}, 0.075)).toBe('0.075');
+    });
+
+    it.each([
+        ['a value that is no number', 'n/a', 'n/a'],
+        ['a value that is blank text', ' ', ' '],
+        ['a value that is not finite', Number.POSITIVE_INFINITY, 'Infinity'],
+        ['a value that is not a number', Number.NaN, 'NaN'],
+        ['text that is not finite', '1e999', '1e999'],
+        ['a hexadecimal text', '0x10', '0x10'],
+        ['a boolean', true, 'true'],
+    ])('draws %s as its plain text', (_name, value, shown) => {
+        expect(textOf({ number_format: DOLLARS }, value)).toBe(shown);
+    });
+
+    it.each([
+        ['options Intl refuses', { style: 'currency' }],
+        ['a currency Intl refuses', { style: 'currency', currency: 'dollars' }],
+        ['fraction digits Intl refuses', { maximumFractionDigits: 200 }],
+        ['a format that is text', '0.00'],
+        ['a format that is a list', ['currency']],
+        ['a format that is null', null],
+    ])('draws the plain number under %s', (_name, format) => {
+        expect(textOf({ number_format: format }, 0.075)).toBe('0.075');
+    });
+
+    it('keeps the empty text and the em dash for an empty cell', () => {
+        expect(textOf({ number_format: DOLLARS, empty_text: 'No price' }, null)).toBe('No price');
+        expect(textOf({ number_format: DOLLARS }, null)).toBe('—');
+    });
+
+    it('formats only a number column', () => {
+        expect(textOf({ number_format: DOLLARS }, 15, 'text')).toBe('15');
+    });
+});

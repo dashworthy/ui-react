@@ -2,11 +2,34 @@ import type { ReactNode } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 
 import type { ReasonDialogLabels, ReasonDialogProps, ReasonSend } from './index';
-import type { PointerMove, VersionActionContext, VersionHistoryLabels, VersionHistoryProps, VersionItem, VersionMoment } from './versions';
+import type {
+    PointerMove,
+    VersionActionContext,
+    VersionCompareLabels,
+    VersionCompareMode,
+    VersionCompareOption,
+    VersionCompareProps,
+    VersionHistoryLabels,
+    VersionHistoryProps,
+    VersionItem,
+    VersionMoment,
+    VersionTimelineItem,
+    VersionTimelineLabels,
+    VersionTimelineProps,
+} from './versions';
 
 // tsc (npm run typecheck) fails here if the versions entry, or the main entry for the reason dialog it opens, stops
 // exporting one of its public types.
 export type VersionsPublicTypes = [PointerMove, VersionActionContext, VersionHistoryLabels, VersionHistoryProps, VersionItem, VersionMoment];
+export type TimelineAndComparePublicTypes = [
+    VersionTimelineItem,
+    VersionTimelineLabels,
+    VersionTimelineProps,
+    VersionCompareLabels,
+    VersionCompareMode,
+    VersionCompareOption,
+    VersionCompareProps,
+];
 export type ReasonDialogPublicTypes = [ReasonDialogLabels, ReasonDialogProps, ReasonSend];
 
 type Words<T> = { [K in keyof T]: T[K] extends string ? K : never }[keyof T];
@@ -67,5 +90,41 @@ describe('the reason dialog and version history labels, by type', () => {
             | 'publishingHistory'
             | 'nonePublished'
         >();
+    });
+});
+
+// tsc fails here if the timeline's or the compare's words change: counts come as numbers, versions and codes as their
+// names, and labels stay optional, each word English when left out.
+describe('the version timeline and version compare labels, by type', () => {
+    it('take counts as numbers and names as text', () => {
+        expectTypeOf<VersionTimelineLabels['changes']>().toEqualTypeOf<(added: number, removed: number) => string>();
+        expectTypeOf<Words<VersionTimelineLabels>>().toEqualTypeOf<'from' | 'to' | 'loadMore' | 'loadFailed'>();
+        expectTypeOf<VersionCompareLabels['changes']>().toEqualTypeOf<(added: number, removed: number) => string>();
+        expectTypeOf<VersionCompareLabels['region']>().toEqualTypeOf<(from: string, to: string) => string>();
+        expectTypeOf<VersionCompareLabels['hidden']>().toEqualTypeOf<(code: string) => string>();
+        expectTypeOf<VersionCompareLabels['holdsHidden']>().toEqualTypeOf<(version: string) => string>();
+        expectTypeOf<Words<VersionCompareLabels>>().toEqualTypeOf<
+            | 'from'
+            | 'to'
+            | 'layout'
+            | 'unified'
+            | 'split'
+            | 'sameVersion'
+            | 'noChanges'
+            | 'oldLine'
+            | 'newLine'
+            | 'change'
+            | 'code'
+            | 'old'
+            | 'new'
+            | 'added'
+            | 'removed'
+        >();
+    });
+
+    it('leave every word optional', () => {
+        expectTypeOf<VersionTimelineProps['labels']>().toEqualTypeOf<Partial<VersionTimelineLabels> | undefined>();
+        expectTypeOf<VersionCompareProps['labels']>().toEqualTypeOf<Partial<VersionCompareLabels> | undefined>();
+        expectTypeOf<VersionCompareMode>().toEqualTypeOf<'unified' | 'split'>();
     });
 });
