@@ -41,7 +41,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      # npm ci runs the prepare script, a tsup build of dist/; npm test builds again.
+      # npm ci builds nothing, as the package has no prepare script; npm test builds dist/.
       - name: Install dependencies
         run: npm ci
 

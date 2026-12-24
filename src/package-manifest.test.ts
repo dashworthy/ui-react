@@ -1,8 +1,9 @@
+import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Options } from 'tsup';
 import { describe, expect, it, vi } from 'vitest';
-import { RELEASE_FILES } from '../scripts/release-tarball.mjs';
+import { GIT_INSTALL_FILES, RELEASE_FILES } from '../scripts/release-tarball.mjs';
 import tsupConfig from '../tsup.config';
 
 // defineConfig returns its argument; loading the real tsup (esbuild) fails under jsdom.
@@ -202,10 +203,42 @@ describe('package manifest', () => {
     });
 });
 
+// An app can install the package from git, pinned to a commit. npm packs a git dependency by "files", as it packs a
+// release. The package has no prepare, so no npm builds dist/ there, and the app reads src/.
+describe('an install from git', () => {
+    const root = resolve(__dirname, '..');
+
+    it('holds every file git has under src/, and the Storybook fake adapter', () => {
+        const tracked = execFileSync('git', ['ls-files', '-z', '--', 'src', '.storybook/fake-adapter.ts'], { cwd: root, encoding: 'utf8' })
+            .split('\0')
+            .filter((path) => path !== '');
+        // npm 10 and 11 print a list of packs, and npm 12 an object keyed by the package's name.
+        const packs = JSON.parse(
+            execSync('npm pack --dry-run --json --ignore-scripts', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+        ) as { files: { path: string }[] }[] | Record<string, { files: { path: string }[] }>;
+        const [pack] = Array.isArray(packs) ? packs : Object.values(packs);
+        const packed = new Set(pack.files.map((file) => file.path));
+
+        expect(tracked).toEqual(expect.arrayContaining(['src/index.ts', 'src/grid.ts', 'src/theme.css', '.storybook/fake-adapter.ts']));
+        expect(tracked.filter((path) => !packed.has(path))).toEqual([]);
+        // npm pack takes a second or two alone, and passed 20s on a busy machine.
+    }, 60_000);
+
+    // npm 10 and earlier run a git dependency's prepare whatever ignore-scripts says, and npm pack runs it too, so a
+    // prepare would run the package's build, and its tsup.config.ts, on the app's machine. With none, an install from
+    // git runs none of the package's code. The release builds dist/ itself: npm test runs npm run build.
+    it('has no prepare or install script, and the release builds dist/ in npm test', () => {
+        expect(['preinstall', 'install', 'postinstall', 'prepare'].filter((name) => manifest.scripts?.[name] !== undefined)).toEqual([]);
+        expect(manifest.scripts?.build).toBe('tsup');
+        expect(manifest.scripts?.test?.split(' && ')).toContain('npm run build');
+    });
+});
+
 describe('publishing', () => {
-    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read.
-    it('reads from git every file outside dist/ that "files" names, so a release can hold it', () => {
-        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path))).toEqual([]);
+    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read. It
+    // leaves out what npm packs only for an install from git.
+    it('reads from git every file outside dist/ that "files" names, so a release can hold it, or leaves it out', () => {
+        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path) && !GIT_INSTALL_FILES.includes(path))).toEqual([]);
     });
 
     it('publishes to GitHub Packages', () => {
@@ -239,7 +272,7 @@ describe('publishing', () => {
         expect(tokens).toEqual(['//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}']);
     });
 
-    // jsdom 31 needs 22.22.2 on Node 22 and 24.15.0 on Node 24, and vitest, vite and tsup need less. Only developing here runs them: a consumer installs dist.
+    // jsdom 31 needs 22.22.2 on Node 22 and 24.15.0 on Node 24, and vitest, vite and tsup need less. Only developing here runs them: an app installs dist/, or reads src/.
     it('asks of the Node a developer runs for 22.22.2 or later on 22, or 24.15.0 or later on 24, and stops an install on another', () => {
         expect(manifest.devEngines?.runtime).toEqual({ name: 'node', version: '^22.22.2 || ^24.15.0', onFail: 'error' });
     });

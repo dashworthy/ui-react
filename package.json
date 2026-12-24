@@ -101,12 +101,11 @@
   },
   "files": [
     "dist",
-    "src/theme.css",
-    "src/docs.css"
+    "src",
+    ".storybook/fake-adapter.ts"
   ],
   "scripts": {
     "build": "tsup",
-    "prepare": "npm run build",
     "prepublishOnly": "node scripts/release-guard.mjs prepublish",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
