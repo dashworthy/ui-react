@@ -35,6 +35,15 @@ describe('cpuMs', () => {
         expect(cpuMs(() => Atomics.wait(waited, 0, 0, 200))).toBeLessThan(50);
     });
 
+    it.each([
+        ['an async function', async () => undefined],
+        ['work that gives back a promise', () => Promise.resolve(1)],
+        ["work that gives back a thenable, as React's act does", () => ({ then: (done: () => void) => done() })],
+    ])('refuses %s, whose work goes on after it returns, so only its start would be timed', (_case, work) => {
+        expect(() => cpuMs(work as () => void)).toThrow(TypeError);
+        expect(() => leastCpuMs(2, () => undefined, work as () => void)).toThrow(TypeError);
+    });
+
     it('counts the time that the thread spends working', () => {
         const until = (ms: number) => () => {
             const { user, system } = process.threadCpuUsage();
