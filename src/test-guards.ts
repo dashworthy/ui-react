@@ -346,7 +346,19 @@ export function timeoutsIn(source: ts.SourceFile, limit: number): number[] {
             sees(node, second, 'timeout');
         }
 
-        if ((kind === 'vi' && member?.name === 'setConfig') || (ts.isIdentifier(bare(node.expression)) && configures.has(bare(node.expression).getText()))) {
+        /* Testing Library's waits, from @testing-library/* or storybook/test: wait options written out, if any, so their timeout is seen. */
+        const callee = bare(node.expression);
+        const called = ts.isIdentifier(callee) ? callee.text : kind === 'vi' ? null : (member?.name ?? null);
+
+        if ((called === 'waitFor' || called === 'waitForElementToBeRemoved') && second !== undefined) {
+            sees(node, second);
+        }
+
+        if (called !== null && /^find(All)?By[A-Z]/.test(called) && node.arguments[2] !== undefined) {
+            sees(node, node.arguments[2]);
+        }
+
+        if ((kind === 'vi' && member?.name === 'setConfig') || (ts.isIdentifier(callee) && configures.has(callee.text))) {
             sees(node, first);
         }
     });

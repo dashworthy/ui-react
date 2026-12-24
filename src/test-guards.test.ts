@@ -161,8 +161,18 @@ describe("the suite's clocks", () => {
         });
     /* vitest.setup.ts runs before every test file. */
     const files = [...testFiles(join(ROOT, 'src')), ...testFiles(join(ROOT, 'scripts')), join(ROOT, 'vitest.setup.ts')];
-    /* The files whose timeouts are read. */
-    const timedFiles = files;
+    /*
+     | The files whose timeouts are read: those, and the stories, whose play
+     | functions src/stories.test.tsx runs as tests, and the fixture helpers
+     | that tests import. Stories show times that they read from Date.now(),
+     | so their clocks are not read.
+     */
+    const timedFiles = [
+        ...files,
+        ...readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+            .filter((path) => /\.stories\.tsx$|-fixtures\.tsx?$/.test(path))
+            .map((path) => join(ROOT, 'src', path)),
+    ];
     const read = (file: string) => parseTest(file, readFileSync(file, 'utf8'));
     /** The number that a file sets `key` to, by a literal: undefined where it sets none, NaN where it sets something else. */
     const setting = (file: string, key: string): number | undefined => {
