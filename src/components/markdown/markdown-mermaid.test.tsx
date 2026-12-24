@@ -50,6 +50,16 @@ let n = 0;
 /** A diagram no test has drawn before, so none comes from the preview's cache. */
 const newDiagram = () => `flowchart TD\n    A[Start] --> B[Step ${++n}]`;
 const fenced = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
+/**
+ * Waits, in act, until the frames have answered `count` diagrams, and the
+ * preview has drawn what they gave: an answer reaches the preview through a
+ * few promises, all settled a task later.
+ */
+const answered = (count: number) =>
+    act(async () => {
+        await frames.answered(count);
+        await new Promise((settle) => setImmediate(settle));
+    });
 
 describe('mermaid in the markdown preview', () => {
     it('is not loaded for markdown with no mermaid block, nor for the editor', async () => {
@@ -200,11 +210,16 @@ describe('mermaid in the markdown preview', () => {
 
     it('gives up on a diagram after 10 seconds, shows why, throws its frame away, and draws the diagrams after it and in the next view', async () => {
         const drawByDefault = mermaid.render.getMockImplementation()!;
+        let stuckStarted: () => void = () => {};
+        const started = new Promise<void>((settle) => (stuckStarted = settle));
 
-        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // Only the page's timeouts stand still, so the 10 s limit passes when the test moves the clock on, and never while a diagram draws,
+        // however slow the machine. React and Testing Library keep their own tasks.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         mermaid.render.mockImplementation(async (id, source, scratch) => {
             if (source.includes('Stuck')) {
                 scratch.append(scratch.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+                stuckStarted();
 
                 // A label image that never loads keeps mermaid waiting for ever.
                 return new Promise(() => {});
@@ -216,14 +231,16 @@ describe('mermaid in the markdown preview', () => {
         try {
             const first = render(<MarkdownPreview markdown={`${fenced(`${newDiagram()}\n    S[Stuck]`)}\n\n${fenced(newDiagram())}`} />);
 
-            await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+            await started;
+            expect(mermaid.render).toHaveBeenCalledTimes(1);
             expect(document.querySelectorAll('[data-mermaid-scratch]')).toHaveLength(1);
 
             await act(() => vi.advanceTimersByTimeAsync(10_000));
+            await answered(1);
 
             const [stuck, after] = first.container.querySelectorAll('[data-mermaid]');
 
-            await waitFor(() => expect(after).toHaveAttribute('data-mermaid', 'drawn'));
+            expect(after).toHaveAttribute('data-mermaid', 'drawn');
             expect(stuck).toHaveAttribute('data-mermaid', 'failed');
             expect(stuck).toHaveTextContent('This diagram took more than 10 seconds to draw.');
             expect(document.querySelectorAll('[data-mermaid-scratch]')).toHaveLength(0);
@@ -233,7 +250,8 @@ describe('mermaid in the markdown preview', () => {
 
             const next = render(<MarkdownPreview markdown={fenced(newDiagram())} />);
 
-            await waitFor(() => expect(next.container.querySelector('[data-mermaid="drawn"]')).not.toBeNull());
+            await answered(2);
+            expect(next.container.querySelector('[data-mermaid="drawn"]')).not.toBeNull();
         } finally {
             vi.useRealTimers();
             mermaid.render.mockImplementation(drawByDefault);

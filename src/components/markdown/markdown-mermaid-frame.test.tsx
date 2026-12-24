@@ -69,6 +69,16 @@ afterEach(() => {
 });
 
 const fenced = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
+/**
+ * Waits, in act, until the frames have answered `count` diagrams, and the
+ * preview has drawn what they gave: an answer reaches the preview through a
+ * few promises, all settled a task later.
+ */
+const answered = (count: number) =>
+    act(async () => {
+        await frames!.answered(count);
+        await new Promise((settle) => setImmediate(settle));
+    });
 const settled = (container: HTMLElement) => container.querySelectorAll('[data-mermaid="drawn"], [data-mermaid="failed"]');
 
 /**
@@ -91,7 +101,7 @@ describe('the frame mermaid lays diagrams out in', () => {
 
         const { container } = render(<MarkdownPreview markdown={`${fenced(source)}\n\nAfter.`} />);
 
-        await waitFor(() => expect(settled(container)).toHaveLength(1), { timeout: 30_000 });
+        await waitFor(() => expect(settled(container)).toHaveLength(1));
 
         expect(pageLoads).toEqual([]);
         expect(container.querySelectorAll('[data-mermaid] img, [data-mermaid] image, [data-mermaid] [href], [data-mermaid] [*|href]')).toHaveLength(0);
@@ -101,7 +111,7 @@ describe('the frame mermaid lays diagrams out in', () => {
             // Mermaid did try to load it, in the frame, where a browser's policy for the frame stops it.
             expect(frames.loads).toContain(inFrame);
         }
-    }, 60_000);
+    });
 
     it('has an origin of its own and a policy that lets nothing load, and is gone once the diagrams are drawn', async () => {
         frames = framesInJsdom();
@@ -113,7 +123,7 @@ describe('the frame mermaid lays diagrams out in', () => {
 
         const { container } = render(<MarkdownPreview markdown={`${fenced('flowchart LR\n    A[Plan] --> B[Build]')}\n\n${fenced('flowchart LR\n    C[Test] --> D[Ship]')}`} />);
 
-        await waitFor(() => expect(container.querySelectorAll('[data-mermaid="drawn"]')).toHaveLength(2), { timeout: 30_000 });
+        await waitFor(() => expect(container.querySelectorAll('[data-mermaid="drawn"]')).toHaveLength(2));
         watch.disconnect();
 
         // One frame drew both, and left the page once it had.
@@ -164,37 +174,49 @@ describe('the frame mermaid lays diagrams out in', () => {
             [nonce, false],
         ]);
         expect(inside.querySelectorAll('[src], [href], link, img, image, iframe, object, embed')).toHaveLength(0);
-    }, 60_000);
+    });
 
     it('gives up on a diagram that never finishes after 10 seconds, and draws the diagram after it, and the next view’s, in a new frame', async () => {
+        let stuckStarted: () => void = () => {};
+        const started = new Promise<void>((settle) => (stuckStarted = settle));
         // An image shape whose image never loads: its decode never settles, so mermaid, and its own queue of renders, wait for ever.
         const never = () => new Promise<void>(() => {});
 
         HTMLImageElement.prototype.decode = never;
         frames = framesInJsdom((win) => {
-            win.HTMLImageElement.prototype.decode = never;
+            win.HTMLImageElement.prototype.decode = () => {
+                stuckStarted();
+
+                return never();
+            };
         });
-        vi.useFakeTimers({ shouldAdvanceTime: true });
+        // Only the page's timeouts stand still, so the 10 s limit passes when the test moves the clock on, and never while mermaid works,
+        // however slow the machine. React and Testing Library keep their own tasks.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
         const first = render(<MarkdownPreview markdown={`${fenced('flowchart TD\n    A@{ img: "http://127.0.0.2/never.png", label: "Stuck" }')}\n\n${fenced('flowchart LR\n    P[Plan] --> Q[Build]')}`} />);
 
-        // Mermaid has started on the stuck diagram, and waits for its image.
-        await waitFor(() => expect([...pageLoads, ...frames!.loads]).toContain('img.src http://127.0.0.2/never.png'), { timeout: 30_000 });
+        // Mermaid has started on the stuck diagram, in the frame, and waits for its image.
+        await started;
+        expect(frames.loads).toContain('img.src http://127.0.0.2/never.png');
         await act(() => vi.advanceTimersByTimeAsync(10_000));
+        await answered(1);
 
         const [stuck, after] = first.container.querySelectorAll('[data-mermaid]');
 
-        await waitFor(() => expect(after).toHaveAttribute('data-mermaid', 'drawn'), { timeout: 30_000 });
         expect(stuck).toHaveAttribute('data-mermaid', 'failed');
         expect(stuck).toHaveTextContent('This diagram took more than 10 seconds to draw.');
+        expect(after).toHaveAttribute('data-mermaid', 'drawn');
         expect(after.querySelector('svg')).toHaveTextContent(/Plan[\s\S]*Build/);
         first.unmount();
 
         const next = render(<MarkdownPreview markdown={fenced('flowchart LR\n    X[Next page] --> Y[Diagram]')} />);
 
-        await waitFor(() => expect(next.container.querySelector('[data-mermaid="drawn"] svg')).toHaveTextContent(/Next page[\s\S]*Diagram/), { timeout: 30_000 });
+        await answered(2);
+        expect(next.container.querySelector('[data-mermaid="drawn"] svg')).toHaveTextContent(/Next page[\s\S]*Diagram/);
         // The stuck diagram's frame was thrown away with mermaid's queue in it.
         expect(frames.windows.length).toBeGreaterThanOrEqual(2);
+        expect(pageLoads).toEqual([]);
         expect(document.querySelectorAll('iframe')).toHaveLength(0);
-    }, 90_000);
+    });
 });

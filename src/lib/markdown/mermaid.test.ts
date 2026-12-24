@@ -63,6 +63,13 @@ afterEach(() => {
 });
 
 const SOURCE = 'flowchart TD\n    A --> B';
+/** An event a test can wait on, and the call that fires it. */
+function signal(): { fire: () => void; happened: Promise<void> } {
+    let fire: () => void = () => {};
+    const happened = new Promise<void>((settle) => (fire = settle));
+
+    return { fire, happened };
+}
 const frameIn = () => document.querySelector<HTMLIFrameElement>('iframe[data-mermaid-scratch]');
 /** renderMermaid from a new copy of the module, which imports mermaid's script again, as `stand.script` has it now. */
 async function freshRender() {
@@ -109,14 +116,14 @@ describe('renderMermaid', () => {
         await renderMermaid(SOURCE, false, document, 0);
         vi.useFakeTimers();
 
-        let started = 0;
+        const started = signal();
 
         stand.render = (id, source) => {
             if (!source.includes('Stuck')) {
                 return drawByDefault(id, source, document.body);
             }
 
-            started = Date.now();
+            started.fire();
 
             // A diagram that never finishes, such as one waiting for an image that never loads.
             return new Promise(() => {});
@@ -125,12 +132,12 @@ describe('renderMermaid', () => {
         const stuck = renderMermaid('flowchart TD\n    S[Stuck]', false, document, 0);
         const next = renderMermaid(SOURCE, false, document, 0);
 
-        // Waiting moves the faked clock on: the limit is counted from when mermaid started on the diagram.
-        await vi.waitFor(() => expect(started).toBeGreaterThan(0));
+        // Mermaid has started on the diagram, and the faked clock has not moved since the page sent it.
+        await started.happened;
 
         const first = frameIn()!;
 
-        await vi.advanceTimersByTimeAsync(started + RENDER_TIME_LIMIT - 1 - Date.now());
+        await vi.advanceTimersByTimeAsync(RENDER_TIME_LIMIT - 1);
         expect(first.isConnected).toBe(true);
 
         await vi.advanceTimersByTimeAsync(1);
@@ -177,12 +184,14 @@ describe('renderMermaid', () => {
 
     it('draws one diagram at a time, each in its own theme, as mermaid’s settings are global', async () => {
         const events: string[] = [];
+        const firstStarted = signal();
         let finishFirst: () => void = () => {};
 
         stand.render = async (id) => {
             events.push(`start ${stand.theme}`);
 
             if (events.length === 1) {
+                firstStarted.fire();
                 await new Promise<void>((resolve) => (finishFirst = resolve));
             }
 
@@ -194,7 +203,8 @@ describe('renderMermaid', () => {
         const dark = renderMermaid(SOURCE, true, document, 0);
         const light = renderMermaid(SOURCE, false, document, 0);
 
-        await vi.waitFor(() => expect(events).toEqual(['start dark']));
+        await firstStarted.happened;
+        expect(events).toEqual(['start dark']);
         await new Promise((resolve) => setTimeout(resolve, 20));
         finishFirst();
         await Promise.all([dark, light]);
@@ -223,17 +233,19 @@ describe('renderMermaid', () => {
 
     it('takes an answer only from its frame, in the shape the frame sends, and for the diagram it sent', async () => {
         let drawingId = '';
+        const drawing = signal();
         let finish: () => void = () => {};
 
         stand.render = (id) => {
             drawingId = id;
+            drawing.fire();
 
             return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}" data-from="frame"></svg>` })));
         };
 
-        const drawing = renderMermaid(SOURCE, false, document, 0);
+        const result = renderMermaid(SOURCE, false, document, 0);
 
-        await vi.waitFor(() => expect(drawingId).not.toBe(''));
+        await drawing.happened;
 
         const frameWindow = frames.windows[0];
         const other = document.createElement('iframe');
@@ -256,24 +268,26 @@ describe('renderMermaid', () => {
         other.remove();
         finish();
 
-        expect(await drawing).toEqual({ svg: expect.stringContaining('data-from="frame"') });
+        expect(await result).toEqual({ svg: expect.stringContaining('data-from="frame"') });
     });
 });
 
 describe('the diagram frame', () => {
     it('lays out only a job from the page that made it, and ignores one from anywhere else', async () => {
         const sources: string[] = [];
+        const laidOut = signal();
         let finish: () => void = () => {};
 
         stand.render = (id, source) => {
             sources.push(source);
+            laidOut.fire();
 
             return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}"></svg>` })));
         };
 
         const drawing = renderMermaid(SOURCE, false, document, 0);
 
-        await vi.waitFor(() => expect(sources).toHaveLength(1));
+        await laidOut.happened;
 
         const frameWindow = frames.windows[0];
         const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };

@@ -31,7 +31,7 @@ const fenced = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
 async function drawn(source: string) {
     const { container } = render(<MarkdownPreview markdown={fenced(source)} />);
 
-    await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull(), { timeout: 15_000 });
+    await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
 
     return container.querySelector<SVGSVGElement>('[data-mermaid="drawn"] svg')!;
 }
@@ -44,7 +44,7 @@ describe('mermaid in the preview, for real', () => {
         const source = 'flowchart TD\n    A[Start] -->';
         const { container } = render(<MarkdownPreview markdown={`${fenced(source)}\n\nStill drawn.`} />);
 
-        await waitFor(() => expect(container.querySelector('[data-mermaid="failed"]')).not.toBeNull(), { timeout: 15_000 });
+        await waitFor(() => expect(container.querySelector('[data-mermaid="failed"]')).not.toBeNull());
 
         const failed = container.querySelector('[data-mermaid="failed"]')!;
 
@@ -66,7 +66,7 @@ describe('mermaid in the preview, for real', () => {
         ].join('\n');
         const { container } = render(<MarkdownPreview markdown={fenced(source)} />);
 
-        await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull(), { timeout: 15_000 });
+        await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
 
         const svg = container.querySelector('[data-mermaid="drawn"] svg')!;
 
@@ -87,7 +87,7 @@ describe('mermaid in the preview, for real', () => {
             </form>,
         );
 
-        await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull(), { timeout: 15_000 });
+        await waitFor(() => expect(container.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
 
         expect(
             container.querySelectorAll(
@@ -175,7 +175,7 @@ describe('mermaid in the preview, for real', () => {
 
         render(<MarkdownPreview markdown={fenced('flowchart LR\n    A[Plan] --> B[Build]')} />, { container: mount });
 
-        await waitFor(() => expect(shadow.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull(), { timeout: 15_000 });
+        await waitFor(() => expect(shadow.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
 
         const svg = shadow.querySelector<SVGSVGElement>('[data-mermaid="drawn"] svg')!;
 

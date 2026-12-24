@@ -19,8 +19,22 @@ export type FramesInJsdom = {
     windows: FrameWindow[];
     /** What a frame was given to load: an image's src, an SVG image's href, a url() in a style. jsdom loads none. */
     loads: string[];
+    /**
+     * Settles once the frames have answered `count` diagrams in all, each
+     * with an SVG or an error, just after the page got the last answer: an
+     * event to wait on where fake timers stand the clock still.
+     */
+    answered: (count: number) => Promise<void>;
     stop: () => void;
 };
+
+/*
+ | The timers as the harness first finds them, before a test fakes the
+ | page's. jsdom runs every window's timers on the test's own, so faked
+ | timers would stand still mermaid's in a frame too. A browser's frame
+ | keeps its own clock: so each frame here gets these.
+ */
+const REAL_TIMERS = { setTimeout, clearTimeout, setInterval, clearInterval };
 
 const SVG_IMAGES = /^(image|img|use|feimage)$/i;
 const OUTSIDE_URL = /url\((?!\s*['"]?#)[^)]*\)/gi;
@@ -60,7 +74,7 @@ function recordLoads(win: FrameWindow, loads: string[]): void {
 }
 
 /** Starts `frame` as a browser would: its window measures text, its messages carry their source, and its srcdoc's scripts run. */
-function start(frame: HTMLIFrameElement, prepare: ((win: FrameWindow) => void) | undefined, runScripts: boolean, frames: FramesInJsdom): void {
+function start(frame: HTMLIFrameElement, prepare: ((win: FrameWindow) => void) | undefined, runScripts: boolean, frames: FramesInJsdom, answer: () => void): void {
     const win = frame.contentWindow as FrameWindow | null;
 
     if (!win) {
@@ -75,6 +89,7 @@ function start(frame: HTMLIFrameElement, prepare: ((win: FrameWindow) => void) |
 
     svg.getBBox = () => ({ x: 0, y: 0, width: 40, height: 16 });
     svg.getComputedTextLength = () => 40;
+    Object.assign(win, REAL_TIMERS);
     // A browser's window has structuredClone; jsdom's frame window does not.
     win.structuredClone ??= structuredClone;
     // jsdom loads no image, and mermaid waits for each label image to load: each says it has.
@@ -92,7 +107,13 @@ function start(frame: HTMLIFrameElement, prepare: ((win: FrameWindow) => void) |
 
             const copy = structuredClone(data);
 
-            queueMicrotask(() => page.dispatchEvent(new MessageEvent('message', { data: copy, source: win, origin: 'null' })));
+            queueMicrotask(() => {
+                page.dispatchEvent(new MessageEvent('message', { data: copy, source: win, origin: 'null' }));
+
+                if ((copy as { kind?: unknown } | null)?.kind === 'dui-mermaid-result') {
+                    answer();
+                }
+            });
         },
     };
 
@@ -123,11 +144,27 @@ function start(frame: HTMLIFrameElement, prepare: ((win: FrameWindow) => void) |
  * policy blocks them.
  */
 export function framesInJsdom(prepare?: (win: FrameWindow) => void, { runScripts = true }: { runScripts?: boolean } = {}): FramesInJsdom {
-    const frames: FramesInJsdom = { elements: [], windows: [], loads: [], stop: () => observer.disconnect() };
+    let answers = 0;
+    const waiting: { count: number; settle: () => void }[] = [];
+    const answer = () => {
+        answers += 1;
+
+        for (const waiter of waiting.filter(({ count }) => count <= answers)) {
+            waiting.splice(waiting.indexOf(waiter), 1);
+            waiter.settle();
+        }
+    };
+    const frames: FramesInJsdom = {
+        elements: [],
+        windows: [],
+        loads: [],
+        answered: (count) => (count <= answers ? Promise.resolve() : new Promise((settle) => waiting.push({ count, settle }))),
+        stop: () => observer.disconnect(),
+    };
     const observer = new MutationObserver((records) => {
         for (const added of records.flatMap((record) => [...record.addedNodes])) {
             if (added instanceof HTMLIFrameElement && added.hasAttribute('data-mermaid-scratch')) {
-                start(added, prepare, runScripts, frames);
+                start(added, prepare, runScripts, frames, answer);
             }
         }
     });
