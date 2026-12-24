@@ -1,8 +1,9 @@
 # @dashworthy/ui-react
 
 Shared React components for dashworthy apps: the UI primitives, the managed data grid, the
-dashboard widgets, a code viewer and a diff view, the run views, the Tailwind theme they are styled
-with, and the headless hooks that build filter and sort payloads for the visualizations API.
+dashboard widgets, a code viewer and a diff view, a markdown editor, the run views, the Tailwind
+theme they are styled with, and the headless hooks that build filter and sort payloads for the
+visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
@@ -16,6 +17,7 @@ with, and the headless hooks that build filter and sort payloads for the visuali
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
 | `@dashworthy/ui-react/code` | `CodeView`, read-only code with line numbers, YAML colours, copy, wrap, highlighted lines and markers; the YAML tokenizer |
 | `@dashworthy/ui-react/diff` | `DiffView`, two versions of a text, unified or side by side; the line and word diff |
+| `@dashworthy/ui-react/markdown` | `MarkdownEditor`, a markdown source editor with a toolbar and a preview, and `MarkdownPreview`, saved markdown drawn read-only, mermaid diagrams included |
 | `@dashworthy/ui-react/theme.css` | Tailwind v4 theme tokens, light and dark |
 | `@dashworthy/ui-react/branch-graph` | `BranchGraph`, a run as lanes over time that fork at each parallel stage and join back, and the types it takes |
 | `@dashworthy/ui-react/run-tree` | `RunTree`, a run as a tree of cards, and the run views' shared types |
@@ -175,6 +177,26 @@ entry imports only React.
 only `docs.css` needs it.
 If you import `docs.css`, install it in your app (`npm install -D @tailwindcss/typography`). npm
 does not install it for you, so an app that does not use the docs styles does not get it.
+
+### Licences of the markdown entry's dependencies
+
+The `./markdown` entry's own dependencies are MIT (CodeMirror, Lezer, react-markdown, remark-gfm
+and mermaid), except DOMPurify, which is `MPL-2.0 OR Apache-2.0`: take it under Apache-2.0.
+Diagrams are drawn with mermaid's single-file build, `mermaid/dist/mermaid.min.js`, which bundles
+mermaid and every package it needs to run. Their licences are MIT, ISC (most d3 modules,
+internmap, delaunator), BSD-3-Clause (d3-ease, d3-sankey and its older d3-array, d3-path, d3-shape,
+and rw), Apache-2.0 (chevrotain), Unlicense (robust-predicates), `MPL-2.0 OR Apache-2.0`
+(DOMPurify's own copy) and `EPL-2.0 OR GPL-3.0-or-later` (**elkjs**, the ELK layout a diagram asks
+for with `layout: elk`). A release's `dist/` holds that build as text, in a chunk that loads with
+the first diagram, and an app that imports `./markdown` ships it. An app's licence tools read
+`node_modules`, so they see ui-react's own licence there, not those packages'. So a release ships
+**`dist/THIRD_PARTY_NOTICES.md`**, which the build writes: each of those packages, with its version
+and licence, and the licence text it ships. Ship it, or what it says, with your app. An app that
+installs ui-react from git bundles the same file from its own `node_modules/mermaid`, where its
+licence tools see mermaid and its packages; the notices file is in a release's `dist/` only.
+EPL-2.0 is a weak copyleft licence: an app that ships elkjs to browsers keeps its licence notice and
+says where its source is (<https://github.com/kieler/elkjs>), as it does for any EPL-2.0 code. The
+build itself keeps no elkjs notice; the notices file holds it.
 
 ## Theme
 
@@ -1443,6 +1465,142 @@ gutter (the current line a wider one), and a message has a bar in its severity's
 `code-marker-error`, `code-marker-warning` or `code-marker-info`, which also borders a
 hidden-character marker. Those bars and the focus rings and outlines (in `foreground`) have a
 contrast of 3:1 or more on every code and diff background, in light and dark.
+
+## Markdown
+
+`MarkdownEditor` (from `@dashworthy/ui-react/markdown`) edits markdown that is sent on exactly as
+written, such as a coding agent's instructions or a prompt. It is a CodeMirror 6 source editor with
+markdown colours, a formatting toolbar, and Write and Preview tabs. `MarkdownPreview` draws saved
+markdown read-only, as the Preview tab does. The entry is its own, so an app that does not import it
+never loads CodeMirror, react-markdown or mermaid.
+
+```tsx
+import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
+
+<Label id="instructions-label">Worker instructions</Label>
+<MarkdownEditor
+  id="instructions"
+  name="instructions"
+  value={form.data.instructions}
+  onChange={(text) => form.setData('instructions', text)}
+  aria-labelledby="instructions-label"
+  aria-describedby={form.errors.instructions ? 'instructions-error' : undefined}
+  aria-invalid={Boolean(form.errors.instructions)}
+  placeholder="Tell the worker what to do"
+/>
+<InputError id="instructions-error" message={form.errors.instructions} />
+
+<MarkdownPreview markdown={version.instructions} aria-label="Instructions, version 4" />;
+```
+
+- **The text is never changed.** `onChange` gets the whole text exactly as typed, and the hidden
+  input that `name` adds holds it exactly: CRLF, a lone CR, tabs, trailing spaces and invisible
+  characters stay as they are. Lines split on LF alone, so a CR shows as a dot in the editor, as do
+  control characters and invisible ones (a zero-width space, a bidirectional mark). Enter writes a
+  bare line break (no list marker, no copied indent), and so do Shift+Enter and Cmd+Enter (Ctrl+Enter
+  off a Mac), which keep the spaces after the cursor. A paste writes exactly what was copied (a
+  pasted address stays an address), and Tab moves the focus on, as in a textarea. Spell check
+  underlines words, but autocorrect and autocapitalize are off. A browser that posts a form itself
+  (urlencoded or multipart) writes every line break as CRLF, as the HTML standard says; send the
+  text as JSON, as Inertia's form helper does, to keep LF.
+- **Form props.** `value` and `onChange`, or `defaultValue` when the editor holds the text. With
+  `value`, the editor shows and posts only `value`: a change goes to `onChange`, and stays only once
+  the app passes it back, so an app can refuse or change it (a length cap, say), as with a React
+  `<textarea>`. A new `value` replaces the text without calling `onChange`, and keeps the cursor in
+  place. `name` adds a hidden input. When the form is reset (`form.reset()` or a reset button), the
+  text goes back to `defaultValue`, or empty: an editor that holds the text resets itself and calls
+  `onChange`, and one the app holds calls `onChange` with it. `id`, `aria-labelledby`,
+  `aria-label`, `aria-describedby` and `aria-required` go on the text box (the element with role
+  `textbox`); name it with `aria-labelledby`, as a `<label for>` cannot name a content-editable box.
+  `aria-invalid` draws a red border, which stays red with a red ring when focused. `disabled`
+  stops editing and focus, and disables the hidden input, so a form does not post it, as with any
+  disabled field. `readOnly` stops editing, but the text can be focused, selected and copied, and a
+  form posts it. `placeholder` shows while the text is empty. Both tabs work in either state.
+- **Height.** The editor grows with its text from `minHeight` (default `8rem`) to `maxHeight`
+  (default `24rem`), then scrolls. Each takes a CSS length or a number of pixels. The Preview tab
+  takes the same heights.
+- **Toolbar.** Heading (`### `), Bold (`**`), Italic (`_`), Bulleted list (`- `), Numbered list
+  (`1. `), Inline code, Code block, Link and Diagram. Each runs on every selected range, as one undo
+  step, and gives the focus back to the text. A wrap goes round the selection without the spaces at
+  its edges, and comes off again when the selection is already wrapped. A line prefix goes on each
+  line that holds text, after its indent, and comes off when every line has it; a list button puts
+  its marker in place of the other list's. Inline code and a code block take a longer fence when
+  the text holds backticks. Link makes `[text](url)` with `url` selected, or `[](address)` from a
+  selected web address. Diagram inserts a small mermaid flowchart at the cursor, on lines of its
+  own. Cmd+B and Cmd+I on a Mac, and Ctrl+B and Ctrl+I elsewhere, run Bold and Italic. The toolbar
+  is an ARIA toolbar that controls the text box: one Tab stop, then the arrow keys, Home and End.
+  It shows in the Write tab only, and its buttons are disabled in a disabled or read-only editor.
+- **Preview.** GitHub-flavoured markdown (tables, task lists, strikethrough, autolinks,
+  footnotes), drawn with react-markdown and remark-gfm. HTML in the markdown is shown as text and
+  never run (no rehype-raw). A link to anything but http(s), mailto, irc or xmpp loses its address.
+  A link to another page opens in a new tab with `rel="noopener noreferrer"`. A link within the
+  preview, such as a footnote's, scrolls to its target in that preview, in the same tab, in a
+  shadow root too. Code blocks are coloured by the docs'
+  Shiki setup (`HighlightedCode`, the colours of the docs code blocks), which loads only when a
+  block is drawn. The Write tab stays mounted, so the text keeps its undo history and selection.
+- **Images.** An image with a relative address, which is the page's own site, is shown, lazily
+  and with `referrerpolicy="no-referrer"`. An image with an absolute address is shown only when
+  its origin is in `imageOrigins` (`MarkdownPreview` and `MarkdownEditor` both take it; default
+  none), such as `imageOrigins={['https://cdn.example.com']}`, and that goes for an absolute
+  address of the page's own site too: list the app's own origin to show those. The preview reads
+  no `window` to decide, so a server-rendered preview draws each image as the browser does. Any
+  other image shows its alt text and host, as a link to it, or as text inside a link it is
+  already in (such as a CI badge), and is never fetched, so whoever wrote the markdown cannot
+  learn who opened it.
+- **Diagrams.** A ` ```mermaid ` block is drawn as a diagram, with mermaid's single-file build,
+  which is imported the first time a block is drawn: an app whose text never holds one never loads
+  it. It is 5.5 MB (1.6 MB gzipped), in a chunk of its own. A diagram that cannot be drawn shows
+  why, in its place, with its source, and the rest of the preview draws as before; mermaid's own
+  error diagram is never drawn. Diagrams are drawn in mermaid's `neutral` theme, or its `dark`
+  theme inside a `.dark` element or a shadow root whose host has the class, and again when that
+  changes. Only the preview draws them: the text is never changed.
+
+  Mermaid never runs in the page. While it lays a diagram out it loads what the diagram names (an
+  image shape's image, a participant's icon, an image beside KaTeX math, a `url()` in a
+  `classDef`), so it lays each one out in a frame of its own, and nothing a diagram's author writes
+  makes a request, runs in the page or reaches its form:
+  - The frame is a hidden iframe, sandboxed with `allow-scripts` alone, so its origin is opaque: it
+    has no cookies, storage or reach into the page, and submits no form and opens no popup.
+  - Its Content-Security-Policy, before anything else in it, lets it load nothing: no image,
+    font, stylesheet, fetch, frame or worker, and no script but its own two, by a nonce. So an
+    image shape cannot be drawn ("The source image cannot be decoded."), and an icon, or math,
+    is left out.
+  - The page takes the frame's word that it is ready only from that frame, from an opaque origin,
+    and then hands it one end of a `MessageChannel`. Each diagram and each answer goes on that
+    channel, so no other `message` listener on the page sees mermaid's SVG before it is cleaned.
+    The page takes back an answer only in the shape the frame sends, for the diagram it sent, and
+    cleans the SVG with DOMPurify before it is shown. It holds no link
+    (`click` and `link` lines do nothing), image, foreignObject, form control, frame, script or
+    event handler, and no address but a `#fragment` of the diagram. Its CSS keeps `url()`,
+    `src()` and `element()` only when they point at a `#fragment`, and never `image-set()`,
+    `-webkit-image-set()`, `image()`, `cross-fade()` or `-webkit-cross-fade()`, which list images
+    to load.
+  - Labels are SVG text (`htmlLabels: false`), so HTML in a label shows as the text it is.
+  - A diagram's own `%%{init}%%` directive or front matter cannot change any of this, or its
+    `securityLevel: 'strict'`, its limits, or its CSS, theme variables and fonts. Nothing is drawn
+    on load (`startOnLoad: false`).
+
+  Diagrams are drawn one at a time, in one frame, which is removed once none is left to draw. One
+  that takes more than 10 seconds is given up on, with that reason, and its frame thrown away with
+  mermaid's own queue in it, so the next diagram draws in a new frame. One that mermaid could not
+  load, or that took too long, is tried again when it is next shown. A srcdoc frame keeps its
+  page's Content-Security-Policy as well as its own: on a page whose policy limits `script-src`,
+  the frame's two inline scripts are blocked. The first diagram then shows "The diagram frame did
+  not start." after 20 seconds, and the diagrams waiting with it show it at once. Showing them
+  again, as on the next view, tries the frame once more, with the same 20 seconds for the first.
+  `frame-ancestors` does not touch the frame.
+- **Shadow roots.** The editor and the preview work inside an open shadow root that holds the
+  theme and Tailwind's CSS. CodeMirror mounts its own styles in that root, the toolbar and the tabs
+  move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
+  `@property` rule sets. Mermaid lays a diagram out in its frame, at the end of the document's
+  body, and the SVG, with the style mermaid scopes to its id, is shown in the root.
+
+CodeMirror is used through its own packages (`@codemirror/view`, `state`, `commands`, `language`
+and `lang-markdown`), with no React wrapper: the editor needs its `root`, its read-only and
+editable settings and its text kept in step with the props, which a small effect does, and a
+wrapper would bring its own basic setup (line numbers, folding, search) that this editor leaves out.
+It takes lang-markdown's GitHub markdown for the colours only, not its `markdown()` setup, whose
+list keys, link paste and HTML completion would write what was not typed.
 
 ## Run views
 
