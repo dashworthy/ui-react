@@ -29,17 +29,19 @@ const unanswered = new Set<Promise<unknown>>();
 
 /**
  * Settles once every answer a fake adapter was asked for is given, and what
- * each answer settles has run. A `'pending'` answer is never given, so it
- * does not count. A test that unmounts a story before its answer awaits this
- * before its page goes away: React reads `window` to set state, even for a
- * story that is no longer mounted, and an answer given later throws there.
+ * each answer settles has run, an answer asked for meanwhile too. A
+ * `'pending'` answer is never given, so it does not count. A test that
+ * unmounts a story before its answer awaits this before its page goes away:
+ * React reads `window` to set state, even for a story that is no longer
+ * mounted, and an answer given later throws there. Each round waits a turn
+ * of the event loop, so what an answer settles, however many steps on, has
+ * run, and a timer, such as a test's timeout, can always fire.
  */
 export async function allAnswered(): Promise<void> {
-    while (unanswered.size > 0) {
+    do {
         await Promise.all(unanswered);
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    } while (unanswered.size > 0);
 }
 
 /** An adapter with no server behind it, answering from the story's canned responses. */
