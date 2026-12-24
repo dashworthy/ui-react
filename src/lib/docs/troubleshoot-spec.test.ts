@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseTroubleshoot } from './troubleshoot-spec';
+import { cpuMs } from '../../test-timing';
 
 const reason = [
     'symptom: You left out the reason',
@@ -76,10 +77,7 @@ describe('parseTroubleshoot', () => {
         };
 
         for (const [name, code] of Object.entries(hostile)) {
-            const start = performance.now();
-            parseTroubleshoot(code);
-
-            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+            expect.soft(cpuMs(() => parseTroubleshoot(code)), name).toBeLessThan(1000);
         }
     });
 

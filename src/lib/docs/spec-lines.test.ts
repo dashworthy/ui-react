@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { specLines } from './spec-lines';
+import { cpuMs } from '../../test-timing';
 
 describe('specLines', () => {
     it('splits off the caption, comments and blank lines', () => {
@@ -16,10 +17,10 @@ describe('specLines', () => {
 
     it('reads a line with a long run of spaces inside it in linear time', () => {
         const line = `plan${' '.repeat(30_000)}-> build`;
-        const started = performance.now();
+        let lines: string[] = [];
 
-        expect(specLines(line).lines).toEqual([line]);
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(cpuMs(() => (lines = specLines(line).lines))).toBeLessThan(1000);
+        expect(lines).toEqual([line]);
     });
 
     it.each([
@@ -27,10 +28,9 @@ describe('specLines', () => {
         ['10,000 tabs and a paragraph separator', `caption:${'\t'.repeat(10_000)}a\u2029b`, 'a\u2029b'],
         ['20,000 spaces and a line separator', `caption:${' '.repeat(20_000)}a\u2028b`, 'a\u2028b'],
     ])('reads a caption after %s in linear time', (_, line, caption) => {
-        const started = performance.now();
-        const spec = specLines(line);
+        let spec!: ReturnType<typeof specLines>;
 
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(cpuMs(() => (spec = specLines(line)))).toBeLessThan(1000);
         expect(spec).toEqual({ caption, lines: [] });
     });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseLanes } from './lanes-spec';
+import { cpuMs } from '../../test-timing';
 
 describe('parseLanes', () => {
     it('reads the lanes, then each call and note in turn', () => {
@@ -118,10 +119,7 @@ describe('parseLanes', () => {
         };
 
         for (const [name, code] of Object.entries(hostile)) {
-            const start = performance.now();
-            parseLanes(code);
-
-            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+            expect.soft(cpuMs(() => parseLanes(code)), name).toBeLessThan(1000);
         }
     });
 

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FOCUS } from '../../lib/docs/tokens';
 import { below, colorValue, docsColor, focusRingFaults } from '../../test-contrast';
+import { cpuMs } from '../../test-timing';
 import type { ContrastPair } from '../../test-contrast';
 import { inShadow } from '../../test-shadow';
 import { DocsRouterProvider } from './docs-router';
@@ -790,12 +791,8 @@ describe('docsSearchFilter', () => {
         // Every word is in the title, but only after a long run that each search has to cross.
         const title = `${'w'.repeat(100_000)} ${words.join(' ')}`;
         const query = `${words.join(' ')} missing`;
-        const started = performance.now();
-
-        docsSearchFilter('', query, [title]);
-
         // Reading every word of this query took minutes; a busy machine reads its first 200 characters well inside this.
-        expect(performance.now() - started).toBeLessThan(5_000);
+        expect(cpuMs(() => docsSearchFilter('', query, [title]))).toBeLessThan(5_000);
     });
 
     it('still matches every word of an ordinary query, in any order', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseTree } from './tree-spec';
+import { cpuMs } from '../../test-timing';
 
 describe('parseTree', () => {
     it('reads a row a line, two spaces a level', () => {
@@ -83,10 +84,7 @@ describe('parseTree', () => {
         };
 
         for (const [name, code] of Object.entries(hostile)) {
-            const start = performance.now();
-            parseTree(code);
-
-            expect.soft(performance.now() - start, name).toBeLessThan(1000);
+            expect.soft(cpuMs(() => parseTree(code)), name).toBeLessThan(1000);
         }
     });
 

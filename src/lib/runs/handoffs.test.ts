@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOFF_LIGHT_MS, handoffKey, lightHandoffs, useHandoffArrivals } from './handoffs';
 import { FOLD_DEPTH, indexRun, pathBetween } from './tree';
 import type { RunHandoff, RunNode, RunStatus } from './types';
+import { cpuMs } from '../../test-timing';
 
 const node = (id: string, extra: Partial<RunNode> = {}, status: RunStatus = 'done'): RunNode => ({
     id,
@@ -228,10 +229,7 @@ describe('lightHandoffs on a run deep or wide', () => {
 
         expect(lookups(8 * 16_000, () => lightHandoffs(index, ids(16_000)))).toBeLessThanOrEqual(8 * 16_000);
 
-        const started = performance.now();
-
-        lightHandoffs(index, ids(16_000));
-        expect(performance.now() - started).toBeLessThan(200);
+        expect(cpuMs(() => lightHandoffs(index, ids(16_000)))).toBeLessThan(200);
     });
 
     it('lights at most the 100 most recent arrivals', () => {

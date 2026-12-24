@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { decoration, textPairs } from '../../lib/docs/text-colours';
 import { below } from '../../test-contrast';
+import { cpuMs } from '../../test-timing';
 import { lastObserver, stubIntersectionObserver, stubReducedMotion } from '../../lib/docs/fake-intersection-observer';
 import { serverThenHydrate } from '../../lib/docs/server-render';
 
@@ -249,19 +250,11 @@ describe('shellCopyText, for a command over several lines', () => {
 });
 
 describe('commandTokens, on long hostile lines', () => {
-    /** How long a call takes, in ms. */
-    const timed = (run: () => unknown) => {
-        const begun = performance.now();
-        run();
-
-        return performance.now() - begun;
-    };
-
     it('reads 60,000 brackets of a usage line in linear time', () => {
         const line = `loom advance <run> ${']'.repeat(60_000)}x`;
         let tokens: ReturnType<typeof commandTokens> = [];
 
-        expect(timed(() => (tokens = commandTokens(line, loom)))).toBeLessThan(1000);
+        expect(cpuMs(() => (tokens = commandTokens(line, loom)))).toBeLessThan(1000);
         expect(tokens.map((token) => token.text).join('')).toBe(line);
     });
 
@@ -269,7 +262,7 @@ describe('commandTokens, on long hostile lines', () => {
         const line = `${';#'.repeat(30_000)}\u2028`;
         let tokens: ReturnType<typeof commandTokens> = [];
 
-        expect(timed(() => (tokens = commandTokens(line, loom)))).toBeLessThan(1000);
+        expect(cpuMs(() => (tokens = commandTokens(line, loom)))).toBeLessThan(1000);
         expect(tokens.map((token) => token.text).join('')).toBe(line);
     });
 
