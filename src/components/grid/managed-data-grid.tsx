@@ -1,14 +1,6 @@
-import {
-    flexRender,
-    getCoreRowModel,
-    useReactTable,
-} from '@tanstack/react-table';
-import type { ColumnDef, ColumnPinningState } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp, ArrowUpDown, Plus, SlidersHorizontal } from 'lucide-react';
+import { Plus, SlidersHorizontal } from 'lucide-react';
 import { FilterOperator, SortOperator } from '../../headless';
 import {
-    createContext,
-    useContext,
     useEffect,
     useEffectEvent,
     useImperativeHandle,
@@ -18,22 +10,15 @@ import {
     useState,
 } from 'react';
 import type { ReactNode, Ref } from 'react';
-import { useUiAdapter } from '../../adapter';
 import { ConfirmToView } from '../confirm-to-view';
 import { Toolbar, ToolbarItemKind } from '../toolbar';
 import { bindGridToolbarItems } from '../../lib/grid/bind-grid-toolbar-items';
 import { isSameViewState, requestOf } from '../../lib/grid/datagrid-views';
 import type { DatagridViewRoutes } from '../../lib/grid/datagrid-views';
-import { isFilterableType } from '../../lib/grid/filter-operators';
 import { activeRangeCount } from '../../lib/grid/floating-range-format';
 import { GridSelectionProvider } from '../../lib/grid/grid-selection-context';
-import {
-    rowKeyField,
-    schemaToColumnDefs,
-} from '../../lib/grid/schema-to-column-defs';
+import { rowKeyField } from '../../lib/grid/schema-to-column-defs';
 import type {
-    ColumnFilterSet,
-    GridColumnSchema,
     GridPrimaryAction,
     GridQuickFilter,
     GridRequestFilterSet,
@@ -50,17 +35,13 @@ import { useRetainedSelection } from '../../lib/grid/use-retained-selection';
 import type { FetchStatus } from '../../lib/use-visualization-data';
 import { cn } from '../../lib/utils';
 import { useVisualizationSchema } from '../../lib/widgets/use-visualization-schema';
-import { Table, TableHead, TableHeader, TableRow } from '../table';
 import { Skeleton } from '../skeleton';
-import { Checkbox } from '../checkbox';
 import {
-    columnFilterIn,
     floatingValueIn,
     isFilteredElsewhere,
     quickFilterChoice,
     searchSetIndex,
     searchTextIn,
-    withColumnFilter,
     withFloatingValue,
     withQuickFilter,
     withSearchText,
@@ -69,7 +50,6 @@ import { Button } from '../button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../sheet';
 import { FilterSortBuilder } from './filter-sort-builder';
 import type { FilterSortValue } from './filter-sort-builder';
-import { ColumnFilter } from './column-filter';
 import { FloatingFilterSidebar } from './floating-filter-sidebar';
 import type { FloatingRangeValue } from './floating-filter-sidebar';
 import { GridColumnsMenu } from './grid-columns-menu';
@@ -78,13 +58,7 @@ import { GridPager } from './grid-pager';
 import { GridQuickFilterChips } from './grid-quick-filter';
 import { GridSearchInput } from './grid-search';
 import { GridSelectionCount } from './grid-selection-count';
-import { GridRowMenu } from './grid-row-menu';
-import {
-    CELL_INSET,
-    GridTableBody,
-    ROW_MENU_COLUMN_ID,
-    SELECT_COLUMN_ID,
-} from './grid-table-body';
+import { GridTable } from './grid-table';
 import { GridViewPicker } from './grid-view-picker';
 
 /**
@@ -214,46 +188,10 @@ type ManagedDataGridProps<Row extends GridRow = GridRow> = {
     empty?: ReactNode;
 };
 
-/** The row menu's items and label, which its cells read: the columns stay the same while the page's functions change. */
-const RowMenuContext = createContext<{
-    items: (row: GridRow) => RowMenuItem<GridRow>[];
-    label: (row: GridRow) => string;
-} | null>(null);
-
-/** A row's ⋯ button, from the grid's row menu. */
-function RowMenuCell({ row }: { row: GridRow }) {
-    const menu = useContext(RowMenuContext);
-
-    return menu ? (
-        <GridRowMenu row={row} label={menu.label(row)} items={menu.items} />
-    ) : null;
-}
-
 const NO_BASE_FILTER_SETS: GridRequestFilterSet[] = [];
 
 /** The page size of a grid whose page names none. */
 const DEFAULT_PAGE_SIZE = 50;
-
-function initialPinning(
-    schema: GridSchema,
-    isSelectable: boolean,
-    hasRowMenu: boolean,
-): ColumnPinningState {
-    return {
-        left: [
-            ...(isSelectable ? [SELECT_COLUMN_ID] : []),
-            ...schema.columns
-                .filter((c) => c.pin === 'left')
-                .map((c) => c.field),
-        ],
-        right: [
-            ...schema.columns
-                .filter((c) => c.pin === 'right')
-                .map((c) => c.field),
-            ...(hasRowMenu ? [ROW_MENU_COLUMN_ID] : []),
-        ],
-    };
-}
 
 type ManagedDataGridTableProps<Row extends GridRow = GridRow> = Omit<
     ManagedDataGridProps<Row>,
@@ -289,13 +227,6 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     const activeSchema = schema;
     const isEmbedded = variant === 'embedded';
     const isSelectable = selectable && !isEmbedded;
-    const columnSchemas = useMemo(
-        () =>
-            Object.fromEntries(
-                activeSchema.columns.map((c) => [c.field, c]),
-            ) as Record<string, GridColumnSchema>,
-        [activeSchema],
-    );
 
     const pageSizeOfPage = initialState?.pageSize ?? DEFAULT_PAGE_SIZE;
 
@@ -371,20 +302,7 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
     // The quick search's own set, which no column popover takes.
     const searchIndex = searchSetIndex(filterSets, searchFields);
 
-    // The column popovers and the floating sidebar each show the one set they own (see filter-set-ownership).
-    const columnFilters = useMemo(
-        () =>
-            activeSchema.columns.flatMap((column) => {
-                const value = columnFilterIn(
-                    filterSets,
-                    column.field,
-                    searchIndex,
-                );
-
-                return value ? [{ id: column.field, value }] : [];
-            }),
-        [activeSchema, filterSets, searchIndex],
-    );
+    // The floating sidebar shows the one set it owns, as each column popover in the table does (see filter-set-ownership).
     const floatingValues = useMemo(
         () =>
             Object.fromEntries(
@@ -397,11 +315,6 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [activeSchema, filterSets],
     );
 
-    const hasRowMenu = rowActions !== undefined;
-    const columnPinning = useMemo(
-        () => initialPinning(activeSchema, isSelectable, hasRowMenu),
-        [activeSchema, isSelectable, hasRowMenu],
-    );
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -490,109 +403,17 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
         [],
     );
 
-    // Date and time cells are shown in the host's timezone.
-    const { timezone } = useUiAdapter();
-    const columns = useMemo<ColumnDef<GridRow>[]>(() => {
-        const schemaColumns = schemaToColumnDefs(activeSchema, {
-            timeZone: timezone,
-        });
-        const columnDefs: ColumnDef<GridRow>[] = hasRowMenu
-            ? [
-                  ...schemaColumns,
-                  {
-                      id: ROW_MENU_COLUMN_ID,
-                      enableSorting: false,
-                      enableHiding: false,
-                      header: () => <span className="sr-only">Actions</span>,
-                      cell: ({ row }) => <RowMenuCell row={row.original} />,
-                  },
-              ]
-            : schemaColumns;
-
-        if (!isSelectable) {
-            return columnDefs;
-        }
-
-        const selectColumn: ColumnDef<GridRow> = {
-            id: SELECT_COLUMN_ID,
-            enableSorting: false,
-            enableHiding: false,
-            header: ({ table }) => (
-                <Checkbox
-                    aria-label="Select page"
-                    checked={
-                        table.getIsSomePageRowsSelected()
-                            ? 'indeterminate'
-                            : table.getIsAllPageRowsSelected()
-                    }
-                    onCheckedChange={(value) =>
-                        table.toggleAllPageRowsSelected(!!value)
-                    }
-                />
-            ),
-            cell: ({ row }) => (
-                <Checkbox
-                    aria-label="Select row"
-                    checked={row.getIsSelected()}
-                    onCheckedChange={(value) => row.toggleSelected(!!value)}
-                />
-            ),
-        };
-
-        return [selectColumn, ...columnDefs];
-    }, [activeSchema, isSelectable, timezone, hasRowMenu]);
-
-    const rowMenu = useMemo(
-        () =>
-            rowActions
-                ? {
-                      items: rowActions as (row: GridRow) => RowMenuItem<GridRow>[],
-                      // A label that is not text, or is blank, gives way to the row's key, so a host's bad value never throws.
-                      label: (row: GridRow) => {
-                          const given: unknown = rowLabel?.(row as Row);
-
-                          return typeof given === 'string' && given.trim() !== ''
-                              ? given
-                              : String(row[keyField] ?? '');
-                      },
-                  }
-                : null,
-        [rowActions, rowLabel, keyField],
-    );
-
-    const table = useReactTable<GridRow>({
-        data: rows,
-        columns,
-        state: {
-            sorting,
-            columnVisibility,
-            columnFilters,
-            columnPinning,
-            rowSelection,
-        },
-        getRowId: (row) => String(row[keyField]),
-        manualSorting: true,
-        manualFiltering: true,
-        manualPagination: true,
-        enableRowSelection: isSelectable,
-        onSortingChange: setSorting,
-        onColumnVisibilityChange: setColumnVisibility,
-        onRowSelectionChange: setRowSelection,
-        getCoreRowModel: getCoreRowModel(),
-    });
-
     const hasFloating = activeSchema.floating_filters.length > 0;
 
-    // Fields also used in a set only the Advanced builder edits: their popover or sidebar row says so.
+    // Floating fields also used in a set only the Advanced builder edits: their sidebar row says so, as a column's popover does.
     const filteredElsewhere = useMemo(
         () =>
             new Set(
-                [
-                    ...activeSchema.columns.map((column) => column.field),
-                    ...activeSchema.floating_filters.map((filter) => filter.field),
-                ].filter((field) =>
-                    isFilteredElsewhere(filterSets, field, searchIndex),
-                ),
+                activeSchema.floating_filters
+                    .map((filter) => filter.field)
+                    .filter((field) =>
+                        isFilteredElsewhere(filterSets, field, searchIndex),
+                    ),
             ),
         [activeSchema, filterSets, searchIndex],
     );
@@ -719,8 +540,9 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                         />
                     )}
                     <GridColumnsMenu
-                        table={table}
+                        schema={activeSchema}
                         columnVisibility={columnVisibility}
+                        onColumnVisibilityChange={setColumnVisibility}
                     />
                 </>
             }
@@ -757,115 +579,26 @@ function ManagedDataGridTable<Row extends GridRow = GridRow>({
                             !isEmbedded && 'rounded-md border',
                         )}
                     >
-                        <Table>
-                            <TableHeader className="sticky top-0 z-10 bg-muted">
-                                {table.getHeaderGroups().map((headerGroup) => (
-                                    <TableRow key={headerGroup.id}>
-                                        {headerGroup.headers.map((header) => {
-                                            const columnSchema =
-                                                columnSchemas[header.column.id];
-                                            const canSort =
-                                                header.column.getCanSort();
-                                            const sorted =
-                                                header.column.getIsSorted();
-
-                                            return (
-                                                <TableHead
-                                                    key={header.id}
-                                                    className={CELL_INSET}
-                                                >
-                                                    <div className="flex items-center gap-1">
-                                                        {canSort ? (
-                                                            <button
-                                                                type="button"
-                                                                className="flex items-center gap-1 font-medium"
-                                                                onClick={() =>
-                                                                    header.column.toggleSorting()
-                                                                }
-                                                            >
-                                                                {flexRender(
-                                                                    header
-                                                                        .column
-                                                                        .columnDef
-                                                                        .header,
-                                                                    header.getContext(),
-                                                                )}
-                                                                {sorted ===
-                                                                'asc' ? (
-                                                                    <ArrowUp className="size-3.5" />
-                                                                ) : sorted ===
-                                                                  'desc' ? (
-                                                                    <ArrowDown className="size-3.5" />
-                                                                ) : (
-                                                                    <ArrowUpDown className="size-3.5 opacity-50" />
-                                                                )}
-                                                            </button>
-                                                        ) : (
-                                                            flexRender(
-                                                                header.column
-                                                                    .columnDef
-                                                                    .header,
-                                                                header.getContext(),
-                                                            )
-                                                        )}
-                                                        {columnSchema &&
-                                                            columnSchema.is_filterable &&
-                                                            isFilterableType(
-                                                                columnSchema.type,
-                                                            ) && (
-                                                                <ColumnFilter
-                                                                    column={
-                                                                        columnSchema
-                                                                    }
-                                                                    filteredElsewhere={filteredElsewhere.has(
-                                                                        header
-                                                                            .column
-                                                                            .id,
-                                                                    )}
-                                                                    value={
-                                                                        header.column.getFilterValue() as
-                                                                            | ColumnFilterSet
-                                                                            | undefined
-                                                                    }
-                                                                    onChange={(
-                                                                        value,
-                                                                    ) =>
-                                                                        setFilterSets(
-                                                                            (
-                                                                                sets,
-                                                                            ) =>
-                                                                                withColumnFilter(
-                                                                                    sets,
-                                                                                    header
-                                                                                        .column
-                                                                                        .id,
-                                                                                    value,
-                                                                                    searchSetIndex(
-                                                                                        sets,
-                                                                                        searchFields,
-                                                                                    ),
-                                                                                ),
-                                                                        )
-                                                                    }
-                                                                />
-                                                            )}
-                                                    </div>
-                                                </TableHead>
-                                            );
-                                        })}
-                                    </TableRow>
-                                ))}
-                            </TableHeader>
-                            <RowMenuContext.Provider value={rowMenu}>
-                                <GridTableBody
-                                    table={table}
-                                    status={bodyStatus}
-                                    onRetry={() => void refetch()}
-                                    onRowClick={onRowClick}
-                                    empty={emptySlot}
-                                />
-                            </RowMenuContext.Provider>
-                        </Table>
+                        <GridTable
+                            schema={activeSchema}
+                            rows={rows as Row[]}
+                            sorting={sorting}
+                            onSortingChange={setSorting}
+                            filterSets={filterSets}
+                            onFilterSetsChange={setFilterSets}
+                            searchFields={searchFields}
+                            columnVisibility={columnVisibility}
+                            status={bodyStatus}
+                            onRetry={() => void refetch()}
+                            onRowClick={onRowClick}
+                            empty={emptySlot}
+                            rowActions={rowActions}
+                            rowLabel={rowLabel}
+                            rowSelection={isSelectable ? rowSelection : undefined}
+                            onRowSelectionChange={
+                                isSelectable ? setRowSelection : undefined
+                            }
+                        />
                     </div>
                 </div>
 

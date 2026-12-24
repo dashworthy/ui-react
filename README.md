@@ -8,7 +8,7 @@ visualizations API.
 | Entry | What it holds |
 | --- | --- |
 | `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
-| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager |
+| `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager; `GridTable`, its table alone |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
 | `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
@@ -477,6 +477,75 @@ for these characters:
 
 `\` prints the next character as written. Any other character, including PHP characters not in
 this list (such as `T`, `e`, `U`), is printed as written.
+
+### The table alone
+
+`GridTable` is the grid's table without its toolbar, pager, views or Advanced sheet, for a page
+that draws its own controls around it: the header, with each column's sort button and filter
+popover, and the body, with its loading, failure, locked and empty states. `ManagedDataGrid`
+draws its table with it. Every piece of state is the page's own: the table shows what it is given
+and asks for each change through a callback.
+
+```tsx
+import { GridTable } from '@dashworthy/ui-react/grid';
+import type { GridTableProps } from '@dashworthy/ui-react/grid';
+
+const [sorting, setSorting] = useState<GridTableProps['sorting']>([]);
+const [filterSets, setFilterSets] = useState<GridTableProps['filterSets']>([]);
+const [columnVisibility, setColumnVisibility] = useState<GridTableProps['columnVisibility']>({});
+
+<div className="min-h-0 flex-1 overflow-auto rounded-md border [&_[data-slot=table-container]]:overflow-visible">
+    <GridTable<PersonRow>
+        schema={schema}
+        rows={rows}
+        sorting={sorting}
+        onSortingChange={setSorting}
+        filterSets={filterSets}
+        onFilterSetsChange={setFilterSets}
+        searchFields={['column_Name', 'column_Email']}
+        columnVisibility={columnVisibility}
+        status={status}
+        onRetry={refetch}
+        onRowClick={openPerson}
+        rowActions={(person) => [{ label: 'Send link', icon: <Mail />, run: sendLink }]}
+        rowLabel={(person) => person.column_Name}
+    />
+</div>;
+```
+
+- **`sorting`** is what the header arrows show. A sort button asks `onSortingChange` for the next
+  sorting, as TanStack's updater; nothing moves until the page hands the new sorting back. The
+  page sends it with its data request, as the table sorts nothing itself.
+- **`filterSets`** is the grid's one list of filter sets, the request's `filter_sets`. Each
+  header's popover shows the one set that column owns and replaces only that set where it stands,
+  through `onFilterSetsChange`, which takes an update of the list as a state setter does. A column
+  also used in a set no popover owns, such as one an Advanced builder made, is marked and says
+  "Also filtered in Advanced." in its popover.
+- **`searchFields`** are the fields of the page's quick search. Its own set (`searchSetIndex`) is
+  never taken by a popover, even when it is on one column alone, and does not mark a column as
+  filtered elsewhere.
+- **`columnVisibility`** hides the columns it turns off, by field. A columns menu beside the table
+  takes the schema in place of a table: `<GridColumnsMenu schema={schema}
+  columnVisibility={columnVisibility} onColumnVisibilityChange={setColumnVisibility} />` lists every
+  column but the row key.
+- **`status`**, **`onRetry`** and **`empty`** are `GridTableBody`'s: skeleton rows while
+  `loading`, the failure with Retry when `failed`, the confirm prompt when `locked`, and when
+  `ready` with no rows, `empty` or "No results.". The table shows `empty` whenever it has no rows;
+  the page decides when to pass it.
+- **`rowActions`** and **`rowLabel`** add the ⋯ column, pinned right after the schema's own right
+  pins, as on `ManagedDataGrid`. `rowActionsLabel` is its header for screen readers, "Actions"
+  when left out.
+- **`rowSelection`** and **`onRowSelectionChange`** make rows selectable: a checkbox column first,
+  pinned left, whose header ticks the page. Without `onRowSelectionChange` rows cannot be selected.
+- The header is sticky and muted. Put the table in a box that scrolls, with
+  `[&_[data-slot=table-container]]:overflow-visible`, so the header sticks to that box. Date and
+  time cells are shown in the adapter's `timezone`.
+
+The TanStack table stays inside `GridTable`: its object stays the same while its state changes,
+so code the React Compiler memoizes would keep what its methods last answered, and a page under the
+compiler could not hold one itself. The compiler leaves `GridTable` unmemoized, as it calls
+`useReactTable`, and `GridTableBody` opts out with `'use no memo'`, so the arrows and the rows
+follow the props.
 
 ## Asking why
 
