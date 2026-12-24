@@ -198,11 +198,17 @@ class ShapingDot extends WidgetType {
 /**
  * Draws a joiner or a selector as a dot where the shared rule marks it, as the code and diff views
  * do: anywhere but in an emoji, or between two letters of a script that joins or forms conjuncts
- * with it. It reads the characters round it on its line, and reads them again as the line changes.
+ * with it. It reads the characters round it on its line, and reads them again as they change.
+ *
+ * An edit reads again only from the space before it to the space after it, not the whole line. The
+ * rule reads one character after a joiner or selector, and back over the marks, skin tones and
+ * selectors before it, which a space ends: a space is none of those, and the rule gives the same
+ * answer whatever comes before one. So no answer past a space can change.
  */
 function shapingCharacters(describe: (code: number) => string): Extension {
     const decorator = new MatchDecorator({
         regexp: new RegExp(SHAPING, 'gu'),
+        boundary: /\s/,
         decoration: (match, view, pos) => {
             const line = view.state.doc.lineAt(pos);
 
