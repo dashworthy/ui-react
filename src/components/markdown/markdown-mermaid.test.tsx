@@ -5,14 +5,18 @@ import userEvent from '@testing-library/user-event';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { framesInJsdom } from '../../test-mermaid-frame';
+import type { FramesInJsdom } from '../../test-mermaid-frame';
 import { inShadow } from '../../test-shadow';
 import { MarkdownEditor } from './markdown-editor';
 import { MarkdownPreview } from './markdown-preview';
 
 /*
- * Mermaid stands in here, so a test can see when it is loaded and what it
- * is asked. The factory runs when mermaid is first imported, so the first
- * test, which draws no diagram, finds it never loaded.
+ * Mermaid stands in here, in the diagram frame, so a test can see when it is
+ * loaded and what it is asked: its script, as the frame gets it, sets the
+ * frame's `mermaid` to the `mermaid` below, which each frame is given. The
+ * factory runs when mermaid's script is first imported, so the first test,
+ * which draws no diagram, finds it never loaded.
  */
 const loads = vi.hoisted(() => ({ count: 0 }));
 const mermaid = vi.hoisted(() => ({
@@ -23,18 +27,24 @@ const mermaid = vi.hoisted(() => ({
     })),
 }));
 
-vi.mock('mermaid', () => {
+vi.mock('mermaid/dist/mermaid.min.js?raw', () => {
     loads.count += 1;
 
-    return { default: mermaid };
+    return { default: 'window.mermaid = window.mermaidStandIn;' };
 });
+
+let frames: FramesInJsdom;
 
 beforeEach(() => {
     mermaid.initialize.mockClear();
     mermaid.render.mockClear();
+    frames = framesInJsdom((win) => Object.assign(win, { mermaidStandIn: mermaid }));
 });
 
-afterEach(() => document.body.replaceChildren());
+afterEach(() => {
+    frames.stop();
+    document.body.replaceChildren();
+});
 
 let n = 0;
 /** A diagram no test has drawn before, so none comes from the preview's cache. */
@@ -66,14 +76,15 @@ describe('mermaid in the markdown preview', () => {
         expect(mermaid.initialize).toHaveBeenCalledWith(
             expect.objectContaining({ securityLevel: 'strict', startOnLoad: false, suppressErrorRendering: true, htmlLabels: false, theme: 'neutral' }),
         );
-        expect(mermaid.render).toHaveBeenCalledWith(expect.stringMatching(/^ui-mermaid-\d+$/), source, expect.any(HTMLElement));
+        expect(mermaid.render).toHaveBeenCalledWith(expect.stringMatching(/^ui-mermaid-\d+$/), source, expect.anything());
 
-        // Mermaid lays the diagram out in a hidden element of the page, which is gone once it has drawn.
-        const scratch = mermaid.render.mock.calls[0][2] as HTMLElement;
+        // Mermaid lays the diagram out in its frame, hidden, which is gone once it has drawn.
+        const [frame] = frames.elements;
 
-        expect(scratch).toHaveAttribute('aria-hidden', 'true');
-        expect(scratch.style.visibility).toBe('hidden');
-        expect(scratch.isConnected).toBe(false);
+        expect((mermaid.render.mock.calls[0][2] as HTMLElement).ownerDocument).toBe(frames.windows[0].document);
+        expect(frame).toHaveAttribute('aria-hidden', 'true');
+        expect(frame.style.opacity).toBe('0');
+        expect(frame.isConnected).toBe(false);
         expect(document.body.children).toHaveLength(1);
         expect(screen.getByText('Before.')).toBeInTheDocument();
         expect(screen.getByText('After.')).toBeInTheDocument();
@@ -129,7 +140,7 @@ describe('mermaid in the markdown preview', () => {
         expect(mermaid.render).toHaveBeenCalledTimes(2);
     });
 
-    it('draws in a shadow root: laid out in the page, shown in the root, dark when its host is', async () => {
+    it('draws in a shadow root: laid out in the frame, shown in the root, dark when its host is', async () => {
         const { host, shadow, mount } = inShadow();
         const source = newDiagram();
 
@@ -137,8 +148,8 @@ describe('mermaid in the markdown preview', () => {
         render(<MarkdownPreview markdown={fenced(source)} />, { container: mount });
 
         await waitFor(() => expect(shadow.querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
-        // Mermaid looks its elements up in the document, so it lays out there, and the SVG is shown in the root.
-        expect((mermaid.render.mock.calls[0][2] as HTMLElement).ownerDocument).toBe(document);
+        // Mermaid lays out in its frame's document, and the SVG is shown in the root.
+        expect((mermaid.render.mock.calls[0][2] as HTMLElement).ownerDocument).toBe(frames.windows[0].document);
         expect(shadow.querySelector('svg style')).not.toBeNull();
         expect(document.querySelector('svg')).toBeNull();
         expect(mermaid.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'dark' }));
@@ -152,7 +163,7 @@ describe('mermaid in the markdown preview', () => {
         await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
 
         await waitFor(() => expect(screen.getByRole('tabpanel').querySelector('[data-mermaid="drawn"] svg')).not.toBeNull());
-        expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'flowchart TD\n    A[Start] --> B[Finish]', expect.any(HTMLElement));
+        expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'flowchart TD\n    A[Start] --> B[Finish]', expect.anything());
         expect(onChange).toHaveBeenLastCalledWith('```mermaid\nflowchart TD\n    A[Start] --> B[Finish]\n```');
     });
 
@@ -187,13 +198,13 @@ describe('mermaid in the markdown preview', () => {
         expect(mermaid.render).not.toHaveBeenCalled();
     });
 
-    it('gives up on a diagram after 10 seconds, shows why, and draws the diagrams after it and in the next view', async () => {
+    it('gives up on a diagram after 10 seconds, shows why, throws its frame away, and draws the diagrams after it and in the next view', async () => {
         const drawByDefault = mermaid.render.getMockImplementation()!;
 
         vi.useFakeTimers({ shouldAdvanceTime: true });
         mermaid.render.mockImplementation(async (id, source, scratch) => {
             if (source.includes('Stuck')) {
-                scratch.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+                scratch.append(scratch.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'svg'));
 
                 // A label image that never loads keeps mermaid waiting for ever.
                 return new Promise(() => {});
@@ -216,6 +227,7 @@ describe('mermaid in the markdown preview', () => {
             expect(stuck).toHaveAttribute('data-mermaid', 'failed');
             expect(stuck).toHaveTextContent('This diagram took more than 10 seconds to draw.');
             expect(document.querySelectorAll('[data-mermaid-scratch]')).toHaveLength(0);
+            expect(frames.elements).toHaveLength(2);
 
             first.unmount();
 
@@ -237,7 +249,7 @@ describe('the markdown entry’s sources', () => {
             .map((name) => `${folder}/${name}`),
     )];
 
-    it('import mermaid and DOMPurify only with import(), so they are chunks of their own that load when a diagram is drawn', () => {
+    it('import mermaid’s script and DOMPurify only with import(), so they are chunks of their own that load when a diagram is drawn', () => {
         const found: string[] = [];
 
         for (const path of sources) {
@@ -257,6 +269,6 @@ describe('the markdown entry’s sources', () => {
 
         expect(sources).toContain('lib/markdown/mermaid.ts');
         expect(found).toEqual([]);
-        expect(readFileSync(resolve(__dirname, '../../lib/markdown/mermaid.ts'), 'utf8')).toMatch(/import\('mermaid'\)[\s\S]*import\('dompurify'\)/);
+        expect(readFileSync(resolve(__dirname, '../../lib/markdown/mermaid.ts'), 'utf8')).toMatch(/import\('mermaid\/dist\/mermaid\.min\.js\?raw'\)[\s\S]*import\('dompurify'\)/);
     });
 });

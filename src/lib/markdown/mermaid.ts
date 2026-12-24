@@ -1,11 +1,15 @@
 import type { DOMPurify, WindowLike } from 'dompurify';
-import type { Mermaid, MermaidConfig } from 'mermaid';
+import type { MermaidConfig } from 'mermaid';
+
+import { DiagramError, DiagramFrame, FrameDidNotStart, TookTooLong } from './mermaid-frame';
 
 /*
- * Mermaid, for the markdown preview's ```mermaid blocks. It is imported
- * only when a block is drawn, so an app that never shows one never loads
- * it, and DOMPurify, which cleans what it draws, with it. Internal: the
- * ./markdown entry exports the preview, not these.
+ * Mermaid, for the markdown preview's ```mermaid blocks. It runs in a frame
+ * of its own that can load nothing (mermaid-frame.ts), never in the page,
+ * and what it draws is cleaned with DOMPurify before the page shows it.
+ * Both are loaded only when a block is drawn, so an app that never shows one
+ * never loads them. Internal: the ./markdown entry exports the preview, not
+ * these.
  */
 
 /**
@@ -49,28 +53,29 @@ export const MERMAID_CONFIG = {
 
 /**
  * A drawn diagram's SVG, or why it could not be drawn. `retry` marks an
- * error worth trying again next time (mermaid did not load, or took too
- * long), which is not kept with the drawn diagrams.
+ * error worth trying again next time (mermaid did not load or start, or the
+ * diagram took too long), which is not kept with the drawn diagrams.
  */
 export type MermaidResult = { svg: string } | { error: string; retry?: true };
 
 /** At most this many characters of an error are shown. */
 const ERROR_LENGTH = 1000;
 
-/** The longest mermaid may take to draw one diagram, in milliseconds, before the preview stops waiting. */
+/** The longest mermaid may take to draw one diagram, in milliseconds, before the preview stops waiting and throws its frame away. */
 export const RENDER_TIME_LIMIT = 10_000;
 
 /** Thrown when mermaid or DOMPurify cannot be imported, such as a chunk the network dropped. */
 class ImportFailed extends Error {}
 
-type Libraries = { mermaid: Mermaid; purify: DOMPurify };
+/** Mermaid's single-file build and the frame's runtime, as text for the frame, and DOMPurify for the page. */
+type Libraries = { mermaidScript: string; runtimeScript: string; purify: DOMPurify };
 
 let loading: Promise<Libraries> | null = null;
 
-/** Mermaid and DOMPurify, imported once. An import that fails is tried again next time. */
+/** Mermaid, the runtime and DOMPurify, imported once. An import that fails is tried again next time. */
 function load(): Promise<Libraries> {
-    loading ??= Promise.all([import('mermaid'), import('dompurify')])
-        .then(([mermaid, purify]) => ({ mermaid: mermaid.default, purify: purify.default }))
+    loading ??= Promise.all([import('mermaid/dist/mermaid.min.js?raw'), import('./mermaid-frame-runtime.js?raw'), import('dompurify')])
+        .then(([mermaid, runtime, purify]) => ({ mermaidScript: mermaid.default, runtimeScript: runtime.default, purify: purify.default }))
         .catch((error: unknown) => {
             loading = null;
             throw new ImportFailed(errorText(error));
@@ -100,10 +105,19 @@ const FORBID_TAGS = [
 const CSS_ATTRIBUTES = new Set(['style', 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker-start', 'marker-mid', 'marker-end', 'cursor']);
 
 /**
+ * Each CSS function that can load from elsewhere, in any case. Those that
+ * take a list of images (`image-set()`, `-webkit-image-set()`, `image()`,
+ * `cross-fade()`) always count, as any image in the list can load; `url()`,
+ * `src()` and `element()`, which point at one thing, count unless that is a
+ * `#fragment` of the diagram (`url(#d-arrow)`, `element(#d-other)`).
+ */
+const LOADS = /(?<![\w-])(?:(?:-webkit-image-set|image-set|cross-fade|image)\s*\(|(?:element|src|url)\s*\((?![\s'"]*#))/gi;
+
+/**
  * CSS with each way to load from elsewhere taken out: an `@import` goes,
- * and a `url()` that is not a `#fragment` of the diagram, or an
- * `image-set()`, becomes a function CSS does not know, so that declaration
- * is dropped. Null for CSS with an escape in it, which could spell `url(`
+ * and each function in LOADS that points anywhere but at a `#fragment` of
+ * the diagram becomes a function CSS does not know, so its declaration is
+ * dropped. Null for CSS with an escape in it, which could spell `url(`
  * where no pattern sees it.
  */
 function cleanCss(css: string): string | null {
@@ -111,10 +125,7 @@ function cleanCss(css: string): string | null {
         return null;
     }
 
-    return css
-        .replace(/@import[^;]*;?/gi, '')
-        .replace(/url\((?!\s*['"]?#)/gi, 'blocked(')
-        .replace(/image-set\(/gi, 'blocked(');
+    return css.replace(/@import[^;]*;?/gi, '').replace(LOADS, 'blocked(');
 }
 
 const purifiers = new WeakMap<Window, DOMPurify>();
@@ -184,88 +195,60 @@ export function errorText(error: unknown): string {
 
 let queue: Promise<unknown> = Promise.resolve();
 let drawn = 0;
+/** The diagrams asked for and not yet answered. */
+let waiting = 0;
+/** The frame diagrams are laid out in, while there are diagrams to draw. */
+let frame: DiagramFrame | null = null;
 
-/**
- * A hidden element at the end of the document's body, `width` pixels wide,
- * for mermaid to lay a diagram out in. Mermaid finds its own elements by id
- * in the document, so it cannot lay a diagram out inside a shadow root; the
- * SVG it gives back is shown there instead.
- */
-function scratchIn(doc: Document, width: number): HTMLElement {
-    const scratch = doc.createElement('div');
-
-    scratch.setAttribute('aria-hidden', 'true');
-    scratch.dataset.mermaidScratch = '';
-    Object.assign(scratch.style, { position: 'absolute', top: '0', left: '-10000px', width: `${width}px`, visibility: 'hidden' });
-    doc.body.append(scratch);
-
-    return scratch;
-}
-
-/**
- * The elements mermaid adds to the body itself, outside the element it lays
- * out in: the mindmap and architecture layouts' #cy, which they remove only
- * when they draw, a tooltip, and the element a render with no container
- * makes.
- */
-const MERMAID_LEFTOVERS = '#cy, .mermaidTooltip, [id^="dui-mermaid-"]';
-
-class TookTooLong extends Error {}
-
-/** `promise`, or a TookTooLong after `limit` milliseconds. */
-function within<T>(promise: Promise<T>, limit: number): Promise<T> {
-    return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new TookTooLong()), limit);
-
-        promise.then(
-            (value) => {
-                clearTimeout(timer);
-                resolve(value);
-            },
-            (error: unknown) => {
-                clearTimeout(timer);
-                reject(error);
-            },
-        );
-    });
+function throwFrameAway(): void {
+    frame?.dispose();
+    frame = null;
 }
 
 /**
  * Draws one diagram, in mermaid's neutral theme or, on a dark page, its
  * dark one, and gives its SVG, cleaned, or why it could not be drawn.
- * Mermaid lays it out in a hidden element of `doc`'s body, which is removed
- * after, with anything mermaid put in the body itself, whether it drew,
- * failed or took too long. Diagrams are drawn one at a time, as mermaid's
- * settings are global; one that takes more than RENDER_TIME_LIMIT is given
- * up on, so the next is drawn.
+ * Mermaid lays it out `width` pixels wide in the diagram frame, which is
+ * added to `doc`'s body for the first diagram and removed once none is
+ * left to draw. Diagrams are drawn one at a time, as mermaid's settings are
+ * global. One that takes more than RENDER_TIME_LIMIT is given up on, and
+ * its frame thrown away, with mermaid's own queue of renders in it, so the
+ * next diagram is drawn in a new frame.
  */
 export function renderMermaid(source: string, dark: boolean, doc: Document, width: number): Promise<MermaidResult> {
+    waiting += 1;
+
     const task = queue.then(async (): Promise<MermaidResult> => {
-        const before = new Set(doc.body.children);
-        const scratch = scratchIn(doc, width > 0 ? width : 800);
-
         try {
-            const { mermaid, purify } = await load();
+            const { mermaidScript, runtimeScript, purify } = await load();
 
-            mermaid.initialize({ ...MERMAID_CONFIG, theme: dark ? 'dark' : 'neutral' });
+            if (frame?.doc !== doc) {
+                throwFrameAway();
+                frame = new DiagramFrame(doc, mermaidScript, runtimeScript);
+            }
+
             drawn += 1;
 
-            const { svg } = await within(mermaid.render(`ui-mermaid-${drawn}`, source, scratch), RENDER_TIME_LIMIT);
+            const svg = await frame.draw({ id: `ui-mermaid-${drawn}`, source, width, config: { ...MERMAID_CONFIG, theme: dark ? 'dark' : 'neutral' } }, RENDER_TIME_LIMIT);
 
             return { svg: clean(purify, svg, doc) };
         } catch (error) {
+            if (error instanceof DiagramError) {
+                return { error: errorText(error) };
+            }
+
+            throwFrameAway();
+
             if (error instanceof TookTooLong) {
                 return { error: `This diagram took more than ${RENDER_TIME_LIMIT / 1000} seconds to draw.`, retry: true };
             }
 
-            return error instanceof ImportFailed ? { error: error.message, retry: true } : { error: errorText(error) };
+            return { error: error instanceof ImportFailed || error instanceof FrameDidNotStart ? error.message : errorText(error), retry: true };
         } finally {
-            scratch.remove();
+            waiting -= 1;
 
-            for (const element of [...doc.body.children]) {
-                if (!before.has(element) && element.matches(MERMAID_LEFTOVERS)) {
-                    element.remove();
-                }
+            if (waiting === 0) {
+                throwFrameAway();
             }
         }
     });

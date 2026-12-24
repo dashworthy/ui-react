@@ -1,29 +1,24 @@
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { framesInJsdom } from '../../test-mermaid-frame';
+import type { FramesInJsdom } from '../../test-mermaid-frame';
 import { inShadow } from '../../test-shadow';
 import { MarkdownEditor } from './markdown-editor';
 import { MarkdownPreview } from './markdown-preview';
 
 /*
- * The preview with mermaid itself, not a stand-in. jsdom lays nothing out,
- * so SVG text has no size: each text measures 40 by 16 here, which is
- * enough for mermaid to lay a flowchart out.
+ * The preview with mermaid itself, not a stand-in, laid out in its frame.
+ * jsdom lays nothing out, so in the frame each SVG text measures 40 by 16,
+ * which is enough for mermaid to lay a flowchart out.
  */
-const svgProto = SVGElement.prototype as unknown as Record<string, unknown>;
-const kept = { getBBox: svgProto.getBBox, getComputedTextLength: svgProto.getComputedTextLength };
+let frames: FramesInJsdom;
 
 beforeAll(() => {
-    svgProto.getBBox = () => ({ x: 0, y: 0, width: 40, height: 16 });
-    svgProto.getComputedTextLength = () => 40;
-    // jsdom loads no image, and mermaid waits for each label image to load: each says it has, so a test of one ends.
-    Object.defineProperty(HTMLImageElement.prototype, 'complete', { configurable: true, get: () => true });
+    frames = framesInJsdom();
 });
 
-afterAll(() => {
-    Object.assign(svgProto, kept);
-    delete (HTMLImageElement.prototype as { complete?: boolean }).complete;
-});
+afterAll(() => frames.stop());
 
 afterEach(() => {
     document.body.replaceChildren();
@@ -56,7 +51,7 @@ describe('mermaid in the preview, for real', () => {
         expect(failed).toHaveTextContent('Parse error on line');
         expect(failed.querySelector('pre code')!.textContent).toBe(source);
         expect(container).toHaveTextContent('Still drawn.');
-        // No error diagram, temporary element or iframe of mermaid's, in the page or the preview.
+        // No error diagram, temporary element or iframe of mermaid's, in the page or the preview: its frame is gone too.
         expect(document.body.children).toHaveLength(1);
         expect(container.querySelectorAll('svg:not(.lucide), iframe, [id^="dui-mermaid"]')).toHaveLength(0);
         expect(document.body.textContent).not.toMatch(/Syntax error in text/);
@@ -124,8 +119,10 @@ describe('mermaid in the preview, for real', () => {
         expect(window.location.href).toBe(page);
     });
 
-    it('fetches no label image: none is made while mermaid lays the diagram out, nor after', async () => {
+    it('fetches no label image: none is made while mermaid lays the diagram out, in the frame or the page, nor after', async () => {
         const made: string[] = [];
+
+        frames.loads.length = 0;
         const observer = new MutationObserver((records) => {
             for (const added of records.flatMap((record) => [...record.addedNodes])) {
                 if (added instanceof Element) {
@@ -145,6 +142,8 @@ describe('mermaid in the preview, for real', () => {
         }
 
         expect(made).toEqual([]);
+        // Labels are SVG text in the frame too, so mermaid makes no image there either.
+        expect(frames.loads).toEqual([]);
     });
 
     it('keeps its labels SVG text, and loads no CSS from elsewhere, whatever its init directive asks', async () => {

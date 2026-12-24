@@ -1,48 +1,75 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { inShadow } from '../../test-shadow';
+import { framesInJsdom } from '../../test-mermaid-frame';
+import type { FramesInJsdom } from '../../test-mermaid-frame';
 import { cachedMermaid, cleanSvg, errorText, isDark, keepMermaid, mermaidKey, RENDER_TIME_LIMIT, renderMermaid, watchClasses } from './mermaid';
+import { FRAME_SANDBOX, FRAME_START_LIMIT, FrameDidNotStart, frameDocument, framePolicy } from './mermaid-frame';
 
 /*
- * Mermaid stands in here. Its first import fails, as a chunk the network
- * dropped would; after that, `stand.render` draws, and a test can change it.
+ * Mermaid stands in here, in the diagram frame: its script, as the frame
+ * gets it, sets the frame's `mermaid` to `standIn`, which each frame is
+ * given. Its first import fails, as a chunk the network dropped would;
+ * after that, `stand.render` draws, and a test can change it, or the script.
  */
 const stand = vi.hoisted(() => ({
     failNext: true,
+    script: 'window.mermaid = window.mermaidStandIn;',
     themes: [] as string[],
     theme: '',
     render: async (id: string, _source: string, _scratch: Element): Promise<{ svg: string }> => ({ svg: `<svg id="${id}"></svg>` }),
 }));
 const drawByDefault = stand.render;
+const STAND_IN = stand.script;
 
-vi.mock('mermaid', () => {
+vi.mock('mermaid/dist/mermaid.min.js?raw', () => {
     if (stand.failNext) {
         stand.failNext = false;
         throw new Error('Failed to fetch the mermaid chunk');
     }
 
     return {
-        default: {
-            initialize: (config: { theme: string }) => {
-                stand.theme = config.theme;
-            },
-            render: (id: string, source: string, scratch: Element) => {
-                stand.themes.push(stand.theme);
-
-                return stand.render(id, source, scratch);
-            },
+        get default() {
+            return stand.script;
         },
     };
 });
 
+const standIn = {
+    initialize: (config: { theme: string }) => {
+        stand.theme = config.theme;
+    },
+    render: (id: string, source: string, scratch: Element) => {
+        stand.themes.push(stand.theme);
+
+        return stand.render(id, source, scratch);
+    },
+};
+
+let frames: FramesInJsdom;
+const giveStandIn = (win: Window) => Object.assign(win, { mermaidStandIn: standIn });
+
+beforeEach(() => {
+    frames = framesInJsdom(giveStandIn);
+});
+
 afterEach(() => {
+    frames.stop();
     stand.render = drawByDefault;
+    stand.script = STAND_IN;
     stand.themes = [];
     vi.useRealTimers();
     document.body.replaceChildren();
 });
 
 const SOURCE = 'flowchart TD\n    A --> B';
+const frameIn = () => document.querySelector<HTMLIFrameElement>('iframe[data-mermaid-scratch]');
+/** renderMermaid from a new copy of the module, which imports mermaid's script again, as `stand.script` has it now. */
+async function freshRender() {
+    vi.resetModules();
+
+    return (await import('./mermaid')).renderMermaid;
+}
 
 describe('renderMermaid', () => {
     it('says so when mermaid cannot be loaded, to be tried again, and tries the import again next time', async () => {
@@ -58,58 +85,93 @@ describe('renderMermaid', () => {
         expect(await renderMermaid(SOURCE, false, document, 0)).toEqual({ error: 'Parse error on line 2' });
     });
 
-    it('stops waiting for a diagram after 10 seconds, removes its layout element, and draws the next', async () => {
+    it('lays a diagram out in the frame, as wide as asked, and removes the frame once no diagram is left to draw', async () => {
+        let scratch: HTMLElement | null = null;
+
+        stand.render = async (id, _source, element) => {
+            scratch = element as HTMLElement;
+
+            return { svg: `<svg id="${id}"></svg>` };
+        };
+
+        await renderMermaid(SOURCE, false, document, 640);
+
+        const [frame] = frames.elements;
+
+        expect(frame.getAttribute('sandbox')).toBe(FRAME_SANDBOX);
+        expect(scratch!.ownerDocument).toBe(frames.windows[0].document);
+        expect(scratch!.style.width).toBe('640px');
+        expect(frame.isConnected).toBe(false);
+        expect(document.body.children).toHaveLength(0);
+    });
+
+    it('stops waiting for a diagram after 10 seconds, throws its frame away, and draws the next in a new one', async () => {
         await renderMermaid(SOURCE, false, document, 0);
         vi.useFakeTimers();
 
-        let scratch: Element | null = null;
+        let started = 0;
 
-        stand.render = (_id, _source, element) => {
-            scratch = element;
-            element.append(document.createElement('svg'));
+        stand.render = (id, source) => {
+            if (!source.includes('Stuck')) {
+                return drawByDefault(id, source, document.body);
+            }
 
-            // A label image that never loads keeps mermaid waiting for ever.
+            started = Date.now();
+
+            // A diagram that never finishes, such as one waiting for an image that never loads.
             return new Promise(() => {});
         };
 
         const stuck = renderMermaid('flowchart TD\n    S[Stuck]', false, document, 0);
-
-        await vi.advanceTimersByTimeAsync(0);
-        stand.render = drawByDefault;
-
         const next = renderMermaid(SOURCE, false, document, 0);
 
-        await vi.advanceTimersByTimeAsync(RENDER_TIME_LIMIT - 1);
-        expect(scratch!.isConnected).toBe(true);
+        // Waiting moves the faked clock on: the limit is counted from when mermaid started on the diagram.
+        await vi.waitFor(() => expect(started).toBeGreaterThan(0));
+
+        const first = frameIn()!;
+
+        await vi.advanceTimersByTimeAsync(started + RENDER_TIME_LIMIT - 1 - Date.now());
+        expect(first.isConnected).toBe(true);
 
         await vi.advanceTimersByTimeAsync(1);
 
         expect(RENDER_TIME_LIMIT).toBe(10_000);
         expect(await stuck).toEqual({ error: 'This diagram took more than 10 seconds to draw.', retry: true });
-        expect(scratch!.isConnected).toBe(false);
+        expect(first.isConnected).toBe(false);
         expect(await next).toEqual({ svg: expect.stringMatching(/^<svg id="ui-mermaid-\d+">/) });
+        expect(frames.windows).toHaveLength(3);
         expect(document.body.children).toHaveLength(0);
     });
 
-    it('removes what mermaid put in the body itself when a diagram fails, and nothing else there', async () => {
+    it('removes what mermaid leaves in the frame’s body after each diagram, and touches nothing in the page', async () => {
         const app = document.createElement('div');
         // An app's own graph, by the id mermaid's layouts use too.
         const graph = document.createElement('div');
+        const left: number[] = [];
 
         app.id = 'app';
         graph.id = 'cy';
         document.body.append(app, graph);
-        stand.render = () => {
-            const cy = document.createElement('div');
+        stand.render = (_id, _source, scratch) => {
+            const body = scratch.ownerDocument.body;
+
+            left.push(body.querySelectorAll('#cy').length);
 
             // The mindmap and architecture layouts put a #cy element in the body, and remove it only when they draw.
+            const cy = scratch.ownerDocument.createElement('div');
+
             cy.id = 'cy';
-            document.body.append(cy);
+            body.append(cy);
 
             return Promise.reject(new Error('Could not create canvas of type 2d'));
         };
 
-        expect(await renderMermaid('mindmap\n  root', false, document, 0)).toEqual({ error: 'Could not create canvas of type 2d' });
+        const first = renderMermaid('mindmap\n  root', false, document, 0);
+        const second = renderMermaid('mindmap\n  other', false, document, 0);
+
+        expect(await first).toEqual({ error: 'Could not create canvas of type 2d' });
+        expect(await second).toEqual({ error: 'Could not create canvas of type 2d' });
+        expect(left).toEqual([0, 0]);
         expect([...document.body.children]).toEqual([app, graph]);
     });
 
@@ -132,11 +194,14 @@ describe('renderMermaid', () => {
         const dark = renderMermaid(SOURCE, true, document, 0);
         const light = renderMermaid(SOURCE, false, document, 0);
 
+        await vi.waitFor(() => expect(events).toEqual(['start dark']));
         await new Promise((resolve) => setTimeout(resolve, 20));
         finishFirst();
         await Promise.all([dark, light]);
 
         expect(events).toEqual(['start dark', 'end dark', 'start neutral', 'end neutral']);
+        // One frame drew both.
+        expect(frames.windows).toHaveLength(1);
     });
 
     it('gives each diagram an id of its own, so one’s scoped style and markers never apply to another', async () => {
@@ -154,6 +219,140 @@ describe('renderMermaid', () => {
 
         expect(result).toEqual({ svg: expect.not.stringContaining('127.0.0.2') });
         expect((result as { svg: string }).svg).toContain('<text>Node</text>');
+    });
+
+    it('takes an answer only from its frame, in the shape the frame sends, and for the diagram it sent', async () => {
+        let drawingId = '';
+        let finish: () => void = () => {};
+
+        stand.render = (id) => {
+            drawingId = id;
+
+            return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}" data-from="frame"></svg>` })));
+        };
+
+        const drawing = renderMermaid(SOURCE, false, document, 0);
+
+        await vi.waitFor(() => expect(drawingId).not.toBe(''));
+
+        const frameWindow = frames.windows[0];
+        const other = document.createElement('iframe');
+
+        document.body.append(other);
+
+        const forge = (data: unknown, source: unknown, origin = 'null') => window.dispatchEvent(new MessageEvent('message', { data, source: source as Window, origin }));
+        const answer = (from: string) => ({ kind: 'dui-mermaid-result', id: drawingId, svg: `<svg data-from="${from}"></svg>` });
+
+        forge(answer('another frame'), other.contentWindow);
+        forge(answer('the page'), window);
+        forge(answer('no source'), null);
+        forge(answer('an origin'), frameWindow, window.location.origin);
+        forge({ ...answer('another diagram'), id: 'ui-mermaid-0' }, frameWindow);
+        forge({ ...answer('an answer and an error'), error: 'Parse error' }, frameWindow);
+        forge({ kind: 'dui-mermaid-result', id: drawingId, svg: 42 }, frameWindow);
+        forge({ ...answer('a job'), kind: 'dui-mermaid-job' }, frameWindow);
+        forge('<svg data-from="text"></svg>', frameWindow);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        other.remove();
+        finish();
+
+        expect(await drawing).toEqual({ svg: expect.stringContaining('data-from="frame"') });
+    });
+});
+
+describe('the diagram frame', () => {
+    it('lays out only a job from the page that made it, and ignores one from anywhere else', async () => {
+        const sources: string[] = [];
+        let finish: () => void = () => {};
+
+        stand.render = (id, source) => {
+            sources.push(source);
+
+            return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}"></svg>` })));
+        };
+
+        const drawing = renderMermaid(SOURCE, false, document, 0);
+
+        await vi.waitFor(() => expect(sources).toHaveLength(1));
+
+        const frameWindow = frames.windows[0];
+        const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };
+
+        for (const source of [window, frameWindow, null]) {
+            frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: job, source: source as Window | null, origin: window.location.origin }));
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        finish();
+        await drawing;
+
+        expect(sources).toEqual([SOURCE]);
+    });
+});
+
+describe('the diagram frame’s document', () => {
+    it('puts its policy first, and runs mermaid and the runtime alone, by a nonce', () => {
+        const doc = new DOMParser().parseFromString(frameDocument('window.mermaid = {};', 'void 0;', 'abc123', 'https://app.example'), 'text/html');
+        const [policy] = doc.head.children;
+
+        expect(policy.getAttribute('http-equiv')).toBe('Content-Security-Policy');
+        expect(policy.getAttribute('content')).toBe(framePolicy('abc123'));
+        expect(framePolicy('abc123')).toContain("script-src 'nonce-abc123';");
+        expect([...doc.querySelectorAll('script')].map((script) => [script.getAttribute('nonce'), script.textContent, script.dataset.origin ?? null])).toEqual([
+            ['abc123', 'window.mermaid = {};', null],
+            ['abc123', 'void 0;', 'https://app.example'],
+        ]);
+    });
+
+    it('answers any origin when the page’s own is opaque, as a page in a sandbox or a file has', () => {
+        const doc = new DOMParser().parseFromString(frameDocument('', '', 'n', 'null'), 'text/html');
+
+        expect(doc.querySelectorAll('script')[1].getAttribute('data-origin')).toBe('*');
+    });
+
+    it('refuses a script that would end early in the srcdoc: one holding a script tag, or a NUL the parser would change', () => {
+        for (const script of ['x = "</script><img src=//127.0.0.2/x>";', 'x = "<SCRIPT>";', 'x = "\0";']) {
+            expect(() => frameDocument(script, '', 'n', 'https://app.example')).toThrow(FrameDidNotStart);
+            expect(() => frameDocument('', script, 'n', 'https://app.example')).toThrow(FrameDidNotStart);
+        }
+    });
+});
+
+describe('a diagram frame that does not start', () => {
+    it('says so, to be tried again, when mermaid’s script cannot be put in the frame', async () => {
+        stand.script = 'window.mermaid = window.mermaidStandIn; // </script>';
+
+        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({ error: expect.stringContaining('cannot be put in the diagram frame'), retry: true });
+        expect(document.body.children).toHaveLength(0);
+    });
+
+    it('says so, to be tried again, when mermaid did not start in the frame', async () => {
+        stand.script = 'void 0;';
+
+        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({ error: 'Mermaid did not start in the diagram frame.', retry: true });
+        expect(document.body.children).toHaveLength(0);
+    });
+
+    it('gives up on a frame whose scripts never run, as on a page whose own policy blocks them, after 20 seconds', async () => {
+        frames.stop();
+        frames = framesInJsdom(giveStandIn, { runScripts: false });
+        vi.useFakeTimers();
+
+        const drawing = renderMermaid(SOURCE, false, document, 0);
+
+        // The frame is added within a few promise steps; waiting so, the faked clock stays where the frame's start began.
+        for (let step = 0; step < 50 && !frameIn(); step++) {
+            await Promise.resolve();
+        }
+
+        expect(frameIn()).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(FRAME_START_LIMIT - 1);
+        expect(frameIn()).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(FRAME_START_LIMIT).toBe(20_000);
+        expect(await drawing).toEqual({ error: 'The diagram frame did not start.', retry: true });
+        expect(document.body.children).toHaveLength(0);
     });
 });
 
@@ -235,6 +434,35 @@ describe('cleanSvg', () => {
         expect(svg.querySelector('rect.z')).toHaveAttribute('fill', 'url(#d-gradient)');
         expect(svg.querySelector('rect.z')).toHaveAttribute('style', 'stroke: #999');
         expect(svg.querySelector('rect.z')).toHaveAttribute('marker-end', 'url(#d-arrow)');
+    });
+
+    it('turns off every CSS function that can load, src() and image() among them, unless it points into the diagram', async () => {
+        const svg = await clean(
+            [
+                '<svg id="d"><style>',
+                '#d .s { mask-image: src("http://127.0.0.2/s.png"); }',
+                '#d .w { mask-image: -webkit-image-set("http://127.0.0.2/w.png" 1x); }',
+                '#d .i { mask-image: image("http://127.0.0.2/i.png"); }',
+                '#d .c { mask-image: cross-fade(50% url(http://127.0.0.2/c.png), src("//127.0.0.2/d.png")); }',
+                '#d .e { mask-image: element(other); }',
+                '#d .u { cursor: URL( http://127.0.0.2/u.cur ), auto; mask-image: Image-Set("http://127.0.0.2/v.png" 1x); }',
+                '#d .k { fill: url(#d-gradient); mask-image: src( "#d-mask" ); background: element(#d-other); }',
+                '#d .l { mask-image: image-set("#d-mask" 1x, "http://127.0.0.2/l.png" 2x); }',
+                '</style>',
+                '<rect class="x" style="mask-image: src(http://127.0.0.2/a.png)" />',
+                '<rect class="y" mask="image(http://127.0.0.2/m.png)" />',
+                '<rect class="z" mask="src(#d-mask)" />',
+                '</svg>',
+            ].join(''),
+        );
+        const css = svg.querySelector('style')!.textContent!;
+        const loaders = /(?<![\w-])(-webkit-image-set|image-set|cross-fade|element|image|src|url)\s*\(\s*['"]?\s*(.)/gi;
+
+        // What is left of each such function, and the first character it points at: a # only.
+        expect([...css.matchAll(loaders)].map((match) => `${match[1]} ${match[2]}`)).toEqual(['url #', 'src #', 'element #']);
+        expect(svg.querySelector('rect.x')).not.toHaveAttribute('style');
+        expect(svg.querySelector('rect.y')).not.toHaveAttribute('mask');
+        expect(svg.querySelector('rect.z')).toHaveAttribute('mask', 'src(#d-mask)');
     });
 
     it('drops CSS with an escape in it, which could spell url( where no pattern can see it', async () => {
