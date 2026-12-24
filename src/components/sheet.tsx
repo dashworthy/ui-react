@@ -2,10 +2,16 @@ import * as SheetPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 import * as React from "react"
 
+import { DialogModalContext, useClosingPressGuard } from "../lib/closing-presses"
 import { cn } from "../lib/utils"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />
+  return (
+    // Its content reads whether it is modal: a modal sheet's page takes presses again only as it slides out.
+    <DialogModalContext.Provider value={props.modal ?? true}>
+      <SheetPrimitive.Root data-slot="sheet" {...props} />
+    </DialogModalContext.Provider>
+  )
 }
 
 function SheetTrigger({
@@ -46,15 +52,22 @@ function SheetContent({
   className,
   children,
   side = "right",
+  ref,
+  onPointerDownOutside,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
 }) {
+  // A press that began as a modal sheet slid out, such as on what opens it again, does not close it.
+  const guard = useClosingPressGuard(React.useContext(DialogModalContext), ref, onPointerDownOutside)
+
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"
+        ref={guard.ref}
+        onPointerDownOutside={guard.onPointerDownOutside}
         className={cn(
           "bg-background data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 shadow-lg transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
           side === "right" &&

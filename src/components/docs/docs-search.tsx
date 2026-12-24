@@ -4,6 +4,7 @@ import { FileText, Hash, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from 'react';
 
+import { useClosingPressGuard } from '../../lib/closing-presses';
 import { moveFocus, useHideOthers } from '../../lib/docs/shadow-focus';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
@@ -137,6 +138,8 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
     const [box, setBox] = useState<HTMLDivElement | null>(null);
     // The server cannot know the reader's keys: it renders ⌘K, and the reader's own follow on hydration.
     const apple = useSyncExternalStore(unchanging, onApple, () => true);
+    // The search is modal: a press on its button as it fades out opens it again, and does not close it.
+    const guard = useClosingPressGuard<HTMLDivElement>(true, setBox, undefined);
 
     useEffect(() => {
         opened.current = open;
@@ -200,7 +203,8 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
             <DialogPrimitive.Portal container={container ?? undefined}>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
                 <DialogPrimitive.Content
-                    ref={setBox}
+                    ref={guard.ref}
+                    onPointerDownOutside={guard.onPointerDownOutside}
                     // The search box, in every DOM: Radix's own choice compares against document.activeElement.
                     onOpenAutoFocus={(event) => {
                         event.preventDefault();
