@@ -264,7 +264,12 @@ describe('RunTimeline on deep runs', () => {
             let best = Number.POSITIVE_INFINITY;
 
             for (let second = 1; second <= 5; second += 1) {
-                best = Math.min(best, cpuMs(() => act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />))));
+                best = Math.min(
+                    best,
+                    cpuMs(() => {
+                        act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />));
+                    }),
+                );
             }
 
             unmount();

@@ -7,6 +7,12 @@
  * One core can still run work more slowly than another, as an efficiency
  * core does, so a bound leaves room for that and a ratio takes the least
  * of a few rounds.
+ *
+ * It counts this thread only, so work must run here, to its end, before it
+ * returns. Work after an await, in a worker or in a child process is not
+ * counted, nor is garbage collection on V8's helper threads. So `cpuMs`
+ * refuses work that gives back a promise or another thenable, by type and
+ * when it runs: write `act(...)`, which gives back a thenable, in braces.
  * Test-only: no entry imports it.
  */
 
@@ -17,13 +23,20 @@ function threadMs(): number {
     return (user + system) / 1_000;
 }
 
+/** What work gives back, or never for a promise or another thenable, whose work goes on after it returns. */
+export type NotThenable<R> = R extends { then: (...args: never[]) => unknown } ? never : R;
+
 /** The CPU time, in milliseconds, that this thread takes to do `work`. */
-export function cpuMs(work: () => void): number {
+export function cpuMs<R>(work: () => NotThenable<R>): number {
     const started = threadMs();
+    const result: unknown = work();
+    const took = threadMs() - started;
 
-    work();
+    if (typeof (result as { then?: unknown } | null | undefined)?.then === 'function') {
+        throw new TypeError('cpuMs times work that runs to its end before it returns, and this work gave back a promise or another thenable.');
+    }
 
-    return threadMs() - started;
+    return took;
 }
 
 /**
@@ -31,11 +44,11 @@ export function cpuMs(work: () => void): number {
  * `rounds` rounds. The pieces take turns in each round, so a slow core, or
  * a cache that other work fills, slows each of them alike.
  */
-export function leastCpuMs(rounds: number, ...works: Array<() => void>): number[] {
+export function leastCpuMs<R extends unknown[]>(rounds: number, ...works: { [K in keyof R]: () => NotThenable<R[K]> }): number[] {
     const least = works.map(() => Number.POSITIVE_INFINITY);
 
     for (let round = 0; round < rounds; round += 1) {
-        works.forEach((work, i) => {
+        works.forEach((work: () => unknown, i) => {
             least[i] = Math.min(least[i], cpuMs(work));
         });
     }

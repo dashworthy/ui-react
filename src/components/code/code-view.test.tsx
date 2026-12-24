@@ -1159,7 +1159,9 @@ describe('CodeView: explicit keys over several lines, wide characters, the cost 
             expect(document.querySelectorAll('[data-overflow]')).toHaveLength(2000);
 
             width = 700;
-            const resize = cpuMs(() => resizes.resize());
+            const resize = cpuMs(() => {
+                resizes.resize();
+            });
 
             expect(resize).toBeLessThan(first / 10);
             expect(document.querySelectorAll('[data-overflow]')).toHaveLength(2000);
