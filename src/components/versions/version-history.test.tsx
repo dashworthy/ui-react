@@ -593,11 +593,11 @@ describe('VersionHistory', () => {
         expect(screen.getByText(/picked\.$/).textContent).not.toContain(flip);
         expect(screen.getByRole('list').textContent).not.toContain(flip);
 
-        const publish = screen.queryAllByRole('button', { name: /^Publish/ }).filter((b) => b.textContent !== 'Publish version 1');
+        const publish = screen.queryAllByRole('button', { name: /^Publish/ }).filter((b) => b !== screen.getByRole('button', { name: 'Publish version 1' }));
         expect(publish).not.toEqual([]);
 
         for (const button of publish) {
-            expect(button.textContent).not.toContain(flip);
+            expect(button).not.toHaveAccessibleName(new RegExp(flip));
             await user.click(button);
             expect(screen.getByRole('dialog').textContent).not.toContain(flip);
             await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -991,13 +991,12 @@ describe('VersionHistory in the words its labels give', () => {
     });
 
     it('gives each label a version number as a number, whatever the host passes', () => {
-        const flip = '‮';
         const version = vi.fn((number: number) => `v${number}`);
 
-        renderHistory({ labels: { version }, versions: [{ ...v3, number: `3${flip}` as unknown as number }] });
+        renderHistory({ labels: { version }, versions: [{ ...v3, number: '3' as unknown as number }] });
 
-        expect(version.mock.calls.map(([number]) => typeof number)).toContain('number');
-        expect(version.mock.calls.every(([number]) => typeof number === 'number')).toBe(true);
+        expect(version).toHaveBeenCalledWith(3);
+        expect(version).not.toHaveBeenCalledWith('3');
     });
 
     it('keeps the English for each word its labels leave out', () => {

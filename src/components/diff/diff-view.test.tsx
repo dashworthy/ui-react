@@ -904,6 +904,15 @@ describe('DiffView in the words its labels give', () => {
         expect(screen.getByRole('button', { name: 'Afficher 3 rangées de plus' })).toBeInTheDocument();
     });
 
+    it('redraws its rows in the words of labels that change after they are drawn', () => {
+        const { rerender } = render(<DiffView oldText={'a\nb'} newText={'a\nc\n'} oldLabel="v1" newLabel="v2" />);
+        expect(rows()[1]).toBe('2||−removed|b No newline at end of file');
+
+        rerender(<DiffView oldText={'a\nb'} newText={'a\nc\n'} oldLabel="v1" newLabel="v2" labels={FRENCH} />);
+
+        expect(rows().slice(1)).toEqual(['2||−supprimée|b Pas de saut de ligne en fin de fichier', '|2|+ajoutée|c']);
+    });
+
     it('keeps the English for each word its labels leave out', () => {
         render(<DiffView oldText={V6} newText={V7} oldLabel="v6" newLabel="v7" labels={{ unified: 'Unifiée' }} />);
 

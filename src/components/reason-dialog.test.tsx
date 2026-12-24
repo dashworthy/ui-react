@@ -559,6 +559,7 @@ describe('ReasonDialog', () => {
         const reason = screen.getByRole('textbox', { name: 'Reason' });
         expect(reason).toHaveValue('A file');
         expect(reason).toHaveFocus();
+        expect(reason).toHaveProperty('selectionStart', 6);
         expect(reason).not.toHaveAttribute('aria-invalid', 'true');
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveTextContent('');
@@ -587,7 +588,7 @@ describe('ReasonDialog', () => {
             failed: 'Cela n’a pas marché. Réessayez.',
             counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
             tooShort: (minLength) => `Donnez une raison d’au moins ${minLength} caractères.`,
-            tooShortInvisible: (minLength) => `Au moins ${minLength} caractères visibles.`,
+            invisibleNote: 'Les caractères invisibles ne comptent pas.',
             tooLong: (maxLength) => `Pas plus de ${maxLength} caractères.`,
             working: 'En cours…',
             sent: 'Envoyée.',
@@ -604,8 +605,8 @@ describe('ReasonDialog', () => {
         await user.click(confirmButton());
         expect(screen.getByRole('alert')).toHaveTextContent('Donnez une raison d’au moins 5 caractères.');
 
-        fireEvent.change(reason(), { target: { value: 'Oui​​' } });
-        expect(screen.getByRole('alert')).toHaveTextContent('Au moins 5 caractères visibles.');
+        fireEvent.change(reason(), { target: { value: 'Oui\u200B\u200B' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('Donnez une raison d’au moins 5 caractères. Les caractères invisibles ne comptent pas.');
 
         fireEvent.change(reason(), { target: { value: 'Beaucoup trop long' } });
         expect(screen.getByRole('alert')).toHaveTextContent('Pas plus de 10 caractères.');
@@ -628,6 +629,15 @@ describe('ReasonDialog', () => {
         await user.click(confirmButton());
         expect(reason()).toHaveAccessibleDescription('0 caractères Give a reason.');
         expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    });
+
+    it("adds its own note on characters that draw nothing to a host's tooShort", async () => {
+        const { user, reason } = await openWithTrigger({ labels: { tooShort: () => 'Donnez une raison.' } });
+
+        fireEvent.change(reason(), { target: { value: '\u200B' } });
+        await user.click(confirmButton());
+
+        expect(reason()).toHaveAccessibleDescription("Donnez une raison. Characters that draw nothing, such as emoji joiners, don't count.");
     });
 
     it('keeps a long reason from pushing the title and buttons off screen', async () => {
@@ -824,6 +834,24 @@ describe('ReasonDialog', () => {
         rerender(<ReasonDialog {...props} open />);
 
         expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveFocus();
+    });
+
+    it('holds its defaultReason as it is then, with the caret after it, when it reopens as it fades out', async () => {
+        const user = userEvent.setup({ delay: null });
+        const { exit } = stubExitAnimation();
+        const props = { title: 'Save version 4', confirmLabel: 'Save version 4', onConfirm: vi.fn() };
+        const { rerender } = render(<ReasonDialog {...props} defaultReason="A file" open />);
+
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), ' and more');
+        exit();
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open={false} />);
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open />);
+
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        expect(reason).toHaveValue('Another file');
+        expect(reason).toHaveFocus();
+        expect(reason).toHaveProperty('selectionStart', 12);
     });
 
     it('stays open, emptied, for another reason after each resolved send when it keeps open', async () => {
