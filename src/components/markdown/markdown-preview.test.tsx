@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { highlight } from '../../lib/docs/highlight';
@@ -100,6 +100,83 @@ describe('MarkdownPreview', () => {
             expect(link).toHaveAttribute('rel', 'noopener noreferrer');
             expect(link).toHaveAttribute('target', '_blank');
         }
+    });
+
+    it('opens a link within the preview, such as a footnote, in place: it scrolls there, in the preview it is in', () => {
+        const scrolled: Element[] = [];
+        const kept = Element.prototype.scrollIntoView;
+
+        Element.prototype.scrollIntoView = function (this: Element) {
+            scrolled.push(this);
+        };
+
+        try {
+            const markdown = 'A claim.[^1]\n\n[^1]: The source.';
+
+            render(
+                <>
+                    <MarkdownPreview markdown={markdown} aria-label="Version 3" />
+                    <MarkdownPreview markdown={markdown} aria-label="Version 4" />
+                </>,
+            );
+
+            const later = screen.getByRole('region', { name: 'Version 4' });
+            const reference = within(later).getByRole('link', { name: '1' });
+
+            expect(reference).toHaveAttribute('href', '#user-content-fn-1');
+            expect(reference).not.toHaveAttribute('target');
+            expect(reference).not.toHaveAttribute('rel');
+            expect(fireEvent.click(reference)).toBe(false);
+            expect(scrolled).toEqual([within(later).getByText('The source.').closest('li')]);
+            // The note's link back takes the focus, so Enter goes back to the claim.
+            expect(document.activeElement).toBe(within(later).getByRole('link', { name: /Back to reference 1/ }));
+
+            fireEvent.click(document.activeElement!);
+            expect(scrolled[1]).toBe(reference);
+        } finally {
+            Element.prototype.scrollIntoView = kept;
+        }
+    });
+
+    describe('images', () => {
+        it('shows an image of the page’s own site, lazily and with no referrer', () => {
+            const { container } = render(<MarkdownPreview markdown={'![the flow](/flow.png) ![a step](images/step.png)'} />);
+
+            expect([...container.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['/flow.png', 'images/step.png']);
+
+            for (const image of container.querySelectorAll('img')) {
+                expect(image).toHaveAttribute('loading', 'lazy');
+                expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
+            }
+        });
+
+        // The page here is http://localhost:3000, so each 127.0.0.x host is another site, as a tracker or a CDN would be.
+        it('fetches no image from another site: it shows a link with the image’s alt text and host instead', () => {
+            const { container } = render(<MarkdownPreview markdown={'![status](http://127.0.0.2/p.png?who=viewer)\n\n![](//127.0.0.3/x.png)'} />);
+
+            expect(container.querySelectorAll('img')).toHaveLength(0);
+
+            const status = screen.getByRole('link', { name: 'status (127.0.0.2)' });
+
+            expect(status).toHaveAttribute('href', 'http://127.0.0.2/p.png?who=viewer');
+            expect(status).toHaveAttribute('rel', 'noopener noreferrer');
+            expect(status).toHaveAttribute('target', '_blank');
+            expect(screen.getByRole('link', { name: 'Image (127.0.0.3)' })).toBeInTheDocument();
+        });
+
+        it('shows an image of another site whose origin is in imageOrigins', () => {
+            const { container } = render(
+                <MarkdownPreview
+                    imageOrigins={['http://127.0.0.2', 'http://127.0.0.3/', 'not an origin']}
+                    markdown={'![a](http://127.0.0.2/a.png) ![b](http://127.0.0.3/b.png) ![c](http://127.0.0.4/c.png) ![d](https://127.0.0.2/d.png) ![e](http://127.0.0.2:8080/e.png)'}
+                />,
+            );
+
+            expect([...container.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['http://127.0.0.2/a.png', 'http://127.0.0.3/b.png']);
+            expect(screen.getByRole('link', { name: 'c (127.0.0.4)' })).toBeInTheDocument();
+            expect(screen.getByRole('link', { name: 'd (127.0.0.2)' })).toBeInTheDocument();
+            expect(screen.getByRole('link', { name: 'e (127.0.0.2:8080)' })).toBeInTheDocument();
+        });
     });
 
     it('never runs HTML in the markdown: it shows it as text', async () => {

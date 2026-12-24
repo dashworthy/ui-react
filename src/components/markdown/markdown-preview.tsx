@@ -1,3 +1,6 @@
+import { ImageOff } from 'lucide-react';
+import { useMemo } from 'react';
+import type { MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -13,8 +16,113 @@ export type MarkdownPreviewProps = {
     'aria-label'?: string;
     /** The id of an element that names the preview. */
     'aria-labelledby'?: string;
+    /**
+     * The origins, such as `https://cdn.example.com`, whose images are shown.
+     * An image of the page's own site (a relative address) is always shown;
+     * any other shows as a link with its alt text and host, and is not
+     * fetched. Default none.
+     */
+    imageOrigins?: readonly string[];
     className?: string;
 };
+
+/** Origins as `URL.origin` writes them, so `https://cdn.example/` matches `https://cdn.example`; anything else is left out. */
+function originsOf(list: readonly string[]): Set<string> {
+    return new Set(
+        list.flatMap((origin) => {
+            try {
+                return [new URL(origin).origin];
+            } catch {
+                return [];
+            }
+        }),
+    );
+}
+
+/**
+ * Where an image at `src` would load from: `here` for the page's own site,
+ * another site's URL, or null for an address that is none (an empty one, as
+ * markdown leaves an unsafe address). A relative address is the page's own,
+ * and `//host` is not. On the server a relative address is still the page's
+ * own.
+ */
+function imageFrom(src: string): 'here' | URL | null {
+    const page = typeof window === 'undefined' ? null : window.location;
+    const base = page && /^https?:$/.test(page.protocol) ? page.href : 'https://relative.invalid/';
+
+    if (!src) {
+        return null;
+    }
+
+    try {
+        const url = new URL(src, base);
+
+        return url.origin === new URL(base).origin ? 'here' : url;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * An image, shown lazily and with no referrer when it is of the page's own
+ * site or of an origin in `origins`. Any other is a link to it, with its alt
+ * text and host, and nothing is fetched. An address that is none shows as
+ * the alt text alone.
+ */
+function Image({ src, alt, title, origins }: { src?: string | Blob; alt?: string; title?: string; origins: Set<string> }) {
+    const address = typeof src === 'string' ? src : '';
+    const from = imageFrom(address);
+
+    if (from === null) {
+        return <span>{alt}</span>;
+    }
+
+    if (from === 'here' || origins.has(from.origin)) {
+        return <img src={address} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" className="inline-block h-auto max-w-full" />;
+    }
+
+    return (
+        <a
+            href={address}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`An image from ${from.host}, not loaded here`}
+            className="inline-flex items-center gap-1 text-code-key underline underline-offset-2"
+        >
+            <ImageOff aria-hidden="true" className="size-3.5 shrink-0" />
+            {alt || 'Image'} <span className="text-muted-foreground">({from.host})</span>
+        </a>
+    );
+}
+
+/**
+ * Follows a link within the preview, such as a footnote's, in place: it
+ * scrolls to its target in the preview the link is in, as the page's own
+ * #fragment would find the first preview's, or none in a shadow root. A
+ * note's link back takes the focus, so Enter goes back. A link whose target
+ * is not in the preview is left to the browser.
+ */
+function followInPreview(event: MouseEvent<HTMLAnchorElement>) {
+    const href = event.currentTarget.getAttribute('href') ?? '';
+    const preview = event.currentTarget.closest('[data-slot="markdown-preview"]');
+    let id: string;
+
+    try {
+        id = decodeURIComponent(href.slice(1));
+    } catch {
+        return;
+    }
+
+    const target = preview && [...preview.querySelectorAll('[id]')].find((element) => element.id === id);
+
+    if (!target || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+    }
+
+    event.preventDefault();
+    target.scrollIntoView?.({ block: 'nearest' });
+    (target.matches('a[href]') ? (target as HTMLElement) : target.querySelector<HTMLElement>('a[href]'))?.focus({ preventScroll: true });
+}
 
 /** A fenced block's language and code, read from the `<code>` in the `<pre>` markdown turned it into. */
 function blockOf(node: ExtraProps['node']): { lang: string; code: string } {
@@ -34,7 +142,8 @@ function blockOf(node: ExtraProps['node']): { lang: string; code: string } {
  */
 const components: Components = {
     h1: ({ node: _node, ...props }) => <h1 {...props} className="mt-6 text-xl font-semibold first:mt-0" />,
-    h2: ({ node: _node, ...props }) => <h2 {...props} className="mt-6 text-lg font-semibold first:mt-0" />,
+    // The footnotes' heading is for a screen reader only, as GitHub has it.
+    h2: ({ node: _node, className, ...props }) => <h2 {...props} className={cn('mt-6 text-lg font-semibold first:mt-0', className)} />,
     h3: ({ node: _node, ...props }) => <h3 {...props} className="mt-5 text-base font-semibold first:mt-0" />,
     h4: ({ node: _node, ...props }) => <h4 {...props} className="mt-4 text-sm font-semibold first:mt-0" />,
     h5: ({ node: _node, ...props }) => <h5 {...props} className="mt-4 text-sm font-semibold first:mt-0" />,
@@ -54,11 +163,14 @@ const components: Components = {
         />
     ),
     hr: ({ node: _node, ...props }) => <hr {...props} className="my-4 [border-top-style:solid] [border-top-width:1px] border-border" />,
-    // Links open in a new tab, as leaving the page would lose what is being written, and never give it the page.
-    a: ({ node: _node, ...props }) => (
-        <a {...props} target="_blank" rel="noopener noreferrer" className="text-code-key underline underline-offset-2" />
-    ),
-    img: ({ node: _node, ...props }) => <img {...props} loading="lazy" referrerPolicy="no-referrer" className="inline-block h-auto max-w-full" />,
+    // A link to another page opens in a new tab, as leaving the page would lose what is being written, and never
+    // gives it the page. A link within the preview, such as a footnote's, scrolls there.
+    a: ({ node: _node, href, ...props }) =>
+        href?.startsWith('#') ? (
+            <a {...props} href={href} onClick={followInPreview} className="text-code-key underline underline-offset-2" />
+        ) : (
+            <a {...props} href={href} target="_blank" rel="noopener noreferrer" className="text-code-key underline underline-offset-2" />
+        ),
     code: ({ node: _node, ...props }) => <code {...props} className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.85em]" />,
     pre: ({ node }) => {
         const { lang, code } = blockOf(node);
@@ -89,14 +201,25 @@ const components: Components = {
 
 const remarkPlugins = [remarkGfm];
 
+const NO_ORIGINS: readonly string[] = [];
+
 /**
  * Saved markdown, drawn read-only as GitHub-flavoured markdown: tables,
  * task lists, strikethrough and links, code blocks coloured by Shiki, and
  * ```mermaid blocks drawn as diagrams. HTML in the markdown is shown as
  * text, never run, and links to anything but http(s), mailto, irc and xmpp
- * lose their address.
+ * lose their address. Images of other sites are shown only from
+ * `imageOrigins`.
  */
-export function MarkdownPreview({ markdown, className, ...aria }: MarkdownPreviewProps) {
+export function MarkdownPreview({ markdown, imageOrigins = NO_ORIGINS, className, ...aria }: MarkdownPreviewProps) {
+    // The list's text, so a new array of the same origins on each render keeps the same components.
+    const originsKey = imageOrigins.join('\n');
+    const drawn = useMemo<Components>(() => {
+        const origins = originsOf(originsKey ? originsKey.split('\n') : []);
+
+        return { ...components, img: ({ node: _node, src, alt, title }) => <Image src={src} alt={alt} title={title} origins={origins} /> };
+    }, [originsKey]);
+
     return (
         <div
             {...aria}
@@ -104,7 +227,7 @@ export function MarkdownPreview({ markdown, className, ...aria }: MarkdownPrevie
             role={aria['aria-label'] || aria['aria-labelledby'] ? 'region' : undefined}
             data-slot="markdown-preview"
             className={cn('text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]', className)}>
-            <Markdown remarkPlugins={remarkPlugins} components={components}>
+            <Markdown remarkPlugins={remarkPlugins} components={drawn}>
                 {markdown}
             </Markdown>
         </div>
