@@ -55,7 +55,8 @@ function menuColumnsOf(props: GridColumnsMenuProps): MenuColumn[] {
         .filter((column) => !column.is_row_key)
         .map((column) => ({
             id: column.field,
-            label: column.header,
+            // As the table's column is named: a schema read from the server may send no header.
+            label: String(column.header ?? column.field),
             show: (visible) =>
                 onColumnVisibilityChange((old) => ({ ...old, [column.field]: visible })),
         }));
