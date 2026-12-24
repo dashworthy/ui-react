@@ -39,5 +39,8 @@ export default defineConfig({
     // machine. A test that bounds its own time does so in CPU time, which waiting for a core does not count
     // (src/test-timing.ts).
     testTimeout: 120_000,
+    // A hook gets as long as a test, for the same reason: a hook that starts a server or a workflow runs as slowly
+    // on a busy machine as a test does.
+    hookTimeout: 120_000,
   },
 });

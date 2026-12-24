@@ -6,9 +6,11 @@ import preview from './.storybook/preview';
 
 setProjectAnnotations(preview);
 
-// findBy* and waitFor give up after 1s by default, well inside the 120s test timeout, and a
-// busy machine passed that 1s on a grid test. No test relies on one of them failing at 1s.
-configure({ asyncUtilTimeout: 5000 });
+// findBy* and waitFor give up after 1s by default, and a busy machine passed that on a grid test, as it
+// would pass any bound by the wall clock short of the 120s test timeout. So they wait until 20s before
+// that timeout: only an element that never comes takes that long, and it then fails with their own
+// message, not vitest's timeout. No test relies on one of them giving up sooner.
+configure({ asyncUtilTimeout: 100_000 });
 
 class ResizeObserverStub {
   observe(): void {}

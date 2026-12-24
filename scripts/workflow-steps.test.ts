@@ -562,7 +562,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
     beforeAll(async () => {
         fixture = new Fixture();
         await fixture.start();
-    }, 60_000);
+    });
     afterAll(() => fixture?.close());
 
     describe('a release published as a pre-release, unmarked before its publish job ran, as the first publish', () => {
@@ -642,7 +642,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
 
         beforeAll(async () => {
             run = await fixture.run({ action: 'released', prerelease: false, live: false, firstPublish: false, registry: { 'dist-tags': { latest: '0.0.9', next: '0.1.0' }, versions: ['0.0.9', '0.1.0'] } });
-        }, 120_000);
+        });
 
         it('runs check-latest with the read token, which says latest moves', () => {
             expect(run.jobs.build.conclusion).toBe('skipped');
@@ -673,7 +673,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
                 firstPublish: false,
                 registry: { 'dist-tags': { latest: '0.1.0', 'release-0.1': '0.1.0' }, versions: ['0.1.0'] },
             });
-        }, 120_000);
+        });
 
         it('says latest stays, and runs no move-latest job, which would hold the lock', () => {
             expect(run.jobs['check-latest'].conclusion, failure(run.jobs['check-latest'])).toBe('success');
@@ -688,7 +688,7 @@ describe.skipIf(process.platform === 'win32')("the publish workflow's run: steps
 
         beforeAll(async () => {
             run = await fixture.run({ action: 'released', prerelease: false, live: false, firstPublish: false, registry: { 'dist-tags': { latest: '0.0.9' }, versions: ['0.0.9'] } });
-        }, 120_000);
+        });
 
         it('warns in the check-latest job to re-run all jobs in this run once the version is published, and moves nothing', () => {
             const check = run.jobs['check-latest'];

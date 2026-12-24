@@ -10,10 +10,13 @@ import { tokenizePlain, tokenizeYaml } from './yaml-tokens';
 const sandbox = createContext({ tokenize: tokenizeYaml, input: '', output: [] as CodeToken[][] });
 const call = new Script('output = tokenize(input)');
 
-/** tokenizeYaml, given at most `ms` (as long as testTimeout by default) to answer. */
-function tokenizeWithin(text: string, ms = 120_000): CodeToken[][] {
+/** As long as testTimeout. */
+const HANG_MS = 120_000;
+
+/** tokenizeYaml, given at most HANG_MS to answer. */
+function tokenizeWithin(text: string): CodeToken[][] {
     sandbox.input = text;
-    call.runInContext(sandbox, { timeout: ms });
+    call.runInContext(sandbox, { timeout: HANG_MS });
 
     return sandbox.output as CodeToken[][];
 }

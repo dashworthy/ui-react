@@ -146,7 +146,10 @@ describe.each(MODES)('RunCrew’s colours in %s', (mode) => {
     });
 
     it('draws the message field’s edge 3:1 or more against the dialog', () => {
-        vi.spyOn(clickClock, 'now').mockImplementation(() => Date.now() + 1e9);
+        let ms = 0;
+
+        /* The guard's clock moves on a second each time it is read, past SETTLE_MS, so the clicks here count. */
+        vi.spyOn(clickClock, 'now').mockImplementation(() => (ms += 1_000));
         render(<RunCrew run={crewRun(T0)} now={T0} onSteer={vi.fn()} />);
 
         fireEvent.click(card('compare').querySelector('[data-part="name"]')!);

@@ -41,10 +41,12 @@ describe('cpuMs', () => {
 
     it('counts the time that the thread spends working', () => {
         const until = (ms: number) => () => {
+            // test-timing: allow clock, spins until the thread has used `ms` of CPU time, by the clock cpuMs reads
             const { user, system } = process.threadCpuUsage();
             const started = (user + system) / 1_000;
 
             for (;;) {
+                // test-timing: allow clock, as above
                 const now = process.threadCpuUsage();
 
                 if ((now.user + now.system) / 1_000 - started >= ms) {
