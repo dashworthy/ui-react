@@ -810,7 +810,9 @@ const FRENCH: DiffViewLabels = {
     ),
     hiddenCharacters: ({ example, drawnAsText, sample, perView, perLabel }) =>
         `Ce texte contient des caractères cachés ou bidirectionnels, comme ${example}.` +
-        (drawnAsText > 0 ? ` Au-delà de ${perView} marqueurs dans la vue ou ${perLabel} dans un libellé, ${drawnAsText} de plus sont écrits en clair, comme ${sample}.` : ''),
+        (drawnAsText > 0
+            ? ` Au-delà de ${perView} marqueurs dans la vue ou ${perLabel} dans un libellé, ${drawnAsText} de plus sont écrits en clair${sample === undefined ? '' : `, comme ${sample}`}.`
+            : ''),
     added: 'ajoutée',
     removed: 'supprimée',
     layout: 'Disposition',
@@ -890,6 +892,12 @@ describe('DiffView in the words its labels give', () => {
 
         expect(hiddenCharacters).toHaveBeenLastCalledWith({ example: '⟨U+0001⟩', drawnAsText: 40_000, sample: '⟨U+0002⟩', perView: 2000, perLabel: 20 });
         expect(screen.getByText(/^Ce texte contient/)).toHaveTextContent('Au-delà de 2000 marqueurs dans la vue ou 20 dans un libellé, 40000 de plus sont écrits en clair, comme ⟨U+0002⟩.');
+    });
+
+    it("draws its hidden-character warning in what the host's label gives, even nothing, not the English", () => {
+        render(<DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => null }} />);
+
+        expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
     });
 
     it('says why side by side is off in the words its labels give', () => {

@@ -1,10 +1,36 @@
 import type { ReactNode } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 
-import type { CarriageReturnSide, DiffLine, DiffViewLabels, DiffViewMode, DiffViewProps, FoldedRow, LineDiff, LineEnding, PairedRow, SequenceEdit, WordSegment } from './diff';
+import type {
+    CarriageReturnSide,
+    DiffLine,
+    DiffViewLabels,
+    DiffViewMode,
+    DiffViewProps,
+    FoldedRow,
+    HiddenCharactersWarning,
+    LineDiff,
+    LineEnding,
+    PairedRow,
+    SequenceEdit,
+    WordSegment,
+} from './diff';
 
 // tsc (npm run typecheck) fails here if the diff entry stops exporting one of its public types.
-export type DiffPublicTypes = [CarriageReturnSide, DiffLine, DiffViewLabels, DiffViewMode, DiffViewProps, FoldedRow, LineDiff, LineEnding, PairedRow, SequenceEdit, WordSegment];
+export type DiffPublicTypes = [
+    CarriageReturnSide,
+    DiffLine,
+    DiffViewLabels,
+    DiffViewMode,
+    DiffViewProps,
+    FoldedRow,
+    HiddenCharactersWarning,
+    LineDiff,
+    LineEnding,
+    PairedRow,
+    SequenceEdit,
+    WordSegment,
+];
 
 type Words<T> = { [K in keyof T]: T[K] extends string ? K : never }[keyof T];
 
@@ -15,9 +41,8 @@ describe('the diff view labels, by type', () => {
         expectTypeOf<DiffViewLabels['name']>().toEqualTypeOf<(oldLabel: ReactNode, newLabel: ReactNode, label: ReactNode | null) => ReactNode>();
         expectTypeOf<DiffViewLabels['sides']>().toEqualTypeOf<(oldLabel: ReactNode, newLabel: ReactNode) => ReactNode>();
         expectTypeOf<DiffViewLabels['summary']>().toEqualTypeOf<(added: number, removed: number) => string>();
-        expectTypeOf<DiffViewLabels['hiddenCharacters']>().toEqualTypeOf<
-            (warning: { example: string; drawnAsText: number; sample: string | undefined; perView: number; perLabel: number }) => ReactNode
-        >();
+        expectTypeOf<DiffViewLabels['hiddenCharacters']>().toEqualTypeOf<(warning: HiddenCharactersWarning) => ReactNode>();
+        expectTypeOf<HiddenCharactersWarning>().toEqualTypeOf<{ example: string; drawnAsText: number; sample: string | undefined; perView: number; perLabel: number }>();
         expectTypeOf<DiffViewLabels['onlyEndingsDiffer']>().toEqualTypeOf<(note: ReactNode) => ReactNode>();
         expectTypeOf<DiffViewLabels['endingsDiffer']>().toEqualTypeOf<(note: ReactNode) => ReactNode>();
         expectTypeOf<DiffViewLabels['endingsDifferOn']>().toEqualTypeOf<(count: number, oldLabel: ReactNode, newLabel: ReactNode, ending: string) => ReactNode>();

@@ -46,7 +46,8 @@ function holdCopyReset(): () => void {
     const held: (() => void)[] = [];
     const start = globalThis.setTimeout;
     const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) => {
-        if (ms === COPIED_FOR_MS) {
+        // Never a zero delay, which Testing Library's own waits use.
+        if (ms === COPIED_FOR_MS && ms > 0) {
             held.push(run);
 
             return 0;
@@ -1230,13 +1231,15 @@ describe('CodeView: explicit keys over several lines, wide characters, the cost 
 
     it('closes the copy box on Escape inside a shadow root too', async () => {
         stubCopyCommand(() => false);
-        const { host, mount } = inShadow();
+        const { host, shadow, mount } = inShadow();
 
         try {
             render(<CodeView code={'a: 1\n'} label="flow" />, { container: mount });
             const view = within(mount);
             await userEvent.click(view.getByRole('button', { name: 'Copy' }));
             const box = await view.findByRole('textbox', { name: 'The code, to copy by hand' });
+            // Focused by the effect that also starts listening for Escape.
+            await waitFor(() => expect(shadow.activeElement).toBe(box));
 
             act(() => {
                 box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true, cancelable: true }));
