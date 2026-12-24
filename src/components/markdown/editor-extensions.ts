@@ -24,10 +24,17 @@ import type { ActionWords, MarkdownAction } from '../../lib/markdown/format';
 /** Marks a transaction that sets the text from the `value` prop, so it is not reported back as a change. */
 export const fromProps = Annotation.define<boolean>();
 
+const isHighSurrogate = (unit: number) => unit >= 0xd800 && unit <= 0xdbff;
+const isLowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
+
 /**
  * The change that turns `from` into `to` and keeps what they share at the
  * start and the end, so a cursor there keeps its place, and one past the
- * new end moves back to it.
+ * new end moves back to it. It replaces whole characters, never half of a
+ * surrogate pair: two characters past U+FFFF can share their first half,
+ * and CodeMirror's special-character drawing reads again from where a
+ * change starts, so a change from the second half would leave the old
+ * character's dot in place.
  */
 export function changeTo(from: string, to: string): { from: number; to: number; insert: string } {
     const shortest = Math.min(from.length, to.length);
@@ -38,8 +45,16 @@ export function changeTo(from: string, to: string): { from: number; to: number; 
         start += 1;
     }
 
+    if (start > 0 && isHighSurrogate(from.charCodeAt(start - 1))) {
+        start -= 1;
+    }
+
     while (end < shortest - start && from[from.length - 1 - end] === to[to.length - 1 - end]) {
         end += 1;
+    }
+
+    if (end > 0 && isLowSurrogate(from.charCodeAt(from.length - end))) {
+        end -= 1;
     }
 
     return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
