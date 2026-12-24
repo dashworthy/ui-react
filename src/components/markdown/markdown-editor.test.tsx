@@ -731,6 +731,35 @@ describe('MarkdownEditor', () => {
             expect(dotTitles(container)).toEqual(['U+200C zero width non-joiner']);
         });
 
+        it('marks a non-joiner at the start of a line until the line is joined after an Arabic letter, and again once it is split', () => {
+            const { container, view } = renderEditor({ defaultValue: '\u0645\u06CC\n\u200C\u062E' });
+
+            expect(dotTitles(container)).toEqual(['U+200C zero width non-joiner']);
+
+            act(() => view.dispatch({ changes: { from: 2, to: 3 } }));
+
+            expect(view.state.doc.toString()).toBe('\u0645\u06CC\u200C\u062E');
+            expect(dotTitles(container)).toEqual([]);
+
+            act(() => view.dispatch({ changes: { from: 2, insert: '\n' } }));
+
+            expect(dotTitles(container)).toEqual(['U+200C zero width non-joiner']);
+        });
+
+        it('stops marking a joiner once the letter before it becomes an emoji, and marks it again once it is a letter', () => {
+            const { container, view } = renderEditor({ defaultValue: 'see x\u200D\u{1F469} here' });
+
+            expect(dotTitles(container)).toEqual(['U+200D zero width joiner']);
+
+            act(() => view.dispatch({ changes: { from: 4, to: 5, insert: '\u{1F468}' } }));
+
+            expect(dotTitles(container)).toEqual([]);
+
+            act(() => view.dispatch({ changes: { from: 4, to: 6, insert: 'x' } }));
+
+            expect(dotTitles(container)).toEqual(['U+200D zero width joiner']);
+        });
+
         describe('a value from the app that changes a character past U+FFFF for another with the same high surrogate', () => {
             /** The code point of each dot the editor draws after its value goes from `first` to `second`. */
             function dotsAfter(first: string, second: string) {
