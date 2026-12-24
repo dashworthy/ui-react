@@ -1,5 +1,5 @@
-import { EditorSelection } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import { EditorView, highlightSpecialChars } from '@codemirror/view';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DIAGRAM_BLOCK } from '../../lib/markdown/format';
 import { inShadow } from '../../test-shadow';
 import { MarkdownEditor } from './markdown-editor';
-import type { MarkdownEditorProps } from './markdown-editor';
+import type { MarkdownEditorLabels, MarkdownEditorProps } from './markdown-editor';
 
 afterEach(() => document.body.replaceChildren());
 
@@ -43,6 +43,56 @@ function type(view: EditorView, text: string) {
 }
 
 const posted = (form: HTMLFormElement) => new FormData(form).get('instructions');
+
+const hex = (code: number) => code.toString(16).toUpperCase().padStart(4, '0');
+
+/** Every word of the editor, in French. */
+const FRENCH: MarkdownEditorLabels = {
+    formatting: 'Mise en forme',
+    heading: 'Titre',
+    bold: 'Gras',
+    italic: 'Italique',
+    bulletList: 'Liste à puces',
+    numberedList: 'Liste numérotée',
+    inlineCode: 'Code en ligne',
+    codeBlock: 'Bloc de code',
+    link: 'Lien',
+    diagram: 'Diagramme',
+    shortcut: (label, key, mac) => `${label} — ${mac ? 'Cmd' : 'Ctrl'}+${key}`,
+    write: 'Écrire',
+    preview: 'Aperçu',
+    nothingToPreview: 'Rien à afficher.',
+    newDiagram: 'flowchart LR\n    A[Début] --> B[Fin]',
+    specialCharacter: (code) => `Caractère de contrôle U+${hex(code)}`,
+    selectionDeleted: 'Sélection supprimée',
+    markdownPreview: { image: 'Illustration', imageNotLoaded: (host) => `Une image de ${host}, non chargée ici` },
+};
+
+/** The characters CodeMirror's highlightSpecialChars draws as a dot or a control picture, but for LF, which ends a line. */
+const DRAWN_AS_DOTS = [
+    ...Array.from({ length: 32 }, (_, code) => code).filter((code) => code !== 9 && code !== 10),
+    ...Array.from({ length: 33 }, (_, n) => 0x7f + n),
+    0xad,
+    0x61c,
+    0x200b,
+    0x200e,
+    0x200f,
+    0x2028,
+    0x2029,
+    0x202d,
+    0x202e,
+    0x2066,
+    0x2067,
+    0x2069,
+    0xfeff,
+    0xfff9,
+    0xfffa,
+    0xfffb,
+    0xfffc,
+];
+
+/** The title of each character drawn as a dot in `root`, in order. */
+const dotTitles = (root: ParentNode) => [...root.querySelectorAll('.cm-specialChar')].map((dot) => dot.getAttribute('title'));
 
 describe('MarkdownEditor', () => {
     it('is a text box named, described and marked invalid as the form says', () => {
@@ -641,6 +691,136 @@ describe('MarkdownEditor', () => {
             fireEvent.click(shadow.querySelector<HTMLElement>('[aria-label="Italic"]')!);
             expect(onChange).toHaveBeenLastCalledWith('make **_this_** bold');
             expect(shadow.activeElement).toBe(box);
+        });
+    });
+
+    describe('labels', () => {
+        it('words the toolbar, its titles, the tabs and the empty preview in the app’s language', async () => {
+            const shortcut = vi.fn(FRENCH.shortcut);
+
+            renderEditor({ labels: { ...FRENCH, shortcut }, defaultValue: ' ' });
+
+            const toolbar = screen.getByRole('toolbar', { name: 'Mise en forme' });
+
+            expect(within(toolbar).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+                'Titre',
+                'Gras',
+                'Italique',
+                'Liste à puces',
+                'Liste numérotée',
+                'Code en ligne',
+                'Bloc de code',
+                'Lien',
+                'Diagramme',
+            ]);
+            expect(screen.getByRole('button', { name: 'Gras' })).toHaveAttribute('title', 'Gras — Ctrl+B');
+            expect(screen.getByRole('button', { name: 'Italique' })).toHaveAttribute('title', 'Italique — Ctrl+I');
+            expect(screen.getByRole('button', { name: 'Titre' })).toHaveAttribute('title', 'Titre');
+            expect(shortcut).toHaveBeenCalledWith('Gras', 'B', false);
+            expect(screen.getByRole('tab', { name: 'Écrire' })).toHaveAttribute('aria-selected', 'true');
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Aperçu' }));
+
+            expect(screen.getByRole('tabpanel', { name: 'Aperçu' })).toHaveTextContent('Rien à afficher.');
+        });
+
+        it('keeps the English of each word it is not given, and builds the shortcut title from the label it is', async () => {
+            renderEditor({ labels: { bold: 'Gras', markdownPreview: { image: 'Illustration' } }, defaultValue: '![](http://127.0.0.3/x.png)' });
+
+            expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Gras' })).toHaveAttribute('title', 'Gras (Ctrl+B)');
+            expect(screen.getByRole('button', { name: 'Italic' })).toHaveAttribute('title', 'Italic (Ctrl+I)');
+            expect(screen.getByRole('button', { name: 'Link' })).toHaveAttribute('title', 'Link');
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            expect(screen.getByRole('link', { name: 'Illustration (127.0.0.3)' })).toHaveAttribute('title', 'An image from 127.0.0.3, not loaded here');
+            expect(screen.getByRole('tab', { name: 'Write' })).toBeInTheDocument();
+        });
+
+        it('gives the Preview tab its words, as MarkdownPreview’s labels', async () => {
+            renderEditor({ labels: FRENCH, defaultValue: '![](http://127.0.0.3/x.png)' });
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Aperçu' }));
+
+            expect(screen.getByRole('link', { name: 'Illustration (127.0.0.3)' })).toHaveAttribute('title', 'Une image de 127.0.0.3, non chargée ici');
+        });
+
+        it('inserts its own mermaid from the Diagram button, with the cursor at the end of its last line', async () => {
+            const { view, onChange } = renderEditor({ labels: FRENCH });
+
+            await userEvent.click(screen.getByRole('button', { name: 'Diagramme' }));
+
+            const block = '```mermaid\nflowchart LR\n    A[Début] --> B[Fin]\n```';
+
+            expect(onChange).toHaveBeenLastCalledWith(block);
+            expect(view.state.selection.main.head).toBe(block.indexOf('B[Fin]') + 'B[Fin]'.length);
+        });
+
+        it('names each character it draws as a dot in the app’s language, as its title and to a screen reader', () => {
+            const { container } = renderEditor({ labels: FRENCH, defaultValue: 'a\rb\u200bc' });
+            const dots = [...container.querySelectorAll('.cm-specialChar')];
+
+            expect(dots.map((dot) => [dot.getAttribute('title'), dot.getAttribute('aria-label')])).toEqual([
+                ['Caractère de contrôle U+000D', 'Caractère de contrôle U+000D'],
+                ['Caractère de contrôle U+200B', 'Caractère de contrôle U+200B'],
+            ]);
+            expect(dots.map((dot) => dot.textContent)).toEqual(['\u240d', '\u2022']);
+        });
+
+        it('names each character it draws as a dot as CodeMirror’s own English does, when not given the word', () => {
+            const text = String.fromCodePoint(...DRAWN_AS_DOTS);
+            const bare = new EditorView({
+                parent: document.body.appendChild(document.createElement('div')),
+                state: EditorState.create({ doc: text, extensions: [EditorState.lineSeparator.of('\n'), highlightSpecialChars()] }),
+            });
+            const { container } = renderEditor({ defaultValue: text });
+
+            try {
+                expect(dotTitles(bare.dom)).toHaveLength(DRAWN_AS_DOTS.length);
+                expect(dotTitles(container)).toEqual(dotTitles(bare.dom));
+                expect(dotTitles(container)).toContain('Control character carriage return');
+            } finally {
+                bare.destroy();
+            }
+        });
+
+        it('announces a deleted selection to a screen reader in the app’s language', () => {
+            const { container, view, box } = renderEditor({ labels: FRENCH, defaultValue: 'make this bold' });
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key: 'Backspace' });
+            });
+
+            expect(view.state.doc.toString()).toBe('make  bold');
+            expect(container.querySelector('.cm-announced')).toHaveTextContent('Sélection supprimée');
+        });
+
+        it('follows its words as they change: the toolbar, the tabs, the dots already drawn and the announcement', () => {
+            const { container, rerender, view, box } = renderEditor({ defaultValue: 'make this\rbold' });
+            const dot = container.querySelector('.cm-specialChar')!;
+
+            expect(dot).toHaveAttribute('title', 'Control character carriage return');
+
+            rerender(
+                <form>
+                    <MarkdownEditor aria-label="Instructions" name="instructions" defaultValue={'make this\rbold'} labels={FRENCH} />
+                </form>,
+            );
+
+            expect(screen.getByRole('toolbar', { name: 'Mise en forme' })).toBeInTheDocument();
+            expect(screen.getByRole('tab', { name: 'Écrire' })).toBeInTheDocument();
+            expect(container.querySelector('.cm-specialChar')).toBe(dot);
+            expect(dot).toHaveAttribute('title', 'Caractère de contrôle U+000D');
+            expect(dot).toHaveAttribute('aria-label', 'Caractère de contrôle U+000D');
+
+            select(view, 'this');
+            act(() => {
+                fireEvent.keyDown(box, { key: 'Backspace' });
+            });
+
+            expect(container.querySelector('.cm-announced')).toHaveTextContent('Sélection supprimée');
         });
     });
 });

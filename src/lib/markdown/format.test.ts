@@ -112,6 +112,14 @@ describe('the toolbar actions', () => {
         expect(run('keep «this»', 'diagram')).toBe(`keep this\n${block}`);
     });
 
+    it('inserts the mermaid it is given in place of its own, as the editor’s newDiagram label words it', () => {
+        const state = stateOf('before |after');
+        const after = marked(state.update(markdownAction(state, 'diagram', 'flowchart LR\n    A[Début] --> B[Fin]')).state);
+
+        expect(after).toBe('before \n```mermaid\nflowchart LR\n    A[Début] --> B[Fin]|\n```\nafter');
+        expect(DIAGRAM_BLOCK).toBe('```mermaid\nflowchart TD\n    A[Start] --> B[Finish]\n```');
+    });
+
     it('is one transaction, marked as formatting, that scrolls to the selection', () => {
         const state = stateOf('«x»');
         const spec = markdownAction(state, 'bold');

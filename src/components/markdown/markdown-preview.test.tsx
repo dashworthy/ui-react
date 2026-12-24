@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { highlight } from '../../lib/docs/highlight';
 import { inShadow } from '../../test-shadow';
 import { MarkdownPreview } from './markdown-preview';
+import type { MarkdownPreviewLabels } from './markdown-preview';
 
 // The docs' Shiki setup, which colours the preview's code blocks, answers at once here; its own colouring is tested in lib/docs/highlight.test.ts.
 vi.mock('../../lib/docs/highlight', () => ({
@@ -313,5 +314,57 @@ describe('MarkdownPreview', () => {
 
         expect(shadow.querySelector('h2')).toHaveTextContent('Inside');
         expect(shadow.querySelector('table td')).toHaveTextContent('b');
+    });
+
+    describe('labels', () => {
+        /** The preview's words for images and footnotes, in French; its diagrams' are tested with mermaid. */
+        const french: Partial<MarkdownPreviewLabels> = {
+            image: 'Illustration',
+            imageNotLoaded: (host) => `Une image de ${host}, non chargée ici`,
+            footnotes: 'Notes',
+            backToReference: (reference, citation) => `Retour à l’appel ${reference}${citation > 1 ? ` (${citation}e)` : ''}`,
+        };
+        const markdown = '![](http://127.0.0.3/x.png) ![statut](http://127.0.0.2/p.png) [![](//127.0.0.4/b.png)](https://example.com/ci)\n\nUne affirmation.[^1] Encore.[^1]\n\n[^1]: La source.';
+
+        it('words an image it does not load, and the footnotes, in the app’s language', () => {
+            const backToReference = vi.fn(french.backToReference!);
+            const { container } = render(<MarkdownPreview markdown={markdown} labels={{ ...french, backToReference }} />);
+
+            expect(screen.getByRole('link', { name: 'Illustration (127.0.0.3)' })).toHaveAttribute('title', 'Une image de 127.0.0.3, non chargée ici');
+            expect(screen.getByRole('link', { name: 'statut (127.0.0.2)' })).toHaveAttribute('title', 'Une image de 127.0.0.2, non chargée ici');
+            expect(within(screen.getByRole('link', { name: 'Illustration (127.0.0.4)' })).getByTitle('Une image de 127.0.0.4, non chargée ici')).toBeInTheDocument();
+            expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toHaveClass('sr-only');
+            expect(container.querySelector('[data-footnote-ref]')).toHaveAccessibleDescription('Notes');
+            expect(screen.getAllByRole('link', { name: /^Retour/ }).map((link) => link.getAttribute('aria-label'))).toEqual(['Retour à l’appel 1', 'Retour à l’appel 1 (2e)']);
+            expect(backToReference.mock.calls).toEqual([
+                [1, 1],
+                [1, 2],
+            ]);
+        });
+
+        it('keeps the English of each word it is not given', () => {
+            render(<MarkdownPreview markdown={markdown} labels={{ image: 'Illustration' }} />);
+
+            expect(screen.getByRole('link', { name: 'Illustration (127.0.0.3)' })).toHaveAttribute('title', 'An image from 127.0.0.3, not loaded here');
+            expect(screen.getByRole('heading', { level: 2, name: 'Footnotes' })).toBeInTheDocument();
+            expect(screen.getAllByRole('link', { name: /^Back to/ }).map((link) => link.getAttribute('aria-label'))).toEqual(['Back to reference 1', 'Back to reference 1-2']);
+        });
+
+        it('words the footnotes in English as remark-gfm does, when given no labels', () => {
+            render(<MarkdownPreview markdown={markdown} />);
+
+            expect(screen.getByRole('link', { name: 'Image (127.0.0.3)' })).toBeInTheDocument();
+            expect(screen.getByRole('heading', { level: 2, name: 'Footnotes' })).toBeInTheDocument();
+            expect(screen.getAllByRole('link', { name: /^Back to/ }).map((link) => link.getAttribute('aria-label'))).toEqual(['Back to reference 1', 'Back to reference 1-2']);
+        });
+
+        it('follows its words as they change', () => {
+            const { rerender } = render(<MarkdownPreview markdown={markdown} />);
+
+            rerender(<MarkdownPreview markdown={markdown} labels={french} />);
+
+            expect(screen.getByRole('link', { name: 'Illustration (127.0.0.3)' })).toHaveAttribute('title', 'Une image de 127.0.0.3, non chargée ici');
+            expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument();
+        });
     });
 });

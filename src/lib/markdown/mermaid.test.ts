@@ -5,7 +5,7 @@ import { framesInJsdom } from '../../test-mermaid-frame';
 import type { FramesInJsdom } from '../../test-mermaid-frame';
 import { cachedMermaid, cleanSvg, errorText, isDark, keepMermaid, mermaidKey, RENDER_TIME_LIMIT, watchClasses } from './mermaid';
 import type { renderMermaid as RenderMermaid } from './mermaid';
-import { FRAME_SANDBOX, FRAME_START_LIMIT, FrameDidNotStart, frameDocument, framePolicy } from './mermaid-frame';
+import { DiagramFrame, FRAME_SANDBOX, FRAME_START_LIMIT, FrameDidNotStart, frameDocument, framePolicy } from './mermaid-frame';
 
 /*
  * Mermaid stands in here, in the diagram frame: its script, as the frame
@@ -119,6 +119,12 @@ describe('renderMermaid', () => {
         expect(await renderMermaid(SOURCE, false, document, 0)).toEqual({ error: 'Parse error on line 2' });
     });
 
+    it('says, with a reason the preview words itself, when mermaid gives an error with no words', async () => {
+        stand.render = () => Promise.reject(new Error('  '));
+
+        expect(await renderMermaid(SOURCE, false, document, 0)).toEqual({ error: 'Mermaid gave no reason.', reason: 'mermaidGaveNoReason' });
+    });
+
     it('lays a diagram out in the frame, as wide as asked, and removes the frame once no diagram is left to draw', async () => {
         let scratch: HTMLElement | null = null;
 
@@ -170,7 +176,7 @@ describe('renderMermaid', () => {
         await vi.advanceTimersByTimeAsync(1);
 
         expect(RENDER_TIME_LIMIT).toBe(10_000);
-        expect(await stuck).toEqual({ error: 'This diagram took more than 10 seconds to draw.', retry: true });
+        expect(await stuck).toEqual({ error: 'This diagram took more than 10 seconds to draw.', retry: true, reason: 'diagramTookTooLong' });
         expect(first.isConnected).toBe(false);
         expect(await next).toEqual({ svg: expect.stringMatching(/^<svg id="ui-mermaid-\d+">/) });
         expect(frames.windows).toHaveLength(3);
@@ -375,6 +381,16 @@ describe('renderMermaid', () => {
 });
 
 describe('the diagram frame', () => {
+    it('says it was removed, with a reason the preview words itself, when it is thrown away before it starts', async () => {
+        const frame = new DiagramFrame(document, 'void 0;', 'void 0;');
+        const drawing = frame.draw({ id: 'ui-mermaid-0', source: SOURCE, width: 0, config: {} }, RENDER_TIME_LIMIT);
+
+        frame.dispose();
+
+        await expect(drawing).rejects.toMatchObject({ message: 'The diagram frame was removed.', reason: 'frameRemoved' });
+        expect(document.body.children).toHaveLength(0);
+    });
+
     it('takes its channel from the page that made it, once, and lays out only the jobs that come on it', async () => {
         const sources: string[] = [];
         const laidOut = signal();
@@ -471,14 +487,18 @@ describe('a diagram frame that does not start', () => {
     it('says so, to be tried again, when mermaid’s script cannot be put in the frame', async () => {
         stand.script = 'window.mermaid = window.mermaidStandIn; // </script>';
 
-        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({ error: expect.stringContaining('cannot be put in the diagram frame'), retry: true });
+        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({
+            error: 'This version of mermaid cannot be put in the diagram frame: its script holds a script tag.',
+            retry: true,
+            reason: 'mermaidHoldsScriptTag',
+        });
         expect(document.body.children).toHaveLength(0);
     });
 
     it('says so, to be tried again, when mermaid did not start in the frame', async () => {
         stand.script = 'void 0;';
 
-        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({ error: 'Mermaid did not start in the diagram frame.', retry: true });
+        expect(await (await freshRender())(SOURCE, false, document, 0)).toEqual({ error: 'Mermaid did not start in the diagram frame.', retry: true, reason: 'mermaidDidNotStart' });
         expect(document.body.children).toHaveLength(0);
     });
 
@@ -500,7 +520,7 @@ describe('a diagram frame that does not start', () => {
         await vi.advanceTimersByTimeAsync(1);
 
         expect(FRAME_START_LIMIT).toBe(20_000);
-        expect(await drawing).toEqual({ error: 'The diagram frame did not start.', retry: true });
+        expect(await drawing).toEqual({ error: 'The diagram frame did not start.', retry: true, reason: 'frameDidNotStart' });
         expect(document.body.children).toHaveLength(0);
     });
 
@@ -510,7 +530,7 @@ describe('a diagram frame that does not start', () => {
         vi.useFakeTimers();
 
         const answers: unknown[] = [];
-        const failed = { error: 'The diagram frame did not start.', retry: true };
+        const failed = { error: 'The diagram frame did not start.', retry: true, reason: 'frameDidNotStart' };
 
         for (const step of [1, 2, 3]) {
             void renderMermaid(`flowchart TD\n    A --> B${step}`, false, document, 0).then((answer) => answers.push(answer));
