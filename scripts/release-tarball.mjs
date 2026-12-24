@@ -12,7 +12,9 @@
 //   .., so tar cannot read another package.json than the one checked here.
 // - It holds only package.json, files under dist/, src/theme.css, src/docs.css, and a README or
 //   LICENSE. npm publish derives manifest fields from other files: an install script from a *.gyp
-//   file, a start script from server.js, contributors from AUTHORS.
+//   file, a start script from server.js, contributors from AUTHORS. npm also packs the rest of src/
+//   and .storybook/fake-adapter.ts, for an app that installs from git and reads the source. An app
+//   that installs a release reads dist/, so the release leaves them out.
 // - Every file outside dist/ is the one in git, byte for byte, and every file the release read
 //   from git is in it. The packed package.json, without "private", must be package.json from git
 //   without "private", as expectedManifest writes it. So its name, version and publishConfig are
@@ -43,6 +45,13 @@ const ROOT_DOCUMENT = /^(readme|license|licence)(\..*[^~$])?$/i;
  * outside dist/ that npm packs. The publish job's sparse checkout holds exactly these.
  */
 export const RELEASE_FILES = ['package.json', 'README.md', 'LICENSE.md', 'src/theme.css', 'src/docs.css'];
+
+/**
+ * What "files" names only for an app that installs the package from git: npm then runs no prepare
+ * when the app sets ignore-scripts, so there is no dist/, and the app reads the source and the fake
+ * adapter of its Storybook. A release leaves them out, but for src/theme.css and src/docs.css.
+ */
+export const GIT_INSTALL_FILES = ['src', '.storybook/fake-adapter.ts'];
 const SEGMENT = /^[A-Za-z0-9._@+~-]+$/;
 const USTAR = Buffer.from('ustar\u000000', 'latin1');
 
@@ -340,6 +349,22 @@ function header(entry) {
 }
 
 /**
+ * Whether npm packed the entry only for an install from git, so the release leaves it out: a file
+ * under src/ but src/theme.css and src/docs.css, a folder under src/, and .storybook/fake-adapter.ts
+ * and its folder.
+ * @param {TarEntry} entry
+ */
+function forGitInstallOnly(entry) {
+    const path = entry.name.slice('package/'.length);
+
+    if (entry.type === '5') {
+        return path.startsWith('src/') || path === '.storybook';
+    }
+
+    return path === '.storybook/fake-adapter.ts' || (path.startsWith('src/') && path !== 'src/theme.css' && path !== 'src/docs.css');
+}
+
+/**
  * The entry's path inside the package, refused unless the release may hold it: package.json, a file
  * or folder under dist/, src/theme.css, src/docs.css, or a README or LICENSE at the root.
  * @param {TarEntry} entry
@@ -378,16 +403,16 @@ export function expectedManifest(packageJson) {
 }
 
 /**
- * Reads npm pack's tarball strictly, checks every file in it outside dist/ against the one from git,
- * and answers the tarball to publish: plain ustar, written from the entries it read, with "private"
- * lifted from package.json.
+ * Reads npm pack's tarball strictly, leaves out what npm packs only for an install from git, checks
+ * every other file outside dist/ against the one from git, and answers the tarball to publish: plain
+ * ustar, written from the entries it kept, with "private" lifted from package.json.
  * @param {Buffer} tgz the tarball npm pack wrote
  * @param {Record<string, string | Buffer>} files the release's files from git, by their path in the
  *   package: package.json, and each other one of RELEASE_FILES that git has, read where no npm has run
  * @returns {Buffer}
  */
 export function canonicalRelease(tgz, files) {
-    const entries = readStrictTar(gunzipSync(tgz));
+    const entries = readStrictTar(gunzipSync(tgz)).filter((entry) => !forGitInstallOnly(entry));
     const manifest = entries.find((entry) => entry.name === MANIFEST && entry.type === '0');
 
     if (typeof files['package.json'] === 'undefined') {
