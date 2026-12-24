@@ -128,7 +128,11 @@ export type ReasonSend = {
     signal: AbortSignal;
 };
 
-/** The words `ReasonDialog` writes itself. A word that takes a number is a function of it. */
+/**
+ * The words `ReasonDialog` writes itself. A word that takes a number is a
+ * function of it. The title, the buttons and the field's label are props:
+ * `title`, `confirmLabel`, `cancelLabel` and `reasonLabel`.
+ */
 export type ReasonDialogLabels = {
     /** The close button's name, for a screen reader: `Close`. */
     close: string;
@@ -137,11 +141,11 @@ export type ReasonDialogLabels = {
     /** A reason short of `minLength`: `Give a reason.` for 1, and `Give a reason of at least 20 characters.` above. */
     tooShort: (minLength: number) => string;
     /**
-     * A reason short of `minLength` while the counter, which counts every
-     * character, shows it met: `tooShort`, then `Characters that draw nothing,
-     * such as emoji joiners, don't count.`
+     * Said after `tooShort`, with a space, when the counter, which counts every
+     * character, shows the minimum met: `Characters that draw nothing, such as
+     * emoji joiners, don't count.`
      */
-    tooShortInvisible: (minLength: number) => string;
+    invisibleNote: string;
     /** A reason past `maxLength`: `Keep the reason to 255 characters.` */
     tooLong: (maxLength: number) => string;
     /** A refusal with no words of its own: `That didn't work. Try again.` */
@@ -152,13 +156,11 @@ export type ReasonDialogLabels = {
     sent: string;
 };
 
-const tooShort = (minLength: number) => (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.');
-
 const LABELS: ReasonDialogLabels = {
     close: 'Close',
     counter: (length, maxLength) => `${length} of ${maxLength} characters`,
-    tooShort,
-    tooShortInvisible: (minLength) => `${tooShort(minLength)} Characters that draw nothing, such as emoji joiners, don't count.`,
+    tooShort: (minLength) => (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.'),
+    invisibleNote: "Characters that draw nothing, such as emoji joiners, don't count.",
     tooLong: (maxLength) => `Keep the reason to ${maxLength} characters.`,
     failed: "That didn't work. Try again.",
     working: 'Working…',
@@ -522,7 +524,8 @@ function ReasonForm({
     // Characters that draw nothing, such as zero-width spaces, neither fill a reason nor count towards its minimum.
     const visible = characters(visibleText(trimmed));
     // The counter counts every character, so it can show the minimum met: then the message says why it is not.
-    const short = visible >= minLength ? null : length >= minLength ? labels.tooShortInvisible(minLength) : labels.tooShort(minLength);
+    const short =
+        visible >= minLength ? null : length >= minLength ? `${labels.tooShort(minLength)} ${labels.invisibleNote}` : labels.tooShort(minLength);
     const problem = short ?? (maxLength !== undefined && length > maxLength ? labels.tooLong(maxLength) : null);
     // A host message that changed since this opening last sent.
     const hostNew = changedSinceSend ? error : null;

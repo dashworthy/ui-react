@@ -50,16 +50,18 @@ export type DiffViewProps = {
     onModeChange?: (mode: DiffViewMode) => void;
     /** Unchanged lines kept next to each change; longer unchanged runs fold. Defaults to 3. */
     context?: number;
-    /** The words the view writes itself; each one left out is the English. */
+    /** The words the view writes itself, not to be confused with `label`; each one left out is the English. */
     labels?: Partial<DiffViewLabels>;
     className?: string;
 };
 
 /**
  * The words `DiffView` writes itself. A word that takes a number or a name is
- * a function of it. Numbers come as numbers, and the side labels as the view
- * draws them, with any hidden characters as markers. The words about hidden
- * characters, which `CodeView` writes too, are not among them.
+ * a function of it. Numbers come as numbers. The side labels come as the view
+ * draws them, with any hidden characters as markers: nodes to place in what
+ * the function returns, such as `<>Ligne de {side}</>`, not to write into a
+ * string. The words about hidden characters, which `CodeView` writes too, are
+ * not among them.
  */
 export type DiffViewLabels = {
     /** The diff's name, for a screen reader; `label` is null without one: `Changes to flow.yaml from v6 to v7`. */
@@ -475,11 +477,11 @@ export function DiffView({
     const plan = useMemo(() => planRows(cut.drawn, tokens), [cut, tokens]);
     const sides = useMemo<Sides>(() => ({ tokens, marks: marked.marks, budgets: plan.budgets }), [tokens, marked, plan]);
     const notice = useMemo(() => {
-        const labels = [oldLabel, newLabel, label ?? ''];
-        const texts = textsDrawnAsText(labels);
+        const sideLabels = [oldLabel, newLabel, label ?? ''];
+        const texts = textsDrawnAsText(sideLabels);
 
         return {
-            first: firstHiddenInCode(oldText, tokens.old) ?? firstHiddenInCode(newText, tokens.new) ?? labels.map((text) => firstHiddenMarker(text)).find(Boolean),
+            first: firstHiddenInCode(oldText, tokens.old) ?? firstHiddenInCode(newText, tokens.new) ?? sideLabels.map((text) => firstHiddenMarker(text)).find(Boolean),
             asText: { count: plan.asText + texts.count, sample: plan.sample ?? texts.sample },
         };
     }, [oldText, newText, tokens, oldLabel, newLabel, label, plan]);

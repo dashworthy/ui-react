@@ -121,9 +121,12 @@ export type VersionHistoryProps = {
 
 /**
  * The words `VersionHistory` writes itself. A word that takes a number or a
- * name is a function of it. Version numbers come as numbers, and names
- * (authors and movers) already isolated, so a name cannot reorder the words
- * around it. The list's heading is the `heading` prop.
+ * name is a function of it. Version numbers come as numbers. Names (authors
+ * and movers) come already isolated, so a name cannot reorder the words around
+ * it: nodes to place in what the function returns, such as `<>par {by}</>`,
+ * not to write into a string. A button's text and its name are two words; the
+ * name contains the text, for those who say what they see to press it. The
+ * list's heading is the `heading` prop.
  */
 export type VersionHistoryLabels = {
     /** The list with no versions: `No versions yet.` */
@@ -154,15 +157,15 @@ export type VersionHistoryLabels = {
     pickedTwo: (older: number, newer: number) => string;
     /** The view button's text: `View`. */
     view: string;
-    /** The view button's name, which starts with its text: `View version 3`. */
+    /** The view button's name, which contains its text: `View version 3`. */
     viewVersion: (number: number) => string;
     /** The publish button's text: `Publish`. */
     publish: string;
-    /** The publish button's name, which starts with its text, and its dialog's title and confirm: `Publish version 3`. */
+    /** The publish button's name, which contains its text, and its dialog's title and confirm: `Publish version 3`. */
     publishVersion: (number: number) => string;
     /** The roll back button's text: `Roll back`. */
     rollBack: string;
-    /** The roll back button's name, which starts with its text, and its dialog's title and confirm: `Roll back to version 1`. */
+    /** The roll back button's name, which contains its text, and its dialog's title and confirm: `Roll back to version 1`. */
     rollBackTo: (number: number) => string;
     /** The dialog's description with none published: `Version 3 becomes the published version.` */
     becomesPublished: (number: number) => string;

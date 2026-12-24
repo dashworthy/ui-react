@@ -218,8 +218,7 @@ const FRENCH: ReasonDialogLabels = {
     close: 'Fermer',
     counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
     tooShort: (minLength) => (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.'),
-    tooShortInvisible: (minLength) =>
-        `Donnez une raison d’au moins ${minLength} caractères. Les caractères qui ne s’affichent pas, comme les liants d’emoji, ne comptent pas.`,
+    invisibleNote: 'Les caractères qui ne s’affichent pas, comme les liants d’emoji, ne comptent pas.',
     tooLong: (maxLength) => `Limitez la raison à ${maxLength} caractères.`,
     failed: 'Cela n’a pas fonctionné. Réessayez.',
     working: 'En cours…',

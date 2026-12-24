@@ -563,10 +563,15 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
     defaultReason={reason}
     title="Save a new version"
     confirmLabel="Save"
-    onConfirm={(sent, { signal }) => {
-      setReason(sent);
-      return save({ ...form, reason: sent }, { signal }); // closes the dialog when the server refuses it
-    }}
+    onConfirm={(sent) =>
+      new Promise((resolve) =>
+        router.post(url, { ...form, reason: sent }, {
+          onSuccess: () => setReason(''),
+          onError: () => setReason(sent), // the form shows the errors
+          onFinish: () => resolve(undefined), // the dialog closes either way
+        }),
+      )
+    }
   />;
   ```
 
@@ -590,9 +595,9 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 - `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words. `labels`
   sets the words it writes itself, for an app in another language; each one left out stays English.
   `ReasonDialogLabels` lists them with their English: `close` (the close button's name), `failed`,
-  `working` and `sent` (the statuses a screen reader reads), and, as functions of the number they
-  hold, `counter(length, maxLength)`, `tooShort(minLength)`, `tooShortInvisible(minLength)` and
-  `tooLong(maxLength)`:
+  `working` and `sent` (the statuses a screen reader reads), `invisibleNote` (said after
+  `tooShort` when characters that draw nothing make up the counter), and, as functions of the
+  number they hold, `counter(length, maxLength)`, `tooShort(minLength)` and `tooLong(maxLength)`:
 
   ```tsx
   labels={{
@@ -678,18 +683,18 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
 - `labels` sets every word the history writes, its dialog's included, for an app in another
   language; each one left out stays English. `VersionHistoryLabels` lists them with their English.
   A word with a number is a function of it, and the number always comes as a number. `savedBy` and
-  `movedBy` get the name already isolated, and return a node. `relativeTime(thenMs, nowMs)` and
-  `dateTime(ms, timeZone)` write the times. A button's text and its name are two words, such as
+  `movedBy` get the name already isolated, as a node to place in the node they return, not to write
+  into a string. `relativeTime(thenMs, nowMs)` and `dateTime(ms, timeZone)` write the times (the
+  `InFrench` story writes them with `Intl`). A button's text and its name are two words, such as
   `publish` ("Publish") and `publishVersion(n)` ("Publish version 3", also the dialog's title and
-  confirm): keep the name starting with the text. `cancel`, `reason` and `reasonDialog` (as
-  `ReasonDialog`'s `labels`) word the dialog:
+  confirm): give both, and keep the text in the name, for those who say what they see to press it.
+  `cancel`, `reason` and `reasonDialog` (as `ReasonDialog`'s `labels`) word the dialog:
 
   ```tsx
   labels={{
     savedBy: (author) => <>Enregistrée par {author}</>,
     publish: 'Publier',
     publishVersion: (n) => `Publier la version ${n}`,
-    relativeTime: (thenMs, nowMs) => new Intl.RelativeTimeFormat('fr').format(Math.round((thenMs - nowMs) / 60_000), 'minute'),
     reasonDialog: { failed: 'Cela n’a pas fonctionné. Réessayez.' },
   }}
   ```
@@ -1391,9 +1396,10 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   English. `DiffViewLabels` lists them with their English, such as `unified`, `split` and `layout`
   for the toggle. A word with a number is a function of it, such as `showUnchanged(count)`,
   `showMore(count, unit)` and `pastEdge(line, columns)`; one with a side's label gets the label as
-  the view draws it, hidden characters as markers, and returns a node, as `name(oldLabel, newLabel,
-  label)` and `lineColumn(side)` do. The hidden-character markers and their warning, which
-  `CodeView` writes too, stay English.
+  the view draws it, hidden characters as markers, to place in the node it returns, as
+  `name(oldLabel, newLabel, label)` and `lineColumn(side)` do (`lineColumn: (side) => <>Ligne de
+  {side}</>`, not a string). The hidden-character markers and their warning, which `CodeView` writes
+  too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
