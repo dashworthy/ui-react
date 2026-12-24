@@ -117,6 +117,7 @@ const FRENCH: Partial<MarkdownEditorLabels> = {
     preview: 'Aperçu',
     nothingToPreview: 'Rien à afficher.',
     newDiagram: 'flowchart TD\n    A[Début] --> B[Fin]',
+    linkAddress: 'adresse',
     specialCharacter: (code) => `Caractère de contrôle U+${code.toString(16).toUpperCase().padStart(4, '0')}`,
     selectionDeleted: 'Sélection supprimée',
     markdownPreview: {

@@ -6,7 +6,7 @@ export type MarkdownPreviewLabels = {
     image: string;
     /** The title of an image that is not loaded, by its host: `An image from cdn.example.com, not loaded here`. */
     imageNotLoaded: (host: string) => string;
-    /** The footnotes' heading, for a screen reader, which also describes each reference to a note: `Footnotes`. */
+    /** The footnotes' heading, for a screen reader, which also describes each reference to a note: `Footnotes`. An empty one gives the English, as remark-gfm reads it. */
     footnotes: string;
     /**
      * A note's link back to where it is cited, for a screen reader, by the

@@ -1434,8 +1434,9 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   holds `example`, the first marker as drawn (`⟨U+202F⟩`); `drawnAsText`, how many runs past the
   budgets are drawn as plain text, 0 for none; `sample`, one of those, or undefined; and the budgets,
   `perView` (2,000 markers in the lines) and `perLabel` (20 in a label). What it gives replaces the
-  English, even nothing. The markers themselves (`⟨U+202F⟩`, their titles and what a screen reader
-  hears for them), which `CodeView` draws too, stay English.
+  English; when it gives nothing (`null` or `undefined`), the warning is not drawn, and the
+  characters are still marked. The markers themselves (`⟨U+202F⟩`, their titles and what a screen
+  reader hears for them), which `CodeView` draws too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
@@ -1603,8 +1604,8 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   blank preview. `newDiagram` is the mermaid the Diagram button inserts, whose node names are words.
   `specialCharacter(code)` names a character drawn as a dot, as its title and for a screen reader
   (`Control character carriage return`), and `selectionDeleted` is what a screen reader hears when
-  a selection is deleted. Link's `url`, the address to type over, is a placeholder, not a word, and
-  stays. The editor gives `markdownPreview` to its Preview tab, as `MarkdownPreview`'s `labels`.
+  a selection is deleted. `linkAddress` is the placeholder Link writes for the address, selected to
+  type over (`url`). The editor gives `markdownPreview` to its Preview tab, as `MarkdownPreview`'s `labels`.
   The preview's `image` and `imageNotLoaded(host)` word an image it does not load, and `footnotes`
   and `backToReference(reference, citation)` word the footnotes' heading and links back, for a
   screen reader. `diagramFailed` heads a diagram that cannot be drawn. Under it, mermaid's own

@@ -7,7 +7,7 @@ import { EditorView, highlightSpecialChars, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 
 import { markdownAction } from '../../lib/markdown/format';
-import type { MarkdownAction } from '../../lib/markdown/format';
+import type { ActionWords, MarkdownAction } from '../../lib/markdown/format';
 
 /*
  * The markdown editor's CodeMirror setup: the markdown language, its
@@ -47,12 +47,12 @@ export function changeTo(from: string, to: string): { from: number; to: number; 
  * does nothing in a read-only editor (CodeMirror's read-only state stops
  * typing, not code), and says so, so a shortcut there is left alone.
  */
-export function runAction(view: EditorView, action: MarkdownAction, newDiagram?: string): boolean {
+export function runAction(view: EditorView, action: MarkdownAction, words?: ActionWords): boolean {
     if (view.state.readOnly) {
         return false;
     }
 
-    view.dispatch(markdownAction(view.state, action, newDiagram));
+    view.dispatch(markdownAction(view.state, action, words));
 
     return true;
 }

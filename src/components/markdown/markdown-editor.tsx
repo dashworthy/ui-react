@@ -10,7 +10,7 @@ import { moveFocus } from '../../lib/docs/shadow-focus';
 import type { FocusStep } from '../../lib/docs/shadow-focus';
 import { enterInShadow, moveInShadow } from '../../lib/grid/shadow-keys';
 import { withDefaults } from '../../lib/labels';
-import { NEW_DIAGRAM } from '../../lib/markdown/format';
+import { LINK_ADDRESS, NEW_DIAGRAM } from '../../lib/markdown/format';
 import type { MarkdownAction } from '../../lib/markdown/format';
 import { cn } from '../../lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../tabs';
@@ -61,6 +61,8 @@ export type MarkdownEditorLabels = {
      * are words: `flowchart TD`, then `A[Start] --> B[Finish]` on a line of its own.
      */
     newDiagram: string;
+    /** The placeholder Link writes for the address, selected to type over: `url`, as in `[text](url)`. */
+    linkAddress: string;
     /**
      * A control or invisible character drawn as a dot, by its code, as the
      * dot's title and its name for a screen reader: `Control character carriage return`.
@@ -88,6 +90,7 @@ const LABELS: MarkdownEditorLabels = {
     preview: 'Preview',
     nothingToPreview: 'Nothing to preview.',
     newDiagram: NEW_DIAGRAM,
+    linkAddress: LINK_ADDRESS,
     specialCharacter: specialCharacterWords,
     selectionDeleted: 'Selection deleted',
     markdownPreview: {},
@@ -410,7 +413,7 @@ export function MarkdownEditor({
     const act = (action: MarkdownAction) => {
         const editor = view.current;
 
-        if (editor && runAction(editor, action, words.newDiagram)) {
+        if (editor && runAction(editor, action, { newDiagram: words.newDiagram, linkAddress: words.linkAddress })) {
             editor.focus();
         }
     };

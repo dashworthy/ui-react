@@ -15,6 +15,12 @@ export type MarkdownAction = 'heading' | 'bold' | 'italic' | 'bulletList' | 'num
 /** The mermaid the Diagram button inserts, unless the editor's `newDiagram` label gives its own: a small flowchart to change. */
 export const NEW_DIAGRAM = 'flowchart TD\n    A[Start] --> B[Finish]';
 
+/** The placeholder Link writes for the address, selected to type over, unless the editor's `linkAddress` label gives its own. */
+export const LINK_ADDRESS = 'url';
+
+/** The words the toolbar's actions write into the text, as the editor's labels give them. */
+export type ActionWords = { newDiagram?: string; linkAddress?: string };
+
 /** The block the Diagram button inserts for `source`: a mermaid fence round it. */
 const diagramBlock = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
 
@@ -202,11 +208,12 @@ function codeBlock(state: EditorState): TransactionSpec {
 }
 
 /**
- * A link: selected text becomes `[text](url)` with `url` selected, to type
- * over. A selected web address becomes `[](address)`, and no selection
- * `[](url)`, with the cursor in the brackets for its text.
+ * A link: selected text becomes `[text](url)` with `url`, the `address`
+ * placeholder, selected, to type over. A selected web address becomes
+ * `[](address)`, and no selection `[](url)`, with the cursor in the
+ * brackets for its text.
  */
-function link(state: EditorState): TransactionSpec {
+function link(state: EditorState, address: string): TransactionSpec {
     return state.changeByRange((range) => {
         const { from, to } = trimmed(state, range);
         const text = state.sliceDoc(from, to);
@@ -215,7 +222,7 @@ function link(state: EditorState): TransactionSpec {
             return {
                 changes: [
                     { from, insert: '[](' },
-                    { from: to, insert: text === '' ? 'url)' : ')' },
+                    { from: to, insert: text === '' ? `${address})` : ')' },
                 ],
                 range: EditorSelection.cursor(from + 1),
             };
@@ -226,9 +233,9 @@ function link(state: EditorState): TransactionSpec {
         return {
             changes: [
                 { from, insert: '[' },
-                { from: to, insert: '](url)' },
+                { from: to, insert: `](${address})` },
             ],
-            range: EditorSelection.range(url, url + 3),
+            range: EditorSelection.range(url, url + address.length),
         };
     });
 }
@@ -252,8 +259,10 @@ function diagram(state: EditorState, source: string): TransactionSpec {
     });
 }
 
-/** The transaction that runs `action` on every selected range of `state`; Diagram inserts `newDiagram`. */
-export function markdownAction(state: EditorState, action: MarkdownAction, newDiagram = NEW_DIAGRAM): TransactionSpec {
+/** The transaction that runs `action` on every selected range of `state`, writing `words` where the action writes words. */
+export function markdownAction(state: EditorState, action: MarkdownAction, words: ActionWords = {}): TransactionSpec {
+    const { newDiagram = NEW_DIAGRAM, linkAddress = LINK_ADDRESS } = words;
+
     const spec = (() => {
         switch (action) {
             case 'bold':
@@ -269,7 +278,7 @@ export function markdownAction(state: EditorState, action: MarkdownAction, newDi
             case 'codeBlock':
                 return codeBlock(state);
             case 'link':
-                return link(state);
+                return link(state, linkAddress);
             case 'diagram':
                 return diagram(state, newDiagram);
         }
