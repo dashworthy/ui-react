@@ -342,13 +342,31 @@ describe('the diagram frame', () => {
             return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}"></svg>` })));
         };
 
+        const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };
+        const rogues: MessageChannel[] = [];
+        // A channel from the page's own window, not the frame's parent, as soon as the frame's scripts have run: before the page's.
+        const early = new MutationObserver(() => {
+            const frameWindow = frames.windows[0];
+
+            if (frameWindow !== undefined && rogues.length === 0) {
+                const rogue = new MessageChannel();
+
+                rogues.push(rogue);
+                frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: { kind: 'dui-mermaid-port', port: rogue.port2 }, source: window, origin: window.location.origin }));
+                rogue.port1.postMessage(job);
+            }
+        });
+
+        early.observe(document.body, { childList: true });
+
         const drawing = renderMermaid(SOURCE, false, document, 0);
 
         await laidOut.happened;
+        early.disconnect();
+        expect(rogues).toHaveLength(1);
+        expect(sources).toEqual([SOURCE]);
 
         const frameWindow = frames.windows[0];
-        const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };
-        const rogues: MessageChannel[] = [];
 
         // A job by message, even from the page, as jobs came before; and a channel from anywhere else, or a second from the page.
         frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: job, source: frameWindow.parent, origin: window.location.origin }));
