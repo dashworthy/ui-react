@@ -193,6 +193,15 @@ export function ReasonStatus({
         [layout],
     );
 
+    /*
+     | Each opening is new, even one as the dialog fades out, which shows its
+     | content again still mounted: its answers or Retry mount afresh, and
+     | wait half a second from this opening (see ReasonActions).
+     */
+    const [opening, setOpening] = useState(0);
+    /* Whether this opening shows content still mounted as it fades out. */
+    const reopened = useRef(false);
+
     useHandBackFocus([trigger, content], handBackFocus);
 
     /* Closed, or gone while open: what stood under the dialog waits again. */
@@ -204,11 +213,21 @@ export function ReasonStatus({
         return () => layout.restart();
     }, [open, layout]);
 
+    /* Radix focuses what the dialog says only as its content mounts: an opening as it fades out does so here. */
+    useLayoutEffect(() => {
+        if (reopened.current) {
+            reopened.current = false;
+            description.current?.focus();
+        }
+    }, [opening]);
+
     const openChange = (next: boolean) => {
         if (next) {
             const root = trigger.current?.getRootNode();
 
             setContainer(typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot ? root : undefined);
+            reopened.current = content.current !== null;
+            setOpening((count) => count + 1);
         }
 
         setOpen(next);
@@ -272,6 +291,7 @@ export function ReasonStatus({
                 {answers || retries ? (
                     <SettleLayoutContext.Provider value={dialogLayout}>
                         <ReasonActions
+                            key={opening}
                             node={node}
                             onAnswer={answers}
                             onSteer={retries}
@@ -371,11 +391,12 @@ export function AnswerButtons({
 }
 
 /**
- * A reason dialog's Approve and Reject, or Retry. They mount as the dialog
- * opens, so the second click of a double click on the status, which lands
- * where the first answer has just appeared, does not answer: a pointer's
- * click counts only once they have stood half a second where they are (see
- * `useSettledClick`), measured again as the dialog's open animation ends.
+ * A reason dialog's Approve and Reject, or Retry. They mount afresh as each
+ * opening starts, one as the dialog fades out too, so the second click of a
+ * double click on the status, which lands where the first answer has just
+ * appeared, does not answer: a pointer's click counts only once they have
+ * stood half a second where they are (see `useSettledClick`), measured
+ * again as the dialog's open animation ends.
  * A key press counts at once, but not a repeated one. While an answer sent
  * waits (`sentAnswer`), both answers say so and take no press, and so does
  * Retry while a retry waits.
