@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
 import { inShadow } from '../../test-shadow';
 import { cpuMs } from '../../test-timing';
+import { firstHiddenMarker } from '../../lib/code/hidden-markers';
+import { HiddenCharactersNotice } from './code-tokens';
 import { CodeView } from './code-view';
 import { COPIED_FOR_MS } from './use-copy';
 
@@ -536,6 +538,23 @@ describe('CodeView', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
         expect(writeText).toHaveBeenCalledWith(code);
+    });
+
+    it('draws the English warning, as CodeView does, unless it is given words: undefined is none given, and only null draws no warning', () => {
+        const first = firstHiddenMarker('run\u202E')!;
+        const { container, rerender } = render(<HiddenCharactersNotice first={first} />);
+
+        expect(container).toHaveTextContent('Each is shown as a marker, such as ⟨U+202E⟩.');
+
+        rerender(<HiddenCharactersNotice first={first} words={undefined} />);
+        expect(container).toHaveTextContent('Each is shown as a marker, such as ⟨U+202E⟩.');
+
+        rerender(<HiddenCharactersNotice first={first} words="Ce texte contient des caractères cachés." />);
+        expect(container).toHaveTextContent('Ce texte contient des caractères cachés.');
+        expect(container).not.toHaveTextContent(WARNING);
+
+        rerender(<HiddenCharactersNotice first={first} words={null} />);
+        expect(container).toBeEmptyDOMElement();
     });
 
     it('shows no warning when the code has no hidden characters', () => {

@@ -894,17 +894,23 @@ describe('DiffView in the words its labels give', () => {
         expect(screen.getByText(/^Ce texte contient/)).toHaveTextContent('Au-delà de 2000 marqueurs dans la vue ou 20 dans un libellé, 40000 de plus sont écrits en clair, comme ⟨U+0002⟩.');
     });
 
-    it.each([
-        ['null', null],
-        ['undefined', undefined],
-    ])("draws no hidden-character warning when the host's label gives nothing (%s), not the English, and still marks the character", (_name, nothing) => {
+    it("draws no hidden-character warning when the host's label gives null, its choice, and still marks the character", () => {
         const { container } = render(
-            <DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => nothing }} />,
+            <DiffView oldText={'Bonjour\n'} newText={'Bonjour\u202F!\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => null }} />,
         );
 
         expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
         expect(container.querySelector('p[class*="bg-code-marker-warning"]')).toBeNull();
         expect(container).toHaveTextContent('⟨U+202F⟩');
+    });
+
+    it("draws the English hidden-character warning when the host's label gives undefined, as from a branch it missed", () => {
+        const { container } = render(
+            <DiffView oldText={'run\n'} newText={'run\u202E\n'} oldLabel="v6" newLabel="v7" labels={{ hiddenCharacters: () => undefined }} />,
+        );
+
+        expect(screen.getByText(WARNING)).toBeInTheDocument();
+        expect(container.querySelector('p[class*="bg-code-marker-warning"]')).toHaveTextContent('Each is shown as a marker, such as ⟨U+202E⟩.');
     });
 
     it('says why side by side is off in the words its labels give', () => {
