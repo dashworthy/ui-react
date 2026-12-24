@@ -76,7 +76,8 @@ export type DiffViewLabels = {
      * The warning above a text with hidden or bidirectional characters, or long runs of whitespace: `This text has hidden
      * or bidirectional Unicode characters, … Each is shown as a marker, such as ⟨U+202E⟩.` When runs past the budgets
      * (`perView` markers in the lines, `perLabel` in a label) are drawn as plain text, it also says how many, and shows
-     * `sample`. When it gives nothing (null or undefined), the warning is not drawn; the characters are still marked.
+     * `sample`. When it gives null, the warning is not drawn, and the characters are still marked; when it gives
+     * undefined, as from a branch it missed, the English is drawn.
      */
     hiddenCharacters: (warning: HiddenCharactersWarning) => ReactNode;
     /** An added line's change, for a screen reader: `added`. */
@@ -649,7 +650,7 @@ export function DiffView({
                 )}
             </div>
             {notice.first && (
-                <HiddenCharactersNotice first={notice.first} asText={notice.asText} words={words.hiddenCharacters(hiddenCharactersWarning(notice.first, notice.asText)) ?? null} />
+                <HiddenCharactersNotice first={notice.first} asText={notice.asText} words={words.hiddenCharacters(hiddenCharactersWarning(notice.first, notice.asText))} />
             )}
             {diff.identical ? (
                 <p className="px-3 py-2">{endingsDiffer ? words.onlyEndingsDiffer(endingsNote) : words.noChanges}</p>

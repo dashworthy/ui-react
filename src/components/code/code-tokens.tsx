@@ -510,7 +510,7 @@ export function hiddenCharactersWords({ example, drawnAsText, sample, perView, p
  * characters, or a run of whitespace wide enough to push text out of view; nothing when it has
  * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
  * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
- * `words`, when given, replaces the English (hiddenCharactersWords); null draws no notice.
+ * `words`, when given, replaces the English (hiddenCharactersWords); undefined is none given, and null draws no notice.
  */
 export function HiddenCharactersNotice({
     first,

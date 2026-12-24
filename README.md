@@ -1434,9 +1434,10 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   holds `example`, the first marker as drawn (`⟨U+202F⟩`); `drawnAsText`, how many runs past the
   budgets are drawn as plain text, 0 for none; `sample`, one of those, or undefined; and the budgets,
   `perView` (2,000 markers in the lines) and `perLabel` (20 in a label). What it gives replaces the
-  English; when it gives nothing (`null` or `undefined`), the warning is not drawn, and the
-  characters are still marked. The markers themselves (`⟨U+202F⟩`, their titles and what a screen
-  reader hears for them), which `CodeView` draws too, stay English.
+  English. When it gives `null`, the warning is not drawn, and the characters are still marked;
+  when it gives `undefined`, as from a branch it missed, the English warning is drawn. The markers
+  themselves (`⟨U+202F⟩`, their titles and what a screen reader hears for them), which `CodeView`
+  draws too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
