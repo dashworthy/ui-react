@@ -122,6 +122,7 @@ const NAMES = new Map<number, string>([
     [0xfff9, 'interlinear annotation anchor'],
     [0xfffa, 'interlinear annotation separator'],
     [0xfffb, 'interlinear annotation terminator'],
+    [0xfffc, 'object replacement character'],
 ]);
 
 function nameOf(code: number): string | undefined {
@@ -611,6 +612,18 @@ export function markerTitle(marker: HiddenMarker): string {
     const named = marker.name ? `${marker.code} ${marker.name}` : `${marker.code}, a hidden character`;
 
     return marker.count > 1 ? `${named}, ${counted(marker.count)} times` : named;
+}
+
+/**
+ * The title of one character's marker: its code point, and its name where it has one, as
+ * `U+202E right-to-left override`. A tag character, which a view of code draws a run of as one
+ * marker, is named by the character it spells, as `U+E0054 tag “T”`. For a view that marks one
+ * character at a time, such as the markdown editor.
+ */
+export function characterTitle(code: number): string {
+    const spells = code >= 0xe0020 && code <= 0xe007e ? `tag “${String.fromCharCode(code - TAGS_START)}”` : undefined;
+
+    return markerTitle({ kind: 'character', code: codeOf(code), name: nameOf(code) ?? spells, count: 1 });
 }
 
 /** What a screen reader hears for a marker. */

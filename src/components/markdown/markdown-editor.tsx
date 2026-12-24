@@ -65,7 +65,7 @@ export type MarkdownEditorLabels = {
     linkAddress: string;
     /**
      * A control or invisible character drawn as a dot, by its code, as the
-     * dot's title and its name for a screen reader: `Control character carriage return`.
+     * dot's title and its name for a screen reader: `U+000D carriage return`.
      */
     specialCharacter: (code: number) => string;
     /** What a screen reader hears when a selection is deleted: `Selection deleted`. */
