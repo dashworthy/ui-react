@@ -136,6 +136,33 @@ updates:
       interval: weekly
 ```
 
+### From git
+
+An app can also install the package from git, pinned to a commit by its full id:
+
+```json
+"@dashworthy/ui-react": "github:dashworthy/ui-react#<full commit id>"
+```
+
+npm clones the repository with git, so git needs read access to it: an HTTPS credential, such as
+the GitHub CLI's helper on your machine or a read-only token in a container, or an SSH key. npm 12
+installs a git dependency only when the app's `.npmrc` allows it with `allow-git=root`.
+
+npm packs a git dependency by `files`: `dist/`, `src/` and `.storybook/fake-adapter.ts`. When the
+app's `.npmrc` sets `ignore-scripts=true`, npm 12 runs no `prepare`, so the package has no `dist/`
+and the app reads the source:
+
+- each entry, `@dashworthy/ui-react/<entry>`, is `src/<entry>.ts`, and the package itself is
+  `src/index.ts`: aliases in the app's Vite config, and `paths` in its `tsconfig.json`;
+- the theme is `src/theme.css`, imported by its path in `node_modules`;
+- a Storybook's fake adapter is `.storybook/fake-adapter.ts`.
+
+npm before 12 runs `prepare` whatever `ignore-scripts` says: it installs the dev packages in a
+temporary clone and builds `dist/`. `prepare` runs tsup itself, not `npm run build`, so the
+`devEngines` check, which asks for the Node that development needs, does not stop the install.
+
+A release leaves `src/`, but for `theme.css` and `docs.css`, and the fake adapter out.
+
 ### Peer dependencies
 
 React 19.2 or later, React DOM 19.2 or later and Tailwind CSS 4 are peer dependencies, for every
@@ -2659,7 +2686,8 @@ npm test            # typecheck, tests (every story renders), build, Storybook b
 
 Developing needs Node 22.22.2 or later on 22, or 24.15.0 or later on 24 (jsdom 31's floor; Node 23 and 25 do
 not meet it). `devEngines` in `package.json` makes `npm ci` stop on any other Node, and `.nvmrc` names 24.15.0.
-Only development runs these packages; an app that installs the package gets `dist/` and needs none of this.
+Only development runs these packages; an app that installs the package gets `dist/`, or `src/` from git
+(see [From git](#from-git)), and needs none of this.
 
 Stories live next to their components (`*.stories.tsx`). Storybook supplies a fake adapter
 (`.storybook/fake-adapter.ts`); a story sets its server's answers under `parameters.adapter`.
@@ -2719,7 +2747,8 @@ The `publish` workflow then runs two jobs:
    3. reads the tarball strictly: only files and folders, each a plain path under `package/`,
       each once. It holds only `package.json`, `dist/`, `src/theme.css`, `src/docs.css` and the
       README and LICENSE: npm makes manifest fields from other files, such as an install script
-      from a `*.gyp` file. Every file outside `dist/` must be this checkout's, byte for byte, and its
+      from a `*.gyp` file. It leaves out the rest of `src/` and `.storybook/fake-adapter.ts`, which
+      npm packs for an install from git. Every file outside `dist/` must be this checkout's, byte for byte, and its
       `package.json` without `"private"` must be this checkout's without `"private"`, so the
       build cannot change the name, the version or `publishConfig`;
    4. rebuilds the tarball from what it read, with `"private"` lifted, and publishes it with
