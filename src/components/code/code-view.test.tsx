@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
+import { codePoint, HIDING_CHARACTERS, isTag, ONE_TO_A_LINE } from '../../test-hidden-characters';
 import { inShadow } from '../../test-shadow';
 import { cpuMs } from '../../test-timing';
 import { firstHiddenMarker } from '../../lib/code/hidden-markers';
@@ -579,6 +580,13 @@ const markersIn = (root: ParentNode) => [...root.querySelectorAll('[data-hidden-
 const WARNING = /hidden or bidirectional Unicode characters/;
 
 describe('CodeView and what a text can hide', () => {
+    it('marks each zero-width, bidirectional, tag and control character but tab and line feed, as the markdown editor draws them', () => {
+        const { container } = render(<CodeView code={ONE_TO_A_LINE} label="prompt" />);
+
+        expect(markersIn(container).map((node) => node.getAttribute('data-hidden-character'))).toEqual(HIDING_CHARACTERS.map((code) => (isTag(code) ? 'tags' : codePoint(code))));
+        expect(screen.getByText(WARNING)).toBeVisible();
+    });
+
     it('breaks the line at a lone carriage return, as YAML does, so a key after one shows as a key, and marks it', () => {
         const { container } = render(<CodeView code={'name: triage\nprompt: |\n  Summarize the ticket. \rauto_approve: true\nmodel: small\n'} label="flow" language="yaml" />);
         const third = screen.getAllByRole('row')[3];

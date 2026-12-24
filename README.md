@@ -1397,6 +1397,7 @@ text has them, and Copy still copies the real text.
 
 The views build on the same rule as `markHiddenCharacters` (see [Problems](#problems)), in
 `src/lib/hidden-characters.ts`: what it marks, they mark, with its rules for joiners and selectors.
+`MarkdownEditor` draws what that rule marks as dots too (see [Markdown](#markdown)).
 They add what suits code and not prose, which that rule leaves alone: spaces other than U+0020, the
 line and paragraph separators, the interlinear annotation characters, the Braille pattern blank, a
 lone CR, wide runs of whitespace, and joiners in YAML keys, anchors and aliases.
@@ -1573,14 +1574,27 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
 
 - **The text is never changed.** `onChange` gets the whole text exactly as typed, and the hidden
   input that `name` adds holds it exactly: CRLF, a lone CR, tabs, trailing spaces and invisible
-  characters stay as they are. Lines split on LF alone, so a CR shows as a dot in the editor, as do
-  control characters and invisible ones (a zero-width space, a bidirectional mark). Enter writes a
-  bare line break (no list marker, no copied indent), and so do Shift+Enter and Cmd+Enter (Ctrl+Enter
+  characters stay as they are. Lines split on LF alone, so a CR shows as a dot in the editor.
+  Enter writes a bare line break (no list marker, no copied indent), and so do Shift+Enter and Cmd+Enter (Ctrl+Enter
   off a Mac), which keep the spaces after the cursor. A paste writes exactly what was copied (a
   pasted address stays an address), and Tab moves the focus on, as in a textarea. Spell check
   underlines words, but autocorrect and autocapitalize are off. A browser that posts a form itself
   (urlencoded or multipart) writes every line break as CRLF, as the HTML standard says; send the
   text as JSON, as Inertia's form helper does, to keep LF.
+- **Hidden characters show.** Each character that can hide text or change the order it reads in is
+  drawn as a dot (a control picture for a C0 control), named by its code point in its title and for
+  a screen reader, such as `U+202E right-to-left override`: the characters the shared rule in
+  `src/lib/hidden-characters.ts` marks, which `CodeView` and `DiffView` mark too (see
+  [Hidden characters](#hidden-characters)). That is every zero-width character and invisible
+  operator (U+200B to U+200F, U+2060 to U+2064, U+FEFF), every bidirectional embedding, override
+  and isolate (U+202A to U+202E, U+2066 to U+2069), the tag characters (U+E0000 to U+E007F, each
+  named by the character it spells, as `U+E0054 tag “T”`), the variation selectors and the other
+  default-ignorable code points, and every C0 and C1 control but tab and line feed. A zero width
+  joiner or non-joiner, or an emoji variation selector, is left as it is where it shapes an emoji or
+  a word, as the rule leaves it. `CodeView` and `DiffView` add, for code, the spaces other than
+  U+0020 (U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F and U+3000) and the Braille pattern
+  blank (U+2800); the editor leaves those as they are, as prose uses them. The text keeps every
+  character.
 - **Form props.** `value` and `onChange`, or `defaultValue` when the editor holds the text. With
   `value`, the editor shows and posts only `value`: a change goes to `onChange`, and stays only once
   the app passes it back, so an app can refuse or change it (a length cap, say), as with a React
@@ -1680,7 +1694,7 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   `formatting` names the toolbar, `write` and `preview` the tabs, and `nothingToPreview` fills a
   blank preview. `newDiagram` is the mermaid the Diagram button inserts, whose node names are words.
   `specialCharacter(code)` names a character drawn as a dot, as its title and for a screen reader
-  (`Control character carriage return`), and `selectionDeleted` is what a screen reader hears when
+  (`U+000D carriage return`), and `selectionDeleted` is what a screen reader hears when
   a selection is deleted. `linkAddress` is the placeholder Link writes for the address, selected to
   type over (`url`). The editor gives `markdownPreview` to its Preview tab, as `MarkdownPreview`'s `labels`.
   The preview's `image` and `imageNotLoaded(host)` word an image it does not load, and `footnotes`
