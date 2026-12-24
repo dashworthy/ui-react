@@ -6,7 +6,8 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DIAGRAM_BLOCK } from '../../lib/markdown/format';
-import { BETWEEN_LETTERS, codePoint, HIDING_CHARACTERS } from '../../test-hidden-characters';
+import { HIDDEN_CHARACTER } from '../../lib/hidden-characters';
+import { codePoint, EVERY_HIDDEN_CHARACTER, EVERY_HIDDEN_LINE } from '../../test-hidden-characters';
 import { inShadow } from '../../test-shadow';
 import { MarkdownEditor } from './markdown-editor';
 import type { MarkdownEditorLabels, MarkdownEditorProps } from './markdown-editor';
@@ -697,18 +698,44 @@ describe('MarkdownEditor', () => {
     });
 
     describe('characters that hide text or reorder it', () => {
-        it('draws each zero-width, bidirectional, tag and control character but tab and line feed as a dot, as the code and diff views mark them', () => {
-            const { container, view } = renderEditor({ defaultValue: BETWEEN_LETTERS });
+        it('is tested with every code point the shared rule marks between two letters, in lines of at most 100', () => {
+            // Every default-ignorable code point, bidirectional control and control character but tab and line feed.
+            expect(EVERY_HIDDEN_CHARACTER).toHaveLength(4236);
+            expect(EVERY_HIDDEN_LINE.flatMap((line) => line.codes)).toEqual(EVERY_HIDDEN_CHARACTER);
+        });
+
+        it.each(EVERY_HIDDEN_LINE)('draws each character the shared rule marks, $first to $last, as a dot named by its code point, as the code and diff views mark them', ({ codes, text }) => {
+            const { container, view } = renderEditor({ defaultValue: text });
             const dots = [...container.querySelectorAll<HTMLElement>('.cm-specialChar')];
 
-            expect(dots.map((dot) => codePoint(Number(dot.dataset.code)))).toEqual(HIDING_CHARACTERS.map(codePoint));
+            expect(dots.map((dot) => codePoint(Number(dot.dataset.code)))).toEqual(codes.map(codePoint));
             // CodeMirror's placeholder: a control picture for a C0 control, a dot for any other.
-            expect(dots.map((dot) => dot.textContent)).toEqual(HIDING_CHARACTERS.map((code) => (code < 0x20 ? String.fromCharCode(0x2400 + code) : '\u2022')));
-            expect(dots.every((dot, index) => dot.title.startsWith(codePoint(HIDING_CHARACTERS[index]!)))).toBe(true);
+            expect(dots.map((dot) => dot.textContent)).toEqual(codes.map((code) => (code < 0x20 ? String.fromCharCode(0x2400 + code) : '\u2022')));
+            expect(dots.every((dot, index) => dot.title.startsWith(codePoint(codes[index]!)))).toBe(true);
             expect(dots.every((dot) => dot.getAttribute('aria-label') === dot.title)).toBe(true);
-            // Drawn, not changed: the text keeps every character.
-            expect(view.state.doc.toString()).toBe(BETWEEN_LETTERS);
-            expect(container.querySelector('.cm-content')!.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b-\u200f]|\u{e0041}/u);
+            // Drawn, not changed: the text keeps every character, and none of them is left in what the editor draws.
+            expect(view.state.doc.toString()).toBe(text);
+            expect(container.querySelector('.cm-content')!.textContent).not.toMatch(HIDDEN_CHARACTER);
+        });
+
+        it('draws a hidden character as a dot in a heading, a code span, a code block, a link and its address', () => {
+            const { container } = renderEditor({
+                defaultValue: [
+                    '# Ticket \u202Etriage',
+                    'Run `npm \u202Etest` first.',
+                    '```sh\necho \u2066done\n```',
+                    '[the \u200Bguide](https://example.com/do\u202Ecs) and <https://example.com/\u{E0041}>',
+                ].join('\n\n'),
+            });
+
+            expect(dotTitles(container)).toEqual([
+                'U+202E right-to-left override',
+                'U+202E right-to-left override',
+                'U+2066 left-to-right isolate',
+                'U+200B zero width space',
+                'U+202E right-to-left override',
+                'U+E0041 tag “A”',
+            ]);
         });
 
         it('draws a joiner or a selector as a dot unless it shapes a word or an emoji there, as the code and diff views do', () => {
