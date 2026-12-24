@@ -1967,6 +1967,35 @@ describe('RunTree folding, decided as it draws', () => {
 
         expect(top()).toHaveAttribute('data-node-id', `n${FOLD_DEPTH * 20}`);
     });
+
+    /*
+     | Drawn from there, n64 is the top card, and the person folds and opens
+     | it. Back at the top, n64 is FOLD_DEPTH levels down again, so it folds,
+     | though the person opened it: a person who did this level after level
+     | would otherwise draw a deeper tree each time.
+     */
+    it('keeps a branch the person opened folded once it is FOLD_DEPTH down again, after going back to the top', () => {
+        const { container } = render(<RunTree run={deepChain(300)} now={T0} />);
+        const foldOf = (id: string) =>
+            container.querySelector<HTMLElement>(`[data-node-id="${id}"] > [data-slot="run-tree-card"] [data-part="fold"]`)!;
+
+        fireEvent.click(screen.getByRole('button', { name: /^Open from n64, / }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n64');
+
+        fireEvent.click(foldOf('n64'));
+
+        expect(top()).toHaveAttribute('aria-expanded', 'false');
+
+        fireEvent.click(foldOf('n64'));
+
+        expect(top()).toHaveAttribute('aria-expanded', 'true');
+
+        fireEvent.click(within(screen.getByRole('navigation', { name: 'Levels above n64' })).getByRole('button', { name: 'Back to the top' }));
+
+        expect(top()).toHaveAttribute('data-node-id', 'n0');
+        expect(deepestLevel(container)).toBe(FOLD_DEPTH + 1);
+    });
 });
 
 /*
