@@ -1,8 +1,9 @@
+import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Options } from 'tsup';
 import { describe, expect, it, vi } from 'vitest';
-import { RELEASE_FILES } from '../scripts/release-tarball.mjs';
+import { GIT_INSTALL_FILES, RELEASE_FILES } from '../scripts/release-tarball.mjs';
 import tsupConfig from '../tsup.config';
 
 // defineConfig returns its argument; loading the real tsup (esbuild) fails under jsdom.
@@ -202,10 +203,37 @@ describe('package manifest', () => {
     });
 });
 
+// An app can install the package from git, pinned to a commit. npm packs a git dependency by "files", as it packs a
+// release. With ignore-scripts set, npm 12 runs no prepare, so the package has no dist/ and the app reads src/.
+describe('an install from git', () => {
+    const root = resolve(__dirname, '..');
+
+    it('holds every file git has under src/, and the Storybook fake adapter, with no script run', () => {
+        const tracked = execFileSync('git', ['ls-files', '-z', '--', 'src', '.storybook/fake-adapter.ts'], { cwd: root, encoding: 'utf8' })
+            .split('\0')
+            .filter((path) => path !== '');
+        const [pack] = JSON.parse(
+            execSync('npm pack --dry-run --json --ignore-scripts', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+        ) as { files: { path: string }[] }[];
+        const packed = new Set(pack.files.map((file) => file.path));
+
+        expect(tracked).toEqual(expect.arrayContaining(['src/index.ts', 'src/grid.ts', 'src/theme.css', '.storybook/fake-adapter.ts']));
+        expect(tracked.filter((path) => !packed.has(path))).toEqual([]);
+    });
+
+    // npm before 12 runs a git dependency's prepare whatever ignore-scripts says. npm run checks devEngines, which asks
+    // for the Node jsdom needs, so an app's install stopped there on Node 22.13. tsup needs less.
+    it('builds dist/ in prepare with tsup itself, not through npm run', () => {
+        expect(manifest.scripts?.build).toBe('tsup');
+        expect(manifest.scripts?.prepare).toBe('tsup');
+    });
+});
+
 describe('publishing', () => {
-    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read.
-    it('reads from git every file outside dist/ that "files" names, so a release can hold it', () => {
-        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path))).toEqual([]);
+    // The release checks every file in the tarball outside dist/ against git, and refuses any it did not read. It
+    // leaves out what npm packs only for an install from git.
+    it('reads from git every file outside dist/ that "files" names, so a release can hold it, or leaves it out', () => {
+        expect((manifest.files ?? []).filter((path) => path !== 'dist' && !RELEASE_FILES.includes(path) && !GIT_INSTALL_FILES.includes(path))).toEqual([]);
     });
 
     it('publishes to GitHub Packages', () => {
