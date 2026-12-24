@@ -52,6 +52,16 @@ describe('timeoutsIn', () => {
             `import { configure } from '@testing-library/react';\n\nconfigure((settings) => settings); // refused`,
         ],
         ["findBy*'s own wait", `await screen.findByText('a', {}, { timeout: 3_000 }); // refused`],
+        ['waitFor given options spread from elsewhere', `await waitFor(() => {}, { ...waitOptions }); // refused`],
+        ['waitFor given options from elsewhere', `await waitFor(() => {}, waitOptions); // refused`],
+        ['waitFor through a namespace import, given options from elsewhere', `import * as rtl from '@testing-library/react';\n\nawait rtl.waitFor(() => {}, waitOptions); // refused`],
+        ['waitForElementToBeRemoved given options from elsewhere', `await waitForElementToBeRemoved(() => null, waitOptions); // refused`],
+        ['findBy* given wait options from elsewhere', `await screen.findByText('a', undefined, waitOptions); // refused`],
+        ['findAllBy* given wait options spread from elsewhere', `await canvas.findAllByRole('row', {}, { ...waitOptions }); // refused`],
+        [
+            "a story's play function giving waitFor 1 s",
+            `export const Saves: Story = {\n    play: async ({ canvasElement }) => {\n        await waitFor(() => expect(canvasElement).toBeVisible(), { timeout: 1_000 }); // refused\n    },\n};`,
+        ],
         ['a child process', `spawnSync('node', [], { timeout: 15_000 }); // refused`],
         ['a vm given a timeout the guard cannot work out', `vm.runInContext(code, sandbox, { timeout: Number(process.env.MS) }); // refused`],
         ['the wait findBy* and waitFor get, as vitest.setup.ts gave it', `configure({ asyncUtilTimeout: 5000 }); // refused`],
@@ -70,6 +80,10 @@ describe('timeoutsIn', () => {
         ['a child process given as long as a test', `spawnSync('node', [], { timeout: 120_000 });`],
         ['a wait that gives up just before the test would', `await vi.waitFor(() => {}, 100_000);`],
         ['expect.poll given as long', `await expect.poll(() => 1, { timeout: 100_000, interval: 50 }).toBe(1);`],
+        ['waitFor given no options, which waits as long as vitest.setup.ts says', `await waitFor(() => {});`],
+        ['waitFor given options written out, with no timeout', `await waitFor(() => {}, { interval: 20 });`],
+        ['findBy* given matcher options from elsewhere, which hold no wait', `await screen.findByText('a', matcherOptions);`],
+        ['a short wait with an allow comment', `// test-timing: allow timeout, a fixture of the guard's own\nawait waitFor(() => {}, { timeout: 5_000 });`],
         ['a vm given a const', `const ms = 120_000;\n\nfunction within() {\n    return vm.runInContext(code, sandbox, { timeout: ms });\n}`],
         ['a name declared twice, the low one in another block', `const limit = 200_000;\n{\n    const limit = 5_000;\n\n    void limit;\n}\nit('a', () => {}, limit);`],
         ['the wait findBy* and waitFor get, given up just before the test would', `configure({ asyncUtilTimeout: 100_000 });`],
@@ -147,6 +161,8 @@ describe("the suite's clocks", () => {
         });
     /* vitest.setup.ts runs before every test file. */
     const files = [...testFiles(join(ROOT, 'src')), ...testFiles(join(ROOT, 'scripts')), join(ROOT, 'vitest.setup.ts')];
+    /* The files whose timeouts are read. */
+    const timedFiles = files;
     const read = (file: string) => parseTest(file, readFileSync(file, 'utf8'));
     /** The number that a file sets `key` to, by a literal: undefined where it sets none, NaN where it sets something else. */
     const setting = (file: string, key: string): number | undefined => {
@@ -180,8 +196,17 @@ describe("the suite's clocks", () => {
         expect(wait).toBeLessThan(limit);
     });
 
+    it('reads the timeouts in the stories, whose play functions run as tests, and in the fixture helpers that tests import', () => {
+        const shared = readdirSync(join(ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+            .filter((path) => /\.stories\.tsx$|-fixtures\.tsx?$/.test(path))
+            .map((path) => join(ROOT, 'src', path));
+
+        expect(shared.length).toBeGreaterThan(0);
+        expect(timedFiles).toEqual(expect.arrayContaining(shared));
+    });
+
     it('gives no test, hook, wait, child process or vm less time than testTimeout', () => {
-        const found = files.flatMap((file) => timeoutsIn(read(file), limit).map((line) => `${relative(ROOT, file)}:${line}`));
+        const found = timedFiles.flatMap((file) => timeoutsIn(read(file), limit).map((line) => `${relative(ROOT, file)}:${line}`));
 
         expect(found.join('\n')).toBe('');
     });
