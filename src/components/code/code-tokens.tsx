@@ -168,21 +168,27 @@ function TagsChip({ marker }: { marker: Extract<HiddenMarker, { kind: 'tags' }> 
     );
 }
 
+/** The English on the button that draws more lines or rows: "Show 5,000 more lines", or "Show 5,000 earlier lines". */
+export const showMoreWords = (count: number, noun: 'line' | 'row' = 'line', earlier = false): string =>
+    `Show ${count.toLocaleString('en-US')} ${earlier ? 'earlier' : 'more'} ${count === 1 ? noun : `${noun}s`}`;
+
 /**
  * The button, in a row of its own, that draws more lines or rows: "Show 5,000 more lines" after
  * them, or "Show 5,000 earlier lines" before them. Side by side, a diff counts rows, as one row can
- * hold two lines.
+ * hold two lines. `words` replaces the English.
  */
 export function ShowMoreLines({
     count,
     onShow,
     noun = 'line',
     earlier = false,
+    words = showMoreWords(count, noun, earlier),
 }: {
     count: number;
     onShow: () => void;
     noun?: 'line' | 'row';
     earlier?: boolean;
+    words?: string;
 }): ReactNode {
     const Icon = earlier ? ChevronsUp : ChevronsDown;
 
@@ -193,7 +199,7 @@ export function ShowMoreLines({
             className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-foreground"
         >
             <Icon aria-hidden className="size-3.5" />
-            Show {count.toLocaleString('en-US')} {earlier ? 'earlier' : 'more'} {count === 1 ? noun : `${noun}s`}
+            {words}
         </button>
     );
 }
@@ -319,14 +325,17 @@ export function overflow(model: LineModel, key: string, edge: Edge): number | un
     return edge.columns > 0 && columns > edge.columns ? columns : undefined;
 }
 
+/** The English on the cue at the right edge of a row: which line, and how wide it is. */
+export const pastEdgeWords = (line: number, columns: number): string =>
+    `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
+
 /**
  * The cue at the right edge of a row wider than its view: it stays at the edge (`position: sticky`)
  * while the row runs on past it, so a command pushed out of view by narrow characters is still
- * signalled. Its title and screen-reader text say which line, and how wide it is.
+ * signalled. Its title and screen-reader text are `words`, which say which line, and how wide it is
+ * (pastEdgeWords).
  */
-export function EdgeCue({ line, columns }: { line: number; columns: number }): ReactNode {
-    const words = `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
-
+export function EdgeCue({ words }: { words: string }): ReactNode {
     // border-solid: its own border style, so the border draws without Tailwind's inherited --tw-border-style.
     return (
         <span data-overflow="" title={words} className={cn(CHIP, 'sticky right-0 ml-1 border-solid bg-background align-middle')}>

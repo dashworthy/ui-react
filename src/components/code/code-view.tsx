@@ -21,6 +21,7 @@ import {
     lineModel,
     lineText,
     overflow,
+    pastEdgeWords,
     textsDrawnAsText,
     useEdge,
 } from './code-tokens';
@@ -191,7 +192,7 @@ const CodeRow = memo(function CodeRow({
             {/* A row with characters outside the narrow set may draw wider than it counts: the view reads its drawn width (data-measure). */}
             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')} data-measure={model.narrow ? undefined : number}>
                 <CodeLine model={model} />
-                {cue !== undefined && <EdgeCue line={number} columns={cue} />}
+                {cue !== undefined && <EdgeCue words={pastEdgeWords(number, cue)} />}
                 {highlighted && <span className="sr-only select-none"> (highlighted)</span>}
             </td>
         </tr>

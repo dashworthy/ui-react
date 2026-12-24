@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, within } from 'storybook/test';
 
 import { DiffView } from './diff-view';
+import type { DiffViewLabels } from './diff-view';
 import { FLOW_V6, FLOW_V7, longFlow } from './flow-versions';
 
 const meta = {
@@ -115,5 +117,61 @@ export const FiveThousandLines: Story = {
         oldText: longFlow(5000),
         newText: longFlow(5000, true),
         defaultMode: 'split',
+    },
+};
+
+const nombre = (value: number) => value.toLocaleString('fr-FR');
+const ENDINGS = { lf: 'LF', crlf: 'CRLF', cr: 'CR', mixed: 'des fins de ligne mélangées', none: 'aucun saut de ligne' } as const;
+
+/** The words the view writes itself, in French. */
+const FRENCH: DiffViewLabels = {
+    name: (oldLabel, newLabel, label) => (
+        <>
+            Modifications{label !== null && <> de {label}</>} de {oldLabel} à {newLabel}
+        </>
+    ),
+    summary: (added, removed) => `${nombre(added)} ajoutées, ${nombre(removed)} supprimées`,
+    added: 'ajoutée',
+    removed: 'supprimée',
+    layout: 'Disposition',
+    unified: 'Unifiée',
+    split: 'Côte à côte',
+    splitNeedsWidth: 'L’affichage côte à côte demande une vue plus large.',
+    noChanges: 'Aucune modification.',
+    onlyEndingsDiffer: (note) => <>Aucune modification. Seules les fins de ligne diffèrent : {note}</>,
+    endingsDiffer: (note) => <>Les fins de ligne diffèrent : {note}</>,
+    endingsDifferOn: (count, oldLabel, newLabel, ending) => (
+        <>
+            {nombre(count)} {count === 1 ? 'ligne finit' : 'lignes finissent'} autrement dans {oldLabel} et {newLabel}, qui utilisent toutes deux {ending}.
+        </>
+    ),
+    endingsUse: (oldLabel, oldEnding, newLabel, newEnding) => (
+        <>
+            {oldLabel} utilise {oldEnding} et {newLabel} utilise {newEnding}.
+        </>
+    ),
+    lineEnding: (ending) => ENDINGS[ending],
+    approximate: 'Ce diff est approximatif : les textes étaient trop éloignés pour être comparés à temps, des lignes inchangées peuvent donc paraître supprimées puis ajoutées.',
+    wordsApproximate: 'Certaines lignes modifiées sont marquées en entier : marquer leurs mots modifiés prendrait trop de temps.',
+    rowsCut: (drawn, all, changedLeft) =>
+        `Seules les ${nombre(drawn)} premières rangées sur ${nombre(all)} sont affichées, pour que la page reste rapide. ` +
+        (changedLeft > 0 ? `${nombre(changedLeft)} lignes modifiées ne sont pas encore affichées.` : 'Toutes les lignes modifiées sont affichées.'),
+    showUnchanged: (count) => `Afficher ${nombre(count)} lignes inchangées`,
+    showMore: (count, unit) => `Afficher ${nombre(count)} ${unit === 'row' ? 'rangées' : 'lignes'} de plus`,
+    pastEdge: (line, columns) => `La ligne ${nombre(line)} dépasse le bord droit (${nombre(columns)} colonnes)`,
+    noNewline: 'Pas de saut de ligne à la fin du fichier',
+    lineColumn: (side) => <>Ligne de {side}</>,
+    changeColumn: 'Modification',
+    codeColumn: 'Code',
+};
+
+/** In French, through `labels`: the layout switch, the folds, the notes and what a screen reader hears. */
+export const InFrench: Story = {
+    args: { labels: FRENCH },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(canvas.getByRole('radio', { name: 'Côte à côte' })).toBeInTheDocument();
+        await expect(canvas.getByRole('table', { name: 'Modifications de review-and-ship.yaml de v6 à v7' })).toBeInTheDocument();
     },
 };

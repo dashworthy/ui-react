@@ -548,6 +548,29 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   touched sends nothing. Cancel, Escape and the close button close it.
 - Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
   A host that closes the dialog during a send abandons it, as above.
+- `defaultReason` is the reason each opening starts with (empty when absent), with the caret after
+  it. It is read as the opening starts, so a change while the dialog is open does not reach the
+  reason; nothing else from an earlier opening does either. A host that closes the dialog when the
+  server refuses another field, and shows the errors on its form, passes the reason it sent, so the
+  next opening holds it:
+
+  ```tsx
+  const [reason, setReason] = useState('');
+
+  <ReasonDialog
+    open={open}
+    onOpenChange={setOpen}
+    defaultReason={reason}
+    title="Save a new version"
+    confirmLabel="Save"
+    onConfirm={(sent, { signal }) => {
+      setReason(sent);
+      return save({ ...form, reason: sent }, { signal }); // closes the dialog when the server refuses it
+    }}
+  />;
+  ```
+
+  With `keepOpen`, a resolved send still empties the reason.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
 - Characters that draw nothing (zero-width spaces and joiners, direction marks and other format
@@ -564,7 +587,19 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   `onOpenChange`. With no trigger element (`false` and `null` included), it gives focus back to
   the element that had it as the dialog opened; `onCloseAutoFocus` lets the host move focus
   elsewhere instead.
-- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words.
+- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words. `labels`
+  sets the words it writes itself, for an app in another language; each one left out stays English.
+  `ReasonDialogLabels` lists them with their English: `close` (the close button's name), `failed`,
+  `working` and `sent` (the statuses a screen reader reads), and, as functions of the number they
+  hold, `counter(length, maxLength)`, `tooShort(minLength)`, `tooShortInvisible(minLength)` and
+  `tooLong(maxLength)`:
+
+  ```tsx
+  labels={{
+    counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
+    tooShort: (minLength) => (minLength > 1 ? `Au moins ${minLength} caractères.` : 'Donnez une raison.'),
+  }}
+  ```
 
 ## Version history
 
@@ -640,6 +675,24 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   then only the date and time show. A client-only app's first paint has no relative times either:
   they appear a moment later. `now` fixes the time they count from and shows them on the first
   paint.
+- `labels` sets every word the history writes, its dialog's included, for an app in another
+  language; each one left out stays English. `VersionHistoryLabels` lists them with their English.
+  A word with a number is a function of it, and the number always comes as a number. `savedBy` and
+  `movedBy` get the name already isolated, and return a node. `relativeTime(thenMs, nowMs)` and
+  `dateTime(ms, timeZone)` write the times. A button's text and its name are two words, such as
+  `publish` ("Publish") and `publishVersion(n)` ("Publish version 3", also the dialog's title and
+  confirm): keep the name starting with the text. `cancel`, `reason` and `reasonDialog` (as
+  `ReasonDialog`'s `labels`) word the dialog:
+
+  ```tsx
+  labels={{
+    savedBy: (author) => <>Enregistrée par {author}</>,
+    publish: 'Publier',
+    publishVersion: (n) => `Publier la version ${n}`,
+    relativeTime: (thenMs, nowMs) => new Intl.RelativeTimeFormat('fr').format(Math.round((thenMs - nowMs) / 60_000), 'minute'),
+    reasonDialog: { failed: 'Cela n’a pas fonctionné. Réessayez.' },
+  }}
+  ```
 
 ## Headless hooks
 
@@ -1334,6 +1387,13 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   coloured as the old version reads it; an unchanged or added line as the new version reads it.
 - Opening a fold moves focus to the first line it shows, once: a later change of layout, width or
   `context` leaves focus where it is.
+- `labels` sets the words the view writes, for an app in another language; each one left out stays
+  English. `DiffViewLabels` lists them with their English, such as `unified`, `split` and `layout`
+  for the toggle. A word with a number is a function of it, such as `showUnchanged(count)`,
+  `showMore(count, unit)` and `pastEdge(line, columns)`; one with a side's label gets the label as
+  the view draws it, hidden characters as markers, and returns a node, as `name(oldLabel, newLabel,
+  label)` and `lineColumn(side)` do. The hidden-character markers and their warning, which
+  `CodeView` writes too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and

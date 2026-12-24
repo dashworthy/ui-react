@@ -13,6 +13,7 @@ import {
     manyVersions,
 } from './version-fixtures';
 import { VersionHistory } from './version-history';
+import type { VersionHistoryLabels } from './version-history';
 
 const slow = () => new Promise<void>((done) => setTimeout(done, 600));
 
@@ -168,5 +169,89 @@ export const Comparing: Story = {
         await userEvent.click(canvas.getByRole('checkbox', { name: 'Compare version 5' }));
         await userEvent.click(canvas.getByRole('checkbox', { name: 'Compare version 2' }));
         await expect(canvas.getByRole('button', { name: 'Compare' })).toBeEnabled();
+    },
+};
+
+const ago = new Intl.RelativeTimeFormat('fr', { numeric: 'always' });
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+    ['day', 86_400_000],
+    ['hour', 3_600_000],
+    ['minute', 60_000],
+];
+/** ` (avant : version 2)` after a move, or nothing for the first publish. */
+const avant = (from: number | null) => (from === null ? '' : ` (avant : version ${from})`);
+
+/** The words the history writes itself, in French. */
+const FRENCH: VersionHistoryLabels = {
+    noVersions: 'Aucune version pour l’instant.',
+    version: (number) => `Version ${number}`,
+    published: 'Publiée',
+    draft: 'Brouillon',
+    savedBy: (author) => <>Enregistrée par {author}</>,
+    runs: (count) => (count === 0 ? 'Aucune exécution' : count === 1 ? '1 exécution' : `${count} exécutions`),
+    relativeTime: (thenMs, nowMs) => {
+        const past = nowMs - thenMs;
+        const unit = UNITS.find(([, length]) => Math.abs(past) >= length);
+
+        return unit === undefined ? 'à l’instant' : ago.format(-Math.trunc(past / unit[1]), unit[0]);
+    },
+    dateTime: (ms, timeZone) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(ms),
+    compare: 'Comparer',
+    compareVersion: (number) => `Comparer la version ${number}`,
+    pickTwo: 'Choisissez deux versions à comparer.',
+    pickedOne: (number) => `Version ${number} choisie. Choisissez-en une autre à comparer.`,
+    pickedTwo: (older, newer) => `Versions ${older} et ${newer} choisies.`,
+    view: 'Voir',
+    viewVersion: (number) => `Voir la version ${number}`,
+    publish: 'Publier',
+    publishVersion: (number) => `Publier la version ${number}`,
+    rollBack: 'Revenir',
+    rollBackTo: (number) => `Revenir à la version ${number}`,
+    becomesPublished: (number) => `La version ${number} devient la version publiée.`,
+    replacesPublished: (number, from) => `La version ${number} remplace la version ${from} comme version publiée.`,
+    cannotPublish: (number) => `La version ${number} ne peut plus être publiée ici.`,
+    cannotRollBack: (number) => `Il n’est plus possible de revenir à la version ${number} ici.`,
+    notNewer: (number) => `La version ${number} n’est plus plus récente que la version publiée.`,
+    notOlder: (number) => `La version ${number} n’est plus plus ancienne que la version publiée.`,
+    noneNowPublished: 'Aucune version n’est publiée à présent.',
+    nowPublished: (number) => `La version publiée est à présent la version ${number}.`,
+    cancel: 'Annuler',
+    reason: 'Raison',
+    reasonDialog: {
+        close: 'Fermer',
+        tooShort: (minLength) => (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.'),
+        failed: 'Cela n’a pas fonctionné. Réessayez.',
+        working: 'En cours…',
+    },
+    loadMore: 'Charger plus de versions',
+    loadFailed: 'Impossible de charger plus de versions. Réessayez.',
+    publishingHistory: 'Historique des publications',
+    nonePublished: 'Aucune version n’a été publiée.',
+    publishedMove: (to, from) => `Version ${to} publiée${avant(from)}`,
+    rolledBackMove: (to, from) => `Retour à la version ${to}${avant(from)}`,
+    movedBy: (by) => <>par {by}</>,
+};
+
+/** In French, through `labels`: each word the history and its dialog write, dates and relative times included. */
+export const InFrench: Story = {
+    args: {
+        labels: FRENCH,
+        published: 3,
+        pointerLog: FLOW_POINTER_LOG,
+        onView: fn(),
+        onCompare: fn(),
+        onPublish: fn(slow),
+        onRollback: fn(slow),
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(canvas.getByRole('region', { name: 'Historique des publications' })).toBeInTheDocument();
+        await userEvent.click(canvas.getByRole('button', { name: 'Publier la version 5' }));
+        const dialog = within(await within(document.body).findByRole('dialog', { name: 'Publier la version 5' }));
+
+        await expect(dialog.getByRole('textbox', { name: 'Raison' })).toBeInTheDocument();
+        await userEvent.click(dialog.getByRole('button', { name: 'Publier la version 5' }));
+        await expect(dialog.getByRole('alert')).toHaveTextContent('Donnez une raison.');
     },
 };
