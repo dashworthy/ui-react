@@ -130,7 +130,17 @@ const FRENCH: DiffViewLabels = {
             Modifications{label !== null && <> de {label}</>} de {oldLabel} à {newLabel}
         </>
     ),
+    sides: (oldLabel, newLabel) => (
+        <>
+            {oldLabel} → {newLabel}
+        </>
+    ),
     summary: (added, removed) => `${nombre(added)} ajoutées, ${nombre(removed)} supprimées`,
+    hiddenCharacters: ({ example, drawnAsText, sample, perView, perLabel }) =>
+        `Ce texte contient des caractères Unicode cachés ou bidirectionnels, ou de longues suites d’espaces, qui peuvent le faire lire autrement qu’il n’est. Chacun est montré par un marqueur, comme ${example}.` +
+        (drawnAsText > 0
+            ? ` Au-delà des ${nombre(perView)} premiers marqueurs de la vue, ou de ${perLabel} dans un libellé, ${nombre(drawnAsText)} de plus sont écrits en clair à leur place${sample === undefined ? '' : `, comme ${sample}`}.`
+            : ''),
     added: 'ajoutée',
     removed: 'supprimée',
     layout: 'Disposition',
@@ -173,5 +183,21 @@ export const InFrench: Story = {
 
         await expect(canvas.getByRole('radio', { name: 'Côte à côte' })).toBeInTheDocument();
         await expect(canvas.getByRole('table', { name: 'Modifications de review-and-ship.yaml de v6 à v7' })).toBeInTheDocument();
+    },
+};
+
+/** French typography's narrow no-break spaces, marked as hidden characters, under the warning in French. */
+export const InFrenchWithNarrowSpaces: Story = {
+    args: {
+        labels: FRENCH,
+        label: 'Prompt résumer-le-ticket',
+        oldLabel: 'v3',
+        newLabel: 'v4',
+        language: undefined,
+        oldText: 'Résume le ticket : le titre, le corps et les risques.\n',
+        newText: 'Résume le ticket\u202F: le titre, le corps et les risques\u202F!\n',
+    },
+    play: async ({ canvasElement }) => {
+        await expect(within(canvasElement).getByText(/^Ce texte contient des caractères Unicode cachés/)).toBeInTheDocument();
     },
 };

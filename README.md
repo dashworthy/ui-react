@@ -552,7 +552,9 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   it. It is read as the opening starts, so a change while the dialog is open does not reach the
   reason; nothing else from an earlier opening does either. A host that closes the dialog when the
   server refuses another field, and shows the errors on its form, passes the reason it sent, so the
-  next opening holds it:
+  next opening holds it. When the server refuses the reason itself, reject with the errors bag
+  instead, so the dialog stays open and says why: the next opening would hold the reason with no
+  message, as a message from before an opening sends never shows in it.
 
   ```tsx
   const [reason, setReason] = useState('');
@@ -564,11 +566,12 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
     title="Save a new version"
     confirmLabel="Save"
     onConfirm={(sent) =>
-      new Promise((resolve) =>
+      new Promise((resolve, reject) =>
         router.post(url, { ...form, reason: sent }, {
           onSuccess: () => setReason(''),
-          onError: () => setReason(sent), // the form shows the errors
-          onFinish: () => resolve(undefined), // the dialog closes either way
+          // The reason refused: the dialog stays open and shows why. Another field refused: the form shows it.
+          onError: (errors) => (errors.reason ? reject(errors) : setReason(sent)),
+          onFinish: () => resolve(undefined), // after onError, so a rejection stands; otherwise the dialog closes
         }),
       )
     }
@@ -595,14 +598,18 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
 - `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words. `labels`
   sets the words it writes itself, for an app in another language; each one left out stays English.
   `ReasonDialogLabels` lists them with their English: `close` (the close button's name), `failed`,
-  `working` and `sent` (the statuses a screen reader reads), `invisibleNote` (said after
-  `tooShort` when characters that draw nothing make up the counter), and, as functions of the
-  number they hold, `counter(length, maxLength)`, `tooShort(minLength)` and `tooLong(maxLength)`:
+  `working` and `sent` (the statuses a screen reader reads), and, as functions of the numbers they
+  hold, `counter(length, maxLength)`, `tooLong(maxLength)` and `tooShort(minLength,
+  invisibleNote)`. The limits come as numbers, whatever the host passed. When characters that draw
+  nothing make up the counter, `tooShort` gets the `invisibleNote` (null otherwise), and joins it
+  as its language joins sentences; the English adds it after a space:
 
   ```tsx
   labels={{
     counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
-    tooShort: (minLength) => (minLength > 1 ? `Au moins ${minLength} caractères.` : 'Donnez une raison.'),
+    tooShort: (minLength, invisibleNote) =>
+      (minLength > 1 ? `Au moins ${minLength} caractères.` : 'Donnez une raison.') + (invisibleNote ? ` ${invisibleNote}` : ''),
+    invisibleNote: 'Les caractères qui ne s’affichent pas ne comptent pas.',
   }}
   ```
 
@@ -1397,9 +1404,13 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   for the toggle. A word with a number is a function of it, such as `showUnchanged(count)`,
   `showMore(count, unit)` and `pastEdge(line, columns)`; one with a side's label gets the label as
   the view draws it, hidden characters as markers, to place in the node it returns, as
-  `name(oldLabel, newLabel, label)` and `lineColumn(side)` do (`lineColumn: (side) => <>Ligne de
-  {side}</>`, not a string). The hidden-character markers and their warning, which `CodeView` writes
-  too, stay English.
+  `name(oldLabel, newLabel, label)`, `sides(oldLabel, newLabel)` (the header's `v6 → v7`, whose
+  arrow a right-to-left page may turn) and `lineColumn(side)` do (`lineColumn: (side) => <>Ligne de
+  {side}</>`, not a string). `hiddenCharacters` words the warning above a text with hidden
+  characters, such as French text with narrow no-break spaces: it gets the first marker as drawn,
+  how many runs are drawn as plain text past the budgets, one of them, and the budgets. The markers
+  themselves (`⟨U+202F⟩`, their titles and what a screen reader hears for them), which `CodeView`
+  draws too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and

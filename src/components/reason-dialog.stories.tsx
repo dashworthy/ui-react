@@ -217,7 +217,8 @@ export const ReopensWithItsReason: Story = {
 const FRENCH: ReasonDialogLabels = {
     close: 'Fermer',
     counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
-    tooShort: (minLength) => (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.'),
+    tooShort: (minLength, invisibleNote) =>
+        (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.') + (invisibleNote === null ? '' : ` ${invisibleNote}`),
     invisibleNote: 'Les caractères qui ne s’affichent pas, comme les liants d’emoji, ne comptent pas.',
     tooLong: (maxLength) => `Limitez la raison à ${maxLength} caractères.`,
     failed: 'Cela n’a pas fonctionné. Réessayez.',

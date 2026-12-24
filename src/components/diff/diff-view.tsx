@@ -18,6 +18,8 @@ import {
     Visible,
     codeLines,
     firstHiddenInCode,
+    hiddenCharactersWarning,
+    hiddenCharactersWords,
     keyRanges,
     lineModel,
     lineText,
@@ -27,7 +29,7 @@ import {
     textsDrawnAsText,
     useEdge,
 } from '../code/code-tokens';
-import type { LineModel } from '../code/code-tokens';
+import type { HiddenCharactersWarning, LineModel } from '../code/code-tokens';
 import { ToggleGroup, ToggleGroupItem } from '../toggle-group';
 
 export type DiffViewMode = 'unified' | 'split';
@@ -60,14 +62,23 @@ export type DiffViewProps = {
  * a function of it. Numbers come as numbers. The side labels come as the view
  * draws them, with any hidden characters as markers: nodes to place in what
  * the function returns, such as `<>Ligne de {side}</>`, not to write into a
- * string. The words about hidden characters, which `CodeView` writes too, are
- * not among them.
+ * string. The markers themselves (`⟨U+202F⟩`, their titles and what a screen
+ * reader hears for them), which `CodeView` draws too, stay English.
  */
 export type DiffViewLabels = {
     /** The diff's name, for a screen reader; `label` is null without one: `Changes to flow.yaml from v6 to v7`. */
     name: (oldLabel: ReactNode, newLabel: ReactNode, label: ReactNode | null) => ReactNode;
+    /** The two sides in the header: `v6 → v7`. The arrow points from the old side to the new, so a right-to-left page may turn it. */
+    sides: (oldLabel: ReactNode, newLabel: ReactNode) => ReactNode;
     /** The lines added and removed, for a screen reader: `2 added, 1 removed`. */
     summary: (added: number, removed: number) => string;
+    /**
+     * The warning above a text with hidden or bidirectional characters, or long runs of whitespace: `This text has hidden
+     * or bidirectional Unicode characters, … Each is shown as a marker, such as ⟨U+202E⟩.` When runs past the budgets
+     * (`perView` markers in the lines, `perLabel` in a label) are drawn as plain text, it also says how many, and shows
+     * `sample`.
+     */
+    hiddenCharacters: (warning: HiddenCharactersWarning) => ReactNode;
     /** An added line's change, for a screen reader: `added`. */
     added: string;
     /** A removed line's change, for a screen reader: `removed`. */
@@ -127,7 +138,13 @@ const LABELS: DiffViewLabels = {
             Changes{label !== null && <> to {label}</>} from {oldLabel} to {newLabel}
         </>
     ),
+    sides: (oldLabel, newLabel) => (
+        <>
+            {oldLabel} → {newLabel}
+        </>
+    ),
     summary: (added, removed) => `${added} added, ${removed} removed`,
+    hiddenCharacters: (warning) => hiddenCharactersWords(warning),
     added: 'added',
     removed: 'removed',
     layout: 'Layout',
@@ -606,9 +623,7 @@ export function DiffView({
                         <Visible text={label} />
                     </span>
                 )}
-                <span className="text-code-line-number">
-                    <Visible text={oldLabel} /> → <Visible text={newLabel} />
-                </span>
+                <span className="text-code-line-number">{words.sides(<Visible text={oldLabel} />, <Visible text={newLabel} />)}</span>
                 {!diff.identical && (
                     <span className="font-mono text-xs tabular-nums">
                         <span aria-hidden="true">
@@ -633,7 +648,11 @@ export function DiffView({
                     </span>
                 )}
             </div>
-            <HiddenCharactersNotice first={notice.first} asText={notice.asText} />
+            <HiddenCharactersNotice
+                first={notice.first}
+                asText={notice.asText}
+                words={notice.first && words.hiddenCharacters(hiddenCharactersWarning(notice.first, notice.asText))}
+            />
             {diff.identical ? (
                 <p className="px-3 py-2">{endingsDiffer ? words.onlyEndingsDiffer(endingsNote) : words.noChanges}</p>
             ) : (

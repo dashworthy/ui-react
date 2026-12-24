@@ -219,7 +219,9 @@ const FRENCH: VersionHistoryLabels = {
     reason: 'Raison',
     reasonDialog: {
         close: 'Fermer',
-        tooShort: (minLength) => (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.'),
+        tooShort: (minLength, invisibleNote) =>
+            (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.') + (invisibleNote === null ? '' : ` ${invisibleNote}`),
+        invisibleNote: 'Les caractères qui ne s’affichent pas, comme les liants d’emoji, ne comptent pas.',
         failed: 'Cela n’a pas fonctionné. Réessayez.',
         working: 'En cours…',
     },

@@ -256,8 +256,8 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
     typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
 
 /**
- * A version number as the labels get it: always a number, so a host's unchecked string cannot carry a
- * direction mark or other words into a label or a sentence.
+ * A version number or a run count as the labels get it: always a number, so a host's unchecked string
+ * cannot carry a direction mark or other words into a label or a sentence.
  */
 const asNumber = (number: number): number => Number(number);
 
@@ -535,7 +535,7 @@ export function VersionHistory({
                                     {/* Isolated, so a name with a direction mark cannot reorder what follows it. */}
                                     {words.savedBy(<bdi>{version.author}</bdi>)}
                                     <When at={version.savedAt} now={nowMs} timeZone={timezone} labels={words} />
-                                    {version.runCount !== undefined && ` · ${words.runs(version.runCount)}`}
+                                    {version.runCount !== undefined && ` · ${words.runs(asNumber(version.runCount))}`}
                                 </p>
                                 {visibleText(version.reason) !== '' && (
                                     <p className="text-sm break-words whitespace-pre-wrap">

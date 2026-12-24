@@ -460,21 +460,69 @@ function plainSample(marker: HiddenMarker): string {
     return marker.kind === 'tags' && marker.spells.length > MAX_SAMPLE ? `⟨tags: ${marker.spells.slice(0, MAX_SAMPLE)}…⟩` : markerPlainText(marker);
 }
 
+/** What the warning about hidden characters names, for its words. */
+export type HiddenCharactersWarning = {
+    /** The first marker, as drawn: `⟨U+202E⟩`. */
+    example: string;
+    /** How many runs past the budgets are drawn as plain text in their place; 0 for none. */
+    drawnAsText: number;
+    /** One of those, as drawn, such as `⟨U+0002⟩`; undefined when there is none to show. */
+    sample: string | undefined;
+    /** The most markers a view draws in its lines: MAX_MARKERS_PER_VIEW. */
+    perView: number;
+    /** The most markers a label draws: MAX_MARKERS_PER_TEXT. */
+    perLabel: number;
+};
+
+/** The warning's facts, from the first marker found and the runs drawn as plain text past the budgets. */
+export function hiddenCharactersWarning(first: HiddenMarker, asText?: { count: number; sample?: HiddenMarker }): HiddenCharactersWarning {
+    return {
+        example: markerText(first),
+        drawnAsText: asText?.count ?? 0,
+        sample: asText?.sample && plainSample(asText.sample),
+        perView: MAX_MARKERS_PER_VIEW,
+        perLabel: MAX_MARKERS_PER_TEXT,
+    };
+}
+
+/** The warning's English. With `messages`, as a view with messages words it: they share a pool of their own. */
+export function hiddenCharactersWords({ example, drawnAsText, sample, perView, perLabel }: HiddenCharactersWarning, messages = false): ReactNode {
+    return (
+        <>
+            This text has hidden or bidirectional Unicode characters, or long runs of whitespace, which can make it read differently from what
+            it holds. Each is shown as a marker, such as {example}.
+            {drawnAsText > 0 && (
+                <>
+                    {' '}
+                    {messages
+                        ? `Past the first ${perView.toLocaleString('en-US')} markers in the lines, ${perView.toLocaleString('en-US')} in the messages, or ${perLabel} in a label or a message,`
+                        : `Past the first ${perView.toLocaleString('en-US')} markers in the view, or ${perLabel} in a label,`}{' '}
+                    {drawnAsText.toLocaleString('en-US')} more {drawnAsText === 1 ? 'is' : 'are'} drawn as plain text in their place
+                    {sample !== undefined && <>, such as {sample}</>}.
+                </>
+            )}
+        </>
+    );
+}
+
 /**
  * The warning above a view whose text (or label, or message) has hidden or bidirectional
  * characters, or a run of whitespace wide enough to push text out of view; nothing when it has
  * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
  * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
+ * `words` replaces the English (hiddenCharactersWords).
  */
 export function HiddenCharactersNotice({
     first,
     asText,
     messages = false,
+    words,
 }: {
     first: HiddenMarker | undefined;
     asText?: { count: number; sample?: HiddenMarker };
     /** Whether the view has messages, which share a pool of their own. */
     messages?: boolean;
+    words?: ReactNode;
 }): ReactNode {
     if (!first) {
         return null;
@@ -483,20 +531,7 @@ export function HiddenCharactersNotice({
     return (
         <p className="flex items-start gap-1.5 border-b bg-code-marker-warning/15 px-3 py-1.5 text-xs text-foreground">
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-            <span>
-                This text has hidden or bidirectional Unicode characters, or long runs of whitespace, which can make it read differently from what
-                it holds. Each is shown as a marker, such as {markerText(first)}.
-                {asText && asText.count > 0 && (
-                    <>
-                        {' '}
-                        {messages
-                            ? `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the lines, ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} in the messages, or ${MAX_MARKERS_PER_TEXT} in a label or a message,`
-                            : `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the view, or ${MAX_MARKERS_PER_TEXT} in a label,`}{' '}
-                        {asText.count.toLocaleString('en-US')} more {asText.count === 1 ? 'is' : 'are'} drawn as plain text in their place
-                        {asText.sample && <>, such as {plainSample(asText.sample)}</>}.
-                    </>
-                )}
-            </span>
+            <span>{words ?? hiddenCharactersWords(hiddenCharactersWarning(first, asText), messages)}</span>
         </p>
     );
 }

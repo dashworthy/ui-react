@@ -573,7 +573,9 @@ export function CodeView({
                         readOnly
                         aria-label="The code, to copy by hand"
                         aria-describedby={byHandNoteId}
-                        value={code}
+                        // As the textarea holds it, LF for each CR and CRLF: the code itself differs from that, and
+                        // React would write it again on each render, which drops the selection.
+                        value={code.replace(/\r\n?/g, '\n')}
                         onCopy={copyFromBox}
                         rows={Math.min(8, Math.max(2, lines.length))}
                         wrap="off"

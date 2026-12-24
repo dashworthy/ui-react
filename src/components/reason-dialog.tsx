@@ -138,13 +138,15 @@ export type ReasonDialogLabels = {
     close: string;
     /** The counter `maxLength` shows: `12 of 255 characters`. */
     counter: (length: number, maxLength: number) => string;
-    /** A reason short of `minLength`: `Give a reason.` for 1, and `Give a reason of at least 20 characters.` above. */
-    tooShort: (minLength: number) => string;
     /**
-     * Said after `tooShort`, with a space, when the counter, which counts every
-     * character, shows the minimum met: `Characters that draw nothing, such as
-     * emoji joiners, don't count.`
+     * A reason short of `minLength`: `Give a reason.` for 1, and `Give a
+     * reason of at least 20 characters.` above. When the counter, which counts
+     * every character, shows the minimum met, `invisibleNote` is the note that
+     * says why it is not, for the message to hold as the language joins
+     * sentences; otherwise it is null. The English adds it after a space.
      */
+    tooShort: (minLength: number, invisibleNote: string | null) => string;
+    /** The note `tooShort` gets when characters that draw nothing make up the counter: `Characters that draw nothing, such as emoji joiners, don't count.` */
     invisibleNote: string;
     /** A reason past `maxLength`: `Keep the reason to 255 characters.` */
     tooLong: (maxLength: number) => string;
@@ -159,7 +161,8 @@ export type ReasonDialogLabels = {
 const LABELS: ReasonDialogLabels = {
     close: 'Close',
     counter: (length, maxLength) => `${length} of ${maxLength} characters`,
-    tooShort: (minLength) => (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.'),
+    tooShort: (minLength, invisibleNote) =>
+        (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.') + (invisibleNote === null ? '' : ` ${invisibleNote}`),
     invisibleNote: "Characters that draw nothing, such as emoji joiners, don't count.",
     tooLong: (maxLength) => `Keep the reason to ${maxLength} characters.`,
     failed: "That didn't work. Try again.",
@@ -312,8 +315,9 @@ export function ReasonDialog({
                     defaultReason={defaultReason}
                     labels={words}
                     variant={variant}
-                    minLength={Math.max(1, minLength)}
-                    maxLength={maxLength}
+                    // Numbers, whatever the host passed: the labels get them, and the checks compare with them.
+                    minLength={Math.max(1, Number(minLength))}
+                    maxLength={maxLength === undefined ? undefined : Number(maxLength)}
                     error={error}
                     onConfirm={onConfirm}
                     keepOpen={keepOpen}
@@ -524,8 +528,7 @@ function ReasonForm({
     // Characters that draw nothing, such as zero-width spaces, neither fill a reason nor count towards its minimum.
     const visible = characters(visibleText(trimmed));
     // The counter counts every character, so it can show the minimum met: then the message says why it is not.
-    const short =
-        visible >= minLength ? null : length >= minLength ? `${labels.tooShort(minLength)} ${labels.invisibleNote}` : labels.tooShort(minLength);
+    const short = visible >= minLength ? null : labels.tooShort(minLength, length >= minLength ? labels.invisibleNote : null);
     const problem = short ?? (maxLength !== undefined && length > maxLength ? labels.tooLong(maxLength) : null);
     // A host message that changed since this opening last sent.
     const hostNew = changedSinceSend ? error : null;
