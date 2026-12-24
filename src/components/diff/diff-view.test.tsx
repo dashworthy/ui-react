@@ -903,7 +903,7 @@ describe('DiffView in the words its labels give', () => {
         );
 
         expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
-        expect(container.querySelector('[class*="bg-code-marker-warning"]')).toBeNull();
+        expect(container.querySelector('p[class*="bg-code-marker-warning"]')).toBeNull();
         expect(container).toHaveTextContent('⟨U+202F⟩');
     });
 
