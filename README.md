@@ -183,8 +183,9 @@ does not install it for you, so an app that does not use the docs styles does no
 The `./markdown` entry's own dependencies are MIT (CodeMirror, Lezer, react-markdown, remark-gfm
 and mermaid), except DOMPurify, which is `MPL-2.0 OR Apache-2.0`: take it under Apache-2.0.
 Diagrams are drawn with mermaid's single-file build, `mermaid/dist/mermaid.min.js`, which bundles
-mermaid and every package it needs to run. Their licences are MIT, ISC (the d3 modules),
-BSD-3-Clause, Apache-2.0 (chevrotain), Unlicense (robust-predicates), `MPL-2.0 OR Apache-2.0`
+mermaid and every package it needs to run. Their licences are MIT, ISC (most d3 modules,
+internmap, delaunator), BSD-3-Clause (d3-ease, d3-sankey and its older d3-array, d3-path, d3-shape,
+and rw), Apache-2.0 (chevrotain), Unlicense (robust-predicates), `MPL-2.0 OR Apache-2.0`
 (DOMPurify's own copy) and `EPL-2.0 OR GPL-3.0-or-later` (**elkjs**, the ELK layout a diagram asks
 for with `layout: elk`). A release's `dist/` holds that build as text, in a chunk that loads with
 the first diagram, and an app that imports `./markdown` ships it. An app's licence tools read
