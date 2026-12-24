@@ -145,14 +145,17 @@ function dotFor(code: number, placeholder: string, describe: (code: number) => s
 }
 
 /*
- * What the editor draws as a dot is what the code and diff views mark (src/lib/hidden-characters.ts):
+ * What the editor draws as a dot is what the shared rule marks (src/lib/hidden-characters.ts):
  * every default-ignorable code point (zero-width characters, the word joiner and invisible operators,
  * tag characters, variation selectors), every bidirectional control (the embeddings, overrides and
  * isolates, U+202A to U+202E and U+2066 to U+2069, which can hide text or show it in another
- * order), and every C0 and C1 control but tab and line feed. CodeMirror's own set lacks some of
- * them, such as U+202A to U+202C, U+2068 and the tag characters, which are past U+FFFF. It also
- * draws a few the views leave to code, such as a CR and the line and paragraph separators, which
- * the editor keeps.
+ * order), and every C0 and C1 control but tab and line feed. The code and diff views mark these
+ * too, and add more for code: the spaces other than U+0020 (such as U+00A0, U+202F and U+3000) and
+ * the Braille pattern blank, U+2800, which YAML and a shell do not read as a space. The editor
+ * leaves those alone, as the shared rule does, since prose uses them. CodeMirror's own set lacks
+ * some of the shared rule's characters, such as U+202A to U+202C, U+2068 and the tag characters,
+ * which are past U+FFFF. It also draws a few the shared rule leaves alone, such as a CR and the
+ * line and paragraph separators, which the editor keeps.
  *
  * The zero-width joiner and non-joiner and the emoji variation selectors (U+FE0E and U+FE0F) shape
  * a word in some scripts, or an emoji, and draw as nothing anywhere else: the shared rule says

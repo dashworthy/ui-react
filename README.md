@@ -1507,14 +1507,18 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   text as JSON, as Inertia's form helper does, to keep LF.
 - **Hidden characters show.** Each character that can hide text or change the order it reads in is
   drawn as a dot (a control picture for a C0 control), named by its code point in its title and for
-  a screen reader, such as `U+202E right-to-left override`: the characters `CodeView` and
-  `DiffView` mark (see [Hidden characters](#hidden-characters)). That is every zero-width character
-  and invisible operator (U+200B to U+200F, U+2060 to U+2064, U+FEFF), every bidirectional
-  embedding, override and isolate (U+202A to U+202E, U+2066 to U+2069), the tag characters (U+E0000
-  to U+E007F, each named by the character it spells, as `U+E0054 tag “T”`), the variation selectors
-  and the other default-ignorable code points, and every C0 and C1 control but tab and line feed. A
-  zero width joiner or non-joiner, or an emoji variation selector, is left as it is where it shapes
-  an emoji or a word, as those views leave it. The text keeps every character.
+  a screen reader, such as `U+202E right-to-left override`: the characters the shared rule in
+  `src/lib/hidden-characters.ts` marks, which `CodeView` and `DiffView` mark too (see
+  [Hidden characters](#hidden-characters)). That is every zero-width character and invisible
+  operator (U+200B to U+200F, U+2060 to U+2064, U+FEFF), every bidirectional embedding, override
+  and isolate (U+202A to U+202E, U+2066 to U+2069), the tag characters (U+E0000 to U+E007F, each
+  named by the character it spells, as `U+E0054 tag “T”`), the variation selectors and the other
+  default-ignorable code points, and every C0 and C1 control but tab and line feed. A zero width
+  joiner or non-joiner, or an emoji variation selector, is left as it is where it shapes an emoji or
+  a word, as the rule leaves it. `CodeView` and `DiffView` add, for code, the spaces other than
+  U+0020 (U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F and U+3000) and the Braille pattern
+  blank (U+2800); the editor leaves those as they are, as prose uses them. The text keeps every
+  character.
 - **Form props.** `value` and `onChange`, or `defaultValue` when the editor holds the text. With
   `value`, the editor shows and posts only `value`: a change goes to `onChange`, and stays only once
   the app passes it back, so an app can refuse or change it (a length cap, say), as with a React
