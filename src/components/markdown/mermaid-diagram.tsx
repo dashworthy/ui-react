@@ -29,6 +29,8 @@ function useDark(ref: RefObject<HTMLElement | null>): boolean | null {
 /**
  * A ```mermaid block of the preview, drawn as a diagram. Mermaid loads the
  * first time a block is drawn. While it draws, the block's source shows.
+ * A diagram mermaid could not load, or that took too long, is tried again
+ * the next time it is shown; one that fails to parse is not.
  * The SVG is shown in the preview, in a shadow root too, where the style
  * mermaid puts in it, scoped to its id, draws it.
  * A diagram that cannot be drawn shows why, in place of the diagram, with
@@ -52,7 +54,10 @@ export function MermaidDiagram({ source }: { source: string }) {
         let live = true;
 
         void renderMermaid(source, dark, element.ownerDocument, element.clientWidth).then((value) => {
-            keepMermaid(key, value);
+            // A diagram that did not load or took too long is tried again when it is next shown.
+            if (!('retry' in value)) {
+                keepMermaid(key, value);
+            }
 
             if (live) {
                 setResult({ key, value });
@@ -69,7 +74,7 @@ export function MermaidDiagram({ source }: { source: string }) {
             {shown !== undefined && 'svg' in shown ? (
                 <div
                     className="flex justify-center overflow-x-auto rounded-md border-solid [border-width:1px] border-border p-3"
-                    // Mermaid's own SVG, drawn in strict mode: labels escaped, no click handlers, sanitised with DOMPurify.
+                    // Mermaid's SVG, cleaned by renderMermaid: labels are SVG text, and it holds no link, image, form control, script, handler or CSS that loads from elsewhere.
                     dangerouslySetInnerHTML={{ __html: shown.svg }}
                 />
             ) : shown !== undefined ? (

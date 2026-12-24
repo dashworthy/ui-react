@@ -64,7 +64,7 @@ describe('mermaid in the markdown preview', () => {
 
         expect(loads.count).toBe(1);
         expect(mermaid.initialize).toHaveBeenCalledWith(
-            expect.objectContaining({ securityLevel: 'strict', startOnLoad: false, suppressErrorRendering: true, theme: 'neutral' }),
+            expect.objectContaining({ securityLevel: 'strict', startOnLoad: false, suppressErrorRendering: true, htmlLabels: false, theme: 'neutral' }),
         );
         expect(mermaid.render).toHaveBeenCalledWith(expect.stringMatching(/^ui-mermaid-\d+$/), source, expect.any(HTMLElement));
 
@@ -169,6 +169,64 @@ describe('mermaid in the markdown preview', () => {
         await waitFor(() => expect(again.container.querySelector('[data-mermaid="drawn"]')).not.toBeNull());
         expect(mermaid.render).not.toHaveBeenCalled();
     });
+
+    it('shows a diagram that failed to parse again from what it found before, without mermaid', async () => {
+        mermaid.render.mockRejectedValueOnce(new Error('Parse error on line 2'));
+
+        const source = `${newDiagram()} -->`;
+        const first = render(<MarkdownPreview markdown={fenced(source)} />);
+
+        await waitFor(() => expect(first.container.querySelector('[data-mermaid="failed"]')).not.toBeNull());
+        first.unmount();
+        mermaid.render.mockClear();
+
+        const again = render(<MarkdownPreview markdown={fenced(source)} />);
+
+        expect(again.container.querySelector('[data-mermaid="failed"]')).toHaveTextContent('Parse error on line 2');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(mermaid.render).not.toHaveBeenCalled();
+    });
+
+    it('gives up on a diagram after 10 seconds, shows why, and draws the diagrams after it and in the next view', async () => {
+        const drawByDefault = mermaid.render.getMockImplementation()!;
+
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        mermaid.render.mockImplementation(async (id, source, scratch) => {
+            if (source.includes('Stuck')) {
+                scratch.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+
+                // A label image that never loads keeps mermaid waiting for ever.
+                return new Promise(() => {});
+            }
+
+            return drawByDefault(id, source, scratch);
+        });
+
+        try {
+            const first = render(<MarkdownPreview markdown={`${fenced(`${newDiagram()}\n    S[Stuck]`)}\n\n${fenced(newDiagram())}`} />);
+
+            await waitFor(() => expect(mermaid.render).toHaveBeenCalledTimes(1));
+            expect(document.querySelectorAll('[data-mermaid-scratch]')).toHaveLength(1);
+
+            await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+            const [stuck, after] = first.container.querySelectorAll('[data-mermaid]');
+
+            await waitFor(() => expect(after).toHaveAttribute('data-mermaid', 'drawn'));
+            expect(stuck).toHaveAttribute('data-mermaid', 'failed');
+            expect(stuck).toHaveTextContent('This diagram took more than 10 seconds to draw.');
+            expect(document.querySelectorAll('[data-mermaid-scratch]')).toHaveLength(0);
+
+            first.unmount();
+
+            const next = render(<MarkdownPreview markdown={fenced(newDiagram())} />);
+
+            await waitFor(() => expect(next.container.querySelector('[data-mermaid="drawn"]')).not.toBeNull());
+        } finally {
+            vi.useRealTimers();
+            mermaid.render.mockImplementation(drawByDefault);
+        }
+    });
 });
 
 describe('the markdown entry’s sources', () => {
@@ -179,7 +237,7 @@ describe('the markdown entry’s sources', () => {
             .map((name) => `${folder}/${name}`),
     )];
 
-    it('import mermaid only with import(), so it is a chunk of its own that loads when a diagram is drawn', () => {
+    it('import mermaid and DOMPurify only with import(), so they are chunks of their own that load when a diagram is drawn', () => {
         const found: string[] = [];
 
         for (const path of sources) {
@@ -190,7 +248,7 @@ describe('the markdown entry’s sources', () => {
                     const from = (statement.moduleSpecifier as ts.StringLiteral).text;
                     const typeOnly = ts.isImportDeclaration(statement) ? statement.importClause?.isTypeOnly : statement.isTypeOnly;
 
-                    if (from.startsWith('mermaid') && !typeOnly) {
+                    if ((from.startsWith('mermaid') || from.startsWith('dompurify')) && !typeOnly) {
                         found.push(`${path}: ${statement.getText(file)}`);
                     }
                 }
@@ -199,6 +257,6 @@ describe('the markdown entry’s sources', () => {
 
         expect(sources).toContain('lib/markdown/mermaid.ts');
         expect(found).toEqual([]);
-        expect(readFileSync(resolve(__dirname, '../../lib/markdown/mermaid.ts'), 'utf8')).toMatch(/import\('mermaid'\)/);
+        expect(readFileSync(resolve(__dirname, '../../lib/markdown/mermaid.ts'), 'utf8')).toMatch(/import\('mermaid'\)[\s\S]*import\('dompurify'\)/);
     });
 });
