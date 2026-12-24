@@ -1,6 +1,7 @@
 import { Script, createContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { CodeToken } from './tokens';
+import { cpuMs } from '../../test-timing';
 import { tokenizePlain, tokenizeYaml } from './yaml-tokens';
 
 // vm's timeout stops any script on this thread, so a tokenizer that loops for ever fails the test
@@ -464,13 +465,9 @@ describe('tokenizeYaml on any text', () => {
 
     it('reads a 128 KB line of block markers, keys and spaces in linear time', () => {
         const line = '| a: '.repeat((64 * 1024) / 5) + ' '.repeat(64 * 1024);
-        // CPU time, not wall time: on a loaded machine a process waits for a core, and wall time counts
-        // the wait.
-        const start = process.cpuUsage();
-        const lines = tokenizeWithin(line);
-        const used = process.cpuUsage(start);
+        let lines: CodeToken[][] = [];
 
-        expect((used.user + used.system) / 1000).toBeLessThan(500);
+        expect(cpuMs(() => (lines = tokenizeWithin(line)))).toBeLessThan(500);
         expect(texts(lines)).toEqual([line]);
     });
 });
