@@ -1,5 +1,5 @@
 import { ImageOff } from 'lucide-react';
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import type { MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
@@ -18,9 +18,10 @@ export type MarkdownPreviewProps = {
     'aria-labelledby'?: string;
     /**
      * The origins, such as `https://cdn.example.com`, whose images are shown.
-     * An image of the page's own site (a relative address) is always shown;
-     * any other shows as a link with its alt text and host, and is not
-     * fetched. Default none.
+     * An image with a relative address, which is the page's own site, is
+     * always shown; one with an absolute address is shown when its origin is
+     * listed, the page's own too, and otherwise shows as a link with its alt
+     * text and host, and is not fetched. Default none.
      */
     imageOrigins?: readonly string[];
     className?: string;
@@ -39,37 +40,43 @@ function originsOf(list: readonly string[]): Set<string> {
     );
 }
 
+/** Two bases no address is on: against each, a relative address takes the base's origin, and an absolute one keeps its own. */
+const BASES = ['https://a.relative.invalid/', 'https://b.relative.invalid/'] as const;
+
 /**
- * Where an image at `src` would load from: `here` for the page's own site,
- * another site's URL, or null for an address that is none (an empty one, as
- * markdown leaves an unsafe address). A relative address is the page's own,
- * and `//host` is not. On the server a relative address is still the page's
- * own.
+ * Where an image at `src` would load from: `here` for a relative address,
+ * which is the page's own site, another site's URL for an absolute address,
+ * or null for an address that is none (an empty one, as markdown leaves an
+ * unsafe address). It reads no window, so the server and the browser draw an
+ * image the same: an absolute address of the page's own site is shown when
+ * its origin is in `imageOrigins`, like any other. The URL parser decides
+ * what is relative, so `//host` and `\\host` are not.
  */
 function imageFrom(src: string): 'here' | URL | null {
-    const page = typeof window === 'undefined' ? null : window.location;
-    const base = page && /^https?:$/.test(page.protocol) ? page.href : 'https://relative.invalid/';
-
     if (!src) {
         return null;
     }
 
     try {
-        const url = new URL(src, base);
+        const [a, b] = BASES.map((base) => new URL(src, base));
 
-        return url.origin === new URL(base).origin ? 'here' : url;
+        return a.origin === b.origin ? a : 'here';
     } catch {
         return null;
     }
 }
 
+/** Whether what is drawn is inside a link, where an image that is not shown must not be another link. */
+const InLink = createContext(false);
+
 /**
- * An image, shown lazily and with no referrer when it is of the page's own
- * site or of an origin in `origins`. Any other is a link to it, with its alt
- * text and host, and nothing is fetched. An address that is none shows as
- * the alt text alone.
+ * An image, shown lazily and with no referrer when its address is relative
+ * or its origin is in `origins`. Any other is not fetched: it shows its alt
+ * text and host, as a link to it, or as text in a link it is already in,
+ * such as a CI badge. An address that is none shows as the alt text alone.
  */
 function Image({ src, alt, title, origins }: { src?: string | Blob; alt?: string; title?: string; origins: Set<string> }) {
+    const inLink = useContext(InLink);
     const address = typeof src === 'string' ? src : '';
     const from = imageFrom(address);
 
@@ -81,16 +88,21 @@ function Image({ src, alt, title, origins }: { src?: string | Blob; alt?: string
         return <img src={address} alt={alt} title={title} loading="lazy" referrerPolicy="no-referrer" className="inline-block h-auto max-w-full" />;
     }
 
-    return (
-        <a
-            href={address}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={`An image from ${from.host}, not loaded here`}
-            className="inline-flex items-center gap-1 text-code-key underline underline-offset-2"
-        >
+    const shown = (
+        <>
             <ImageOff aria-hidden="true" className="size-3.5 shrink-0" />
             {alt || 'Image'} <span className="text-muted-foreground">({from.host})</span>
+        </>
+    );
+    const note = `An image from ${from.host}, not loaded here`;
+
+    return inLink ? (
+        <span title={note} className="inline-flex items-center gap-1">
+            {shown}
+        </span>
+    ) : (
+        <a href={address} target="_blank" rel="noopener noreferrer" title={note} className="inline-flex items-center gap-1 text-code-key underline underline-offset-2">
+            {shown}
         </a>
     );
 }
@@ -165,11 +177,15 @@ const components: Components = {
     hr: ({ node: _node, ...props }) => <hr {...props} className="my-4 [border-top-style:solid] [border-top-width:1px] border-border" />,
     // A link to another page opens in a new tab, as leaving the page would lose what is being written, and never
     // gives it the page. A link within the preview, such as a footnote's, scrolls there.
-    a: ({ node: _node, href, ...props }) =>
+    a: ({ node: _node, href, children, ...props }) =>
         href?.startsWith('#') ? (
-            <a {...props} href={href} onClick={followInPreview} className="text-code-key underline underline-offset-2" />
+            <a {...props} href={href} onClick={followInPreview} className="text-code-key underline underline-offset-2">
+                <InLink value>{children}</InLink>
+            </a>
         ) : (
-            <a {...props} href={href} target="_blank" rel="noopener noreferrer" className="text-code-key underline underline-offset-2" />
+            <a {...props} href={href} target="_blank" rel="noopener noreferrer" className="text-code-key underline underline-offset-2">
+                <InLink value>{children}</InLink>
+            </a>
         ),
     code: ({ node: _node, ...props }) => <code {...props} className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.85em]" />,
     pre: ({ node }) => {
@@ -208,7 +224,7 @@ const NO_ORIGINS: readonly string[] = [];
  * task lists, strikethrough and links, code blocks coloured by Shiki, and
  * ```mermaid blocks drawn as diagrams. HTML in the markdown is shown as
  * text, never run, and links to anything but http(s), mailto, irc and xmpp
- * lose their address. Images of other sites are shown only from
+ * lose their address. An image with an absolute address is shown only from
  * `imageOrigins`.
  */
 export function MarkdownPreview({ markdown, imageOrigins = NO_ORIGINS, className, ...aria }: MarkdownPreviewProps) {

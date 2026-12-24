@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { highlight } from '../../lib/docs/highlight';
@@ -195,6 +196,51 @@ describe('MarkdownPreview', () => {
             expect(screen.getByRole('link', { name: 'c (127.0.0.4)' })).toBeInTheDocument();
             expect(screen.getByRole('link', { name: 'd (127.0.0.2)' })).toBeInTheDocument();
             expect(screen.getByRole('link', { name: 'e (127.0.0.2:8080)' })).toBeInTheDocument();
+        });
+
+        it('shows a linked image of another site, such as a CI badge, as its alt text and host inside the link, not as a link inside a link', () => {
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+            try {
+                const { container } = render(<MarkdownPreview markdown={'[![build](http://127.0.0.2/badge.svg)](http://127.0.0.3/ci) and [![](//127.0.0.2/x.png)](http://127.0.0.3/x)'} />);
+
+                expect(container.querySelectorAll('a a, img')).toHaveLength(0);
+                expect(screen.getByRole('link', { name: 'build (127.0.0.2)' })).toHaveAttribute('href', 'http://127.0.0.3/ci');
+                expect(screen.getByRole('link', { name: 'Image (127.0.0.2)' })).toHaveAttribute('href', 'http://127.0.0.3/x');
+                expect(error).not.toHaveBeenCalled();
+            } finally {
+                error.mockRestore();
+            }
+        });
+
+        it('draws each image the same on the server as in the browser: only a relative address is the page’s own, and an absolute one shows when its origin is listed', () => {
+            const markdown = `![own, relative](/flow.png) ![own, absolute](${window.location.origin}/step.png) ![listed](http://127.0.0.2/a.png) ![elsewhere](http://127.0.0.3/b.png)`;
+            const props = { markdown, imageOrigins: ['http://127.0.0.2'] };
+            const client = render(<MarkdownPreview {...props} />).container;
+            const kept = globalThis.window;
+            let server = '';
+
+            // The server has no window.
+            vi.stubGlobal('window', undefined);
+
+            try {
+                server = renderToString(<MarkdownPreview {...props} />);
+            } finally {
+                vi.stubGlobal('window', kept);
+                vi.unstubAllGlobals();
+            }
+
+            const fromServer = document.createElement('div');
+
+            fromServer.innerHTML = server;
+
+            const drawn = (root: Element) => [
+                [...root.querySelectorAll('img')].map((image) => image.getAttribute('src')),
+                [...root.querySelectorAll('a')].map((link) => link.textContent),
+            ];
+
+            expect(drawn(client)).toEqual([['/flow.png', 'http://127.0.0.2/a.png'], ['own, absolute (localhost:3000)', 'elsewhere (127.0.0.3)']]);
+            expect(drawn(fromServer)).toEqual(drawn(client));
         });
     });
 
