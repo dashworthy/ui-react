@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, userEvent, within } from 'storybook/test';
 
 import { Button } from './button';
 import {
@@ -63,4 +64,59 @@ export const Destructive: Story = {
             </DialogContent>
         </Dialog>
     ),
+};
+
+/*
+ | Holds a closing dialog's fade-out, as a machine too busy to draw it does, so
+ | the press lands while it runs: the content stays, closed, until the dialog
+ | opens again. The name is the theme's own exit animation, so jsdom, which has
+ | no theme and runs no animation, holds it too.
+ */
+const HOLD_FADE_OUT = '[data-slot="dialog-content"][data-state="closed"] { animation-name: exit; animation-play-state: paused; }';
+
+/**
+ * Its trigger pressed again as it fades out after Cancel: the page takes
+ * presses again as a modal dialog fades out, and the click opens the dialog
+ * again. Radix holds the press until that click, then would close the dialog
+ * it opened, for a press outside the closing one; it stays open.
+ */
+export const ReopenedAsItFadesOut: Story = {
+    args: { defaultOpen: false },
+    render: (args) => (
+        <>
+            <style>{HOLD_FADE_OUT}</style>
+            <Dialog {...args}>
+                <DialogTrigger asChild>
+                    <Button variant="outline">Rename flow</Button>
+                </DialogTrigger>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Rename the flow</DialogTitle>
+                        <DialogDescription>Its runs keep the name they started with.</DialogDescription>
+                    </DialogHeader>
+                    <Input aria-label="Name" defaultValue="Review flow" />
+                    <DialogFooter>
+                        <DialogClose asChild>
+                            <Button variant="outline">Cancel</Button>
+                        </DialogClose>
+                        <Button>Rename</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </>
+    ),
+    play: async ({ canvasElement }) => {
+        // Found first: an open modal dialog hides the rest of the page from screen readers until it is gone.
+        const trigger = within(canvasElement).getByRole('button', { name: 'Rename flow' });
+        const page = within(document.body);
+
+        await userEvent.click(trigger);
+        await userEvent.click(within(await page.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+        await expect(page.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+
+        await userEvent.click(trigger);
+
+        await expect(page.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Review flow');
+    },
 };

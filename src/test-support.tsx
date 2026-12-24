@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { act, getConfig, render } from '@testing-library/react';
 import type { ComponentType, ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { UiAdapterProvider } from './adapter';
@@ -118,4 +119,38 @@ export async function renderStory(Story: ComposedStory) {
     }
 
     return result;
+}
+
+/**
+ * Gives a closing dialog an exit animation named `exit`, as the theme's fade
+ * does in a browser, so Radix keeps its content mounted, closed, while it
+ * fades out. jsdom computes the style afresh as `data-state` changes, as a
+ * browser does, but runs no animation, so the fade lasts until the test ends
+ * it with an `animationend` on the content, as on a machine too busy to draw
+ * it. Returns what removes the style.
+ */
+export function holdFadeOut(): () => void {
+    const style = document.createElement('style');
+
+    style.textContent = '[role="dialog"][data-state="closed"] { animation-name: exit; }';
+    document.head.append(style);
+
+    return () => style.remove();
+}
+
+/**
+ * Renders a click's updates before the document's own click listeners run,
+ * as a browser does for a click a person makes: it runs microtasks, where
+ * React renders the update a click handler made, between one listener and
+ * the next. jsdom, as a browser does for a click a script dispatches, runs
+ * them only once every listener is done. A listener on the body, which hears
+ * the click after React's root and before the document, renders the update
+ * there. Returns what removes it.
+ */
+export function renderBetweenClickListeners(): () => void {
+    const render = () => flushSync(() => {});
+
+    document.body.addEventListener('click', render);
+
+    return () => document.body.removeEventListener('click', render);
 }

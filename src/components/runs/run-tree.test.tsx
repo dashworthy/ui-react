@@ -2,10 +2,11 @@ import { composeStories } from '@storybook/react-vite';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { clickClock, SETTLE_MS } from '../../lib/runs/settled-click';
 import type { RunNode, RunStatus } from '../../lib/runs/types';
 import { hiddenFromAssistiveTech, inShadow } from '../../test-shadow';
+import { holdFadeOut, renderBetweenClickListeners } from '../../test-support';
 import { cancelledRun, releaseRun, researchRun } from './run-fixtures';
 import { FOLD_DEPTH, RunTree } from './run-tree';
 import * as stories from './run-tree.stories';
@@ -2340,6 +2341,74 @@ describe('RunTree buttons that answer or steer, held until the host moves on', (
 
         expect(onSteer.mock.calls).toEqual([['stop']]);
         expect(onAnswer.mock.calls).toEqual([['approve']]);
+    });
+
+    /*
+     | A dialog closed with Escape stays mounted as it fades out, and a press
+     | on the status then opens it again, still mounted: its answers or Retry
+     | have stood since it first opened, and its close made them wait from
+     | then. They wait half a second from this opening, as from any other.
+     */
+    it.each([
+        { status: 'needs-person' as const, button: 'Approve', sent: 'approve' },
+        { status: 'failed' as const, button: 'Retry', sent: 'retry' },
+    ])('takes a pointer’s click on $button only half a second after the dialog opened again as it faded out', async ({ status: given, button, sent }) => {
+        onTestFinished(holdFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const user = userEvent.setup();
+        const onAction = vi.fn();
+        let ms = 0;
+
+        vi.mocked(clickClock.now).mockImplementation(() => ms);
+        render(
+            <RunTree
+                run={gateRun(given)}
+                now={T0}
+                onAnswer={(_node, answer) => onAction(answer)}
+                onSteer={(_node, steer) => onAction(steer.type)}
+            />,
+        );
+
+        // Found first: the closing dialog still hides the rest of the page from assistive technology.
+        const opener = status('gate');
+
+        await user.click(opener);
+        ms = 10_000;
+        await user.keyboard('{Escape}');
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+
+        ms = 10_150;
+        await user.click(opener);
+        expect(screen.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+
+        // Half a second after the dialog closed, but not after it opened again.
+        ms = 10_550;
+        await user.click(screen.getByRole('button', { name: button }));
+        expect(onAction).not.toHaveBeenCalled();
+
+        ms = 10_150 + SETTLE_MS;
+        await user.click(screen.getByRole('button', { name: button }));
+        expect(onAction.mock.calls).toEqual([[sent]]);
+    });
+
+    it('opens on what is asked when the dialog opens again as it fades out, as any opening does', async () => {
+        onTestFinished(holdFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const user = userEvent.setup();
+
+        render(<RunTree run={gateRun('needs-person')} now={T0} onAnswer={vi.fn()} />);
+        const opener = status('gate');
+
+        await user.click(opener);
+        await user.keyboard('{Escape}');
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        await user.click(opener);
+
+        const dialog = screen.getByRole('dialog', { name: 'gate: Needs you' });
+
+        expect(dialog).toHaveAttribute('data-state', 'open');
+        // Not the status, behind the dialog and hidden from assistive technology, where Enter would close the dialog.
+        expect(within(dialog).getByText('Ship it?').closest('[data-slot="dialog-description"]')).toHaveFocus();
     });
 
     it('takes an answer again once the app passes a new answerError, and shows it on the card', async () => {

@@ -570,6 +570,13 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   touched sends nothing. Cancel, Escape and the close button close it.
 - Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
   A host that closes the dialog during a send abandons it, as above.
+- A press on what opens it, its trigger or a button beside it, as it fades out opens it again, and
+  it stays open. Radix closes a dialog for a press outside it when the press's click is over, and
+  the page under a modal dialog takes presses again as the dialog fades out, so that click has
+  already opened it again. A modal `Dialog` or `Sheet` (modal by default), and `DocsSearch`,
+  therefore take a press outside as one only when it began while they were open. A non-modal one is
+  left as Radix has it: Radix lets a press on its trigger through, and a press elsewhere as it
+  fades out leaves focus where the press put it.
 - `defaultReason` is the reason each opening starts with (empty when absent), with the caret after
   it. It is read as the opening starts, so a change while the dialog is open does not reach the
   reason; nothing else from an earlier opening does either. A host that closes the dialog when the
