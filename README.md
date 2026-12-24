@@ -148,18 +148,19 @@ npm clones the repository with git, so git needs read access to it: an HTTPS cre
 the GitHub CLI's helper on your machine or a read-only token in a container, or an SSH key. npm 12
 installs a git dependency only when the app's `.npmrc` allows it with `allow-git=root`.
 
-npm packs a git dependency by `files`: `dist/`, `src/` and `.storybook/fake-adapter.ts`. When the
-app's `.npmrc` sets `ignore-scripts=true`, npm 12 runs no `prepare`, so the package has no `dist/`
-and the app reads the source:
+npm packs a git dependency by `files`: `dist/`, `src/` and `.storybook/fake-adapter.ts`. The
+package has no `prepare` script, so no npm builds `dist/` or runs any of the package's code at the
+install, and the app reads the source:
 
 - each entry, `@dashworthy/ui-react/<entry>`, is `src/<entry>.ts`, and the package itself is
   `src/index.ts`: aliases in the app's Vite config, and `paths` in its `tsconfig.json`;
 - the theme is `src/theme.css`, imported by its path in `node_modules`;
 - a Storybook's fake adapter is `.storybook/fake-adapter.ts`.
 
-npm before 12 runs `prepare` whatever `ignore-scripts` says: it installs the dev packages in a
-temporary clone and builds `dist/`. `prepare` runs tsup itself, not `npm run build`, so the
-`devEngines` check, which asks for the Node that development needs, does not stop the install.
+npm 10 and earlier run a git dependency's `prepare` whatever `ignore-scripts` says, and npm 11 and
+later run none under `ignore-scripts=true`. As the package has a `build` script, npm 10 and earlier
+still install its dev packages in a temporary clone first, then build nothing. An app that wants
+no install step of the package's to run at all installs with npm 11 or later.
 
 A release leaves `src/`, but for `theme.css` and `docs.css`, and the fake adapter out.
 
@@ -2679,7 +2680,8 @@ const runs: RunNode[] = [
 ```bash
 git clone git@github.com:dashworthy/ui-react.git
 cd ui-react
-npm ci              # installs from the lock file, then builds dist/ (the prepare script)
+npm ci              # installs from the lock file
+npm run build       # builds dist/ with tsup
 npm run storybook   # http://127.0.0.1:6006
 npm test            # typecheck, tests (every story renders), build, Storybook build
 ```
