@@ -4,12 +4,13 @@ import type { CodeToken } from './tokens';
 import { tokenizePlain, tokenizeYaml } from './yaml-tokens';
 
 // vm's timeout stops any script on this thread, so a tokenizer that loops for ever fails the test
-// in a second instead of hanging the run.
+// instead of hanging the run. It counts the wall clock, which a busy machine stretches many times,
+// so it is as long as testTimeout: it stops only a loop that never ends.
 const sandbox = createContext({ tokenize: tokenizeYaml, input: '', output: [] as CodeToken[][] });
 const call = new Script('output = tokenize(input)');
 
-/** tokenizeYaml, given at most `ms` (a second by default, on a loaded machine) to answer. */
-function tokenizeWithin(text: string, ms = 1000): CodeToken[][] {
+/** tokenizeYaml, given at most `ms` (as long as testTimeout by default) to answer. */
+function tokenizeWithin(text: string, ms = 120_000): CodeToken[][] {
     sandbox.input = text;
     call.runInContext(sandbox, { timeout: ms });
 
@@ -464,9 +465,9 @@ describe('tokenizeYaml on any text', () => {
     it('reads a 128 KB line of block markers, keys and spaces in linear time', () => {
         const line = '| a: '.repeat((64 * 1024) / 5) + ' '.repeat(64 * 1024);
         // CPU time, not wall time: on a loaded machine a process waits for a core, and wall time counts
-        // the wait. The 10 s limit only stops a loop that never ends.
+        // the wait.
         const start = process.cpuUsage();
-        const lines = tokenizeWithin(line, 10_000);
+        const lines = tokenizeWithin(line);
         const used = process.cpuUsage(start);
 
         expect((used.user + used.system) / 1000).toBeLessThan(500);

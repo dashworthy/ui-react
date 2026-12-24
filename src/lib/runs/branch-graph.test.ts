@@ -263,7 +263,7 @@ describe('layoutBranches', () => {
 
         expect(layout.laneCount).toBe(80_001);
         expect(took).toBeLessThan(1_000);
-    }, 120_000);
+    });
 
     /*
      | Timed in CPU time, the least of five rounds that take turns, as a count
@@ -280,7 +280,7 @@ describe('layoutBranches', () => {
 
         // n log n gives about 4.6 times, and 5 measured; a scan of the lanes gives about 16, and 15 measured.
         expect(large / small).toBeLessThan(8);
-    }, 120_000);
+    });
 
     it('measures the run’s time without now: its first start, its last end, and the last start of what is live', () => {
         const layout = layoutBranches(

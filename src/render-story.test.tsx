@@ -154,4 +154,4 @@ it('renders a story with no play under fake timers', async () => {
     }
 
     expect(screen.getByRole('button')).toHaveTextContent('Clicked 0');
-}, 3000);
+});

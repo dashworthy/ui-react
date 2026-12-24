@@ -37,7 +37,7 @@ describe('the docs theme', () => {
 
         expect(colours.some(([name]) => name.startsWith('#'))).toBe(true);
         expect(below(4.5, colours)).toEqual([]);
-    }, 60000);
+    });
 
     it('keeps every colour it draws text in at 4.5:1 on its background', () => {
         const background = DOCS_THEME.colors?.['editor.background'] ?? '';
@@ -68,7 +68,7 @@ describe('highlight', () => {
         for (const token of line) {
             expect(palette).toContain(token.color?.toLowerCase());
         }
-    }, 60000);
+    });
 
     it('gives null for a language it does not load', async () => {
         expect(await highlight('{"seq":1}', 'jsonl')).toBeNull();
@@ -78,13 +78,13 @@ describe('highlight', () => {
         const lines = await highlight('name: change\nat: leave\n', 'yaml');
 
         expect(lines?.map((line) => line.map((token) => token.content).join(''))).toEqual(['name: change', 'at: leave']);
-    }, 60000);
+    });
 
     it('reads lines that end in \\r\\n as lines that end in \\n', async () => {
         const lines = await highlight('name: change\r\nat: leave', 'yaml');
 
         expect(lines?.map((line) => line.map((token) => token.content).join(''))).toEqual(['name: change', 'at: leave']);
-    }, 60000);
+    });
 });
 
 describe('highlight after a grammar fails to load', () => {
@@ -102,7 +102,7 @@ describe('highlight after a grammar fails to load', () => {
         LANGUAGES.json = json;
 
         expect(await highlight('{"seq":1}', 'json')).not.toBeNull();
-    }, 60000);
+    });
 });
 
 describe('highlight after Shiki fails to load', () => {
@@ -133,5 +133,5 @@ describe('highlight after Shiki fails to load', () => {
 
         await expect(fresh.highlight('name: change', 'yaml')).rejects.toThrow('Failed to fetch');
         expect(await fresh.highlight('name: change', 'yaml')).not.toBeNull();
-    }, 60000);
+    });
 });

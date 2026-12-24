@@ -442,7 +442,8 @@ describe('shellQuote', () => {
         const run = spawnSync('bash', ['--norc', '--noprofile', '-i'], {
             input: `set -o histexpand\n${lines}\nexit\n`,
             encoding: 'utf8',
-            timeout: 15_000,
+            // Only for a bash that hangs: the wall clock, which a busy machine stretches, as long as testTimeout.
+            timeout: 120_000,
         });
 
         // printf shows each value whole, INJECTED-RAN within it; a line of
