@@ -2,6 +2,7 @@ import type { DOMPurify, WindowLike } from 'dompurify';
 import type { MermaidConfig } from 'mermaid';
 
 import { DiagramError, DiagramFrame, FrameDidNotStart, TookTooLong } from './mermaid-frame';
+import type { FrameFailure } from './mermaid-frame';
 
 /*
  * Mermaid, for the markdown preview's ```mermaid blocks. It runs in a frame
@@ -52,11 +53,19 @@ export const MERMAID_CONFIG = {
 } as const satisfies MermaidConfig;
 
 /**
+ * Why a diagram could not be drawn, when the English is the preview's own
+ * and not mermaid's or the browser's: the name of MarkdownPreview's label
+ * that it shows in place of `error`.
+ */
+export type MermaidFailure = FrameFailure | 'diagramTookTooLong' | 'mermaidGaveNoReason';
+
+/**
  * A drawn diagram's SVG, or why it could not be drawn. `retry` marks an
  * error worth trying again next time (mermaid did not load or start, or the
  * diagram took too long), which is not kept with the drawn diagrams.
+ * `reason` names an error whose words are the preview's own.
  */
-export type MermaidResult = { svg: string } | { error: string; retry?: true };
+export type MermaidResult = { svg: string } | { error: string; retry?: true; reason?: MermaidFailure };
 
 /** At most this many characters of an error are shown. */
 const ERROR_LENGTH = 1000;
@@ -181,6 +190,9 @@ export async function cleanSvg(svg: string, doc: Document): Promise<string> {
     return clean(purify, svg, doc);
 }
 
+/** What errorText gives for an error with no words. */
+const NO_REASON = 'Mermaid gave no reason.';
+
 /** An error's text, from an Error, a mermaid parse error or anything else thrown, cut to its first 1,000 characters. */
 export function errorText(error: unknown): string {
     const text =
@@ -189,9 +201,14 @@ export function errorText(error: unknown): string {
             : typeof error === 'object' && error !== null && typeof (error as { str?: unknown }).str === 'string'
               ? (error as { str: string }).str
               : String(error);
-    const trimmed = text.trim() || 'Mermaid gave no reason.';
+    const trimmed = text.trim() || NO_REASON;
 
     return trimmed.length > ERROR_LENGTH ? `${trimmed.slice(0, ERROR_LENGTH)}…` : trimmed;
+}
+
+/** An error in mermaid's or the browser's words, named mermaidGaveNoReason when errorText found none, so the preview words that itself. */
+function withReason(result: { error: string; retry?: true }): MermaidResult {
+    return result.error === NO_REASON ? { ...result, reason: 'mermaidGaveNoReason' } : result;
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -232,7 +249,7 @@ export function renderMermaid(source: string, dark: boolean, doc: Document, widt
             const { mermaidScript, runtimeScript, purify } = await load();
 
             if (didNotStart) {
-                return { error: didNotStart.message, retry: true };
+                return { error: didNotStart.message, retry: true, reason: didNotStart.reason };
             }
 
             if (frame?.doc !== doc) {
@@ -247,20 +264,22 @@ export function renderMermaid(source: string, dark: boolean, doc: Document, widt
             return { svg: clean(purify, svg, doc) };
         } catch (error) {
             if (error instanceof DiagramError) {
-                return { error: errorText(error) };
+                return withReason({ error: errorText(error) });
             }
 
             throwFrameAway();
 
             if (error instanceof TookTooLong) {
-                return { error: `This diagram took more than ${RENDER_TIME_LIMIT / 1000} seconds to draw.`, retry: true };
+                return { error: `This diagram took more than ${RENDER_TIME_LIMIT / 1000} seconds to draw.`, retry: true, reason: 'diagramTookTooLong' };
             }
 
             if (error instanceof FrameDidNotStart) {
                 didNotStart = error;
+
+                return { error: error.message, retry: true, reason: error.reason };
             }
 
-            return { error: error instanceof ImportFailed || error instanceof FrameDidNotStart ? error.message : errorText(error), retry: true };
+            return withReason({ error: error instanceof ImportFailed ? error.message : errorText(error), retry: true });
         } finally {
             waiting -= 1;
 

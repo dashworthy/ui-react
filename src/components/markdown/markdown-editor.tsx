@@ -9,13 +9,89 @@ import type { CSSProperties, KeyboardEvent } from 'react';
 import { moveFocus } from '../../lib/docs/shadow-focus';
 import type { FocusStep } from '../../lib/docs/shadow-focus';
 import { enterInShadow, moveInShadow } from '../../lib/grid/shadow-keys';
+import { withDefaults } from '../../lib/labels';
+import { NEW_DIAGRAM } from '../../lib/markdown/format';
 import type { MarkdownAction } from '../../lib/markdown/format';
 import { cn } from '../../lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../tabs';
-import { baseExtensions, changeTo, fromProps, runAction } from './editor-extensions';
+import { baseExtensions, changeTo, fromProps, runAction, SPECIAL_CHARACTER, specialCharacterWords } from './editor-extensions';
 import { MarkdownPreview } from './markdown-preview';
+import type { MarkdownPreviewLabels } from './markdown-preview';
 
 export type MarkdownEditorTab = 'write' | 'preview';
+
+/**
+ * Every word the editor writes itself, with its English. A toolbar button's
+ * word is its name and its title, by the action it runs.
+ */
+export type MarkdownEditorLabels = {
+    /** The toolbar's name, for a screen reader: `Formatting`. */
+    formatting: string;
+    /** `Heading`. */
+    heading: string;
+    /** `Bold`. */
+    bold: string;
+    /** `Italic`. */
+    italic: string;
+    /** `Bulleted list`. */
+    bulletList: string;
+    /** `Numbered list`. */
+    numberedList: string;
+    /** `Inline code`. */
+    inlineCode: string;
+    /** `Code block`. */
+    codeBlock: string;
+    /** `Link`. */
+    link: string;
+    /** `Diagram`. */
+    diagram: string;
+    /**
+     * The title of a button with a shortcut, from its label and the key, B or
+     * I, with Cmd on a Mac and Ctrl elsewhere: `Bold (⌘B)`, `Bold (Ctrl+B)`.
+     */
+    shortcut: (label: string, key: string, mac: boolean) => string;
+    /** The Write tab: `Write`. */
+    write: string;
+    /** The Preview tab: `Preview`. */
+    preview: string;
+    /** The Preview tab when the text is blank: `Nothing to preview.` */
+    nothingToPreview: string;
+    /**
+     * The mermaid the Diagram button inserts, in its fence, whose node names
+     * are words: `flowchart TD`, then `A[Start] --> B[Finish]` on a line of its own.
+     */
+    newDiagram: string;
+    /**
+     * A control or invisible character drawn as a dot, by its code, as the
+     * dot's title and its name for a screen reader: `Control character carriage return`.
+     */
+    specialCharacter: (code: number) => string;
+    /** What a screen reader hears when a selection is deleted: `Selection deleted`. */
+    selectionDeleted: string;
+    /** The Preview tab's words, as `MarkdownPreview`'s `labels`. */
+    markdownPreview: Partial<MarkdownPreviewLabels>;
+};
+
+const LABELS: MarkdownEditorLabels = {
+    formatting: 'Formatting',
+    heading: 'Heading',
+    bold: 'Bold',
+    italic: 'Italic',
+    bulletList: 'Bulleted list',
+    numberedList: 'Numbered list',
+    inlineCode: 'Inline code',
+    codeBlock: 'Code block',
+    link: 'Link',
+    diagram: 'Diagram',
+    shortcut: (label, key, mac) => `${label} (${mac ? '⌘' : 'Ctrl+'}${key})`,
+    write: 'Write',
+    preview: 'Preview',
+    nothingToPreview: 'Nothing to preview.',
+    newDiagram: NEW_DIAGRAM,
+    specialCharacter: specialCharacterWords,
+    selectionDeleted: 'Selection deleted',
+    markdownPreview: {},
+};
 
 export type MarkdownEditorProps = {
     /**
@@ -57,28 +133,30 @@ export type MarkdownEditorProps = {
     defaultTab?: MarkdownEditorTab;
     /** The origins whose images the Preview tab shows, as MarkdownPreview's `imageOrigins`. Default none. */
     imageOrigins?: readonly string[];
+    /** The words the editor writes itself, its Preview tab's included; each one left out is the English. */
+    labels?: Partial<MarkdownEditorLabels>;
     className?: string;
 };
 
-type Tool = { action: MarkdownAction; label: string; Icon: LucideIcon; key?: string };
+type Tool = { action: MarkdownAction; Icon: LucideIcon; key?: string };
 
 /** The toolbar's buttons, in groups. */
 const TOOLS: Tool[][] = [
     [
-        { action: 'heading', label: 'Heading', Icon: Heading },
-        { action: 'bold', label: 'Bold', Icon: Bold, key: 'B' },
-        { action: 'italic', label: 'Italic', Icon: Italic, key: 'I' },
+        { action: 'heading', Icon: Heading },
+        { action: 'bold', Icon: Bold, key: 'B' },
+        { action: 'italic', Icon: Italic, key: 'I' },
     ],
     [
-        { action: 'bulletList', label: 'Bulleted list', Icon: List },
-        { action: 'numberedList', label: 'Numbered list', Icon: ListOrdered },
+        { action: 'bulletList', Icon: List },
+        { action: 'numberedList', Icon: ListOrdered },
     ],
     [
-        { action: 'inlineCode', label: 'Inline code', Icon: Code },
-        { action: 'codeBlock', label: 'Code block', Icon: SquareCode },
-        { action: 'link', label: 'Link', Icon: Link },
+        { action: 'inlineCode', Icon: Code },
+        { action: 'codeBlock', Icon: SquareCode },
+        { action: 'link', Icon: Link },
     ],
-    [{ action: 'diagram', label: 'Diagram', Icon: Workflow }],
+    [{ action: 'diagram', Icon: Workflow }],
 ];
 
 /** The keys that move focus along the toolbar, going round at the ends. */
@@ -100,7 +178,19 @@ const FOCUS = 'focus-visible:outline-2 focus-visible:outline-solid focus-visible
  * on the selection and gives focus back to the text; a click keeps the
  * focus in the text throughout.
  */
-function Toolbar({ controls, disabled, mac, onAction }: { controls: string; disabled: boolean; mac: boolean; onAction: (action: MarkdownAction) => void }) {
+function Toolbar({
+    controls,
+    disabled,
+    mac,
+    words,
+    onAction,
+}: {
+    controls: string;
+    disabled: boolean;
+    mac: boolean;
+    words: MarkdownEditorLabels;
+    onAction: (action: MarkdownAction) => void;
+}) {
     const [current, setCurrent] = useState<MarkdownAction>('heading');
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         const step = TOOLBAR_KEYS[event.key];
@@ -113,17 +203,17 @@ function Toolbar({ controls, disabled, mac, onAction }: { controls: string; disa
     };
 
     return (
-        <div role="toolbar" aria-label="Formatting" aria-controls={controls} className="flex flex-wrap items-center gap-0.5" onKeyDown={onKeyDown}>
+        <div role="toolbar" aria-label={words.formatting} aria-controls={controls} className="flex flex-wrap items-center gap-0.5" onKeyDown={onKeyDown}>
             {TOOLS.map((group, n) => (
                 <div key={n} className="flex items-center gap-0.5">
                     {n > 0 && <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />}
-                    {group.map(({ action, label, Icon, key }) => (
+                    {group.map(({ action, Icon, key }) => (
                         <button
                             key={action}
                             type="button"
-                            aria-label={label}
+                            aria-label={words[action]}
                             aria-keyshortcuts={key ? `${mac ? 'Meta' : 'Control'}+${key}` : undefined}
-                            title={key ? `${label} (${mac ? '⌘' : 'Ctrl+'}${key})` : label}
+                            title={key ? words.shortcut(words[action], key, mac) : words[action]}
                             tabIndex={action === current ? 0 : -1}
                             disabled={disabled}
                             data-action={action}
@@ -173,8 +263,10 @@ export function MarkdownEditor({
     maxHeight = '24rem',
     defaultTab = 'write',
     imageOrigins,
+    labels,
     className,
 }: MarkdownEditorProps) {
+    const words = withDefaults(LABELS, labels);
     const ownId = useId();
     const textId = id ?? `${ownId}-text`;
     const invalid = ariaInvalid === true || ariaInvalid === 'true';
@@ -215,7 +307,10 @@ export function MarkdownEditor({
         }
     });
 
-    /** The settings that follow the props: the text box's attributes, read-only, editable and the placeholder. */
+    // A dot drawn as the text changes or scrolls into view is named with the words of the latest render.
+    const describe = useEffectEvent((code: number) => words.specialCharacter(code));
+
+    /** The settings that follow the props: the text box's attributes, read-only, editable, the placeholder and CodeMirror's words. */
     const settingsOf = (): Extension => {
         const attributes: Record<string, string> = { id: textId, spellcheck: 'true' };
 
@@ -237,6 +332,7 @@ export function MarkdownEditor({
             EditorState.readOnly.of(disabled || readOnly),
             EditorView.editable.of(!disabled),
             placeholder ? placeholderText(placeholder) : [],
+            EditorState.phrases.of({ 'Selection deleted': words.selectionDeleted }),
         ];
     };
     const configured = useEffectEvent(settingsOf);
@@ -248,7 +344,16 @@ export function MarkdownEditor({
             parent,
             // The root CodeMirror mounts its styles in and reads the selection from: a shadow root when the editor is in one.
             root: root instanceof Document || (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) ? root : undefined,
-            state: EditorState.create({ doc: text, extensions: [baseExtensions((next) => changed(next)), settings.of(configured())] }),
+            state: EditorState.create({
+                doc: text,
+                extensions: [
+                    baseExtensions(
+                        (next) => changed(next),
+                        (code) => describe(code),
+                    ),
+                    settings.of(configured()),
+                ],
+            }),
         });
 
         view.current = editor;
@@ -263,7 +368,19 @@ export function MarkdownEditor({
     // settingsOf reads these props.
     useEffect(() => {
         view.current?.dispatch({ effects: settings.reconfigure(settingsOf()) });
-    }, [textId, labelledBy, label, describedBy, invalid, required, disabled, readOnly, placeholder, settings]);
+    }, [textId, labelledBy, label, describedBy, invalid, required, disabled, readOnly, placeholder, words.selectionDeleted, settings]);
+
+    // The dots drawn already are named again when the words change: CodeMirror keeps a dot as long as its character.
+    useEffect(() => {
+        for (const dot of host.current?.querySelectorAll<HTMLElement>(`.${SPECIAL_CHARACTER}[data-code]`) ?? []) {
+            const name = words.specialCharacter(Number(dot.dataset.code));
+
+            if (dot.title !== name) {
+                dot.title = name;
+                dot.setAttribute('aria-label', name);
+            }
+        }
+    });
 
     // After each render the editor shows `text`: a new value from the app, or the app's value again after a change it
     // did not take. Only the part that differs is replaced, so the selection keeps its place.
@@ -293,7 +410,7 @@ export function MarkdownEditor({
     const act = (action: MarkdownAction) => {
         const editor = view.current;
 
-        if (editor && runAction(editor, action)) {
+        if (editor && runAction(editor, action, words.newDiagram)) {
             editor.focus();
         }
     };
@@ -335,11 +452,11 @@ export function MarkdownEditor({
                                     FOCUS,
                                 )}
                             >
-                                {value === 'write' ? 'Write' : 'Preview'}
+                                {value === 'write' ? words.write : words.preview}
                             </TabsTrigger>
                         ))}
                     </TabsList>
-                    {tab === 'write' && <Toolbar controls={textId} disabled={disabled || readOnly} mac={mac} onAction={act} />}
+                    {tab === 'write' && <Toolbar controls={textId} disabled={disabled || readOnly} mac={mac} words={words} onAction={act} />}
                 </div>
                 {/* The Write tab stays mounted, so the text keeps its undo history and selection. */}
                 <TabsContent value="write" forceMount hidden={tab !== 'write'} tabIndex={-1}>
@@ -350,7 +467,11 @@ export function MarkdownEditor({
                     className={cn('overflow-y-auto px-3 py-2 focus-visible:-outline-offset-2', FOCUS)}
                     style={{ minHeight: 'var(--markdown-editor-min-height)', maxHeight: 'var(--markdown-editor-max-height)' }}
                 >
-                    {text.trim() === '' ? <p className="text-sm text-muted-foreground">Nothing to preview.</p> : <MarkdownPreview markdown={text} imageOrigins={imageOrigins} />}
+                    {text.trim() === '' ? (
+                        <p className="text-sm text-muted-foreground">{words.nothingToPreview}</p>
+                    ) : (
+                        <MarkdownPreview markdown={text} imageOrigins={imageOrigins} labels={words.markdownPreview} />
+                    )}
                 </TabsContent>
             </Tabs>
             {name !== undefined && <input type="hidden" name={name} value={text} disabled={disabled} />}

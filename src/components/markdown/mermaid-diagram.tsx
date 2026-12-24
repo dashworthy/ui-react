@@ -1,9 +1,11 @@
 import { TriangleAlert } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
-import { cachedMermaid, isDark, keepMermaid, mermaidKey, renderMermaid, watchClasses } from '../../lib/markdown/mermaid';
-import type { MermaidResult } from '../../lib/markdown/mermaid';
+import { cachedMermaid, isDark, keepMermaid, mermaidKey, RENDER_TIME_LIMIT, renderMermaid, watchClasses } from '../../lib/markdown/mermaid';
+import type { MermaidFailure, MermaidResult } from '../../lib/markdown/mermaid';
+import { PreviewWords } from './preview-words';
+import type { MarkdownPreviewLabels } from './preview-words';
 
 /** Whether the element is on a dark page, kept up to date; null until it has mounted. */
 function useDark(ref: RefObject<HTMLElement | null>): boolean | null {
@@ -26,6 +28,11 @@ function useDark(ref: RefObject<HTMLElement | null>): boolean | null {
     return dark;
 }
 
+/** Why a diagram could not be drawn, in the preview's words, when the words are its own. */
+function why(reason: MermaidFailure, words: MarkdownPreviewLabels): string {
+    return reason === 'diagramTookTooLong' ? words.diagramTookTooLong(RENDER_TIME_LIMIT / 1000) : words[reason];
+}
+
 /**
  * A ```mermaid block of the preview, drawn as a diagram. Mermaid loads the
  * first time a block is drawn, and lays the diagram out in a frame of its
@@ -40,6 +47,7 @@ function useDark(ref: RefObject<HTMLElement | null>): boolean | null {
  */
 export function MermaidDiagram({ source }: { source: string }) {
     const ref = useRef<HTMLDivElement>(null);
+    const words = useContext(PreviewWords);
     const dark = useDark(ref);
     const key = dark === null ? null : mermaidKey(source, dark);
     const [result, setResult] = useState<{ key: string; value: MermaidResult } | null>(null);
@@ -82,9 +90,11 @@ export function MermaidDiagram({ source }: { source: string }) {
                 <div className="rounded-md border-solid [border-width:1px] border-destructive-foreground p-3">
                     <p className="flex items-center gap-2 text-sm font-medium text-destructive-foreground">
                         <TriangleAlert aria-hidden="true" className="size-4 shrink-0" />
-                        This diagram could not be drawn.
+                        {words.diagramFailed}
                     </p>
-                    <p className="mt-1 font-mono text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{shown.error}</p>
+                    <p className="mt-1 font-mono text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+                        {shown.reason ? why(shown.reason, words) : shown.error}
+                    </p>
                     <pre className="mt-2 overflow-x-auto rounded-sm bg-muted px-3 py-2 font-mono text-xs text-foreground">
                         <code>{source}</code>
                     </pre>

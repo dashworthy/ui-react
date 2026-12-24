@@ -5,9 +5,14 @@ import Markdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { withDefaults } from '../../lib/labels';
 import { cn } from '../../lib/utils';
 import { HighlightedCode } from '../docs/highlighted-code';
+import { PREVIEW_LABELS, PreviewWords } from './preview-words';
+import type { MarkdownPreviewLabels } from './preview-words';
 import { MermaidDiagram } from './mermaid-diagram';
+
+export type { MarkdownPreviewLabels } from './preview-words';
 
 export type MarkdownPreviewProps = {
     /** The markdown, as saved. It is shown, never changed. */
@@ -24,6 +29,8 @@ export type MarkdownPreviewProps = {
      * text and host, and is not fetched. Default none.
      */
     imageOrigins?: readonly string[];
+    /** The words the preview writes itself; each one left out is the English. */
+    labels?: Partial<MarkdownPreviewLabels>;
     className?: string;
 };
 
@@ -77,6 +84,7 @@ const InLink = createContext(false);
  */
 function Image({ src, alt, title, origins }: { src?: string | Blob; alt?: string; title?: string; origins: Set<string> }) {
     const inLink = useContext(InLink);
+    const words = useContext(PreviewWords);
     const address = typeof src === 'string' ? src : '';
     const from = imageFrom(address);
 
@@ -91,10 +99,10 @@ function Image({ src, alt, title, origins }: { src?: string | Blob; alt?: string
     const shown = (
         <>
             <ImageOff aria-hidden="true" className="size-3.5 shrink-0" />
-            {alt || 'Image'} <span className="text-muted-foreground">({from.host})</span>
+            {alt || words.image} <span className="text-muted-foreground">({from.host})</span>
         </>
     );
-    const note = `An image from ${from.host}, not loaded here`;
+    const note = words.imageNotLoaded(from.host);
 
     return inLink ? (
         <span title={note} className="inline-flex items-center gap-1">
@@ -227,7 +235,8 @@ const NO_ORIGINS: readonly string[] = [];
  * lose their address. An image with an absolute address is shown only from
  * `imageOrigins`.
  */
-export function MarkdownPreview({ markdown, imageOrigins = NO_ORIGINS, className, ...aria }: MarkdownPreviewProps) {
+export function MarkdownPreview({ markdown, imageOrigins = NO_ORIGINS, labels, className, ...aria }: MarkdownPreviewProps) {
+    const words = withDefaults(PREVIEW_LABELS, labels);
     // The list's text, so a new array of the same origins on each render keeps the same components.
     const originsKey = imageOrigins.join('\n');
     const drawn = useMemo<Components>(() => {
@@ -243,9 +252,19 @@ export function MarkdownPreview({ markdown, imageOrigins = NO_ORIGINS, className
             role={aria['aria-label'] || aria['aria-labelledby'] ? 'region' : undefined}
             data-slot="markdown-preview"
             className={cn('text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]', className)}>
-            <Markdown remarkPlugins={remarkPlugins} components={drawn}>
-                {markdown}
-            </Markdown>
+            <PreviewWords value={words}>
+                <Markdown
+                    remarkPlugins={remarkPlugins}
+                    remarkRehypeOptions={{
+                        footnoteLabel: words.footnotes,
+                        // remark-rehype counts references from 0, and a reference's citations from 1.
+                        footnoteBackLabel: (reference, citation) => words.backToReference(reference + 1, citation),
+                    }}
+                    components={drawn}
+                >
+                    {markdown}
+                </Markdown>
+            </PreviewWords>
         </div>
     );
 }

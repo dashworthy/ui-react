@@ -799,21 +799,28 @@ describe('MarkdownEditor', () => {
 
         it('follows its words as they change: the toolbar, the tabs, the dots already drawn and the announcement', () => {
             const { container, rerender, view, box } = renderEditor({ defaultValue: 'make this\rbold' });
+            const withLabels = (labels: Partial<MarkdownEditorLabels>) =>
+                rerender(
+                    <form>
+                        <MarkdownEditor aria-label="Instructions" name="instructions" defaultValue={'make this\rbold'} labels={labels} />
+                    </form>,
+                );
             const dot = container.querySelector('.cm-specialChar')!;
 
             expect(dot).toHaveAttribute('title', 'Control character carriage return');
 
-            rerender(
-                <form>
-                    <MarkdownEditor aria-label="Instructions" name="instructions" defaultValue={'make this\rbold'} labels={FRENCH} />
-                </form>,
-            );
+            // CodeMirror keeps a dot it has drawn while its character stays: the dot itself takes the new name.
+            withLabels({ specialCharacter: FRENCH.specialCharacter });
 
-            expect(screen.getByRole('toolbar', { name: 'Mise en forme' })).toBeInTheDocument();
-            expect(screen.getByRole('tab', { name: 'Écrire' })).toBeInTheDocument();
             expect(container.querySelector('.cm-specialChar')).toBe(dot);
             expect(dot).toHaveAttribute('title', 'Caractère de contrôle U+000D');
             expect(dot).toHaveAttribute('aria-label', 'Caractère de contrôle U+000D');
+
+            withLabels(FRENCH);
+
+            expect(screen.getByRole('toolbar', { name: 'Mise en forme' })).toBeInTheDocument();
+            expect(screen.getByRole('tab', { name: 'Écrire' })).toBeInTheDocument();
+            expect(dotTitles(container)).toEqual(['Caractère de contrôle U+000D']);
 
             select(view, 'this');
             act(() => {

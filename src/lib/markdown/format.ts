@@ -12,8 +12,14 @@ import type { EditorState, Line, SelectionRange, TransactionSpec } from '@codemi
 /** A toolbar action, by name. */
 export type MarkdownAction = 'heading' | 'bold' | 'italic' | 'bulletList' | 'numberedList' | 'inlineCode' | 'codeBlock' | 'link' | 'diagram';
 
+/** The mermaid the Diagram button inserts, unless the editor's `newDiagram` label gives its own: a small flowchart to change. */
+export const NEW_DIAGRAM = 'flowchart TD\n    A[Start] --> B[Finish]';
+
+/** The block the Diagram button inserts for `source`: a mermaid fence round it. */
+const diagramBlock = (source: string) => `\`\`\`mermaid\n${source}\n\`\`\``;
+
 /** The mermaid block the Diagram button inserts: a small flowchart to change. */
-export const DIAGRAM_BLOCK = '```mermaid\nflowchart TD\n    A[Start] --> B[Finish]\n```';
+export const DIAGRAM_BLOCK = diagramBlock(NEW_DIAGRAM);
 
 /** The longest run of `char` in `text`. */
 function longestRun(text: string, char: string): number {
@@ -228,24 +234,26 @@ function link(state: EditorState): TransactionSpec {
 }
 
 /**
- * The Diagram button: a small mermaid flowchart at the cursor (the end of
- * a selection, which it keeps), on lines of its own, with the cursor at
- * the end of its last line of content.
+ * The Diagram button: a small mermaid flowchart, `source`, at the cursor
+ * (the end of a selection, which it keeps), on lines of its own, with the
+ * cursor at the end of its last line of content.
  */
-function diagram(state: EditorState): TransactionSpec {
+function diagram(state: EditorState, source: string): TransactionSpec {
+    const block = diagramBlock(source);
+
     return state.changeByRange((range) => {
         const at = range.to;
         const line = state.doc.lineAt(at);
         const before = at === line.from ? '' : '\n';
-        const insert = before + DIAGRAM_BLOCK + (at === line.to ? '' : '\n');
-        const end = at + before.length + DIAGRAM_BLOCK.length - '\n```'.length;
+        const insert = before + block + (at === line.to ? '' : '\n');
+        const end = at + before.length + block.length - '\n```'.length;
 
         return { changes: { from: at, insert }, range: EditorSelection.cursor(end) };
     });
 }
 
-/** The transaction that runs `action` on every selected range of `state`. */
-export function markdownAction(state: EditorState, action: MarkdownAction): TransactionSpec {
+/** The transaction that runs `action` on every selected range of `state`; Diagram inserts `newDiagram`. */
+export function markdownAction(state: EditorState, action: MarkdownAction, newDiagram = NEW_DIAGRAM): TransactionSpec {
     const spec = (() => {
         switch (action) {
             case 'bold':
@@ -263,7 +271,7 @@ export function markdownAction(state: EditorState, action: MarkdownAction): Tran
             case 'link':
                 return link(state);
             case 'diagram':
-                return diagram(state);
+                return diagram(state, newDiagram);
         }
     })();
 

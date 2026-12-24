@@ -1594,6 +1594,34 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
   `@property` rule sets. Mermaid lays a diagram out in its frame, at the end of the document's
   body, and the SVG, with the style mermaid scopes to its id, is shown in the root.
+- `labels` sets the words the editor and the preview write, for an app in another language; each
+  one left out stays English. `MarkdownEditorLabels` and `MarkdownPreviewLabels` list them with
+  their English. A toolbar button's word, by its action (`heading`, `bold`, `bulletList`,
+  `codeBlock` and so on), is its name and its title; `shortcut(label, key, mac)` builds the title of
+  Bold and Italic from that word and the key, `Bold (⌘B)` on a Mac and `Bold (Ctrl+B)` elsewhere.
+  `formatting` names the toolbar, `write` and `preview` the tabs, and `nothingToPreview` fills a
+  blank preview. `newDiagram` is the mermaid the Diagram button inserts, whose node names are words.
+  `specialCharacter(code)` names a character drawn as a dot, as its title and for a screen reader
+  (`Control character carriage return`), and `selectionDeleted` is what a screen reader hears when
+  a selection is deleted. Link's `url`, the address to type over, is a placeholder, not a word, and
+  stays. The editor gives `markdownPreview` to its Preview tab, as `MarkdownPreview`'s `labels`.
+  The preview's `image` and `imageNotLoaded(host)` word an image it does not load, and `footnotes`
+  and `backToReference(reference, citation)` word the footnotes' heading and links back, for a
+  screen reader. `diagramFailed` heads a diagram that cannot be drawn. Under it, mermaid's own
+  reason, such as a parse error, shows as mermaid wrote it, and each reason that is the preview's
+  own has a word: `diagramTookTooLong(seconds)`, `frameDidNotStart`, `frameRemoved`,
+  `mermaidDidNotStart`, `mermaidHoldsScriptTag` and `mermaidGaveNoReason`. Numbers come as numbers:
+
+  ```tsx
+  <MarkdownEditor
+    labels={{
+      bold: 'Gras',
+      preview: 'Aperçu',
+      newDiagram: 'flowchart TD\n    A[Début] --> B[Fin]',
+      markdownPreview: { diagramFailed: 'Ce diagramme n’a pas pu être dessiné.' },
+    }}
+  />
+  ```
 
 CodeMirror is used through its own packages (`@codemirror/view`, `state`, `commands`, `language`
 and `lang-markdown`), with no React wrapper: the editor needs its `root`, its read-only and
