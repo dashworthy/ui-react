@@ -7,7 +7,7 @@ visualizations API.
 
 | Entry | What it holds |
 | --- | --- |
-| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, the adapter, `useVisualizationData` |
+| `@dashworthy/ui-react` | UI primitives (Button, Dialog, Sidebar, Textarea, …), `Toolbar`, `ConfirmToView`, `ReasonDialog`, `EmptyState`, `HintedInput`, `RecordHeader`, the adapter, `useVisualizationData` |
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager; `GridTable`, its table alone |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
@@ -410,6 +410,9 @@ your page's words and its add button. The grid adds no words of its own to it.
 />;
 ```
 
+`EmptyState`, from the main entry, draws such words with an icon: see [Empty states, hinted
+inputs and record headers](#empty-states-hinted-inputs-and-record-headers).
+
 - The slot shows only when the data answers a `total` of 0 and the grid's own filter list is
   empty: no search text, no pressed chip, and no column, floating or Advanced filter, whether the
   person or a saved view set it. While any of those narrows the rows, the body says "No
@@ -737,6 +740,59 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
     invisibleNote: 'Les caractères qui ne s’affichent pas ne comptent pas.',
   }}
   ```
+
+## Empty states, hinted inputs and record headers
+
+Three small pieces of a record's pages, from the main entry. Each writes only the words it is
+given.
+
+```tsx
+import { Badge, Button, EmptyState, HintedInput, RecordHeader } from '@dashworthy/ui-react';
+import { Bot, Plus } from 'lucide-react';
+
+<ManagedDataGrid
+  {...grid}
+  empty={
+    <EmptyState
+      icon={Bot}
+      title="No active workers"
+      description="A worker is the model, tools and instructions an agent stage runs with."
+      action={<Button onClick={openAdd}><Plus />Add worker</Button>}
+      testId="workers-empty"
+    />
+  }
+/>;
+
+<HintedInput
+  id="name"
+  label="Name"
+  hint="Unique among workers."
+  value={name}
+  onChange={setName}
+  error={errors.name}
+  disabled={saving}
+  maxLength={255}
+/>;
+
+<RecordHeader
+  title={worker.name}
+  badge={worker.retired && <Badge variant="secondary">Retired</Badge>}
+  description={`Worker · version ${latest.number}, saved by ${latest.savedBy}`}
+  actions={<Button variant="outline" onClick={retire}>Retire</Button>}
+/>;
+```
+
+- `EmptyState` is what an empty list says, such as a grid's `empty` slot: a lucide `icon` in a
+  muted tile, hidden from a screen reader, the `title`, the `description` in muted text, and an
+  optional `action` under them. Its words are centred and wrap. `testId` sets its `data-testid`.
+- `HintedInput` is one line of text with its `label` above, its `hint` below, and its `error`
+  under the hint. The input is described by the hint and the error (`<id>-hint` and
+  `<id>-error`), and marked `aria-invalid` while `error` is given. It is controlled: `onChange`
+  gets the new text, and `value` is what it shows. `disabled` and `maxLength` go to the input.
+- `RecordHeader` is a record page's heading row: `title` as the page's `h1`, with `badge` beside
+  it; `description` in grey below; and `actions` at the right, which wrap under the name on a
+  narrow screen.
+- `EmptyState` and `RecordHeader` take a `className` for their outer element.
 
 ## Version history
 
