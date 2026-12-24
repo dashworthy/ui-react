@@ -213,11 +213,14 @@ describe('RunTimeline on deep runs', () => {
 
         expect(idsIn(screen.getByRole('list', { name: 'run' }))).toEqual(['n64']);
 
-        for (let closed = firstClosed(); closed !== null; closed = firstClosed()) {
-            fireEvent.click(closed);
+        // Each press draws the next level, and at most 64 are drawn, so 64 presses are more than enough:
+        // a closed level left after them is one that pressing does not open, which would loop forever.
+        for (let press = 0; press < 64 && firstClosed() !== null; press += 1) {
+            fireEvent.click(firstClosed()!);
             expect(deepestLevel()).toBeLessThanOrEqual(64);
         }
 
+        expect(firstClosed()).toBeNull();
         expect(deepestLevel()).toBe(64);
 
         fireEvent.click(deep());
