@@ -64,3 +64,8 @@ window.getComputedStyle = ((element: Element, pseudo?: string | null) => {
   });
 }) as typeof window.getComputedStyle;
 globalThis.getComputedStyle = window.getComputedStyle;
+
+// jsdom lays nothing out, and has no Range rects. CodeMirror (the markdown editor) measures its text with a range's
+// client rects after each update, and the missing method throws outside the test, so an empty list stands in.
+// getBoundingClientRect stays missing: the code view reads its absence as jsdom, and measures nothing.
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
