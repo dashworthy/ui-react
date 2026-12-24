@@ -229,8 +229,7 @@ describe('an install from git', () => {
 
         expect(tracked).toEqual(expect.arrayContaining(['src/index.ts', 'src/grid.ts', 'src/theme.css', '.storybook/fake-adapter.ts']));
         expect(tracked.filter((path) => !packed.has(path))).toEqual([]);
-        // npm pack takes a second or two alone, and passed 20s on a busy machine.
-    }, 60_000);
+    });
 
     // npm 10 and earlier run a git dependency's prepare whatever ignore-scripts says, and npm pack runs it too, so a
     // prepare would run the package's build, and its tsup.config.ts, on the app's machine. With none, an install from

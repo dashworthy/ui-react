@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_ROWS, joinedForks, layoutBranches } from './branch-graph';
 import type { BranchLayout } from './branch-graph';
 import type { RunNode, RunStatus } from './types';
+import { cpuMs, leastCpuMs } from '../../test-timing';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
 const SECOND = 1_000;
@@ -244,10 +245,9 @@ describe('layoutBranches', () => {
 
     it('lays out a fork of 10,000 branches in well under a second', () => {
         const branches = Array.from({ length: 10_000 }, (_, i) => node(`b${i}`, 'done', 0, 10 + (i % 7)));
-        const started = performance.now();
-        const layout = layoutBranches(fork('run', 'done', 0, 20, ...branches));
+        let layout!: BranchLayout;
 
-        expect(performance.now() - started).toBeLessThan(1_000);
+        expect(cpuMs(() => (layout = layoutBranches(fork('run', 'done', 0, 20, ...branches))))).toBeLessThan(1_000);
         expect(layout.laneCount).toBe(10_001);
     });
 
@@ -258,31 +258,29 @@ describe('layoutBranches', () => {
         layoutBranches(wide(1_000));
 
         const run = wide(80_000);
-        const started = performance.now();
-        const layout = layoutBranches(run);
-        const took = performance.now() - started;
+        let layout!: BranchLayout;
+        const took = cpuMs(() => (layout = layoutBranches(run)));
 
         expect(layout.laneCount).toBe(80_001);
         expect(took).toBeLessThan(1_000);
-    }, 120_000);
+    });
 
-    it('takes no more than about twice as long for twice the branches running at once', () => {
-        const time = (count: number) => {
-            const run = wide(count);
+    /*
+     | Timed in CPU time, the least of five rounds that take turns, as a count
+     | cannot see this cost: the lanes are a typed array inside placeTracks, and
+     | the run's nodes are read once each, whichever way the lanes are searched.
+     */
+    it('takes about four times as long for four times the branches running at once, not sixteen', () => {
+        const [fewer, more] = [wide(20_000), wide(80_000)];
 
-            layoutBranches(run);
+        layoutBranches(fewer);
+        layoutBranches(more);
 
-            const started = performance.now();
+        const [small, large] = leastCpuMs(5, () => layoutBranches(fewer), () => layoutBranches(more));
 
-            layoutBranches(run);
-
-            return performance.now() - started;
-        };
-        const [small, large] = [time(40_000), time(80_000)];
-
-        // n log n gives about 2.1 times; the lane scan gives about 4.
-        expect(large / small).toBeLessThan(3);
-    }, 120_000);
+        // n log n gives about 4.6 times, and 5 measured; a scan of the lanes gives about 16, and 15 measured.
+        expect(large / small).toBeLessThan(8);
+    });
 
     it('measures the run’s time without now: its first start, its last end, and the last start of what is live', () => {
         const layout = layoutBranches(

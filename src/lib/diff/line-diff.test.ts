@@ -1,21 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { DiffLine } from './line-diff';
 import { diffLines, diffSequence, diffWords, foldUnchanged, markChangedWords, openFolds, pairChanges } from './line-diff';
+import { cpuMs, leastCpuMs } from '../../test-timing';
 
 /** The least CPU time of `times` runs, in milliseconds: the best guess at the cost on a busy machine. */
 function fastest(run: () => unknown, times = 3): number {
-    let best = Infinity;
-
-    // CPU time, not wall time: on a loaded machine a process waits for a core, and wall time counts
-    // the wait. Vitest runs each test file in a process of its own, so this counts only this file.
-    for (let index = 0; index < times; index++) {
-        const start = process.cpuUsage();
-        run();
-        const used = process.cpuUsage(start);
-        best = Math.min(best, (used.user + used.system) / 1000);
-    }
-
-    return best;
+    return leastCpuMs(times, run)[0];
 }
 
 /** The two texts rebuilt from a line diff, as lines: what a diff must always give back. */
@@ -201,9 +191,8 @@ describe('diffLines', () => {
         const changed = old.map((line, i) => (i % 97 === 0 ? `${line} changed` : line)).filter((_, i) => i % 211 !== 5);
         changed.splice(2500, 0, 'inserted one', 'inserted two');
 
-        const started = performance.now();
-        const diff = diffLines(old.join('\n'), changed.join('\n'));
-        const took = performance.now() - started;
+        let diff!: ReturnType<typeof diffLines>;
+        const took = cpuMs(() => (diff = diffLines(old.join('\n'), changed.join('\n'))));
 
         expect(diff.approximate).toBe(false);
         expect(diff.added).toBe(Math.ceil(5000 / 97) + 2);
@@ -216,11 +205,11 @@ describe('diffLines', () => {
         const old = Array.from({ length: 5000 }, (_, i) => `old ${i}`).join('\n');
         const now = Array.from({ length: 5000 }, (_, i) => `new ${i}`).join('\n');
 
-        const started = performance.now();
-        const diff = diffLines(old, now);
+        let diff!: ReturnType<typeof diffLines>;
+        const took = cpuMs(() => (diff = diffLines(old, now)));
 
         expect(diff).toMatchObject({ added: 5000, removed: 5000 });
-        expect(performance.now() - started).toBeLessThan(5000);
+        expect(took).toBeLessThan(5000);
     });
 });
 

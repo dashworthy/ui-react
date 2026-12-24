@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { flowProblem, parseFlow, readFlow } from './flow-spec';
 import type { FlowSpec } from './flow-spec';
+import { cpuMs } from '../../test-timing';
 
 describe('parseFlow', () => {
     it('reads routes, and makes start and end terminals', () => {
@@ -146,13 +147,13 @@ describe('parseFlow on a flow it cannot draw', () => {
             `group g {${' a,'.repeat(20_000)}`,
             `${'a'.repeat(50_000)}\u2028x`,
         ];
-        const begun = performance.now();
+        const took = cpuMs(() => {
+            for (const line of lines) {
+                expect(parseFlow(`start -> a\n${line}`)).toBeNull();
+            }
+        });
 
-        for (const line of lines) {
-            expect(parseFlow(`start -> a\n${line}`)).toBeNull();
-        }
-
-        expect(performance.now() - begun).toBeLessThan(1000);
+        expect(took).toBeLessThan(1000);
     });
 });
 

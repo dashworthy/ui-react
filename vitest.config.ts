@@ -35,7 +35,13 @@ export default defineConfig({
     // scripts/ holds the release guard, which publishing runs, and its tests.
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     setupFiles: ['./vitest.setup.ts'],
-    // The grid's tests click through popovers and dialogs, up to 2.5s each alone, and passed 5s on a busy machine.
-    testTimeout: 20_000,
+    // Only for a test that hangs, not one that is slow. A busy machine took 89s for a test that takes 4s alone,
+    // and vitest checks a test that runs without awaiting only once it ends, so a shorter timeout measured the
+    // machine. A test that bounds its own time does so in CPU time, which waiting for a core does not count
+    // (src/test-timing.ts).
+    testTimeout: 120_000,
+    // A hook gets as long as a test, for the same reason: a hook that starts a server or a workflow runs as slowly
+    // on a busy machine as a test does.
+    hookTimeout: 120_000,
   },
 });

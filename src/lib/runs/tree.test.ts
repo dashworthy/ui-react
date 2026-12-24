@@ -11,6 +11,7 @@ import {
     spanAt,
 } from './tree';
 import type { RunNode, RunStatus } from './types';
+import { cpuMs, leastCpuMs } from '../../test-timing';
 
 const T0 = Date.UTC(2026, 11, 22, 14, 0, 0);
 const at = (seconds: number) => T0 + seconds * 1_000;
@@ -402,33 +403,28 @@ describe('a run deep or wide', () => {
     /*
      | A view takes every card's span on each tick. From the index that is
      | one pass over the run, so a chain four times as long costs about four
-     | times as much, not sixteen. Timed as the best of five, on a machine
-     | that may be busy, so the bound is loose: under ten times.
+     | times as much, not sixteen. Timed in CPU time, the least of five
+     | rounds that take turns. One core can still run it slower than another,
+     | so the bound is loose: under ten times.
      */
     it('indexes a run, and spans every node in it, in time linear in its size', () => {
-        const tick = (run: RunNode) => {
-            const best = { ms: Number.POSITIVE_INFINITY };
+        const tick = (run: RunNode) => () => {
+            const index = indexRun(run);
 
-            for (let round = 0; round < 5; round += 1) {
-                const started = performance.now();
-                const index = indexRun(run);
-
-                index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
-                best.ms = Math.min(best.ms, performance.now() - started);
-            }
-
-            return best.ms;
+            index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
         };
-        const [t500, t1000, t2000] = [tick(chain(500)), tick(chain(1_000)), tick(chain(2_000))];
+        const [t500, t1000, t2000] = leastCpuMs(5, tick(chain(500)), tick(chain(1_000)), tick(chain(2_000)));
 
-        console.info(`index and spans: chain 500 ${t500.toFixed(2)} ms, 1000 ${t1000.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
+        console.info(`index and spans, in CPU time: chain 500 ${t500.toFixed(2)} ms, 1000 ${t1000.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
         expect(t2000).toBeLessThan(Math.max(t500, 0.5) * 10);
 
-        const started = performance.now();
-        const index = indexRun(wide(100_000));
+        let index!: ReturnType<typeof indexRun>;
+        const flat = cpuMs(() => {
+            index = indexRun(wide(100_000));
+            index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
+        });
 
-        index.nodes.forEach((entry) => spanAt(entry.span, at(10_000)));
-        console.info(`index and spans: flat 100,000 ${(performance.now() - started).toFixed(2)} ms`);
+        console.info(`index and spans, in CPU time: flat 100,000 ${flat.toFixed(2)} ms`);
         expect(index.nodes.size).toBe(100_001);
     });
 

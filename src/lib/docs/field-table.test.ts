@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
 import { readFields, rowMatches } from './field-table';
+import { cpuMs } from '../../test-timing';
 
 const code = (text: string) => createElement('code', null, text);
 
@@ -83,10 +84,11 @@ describe('long or odd input', () => {
 
     it('matches a long hostile filter against a long row in linear time', () => {
         const text = `${'a'.repeat(200_000)}\r\n${'a '.repeat(50_000)}`;
-        const started = performance.now();
+        const took = cpuMs(() => {
+            expect(rowMatches(text, `${'a'.repeat(100_000)}b ${'a '.repeat(50_000)}`)).toBe(false);
+            expect(rowMatches(text, ` ${' \t\r\n'.repeat(50_000)} `)).toBe(true);
+        });
 
-        expect(rowMatches(text, `${'a'.repeat(100_000)}b ${'a '.repeat(50_000)}`)).toBe(false);
-        expect(rowMatches(text, ` ${' \t\r\n'.repeat(50_000)} `)).toBe(true);
-        expect(performance.now() - started).toBeLessThan(1000);
+        expect(took).toBeLessThan(1000);
     });
 });

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dialog';
 import { inShadow } from '../../test-shadow';
+import { cpuMs } from '../../test-timing';
 import { CodeView } from './code-view';
 
 const FLOW = ['name: review # the flow', 'version: 7', 'stages:', '  - name: plan', ''].join('\n');
@@ -501,15 +502,6 @@ describe('CodeView', () => {
 /** A text spelled in Unicode tag characters (U+E0020 to U+E007E), which draw as nothing. */
 const tags = (text: string) => [...text].map((char) => String.fromCodePoint(0xe0000 + char.codePointAt(0)!)).join('');
 
-/** CPU time in milliseconds: a loaded machine stretches wall time, not this. */
-function cpu(run: () => unknown): number {
-    const start = process.cpuUsage();
-    run();
-    const used = process.cpuUsage(start);
-
-    return (used.user + used.system) / 1000;
-}
-
 const markersIn = (root: ParentNode) => [...root.querySelectorAll('[data-hidden-character]')];
 const WARNING = /hidden or bidirectional Unicode characters/;
 
@@ -602,7 +594,7 @@ describe('CodeView and what a text can hide', () => {
 
     it('draws a megabyte of zero-width spaces as one marker, in a page of a few dozen elements', () => {
         let container!: HTMLElement;
-        const took = cpu(() => ({ container } = render(<CodeView code={`key: ${'​'.repeat(1 << 20)}`} label="flow" />)));
+        const took = cpuMs(() => ({ container } = render(<CodeView code={`key: ${'​'.repeat(1 << 20)}`} label="flow" />)));
 
         expect(markersIn(container).map((node) => node.firstChild!.textContent)).toEqual(['⟨U+200B ×1,048,576⟩']);
         expect(container.querySelectorAll('*').length).toBeLessThan(60);
@@ -625,7 +617,7 @@ describe('CodeView and what a text can hide', () => {
 
     it('draws at most 21 markers on a line of half a million hidden characters', () => {
         let container!: HTMLElement;
-        const took = cpu(() => ({ container } = render(<CodeView code={`key: ${'a​'.repeat(1 << 19)}`} label="flow" />)));
+        const took = cpuMs(() => ({ container } = render(<CodeView code={`key: ${'a​'.repeat(1 << 19)}`} label="flow" />)));
 
         expect(markersIn(container)).toHaveLength(21);
         expect(markersIn(container).at(-1)!.firstChild!.textContent).toBe('⟨+524,268 more⟩');
@@ -671,7 +663,7 @@ describe('CodeView and what a text can hide', () => {
     it('shows 100 of 40,000 messages on one line, then says how many more, in linear time', () => {
         const markers = Array.from({ length: 40_000 }, (_, index) => ({ line: 1, severity: 'error' as const, message: `bad key ${index}` }));
         let container!: HTMLElement;
-        const took = cpu(() => ({ container } = render(<CodeView code={FLOW} label="flow" markers={markers} />)));
+        const took = cpuMs(() => ({ container } = render(<CodeView code={FLOW} label="flow" markers={markers} />)));
 
         expect(container.querySelectorAll('tr[data-marker]')).toHaveLength(101);
         expect(rows()[101]).toBe('marker|39,900 more messages on line 1: 39,900 errors');
@@ -825,7 +817,7 @@ describe('CodeView past its budgets, in whitespace and in keys', () => {
         ['of 512 KB', `Unknown key: ${`${tags('A')}x`.repeat(174_762)}`, '⟨tags: A⟩x⟨tags: A⟩'],
     ])('draws at most 20 markers in a message %s, and the rest as plain text', (_, message, drawn) => {
         let container!: HTMLElement;
-        const took = cpu(() => ({ container } = render(<CodeView code={'name: triage\n'} label="v7" markers={[{ line: 1, severity: 'error', message }]} />)));
+        const took = cpuMs(() => ({ container } = render(<CodeView code={'name: triage\n'} label="v7" markers={[{ line: 1, severity: 'error', message }]} />)));
         const row = container.querySelector('tr[data-marker="error"]')!;
 
         expect(markersIn(container)).toHaveLength(20);
@@ -1162,12 +1154,14 @@ describe('CodeView: explicit keys over several lines, wide characters, the cost 
 
         try {
             const code = `${Array.from({ length: 2000 }, (_, index) => `k${index}: ${`x${tags('ab')}`.repeat(200)}`).join('\n')}\n`;
-            const first = cpu(() => render(<CodeView code={code} label="flow.yaml" language="yaml" />));
+            const first = cpuMs(() => render(<CodeView code={code} label="flow.yaml" language="yaml" />));
 
             expect(document.querySelectorAll('[data-overflow]')).toHaveLength(2000);
 
             width = 700;
-            const resize = cpu(() => resizes.resize());
+            const resize = cpuMs(() => {
+                resizes.resize();
+            });
 
             expect(resize).toBeLessThan(first / 10);
             expect(document.querySelectorAll('[data-overflow]')).toHaveLength(2000);
