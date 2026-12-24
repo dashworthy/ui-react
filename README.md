@@ -11,7 +11,7 @@ visualizations API.
 | `@dashworthy/ui-react/grid` | `ManagedDataGrid` and its quick search, chips, row menu, empty slot, saved views, filters and pager; `GridTable`, its table alone |
 | `@dashworthy/ui-react/widgets` | `WidgetRenderer` and the metric, chart and data grid widgets |
 | `@dashworthy/ui-react/headless` | Headless hooks, operators, payload types and helpers for filter and sort payloads (no UI) |
-| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back |
+| `@dashworthy/ui-react/versions` | `VersionHistory`: numbered versions with who, when and why, a published pointer, publish and roll back; `VersionTimeline`, versions on a rail picked to compare; `VersionCompare`, two versions' changes with From and To |
 | `@dashworthy/ui-react/docs` | Components for a documentation site: code blocks, field tables, diagrams, navigation and search |
 | `@dashworthy/ui-react/problems` | `ProblemsList`, and helpers that turn an error bag into problems, problems into line markers, and hidden characters into marks |
 | `@dashworthy/ui-react/docs.css` | The article styles of a documentation site, on Tailwind Typography |
@@ -830,6 +830,78 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
     reasonDialog: { failed: 'Cela n’a pas fonctionné. Réessayez.' },
   }}
   ```
+
+### Version timeline and compare
+
+`VersionTimeline` and `VersionCompare` (from `@dashworthy/ui-react/versions`) draw a record's
+versions as a diff on top and its history below: Changes compares two versions, and Versions
+lists them on a rail, where pressing one compares it. Both hold no versions and no state of their
+own but Load more's: the host keeps From, To and the layout, and gives each side's text.
+
+```tsx
+import { VersionCompare, VersionTimeline } from '@dashworthy/ui-react/versions';
+import { diffLines } from '@dashworthy/ui-react/diff';
+
+const [{ from, to }, setPicked] = useState({ from: latest - 1, to: latest });
+const [mode, setMode] = useState<VersionCompareMode>('unified');
+const option = (v: Version) => ({ value: v.number, label: `Version ${v.number}` });
+
+<VersionCompare
+  fromOptions={[...versions.map(option), { value: 0, label: 'Empty' }]}
+  toOptions={versions.map(option)}
+  from={from}
+  to={to}
+  onFromChange={(value) => setPicked({ from: value, to })}
+  onToChange={(value) => setPicked({ from, to: value })}
+  oldText={textOf(from)} // '' for Empty
+  newText={textOf(to)}
+  mode={mode}
+  onModeChange={setMode}
+/>;
+
+<VersionTimeline
+  items={versions.map((v) => ({
+    number: v.number,
+    title: `Version ${v.number}`,
+    byline: `${v.savedBy} · ${ago(v.savedAt)}`,
+    reason: v.reason,
+    changes: diffLines(textOf(v.number - 1), textOf(v.number)), // { added, removed }
+  }))}
+  from={from}
+  to={to}
+  onPick={(number) => setPicked({ from: number - 1, to: number })}
+  hasMore={page.next_page_url !== null}
+  onLoadMore={loadNextPage} // a Promise
+/>;
+```
+
+- `VersionTimeline` lists `items` newest first, each a button with its title, a From or To tag,
+  its lines added and removed (+N −N, which a screen reader hears as `3 added, 1 removed`), its
+  byline and its reason. The host writes the title and byline, in its own words and time zone.
+  The version compared to is pressed (`aria-pressed`). The dots from just after From up to To
+  are filled, and From's is ringed, whichever way round they are. Pressing a version calls
+  `onPick` with its number, the pressed one too; the host chooses what to compare it with.
+- Load more shows while `hasMore` and `onLoadMore` are both given. Its promise should settle once
+  the older versions are in `items`: focus then moves to the first of them. While it is pending
+  the button is disabled with a spinner, and a rejection shows `loadFailed` by it, as an alert,
+  until the next try.
+- `VersionCompare` is a bordered block whose header holds the From and To selects, the lines
+  added and removed, and a Unified / Side by side group, each button pressed for its layout. The
+  body draws every line, with no unchanged run folded, on the diff entry's `diffLines`, and
+  tints and underlines the changed words (`markChangedWords`, and `pairChanges` side by side).
+  A value no option names is called by its number. From and To on one version say "No changes:
+  these are the same version.", and two versions with one text "No changes."
+- A hidden character in either text is drawn as a marker with its code point (`U+202E`) in its
+  place, never as itself, and a note above the diff names each version that holds one, once:
+  a C0 control but tab, line feed and carriage return, DEL and the C1 controls, the soft hyphen,
+  U+061C, U+180E, U+200B to U+200F, the bidirectional embeddings, overrides and isolates
+  (U+202A to U+202E, U+2066 to U+2069), U+2060 to U+2064, the byte order mark and the tag
+  characters. This set is not CodeView's and DiffView's: it marks a joiner wherever it is, and
+  leaves out the variation selectors and the other default-ignorable code points.
+- `labels` sets every word each writes, for an app in another language, or a host's own words,
+  such as a `holdsHidden` that says what the app does with such characters. Each one left out
+  stays English: `VersionTimelineLabels` and `VersionCompareLabels` list them. A count comes as a
+  number, and a version's name as the option's `label`. The `InFrench` stories give them all.
 
 ## Headless hooks
 
