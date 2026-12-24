@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { STEP_BUDGET } from '../../lib/runs/run-timeline';
 import type { RunStatus, RunTimelineStep } from '../../lib/runs/types';
+import { cpuMs } from '../../test-timing';
 import { RunTimeline } from './run-timeline';
 import { CARD_BUDGET } from './run-tree';
 
@@ -263,10 +264,7 @@ describe('RunTimeline on deep runs', () => {
             let best = Number.POSITIVE_INFINITY;
 
             for (let second = 1; second <= 5; second += 1) {
-                const started = performance.now();
-
-                act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />));
-                best = Math.min(best, performance.now() - started);
+                best = Math.min(best, cpuMs(() => act(() => rerender(<RunTimeline run={run} now={T0 + 10_000_000 + second * 1_000} />))));
             }
 
             unmount();
@@ -275,7 +273,7 @@ describe('RunTimeline on deep runs', () => {
         };
         const [t500, t2000] = [tick(500), tick(2_000)];
 
-        console.info(`timeline tick: chain 500 ${t500.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
+        console.info(`timeline tick, in CPU time: chain 500 ${t500.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
         expect(t2000).toBeLessThan(Math.max(t500, 2) * 5);
         expect(screen.queryByRole('list')).toBeNull();
     });

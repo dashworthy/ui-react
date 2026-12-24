@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { RunHandoff, RunPart, RunRelay } from '../../lib/runs/types';
+import { leastCpuMs } from '../../test-timing';
 import { HandoffRelay, RELAY_CARD_BUDGET, RelayCardBudgetContext } from './handoff-relay';
 import { CARD_BUDGET } from './run-tree';
 
@@ -102,30 +103,17 @@ describe('HandoffRelay at size', () => {
             steps: ten,
             handoffs: Array.from({ length: count }, (_, i) => ({ id: `g${round}-${i}`, from: `s${i % 10}`, to: `s${(i + 1) % 10}` })),
         });
-        const timed = (count: number) => {
-            const { rerender, unmount } = render(<HandoffRelay relay={make(count, 0)} />, small);
+        /** Draws the relay with `count` handoffs that have all just arrived, and gives a way to draw it again. */
+        const drawn = (count: number) => {
+            const { rerender } = render(<HandoffRelay relay={make(count, 0)} />, small);
             const lit = make(count, 1);
 
             rerender(<HandoffRelay relay={lit} />);
 
-            let took = Number.POSITIVE_INFINITY;
-
-            for (let round = 0; round < 3; round += 1) {
-                const start = performance.now();
-
-                rerender(<HandoffRelay relay={{ ...lit }} />);
-                took = Math.min(took, performance.now() - start);
-            }
-
-            unmount();
-
-            return took;
+            return () => rerender(<HandoffRelay relay={{ ...lit }} />);
         };
-
-        timed(1_000);
-
-        const fewer = timed(4_000);
-        const more = timed(16_000);
+        // The relay of 1,000 warms the code up; each round draws all three in turn.
+        const [, fewer, more] = leastCpuMs(3, drawn(1_000), drawn(4_000), drawn(16_000));
 
         expect(more / fewer).toBeLessThan(6);
     });
