@@ -107,11 +107,12 @@ const CSS_ATTRIBUTES = new Set(['style', 'fill', 'stroke', 'filter', 'mask', 'cl
 /**
  * Each CSS function that can load from elsewhere, in any case. Those that
  * take a list of images (`image-set()`, `-webkit-image-set()`, `image()`,
- * `cross-fade()`) always count, as any image in the list can load; `url()`,
- * `src()` and `element()`, which point at one thing, count unless that is a
- * `#fragment` of the diagram (`url(#d-arrow)`, `element(#d-other)`).
+ * `cross-fade()`, `-webkit-cross-fade()`) always count, as any image in the
+ * list can load; `url()`, `src()` and `element()`, which point at one thing,
+ * count unless that is a `#fragment` of the diagram (`url(#d-arrow)`,
+ * `element(#d-other)`).
  */
-const LOADS = /(?<![\w-])(?:(?:-webkit-image-set|image-set|cross-fade|image)\s*\(|(?:element|src|url)\s*\((?![\s'"]*#))/gi;
+const LOADS = /(?<![\w-])(?:(?:-webkit-image-set|image-set|-webkit-cross-fade|cross-fade|image)\s*\(|(?:element|src|url)\s*\((?![\s'"]*#))/gi;
 
 /**
  * CSS with each way to load from elsewhere taken out: an `@import` goes,
@@ -199,6 +200,13 @@ let drawn = 0;
 let waiting = 0;
 /** The frame diagrams are laid out in, while there are diagrams to draw. */
 let frame: DiagramFrame | null = null;
+/**
+ * Why the frame did not start, for the diagrams still waiting when it did
+ * not: each fails at once with the same error, not after a frame and a wait
+ * of its own. Forgotten once none is left to draw, so the next view tries a
+ * frame once more.
+ */
+let didNotStart: FrameDidNotStart | null = null;
 
 function throwFrameAway(): void {
     frame?.dispose();
@@ -213,7 +221,8 @@ function throwFrameAway(): void {
  * left to draw. Diagrams are drawn one at a time, as mermaid's settings are
  * global. One that takes more than RENDER_TIME_LIMIT is given up on, and
  * its frame thrown away, with mermaid's own queue of renders in it, so the
- * next diagram is drawn in a new frame.
+ * next diagram is drawn in a new frame. When a frame does not start, the
+ * diagrams waiting for it fail at once with the same error.
  */
 export function renderMermaid(source: string, dark: boolean, doc: Document, width: number): Promise<MermaidResult> {
     waiting += 1;
@@ -221,6 +230,10 @@ export function renderMermaid(source: string, dark: boolean, doc: Document, widt
     const task = queue.then(async (): Promise<MermaidResult> => {
         try {
             const { mermaidScript, runtimeScript, purify } = await load();
+
+            if (didNotStart) {
+                return { error: didNotStart.message, retry: true };
+            }
 
             if (frame?.doc !== doc) {
                 throwFrameAway();
@@ -243,12 +256,17 @@ export function renderMermaid(source: string, dark: boolean, doc: Document, widt
                 return { error: `This diagram took more than ${RENDER_TIME_LIMIT / 1000} seconds to draw.`, retry: true };
             }
 
+            if (error instanceof FrameDidNotStart) {
+                didNotStart = error;
+            }
+
             return { error: error instanceof ImportFailed || error instanceof FrameDidNotStart ? error.message : errorText(error), retry: true };
         } finally {
             waiting -= 1;
 
             if (waiting === 0) {
                 throwFrameAway();
+                didNotStart = null;
             }
         }
     });

@@ -13,8 +13,12 @@ import type { MermaidConfig } from 'mermaid';
  * - holds a Content-Security-Policy, before anything else in it, that lets
  *   it load nothing at all: no image, font, stylesheet, fetch, frame or
  *   worker, and no script but its own two, by a nonce;
- * - talks to the page only by messages: the page sends one diagram at a time,
- *   and takes back an answer only from that frame, only in the shape it
+ * - talks to the page on a channel of its own: once the frame says it is
+ *   ready, by a message the page takes only from that frame and only from an
+ *   opaque origin, the page hands it one end of a MessageChannel. Each job
+ *   and each answer then goes on that channel, where no other listener on
+ *   the page hears mermaid's SVG before it is cleaned. The page sends one
+ *   diagram at a time, and takes back an answer only in the shape it
  *   expects, and only for the diagram it sent.
  *
  * Its document is a srcdoc of mermaid's single-file build and
@@ -29,6 +33,7 @@ export const FRAME_START_LIMIT = 20_000;
 
 const JOB = 'dui-mermaid-job';
 const READY = 'dui-mermaid-ready';
+const PORT = 'dui-mermaid-port';
 const RESULT = 'dui-mermaid-result';
 
 /**
@@ -106,6 +111,8 @@ export class DiagramFrame {
     private readonly started: Promise<void>;
     private start!: { resolve: () => void; reject: (error: Error) => void };
     private startTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The page's end of the frame's channel, once the frame is ready. */
+    private port: MessagePort | null = null;
     private waiting: { id: string; resolve: (svg: string) => void; reject: (error: Error) => void } | null = null;
 
     constructor(doc: Document, mermaidScript: string, runtimeScript: string) {
@@ -133,28 +140,48 @@ export class DiagramFrame {
         doc.body.append(this.element);
     }
 
-    /** Takes a message from this frame alone, in a shape it sends, and for the diagram it was sent. */
+    /**
+     * Takes the frame's ready from this frame alone, from its opaque origin,
+     * and hands it its end of the channel. The page listens for nothing
+     * more by message.
+     */
     private readonly listen = (event: MessageEvent) => {
         const data: unknown = event.data;
+        const frame = this.element.contentWindow;
 
-        if (event.source === null || event.source !== this.element.contentWindow || event.origin !== 'null' || !isRecord(data)) {
+        if (frame === null || event.source !== frame || event.origin !== 'null' || !isRecord(data) || data.kind !== READY) {
             return;
         }
 
-        if (data.kind === READY) {
-            clearTimeout(this.startTimer);
+        this.doc.defaultView?.removeEventListener('message', this.listen);
+        clearTimeout(this.startTimer);
 
-            if (typeof data.error === 'string') {
-                this.start.reject(new FrameDidNotStart(data.error));
-            } else {
-                this.start.resolve();
-            }
-        } else if (data.kind === RESULT && this.waiting && data.id === this.waiting.id) {
-            if (typeof data.svg === 'string' && !('error' in data)) {
-                this.waiting.resolve(data.svg);
-            } else if (typeof data.error === 'string' && !('svg' in data)) {
-                this.waiting.reject(new DiagramError(data.error));
-            }
+        if (typeof data.error === 'string') {
+            this.start.reject(new FrameDidNotStart(data.error));
+
+            return;
+        }
+
+        const channel = new MessageChannel();
+
+        this.port = channel.port1;
+        this.port.onmessage = this.answer;
+        frame.postMessage({ kind: PORT, port: channel.port2 }, '*', [channel.port2]);
+        this.start.resolve();
+    };
+
+    /** Takes an answer on the channel in a shape the frame sends, and only for the diagram it was sent. */
+    private readonly answer = (event: MessageEvent) => {
+        const data: unknown = event.data;
+
+        if (!isRecord(data) || data.kind !== RESULT || this.waiting === null || data.id !== this.waiting.id) {
+            return;
+        }
+
+        if (typeof data.svg === 'string' && !('error' in data)) {
+            this.waiting.resolve(data.svg);
+        } else if (typeof data.error === 'string' && !('svg' in data)) {
+            this.waiting.reject(new DiagramError(data.error));
         }
     };
 
@@ -187,7 +214,7 @@ export class DiagramFrame {
                     reject(error);
                 },
             };
-            this.element.contentWindow?.postMessage({ kind: JOB, ...job }, '*');
+            this.port?.postMessage({ kind: JOB, ...job });
         });
     }
 
@@ -195,6 +222,8 @@ export class DiagramFrame {
     dispose(): void {
         clearTimeout(this.startTimer);
         this.doc.defaultView?.removeEventListener('message', this.listen);
+        this.port?.close();
+        this.port = null;
         this.element.remove();
         this.start.reject(new FrameDidNotStart('The diagram frame was removed.'));
     }

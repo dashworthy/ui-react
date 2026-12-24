@@ -1,16 +1,19 @@
 /*
  * Runs inside the diagram frame (mermaid-frame.ts), after mermaid's own
- * script, which sets the global `mermaid`. For each job the page that made
- * the frame sends, it lays one diagram out with mermaid and sends back
- * mermaid's SVG, or its error. It answers that page alone, and only its
- * messages: one from anywhere else is ignored. The page reads it as text and
- * puts it in the frame's srcdoc, so it is plain script, never a module.
+ * script, which sets the global `mermaid`. It tells the page that made the
+ * frame that it is ready, and takes one end of a channel from that page
+ * alone, once. For each job that comes on the channel, it lays one diagram
+ * out with mermaid and sends back mermaid's SVG, or its error, on the
+ * channel. A message from anywhere else, a second channel, and a job by
+ * message are ignored. The page reads it as text and puts it in the frame's
+ * srcdoc, so it is plain script, never a module.
  */
 (function () {
     'use strict';
 
     var page = parent;
     var origin = document.currentScript.getAttribute('data-origin') || '*';
+    var port = null;
 
     function send(message) {
         page.postMessage(message, origin);
@@ -31,10 +34,8 @@
         return;
     }
 
-    addEventListener('message', function (event) {
-        var job = event.data;
-
-        if (event.source !== page || !job || job.kind !== 'dui-mermaid-job' || typeof job.id !== 'string' || typeof job.source !== 'string') {
+    function layOut(job) {
+        if (!job || job.kind !== 'dui-mermaid-job' || typeof job.id !== 'string' || typeof job.source !== 'string') {
             return;
         }
 
@@ -53,10 +54,10 @@
             })
             .then(
                 function (result) {
-                    send({ kind: 'dui-mermaid-result', id: job.id, svg: String(result.svg) });
+                    port.postMessage({ kind: 'dui-mermaid-result', id: job.id, svg: String(result.svg) });
                 },
                 function (error) {
-                    send({ kind: 'dui-mermaid-result', id: job.id, error: text(error) });
+                    port.postMessage({ kind: 'dui-mermaid-result', id: job.id, error: text(error) });
                 }
             )
             .then(function () {
@@ -66,6 +67,19 @@
                     }
                 });
             });
+    }
+
+    addEventListener('message', function (event) {
+        var data = event.data;
+
+        if (port !== null || event.source !== page || !data || data.kind !== 'dui-mermaid-port' || !data.port || typeof data.port.postMessage !== 'function') {
+            return;
+        }
+
+        port = data.port;
+        port.onmessage = function (message) {
+            layOut(message.data);
+        };
     });
 
     send({ kind: 'dui-mermaid-ready' });

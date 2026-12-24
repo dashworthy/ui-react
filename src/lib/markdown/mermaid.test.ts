@@ -71,6 +71,28 @@ function signal(): { fire: () => void; happened: Promise<void> } {
     return { fire, happened };
 }
 const frameIn = () => document.querySelector<HTMLIFrameElement>('iframe[data-mermaid-scratch]');
+/** Waits, a promise step at a time so a faked clock stays where it is, until the page has added its `count`th frame, and gives it. */
+async function frameAdded(count = 1): Promise<HTMLIFrameElement> {
+    for (let step = 0; step < 100 && frames.elements.length < count; step++) {
+        await Promise.resolve();
+    }
+
+    expect(frames.elements).toHaveLength(count);
+
+    return frames.elements[count - 1];
+}
+/** Waits until the page has handed its frame the channel, and gives the frame's end of it. */
+async function portGiven(): Promise<MessagePort> {
+    for (let step = 0; step < 100 && frames.ports.length === 0; step++) {
+        await Promise.resolve();
+    }
+
+    expect(frames.ports).toHaveLength(1);
+
+    return frames.ports[0];
+}
+/** The next message on `port`, as the frame's runtime would get it. */
+const nextMessage = (port: MessagePort) => new Promise<unknown>((settle) => (port.onmessage = (event) => settle(event.data)));
 /** renderMermaid from a new copy of the module, which imports mermaid's script again, as `stand.script` has it now. */
 async function freshRender() {
     vi.resetModules();
@@ -231,49 +253,84 @@ describe('renderMermaid', () => {
         expect((result as { svg: string }).svg).toContain('<text>Node</text>');
     });
 
-    it('takes an answer only from its frame, in the shape the frame sends, and for the diagram it sent', async () => {
-        let drawingId = '';
-        const drawing = signal();
-        let finish: () => void = () => {};
+    it('keeps the frame’s answers to itself: the page’s other message listeners never see a diagram', async () => {
+        const seen: unknown[] = [];
+        const listen = (event: MessageEvent) => seen.push(event.data);
 
-        stand.render = (id) => {
-            drawingId = id;
-            drawing.fire();
+        stand.render = async (id) => ({ svg: `<svg id="${id}"><text>Not yet cleaned</text></svg>` });
+        window.addEventListener('message', listen);
 
-            return new Promise((resolve) => (finish = () => resolve({ svg: `<svg id="${id}" data-from="frame"></svg>` })));
-        };
+        try {
+            expect(await renderMermaid(SOURCE, false, document, 0)).toEqual({ svg: expect.stringContaining('Not yet cleaned') });
+        } finally {
+            window.removeEventListener('message', listen);
+        }
+
+        // The page heard the frame say it was ready, and nothing more: the diagram came on the frame's own channel.
+        expect(seen).toEqual([{ kind: 'dui-mermaid-ready' }]);
+    });
+
+    it('takes the frame’s ready only from its frame, with origin "null", and only then hands that frame its channel', async () => {
+        frames.stop();
+        frames = framesInJsdom(giveStandIn, { runScripts: false });
 
         const result = renderMermaid(SOURCE, false, document, 0);
-
-        await drawing.happened;
-
-        const frameWindow = frames.windows[0];
+        const frame = await frameAdded();
         const other = document.createElement('iframe');
+        const ready = { kind: 'dui-mermaid-ready' };
 
         document.body.append(other);
 
-        const forge = (data: unknown, source: unknown, origin = 'null') => window.dispatchEvent(new MessageEvent('message', { data, source: source as Window, origin }));
-        const answer = (from: string) => ({ kind: 'dui-mermaid-result', id: drawingId, svg: `<svg data-from="${from}"></svg>` });
+        const toOther = vi.spyOn(other.contentWindow!, 'postMessage');
+        const forge = (source: unknown, origin = 'null') => window.dispatchEvent(new MessageEvent('message', { data: ready, source: source as Window, origin }));
 
-        forge(answer('another frame'), other.contentWindow);
-        forge(answer('the page'), window);
-        forge(answer('no source'), null);
-        forge(answer('an origin'), frameWindow, window.location.origin);
-        forge({ ...answer('another diagram'), id: 'ui-mermaid-0' }, frameWindow);
-        forge({ ...answer('an answer and an error'), error: 'Parse error' }, frameWindow);
-        forge({ kind: 'dui-mermaid-result', id: drawingId, svg: 42 }, frameWindow);
-        forge({ ...answer('a job'), kind: 'dui-mermaid-job' }, frameWindow);
-        forge('<svg data-from="text"></svg>', frameWindow);
+        forge(other.contentWindow);
+        forge(window);
+        forge(null);
+        forge(frame.contentWindow, window.location.origin);
         await new Promise((resolve) => setTimeout(resolve, 20));
-        other.remove();
-        finish();
 
+        expect(frames.ports).toHaveLength(0);
+        expect(toOther).not.toHaveBeenCalled();
+
+        forge(frame.contentWindow);
+
+        const job = await nextMessage(await portGiven());
+
+        expect(job).toMatchObject({ kind: 'dui-mermaid-job', source: SOURCE });
+        frames.ports[0].postMessage({ kind: 'dui-mermaid-result', id: (job as { id: string }).id, svg: '<svg data-from="frame"></svg>' });
         expect(await result).toEqual({ svg: expect.stringContaining('data-from="frame"') });
+        other.remove();
+    });
+
+    it('takes an answer on the frame’s channel only for the diagram it sent, in the shape the frame sends', async () => {
+        frames.stop();
+        frames = framesInJsdom(giveStandIn, { runScripts: false });
+
+        const result = renderMermaid(SOURCE, false, document, 0);
+        const frame = await frameAdded();
+
+        window.dispatchEvent(new MessageEvent('message', { data: { kind: 'dui-mermaid-ready' }, source: frame.contentWindow, origin: 'null' }));
+
+        const port = await portGiven();
+        const { id } = (await nextMessage(port)) as { id: string };
+        const answer = (from: string) => ({ kind: 'dui-mermaid-result', id, svg: `<svg data-from="${from}"></svg>` });
+
+        // From the frame's window, as the answers came before: the page no longer takes an answer that way.
+        window.dispatchEvent(new MessageEvent('message', { data: answer('a message'), source: frame.contentWindow, origin: 'null' }));
+        port.postMessage({ ...answer('another diagram'), id: 'ui-mermaid-0' });
+        port.postMessage({ ...answer('an answer and an error'), error: 'Parse error' });
+        port.postMessage({ kind: 'dui-mermaid-result', id, svg: 42 });
+        port.postMessage({ ...answer('a job'), kind: 'dui-mermaid-job' });
+        port.postMessage('<svg data-from="text"></svg>');
+        port.postMessage(answer('the frame'));
+
+        expect(await result).toEqual({ svg: expect.stringContaining('data-from="the frame"') });
     });
 });
 
 describe('the diagram frame', () => {
-    it('lays out only a job from the page that made it, and ignores one from anywhere else', async () => {
+    it('takes its channel from the page that made it, once, and lays out only the jobs that come on it', async () => {
         const sources: string[] = [];
         const laidOut = signal();
         let finish: () => void = () => {};
@@ -291,14 +348,23 @@ describe('the diagram frame', () => {
 
         const frameWindow = frames.windows[0];
         const job = { kind: 'dui-mermaid-job', id: 'ui-mermaid-0', source: 'flowchart TD\n    F[Forged]', width: 0, config: {} };
+        const rogues: MessageChannel[] = [];
 
-        for (const source of [window, frameWindow, null]) {
-            frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: job, source: source as Window | null, origin: window.location.origin }));
+        // A job by message, even from the page, as jobs came before; and a channel from anywhere else, or a second from the page.
+        frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: job, source: frameWindow.parent, origin: window.location.origin }));
+
+        for (const source of [window, frameWindow, null, frameWindow.parent]) {
+            const rogue = new MessageChannel();
+
+            rogues.push(rogue);
+            frameWindow.dispatchEvent(new frameWindow.MessageEvent('message', { data: { kind: 'dui-mermaid-port', port: rogue.port2 }, source: source as Window | null, origin: window.location.origin }));
+            rogue.port1.postMessage(job);
         }
 
         await new Promise((resolve) => setTimeout(resolve, 20));
         finish();
         await drawing;
+        rogues.forEach((rogue) => rogue.port1.close());
 
         expect(sources).toEqual([SOURCE]);
     });
@@ -367,6 +433,35 @@ describe('a diagram frame that does not start', () => {
         expect(FRAME_START_LIMIT).toBe(20_000);
         expect(await drawing).toEqual({ error: 'The diagram frame did not start.', retry: true });
         expect(document.body.children).toHaveLength(0);
+    });
+
+    it('fails the diagrams waiting behind a frame that did not start at once, with the same error, and tries once more for the next view', async () => {
+        frames.stop();
+        frames = framesInJsdom(giveStandIn, { runScripts: false });
+        vi.useFakeTimers();
+
+        const answers: unknown[] = [];
+        const failed = { error: 'The diagram frame did not start.', retry: true };
+
+        for (const step of [1, 2, 3]) {
+            void renderMermaid(`flowchart TD\n    A --> B${step}`, false, document, 0).then((answer) => answers.push(answer));
+        }
+
+        await frameAdded();
+        await vi.advanceTimersByTimeAsync(FRAME_START_LIMIT);
+
+        // One frame was tried, and each diagram waiting for it failed when it did, not 20 seconds after the one before.
+        expect(answers).toEqual([failed, failed, failed]);
+        expect(frames.elements).toHaveLength(1);
+        expect(document.body.children).toHaveLength(0);
+
+        const next = renderMermaid(SOURCE, false, document, 0);
+
+        await frameAdded(2);
+        await vi.advanceTimersByTimeAsync(FRAME_START_LIMIT);
+
+        expect(await next).toEqual(failed);
+        expect(frames.elements).toHaveLength(2);
     });
 });
 
@@ -450,7 +545,7 @@ describe('cleanSvg', () => {
         expect(svg.querySelector('rect.z')).toHaveAttribute('marker-end', 'url(#d-arrow)');
     });
 
-    it('turns off every CSS function that can load, src() and image() among them, unless it points into the diagram', async () => {
+    it('turns off every CSS function that can load, src(), image() and -webkit-cross-fade() among them, unless it points into the diagram', async () => {
         const svg = await clean(
             [
                 '<svg id="d"><style>',
@@ -462,6 +557,7 @@ describe('cleanSvg', () => {
                 '#d .u { cursor: URL( http://127.0.0.2/u.cur ), auto; mask-image: Image-Set("http://127.0.0.2/v.png" 1x); }',
                 '#d .k { fill: url(#d-gradient); mask-image: src( "#d-mask" ); background: element(#d-other); }',
                 '#d .l { mask-image: image-set("#d-mask" 1x, "http://127.0.0.2/l.png" 2x); }',
+                '#d .f { mask-image: -webkit-cross-fade("http://127.0.0.2/f.png", "http://127.0.0.2/g.png", 50%); }',
                 '</style>',
                 '<rect class="x" style="mask-image: src(http://127.0.0.2/a.png)" />',
                 '<rect class="y" mask="image(http://127.0.0.2/m.png)" />',
@@ -470,7 +566,7 @@ describe('cleanSvg', () => {
             ].join(''),
         );
         const css = svg.querySelector('style')!.textContent!;
-        const loaders = /(?<![\w-])(-webkit-image-set|image-set|cross-fade|element|image|src|url)\s*\(\s*['"]?\s*(.)/gi;
+        const loaders = /(?<![\w-])(-webkit-image-set|image-set|-webkit-cross-fade|cross-fade|element|image|src|url)\s*\(\s*['"]?\s*(.)/gi;
 
         // What is left of each such function, and the first character it points at: a # only.
         expect([...css.matchAll(loaders)].map((match) => `${match[1]} ${match[2]}`)).toEqual(['url #', 'src #', 'element #']);
