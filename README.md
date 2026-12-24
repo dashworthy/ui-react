@@ -646,6 +646,11 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   therefore take a press outside as one only when it began while they were open. A non-modal one is
   left as Radix has it: Radix lets a press on its trigger through, and a press elsewhere as it
   fades out leaves focus where the press put it.
+- Opened again once its overlay has faded out (150 ms) and while its content still fades (200 ms),
+  it is drawn over its overlay, as on any opening, and takes presses. `DialogContent`,
+  `SheetContent` and `DocsSearch` draw the overlay and the content in one portal, so the overlay
+  stays under the content whichever fades out first. Radix's `DialogPortal`, still exported, gives
+  each child a portal of its own: an overlay that mounts again there is drawn over the content.
 - `defaultReason` is the reason each opening starts with (empty when absent), with the caret after
   it. It is read as the opening starts, so a change while the dialog is open does not reach the
   reason; nothing else from an earlier opening does either. A host that closes the dialog when the
