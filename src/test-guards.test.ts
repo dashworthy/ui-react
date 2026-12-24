@@ -48,14 +48,14 @@ describe('timeoutsIn', () => {
         ['vi.setConfig given settings the guard cannot see', `vi.setConfig(settings); // refused`],
         ['options spread from elsewhere', `it('a', { ...options }, () => {}); // refused`],
         [
-            "Testing Library's settings the guard cannot see",
+            'configure given settings the guard cannot see',
             `import { configure } from '@testing-library/react';\n\nconfigure((settings) => settings); // refused`,
         ],
         ["findBy*'s own wait", `await screen.findByText('a', {}, { timeout: 3_000 }); // refused`],
         ['a child process', `spawnSync('node', [], { timeout: 15_000 }); // refused`],
         ['a vm given a timeout the guard cannot work out', `vm.runInContext(code, sandbox, { timeout: Number(process.env.MS) }); // refused`],
-        ["Testing Library's wait, as vitest.setup.ts gave it", `configure({ asyncUtilTimeout: 5000 }); // refused`],
-        ["Testing Library's wait, as long as a test, which then times out first", `configure({ asyncUtilTimeout: 120_000 }); // refused`],
+        ['the wait findBy* and waitFor get, as vitest.setup.ts gave it', `configure({ asyncUtilTimeout: 5000 }); // refused`],
+        ['the wait findBy* and waitFor get, as long as a test, which then times out first', `configure({ asyncUtilTimeout: 120_000 }); // refused`],
         ['an allow comment that gives no reason', `const step = { name: 'build', timeout: 30 }; // test-timing: allow timeout // refused`],
     ])('refuses %s', (_form, code) => {
         expect(timeoutsIn(parseTest('fixture.test.ts', code), LIMIT)).toEqual(refusedIn(code));
@@ -72,7 +72,7 @@ describe('timeoutsIn', () => {
         ['expect.poll given as long', `await expect.poll(() => 1, { timeout: 100_000, interval: 50 }).toBe(1);`],
         ['a vm given a const', `const ms = 120_000;\n\nfunction within() {\n    return vm.runInContext(code, sandbox, { timeout: ms });\n}`],
         ['a name declared twice, the low one in another block', `const limit = 200_000;\n{\n    const limit = 5_000;\n\n    void limit;\n}\nit('a', () => {}, limit);`],
-        ["Testing Library's wait, given up just before the test would", `configure({ asyncUtilTimeout: 100_000 });`],
+        ['the wait findBy* and waitFor get, given up just before the test would', `configure({ asyncUtilTimeout: 100_000 });`],
         ['a delay, which bounds nothing', `await new Promise((done) => setTimeout(done, 20));`],
         ['a table test with no timeout', `describe.each([[1]])('a %i', () => {});`],
         ['a data key, allowed on the line above', `// test-timing: allow timeout, a step's own setting in sample data\nconst step = { name: 'build', timeout: 30 };`],
