@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { holdFadeOut, renderBetweenClickListeners } from '../test-support';
@@ -14,12 +13,11 @@ beforeEach(() => holdFadeOut());
 beforeEach(() => renderBetweenClickListeners());
 
 /** A dialog's own words and its Cancel. */
-function Body({ title, children }: { title: string; children?: ReactNode }) {
+function Body({ title }: { title: string }) {
     return (
         <>
             <DialogTitle>{title}</DialogTitle>
             <DialogDescription>Make changes to the flow here.</DialogDescription>
-            {children}
             <DialogClose asChild>
                 <Button variant="outline">Cancel</Button>
             </DialogClose>
@@ -28,9 +26,9 @@ function Body({ title, children }: { title: string; children?: ReactNode }) {
 }
 
 /** A dialog behind its trigger, which keeps its own open state. */
-function Edit({ onOpenChange, modal }: { onOpenChange?: (open: boolean) => void; modal?: boolean }) {
+function Edit({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
     return (
-        <Dialog onOpenChange={onOpenChange} modal={modal}>
+        <Dialog onOpenChange={onOpenChange}>
             <DialogTrigger asChild>
                 <Button>Edit</Button>
             </DialogTrigger>
@@ -98,6 +96,7 @@ describe('Dialog', () => {
         await user.click(retire);
 
         expect(dialog()).toHaveAttribute('data-state', 'open');
+        // Cancel's close, and no other: the button opens the dialog through the host's own state.
         expect(onOpenChange.mock.calls).toEqual([[false]]);
     });
 
