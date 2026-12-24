@@ -1,8 +1,9 @@
 /*
  * For tests: the walkers behind src/test-guards.test.ts, which keep the
  * suite's own clocks honest. Each fails closed: a timeout it cannot work
- * out as a number is refused, and a clock is matched by the member read,
- * whatever names the object it is read from. Where a finding is not a
+ * out as a number, or a wait left at its default of 1 s, is refused, and a
+ * clock is matched by the member read, whatever names the object it is
+ * read from. Where a finding is not a
  * timeout or a clock, as with a `timeout` key in sample data, a comment on
  * that line or the line above allows it, and must say why:
  *
@@ -232,7 +233,20 @@ export function timeoutsIn(source: ts.SourceFile, limit: number): number[] {
         return kind === 'vitest' ? (second === undefined ? undefined : VITEST.get(second)) : kind;
     };
 
+    /* Testing Library's configure, under whatever name it is imported. */
+    const configures = new Set<string>();
+
     walk(source, (node) => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.startsWith('@testing-library/')) {
+            const bindings = node.importClause?.namedBindings;
+
+            for (const element of bindings !== undefined && !ts.isNamespaceImport(bindings) ? bindings.elements : []) {
+                if ((element.propertyName ?? element.name).text === 'configure') {
+                    configures.add(element.name.text);
+                }
+            }
+        }
+
         if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === 'vitest') {
             const bindings = node.importClause?.namedBindings;
 
@@ -276,6 +290,20 @@ export function timeoutsIn(source: ts.SourceFile, limit: number): number[] {
     };
     /* Options given to a test or a hook, whose timeout is there only to raise testTimeout or hookTimeout. */
     const ownOptions = new Set<ts.Node>();
+    /** The settings an argument gives, or null where the guard cannot see them all: not an object written out, or one with a spread. */
+    const settingsIn = (node: ts.Expression | undefined) => {
+        const settings = node === undefined ? null : bare(node);
+
+        return settings !== null && ts.isObjectLiteralExpression(settings) && !settings.properties.some(ts.isSpreadAssignment) ? settings : null;
+    };
+    /** Refuses a call unless the argument is settings the guard can see; and, with `key`, that they set it. */
+    const sees = (call: ts.CallExpression, node: ts.Expression | undefined, key?: string) => {
+        const settings = settingsIn(node);
+
+        if (settings === null || (key !== undefined && !settings.properties.some((property) => nameOf(property.name) === key))) {
+            found.add(lineOf(source, node ?? call));
+        }
+    };
 
     walk(source, (node) => {
         if (!ts.isCallExpression(node)) {
@@ -284,11 +312,12 @@ export function timeoutsIn(source: ts.SourceFile, limit: number): number[] {
 
         const kind = kindOf(node.expression);
         const member = memberOf(bare(node.expression));
-        const [, second] = node.arguments;
+        const [first, second] = node.arguments;
 
         /* it(name, options, fn), or it(name, fn, timeout), which is refused unless the timeout is a number over testTimeout. */
         if (kind === 'test' && node.arguments.length >= 3) {
             if (ts.isObjectLiteralExpression(bare(second))) {
+                sees(node, second);
                 ownOptions.add(bare(second));
             } else {
                 atLeast(node.arguments.at(-1)!, limit + 1);
@@ -297,14 +326,28 @@ export function timeoutsIn(source: ts.SourceFile, limit: number): number[] {
 
         if ((kind === 'hook' || (member !== null && HOOKS.includes(member.name))) && second !== undefined) {
             if (ts.isObjectLiteralExpression(bare(second))) {
+                sees(node, second);
                 ownOptions.add(bare(second));
             } else {
                 atLeast(second, limit + 1);
             }
         }
 
-        if (kind === 'vi' && member !== null && ['waitFor', 'waitUntil'].includes(member.name) && second !== undefined && !ts.isObjectLiteralExpression(bare(second))) {
-            atLeast(second, limit - WAIT_MARGIN);
+        /* vi.waitFor, vi.waitUntil and expect.poll give up after 1 s unless they are given longer. */
+        if (kind === 'vi' && member !== null && ['waitFor', 'waitUntil'].includes(member.name)) {
+            if (second !== undefined && !ts.isObjectLiteralExpression(bare(second))) {
+                atLeast(second, limit - WAIT_MARGIN);
+            } else {
+                sees(node, second, 'timeout');
+            }
+        }
+
+        if (member?.name === 'poll' && ts.isIdentifier(member.object) && member.object.text === 'expect') {
+            sees(node, second, 'timeout');
+        }
+
+        if ((kind === 'vi' && member?.name === 'setConfig') || (ts.isIdentifier(bare(node.expression)) && configures.has(bare(node.expression).getText()))) {
+            sees(node, first);
         }
     });
 
