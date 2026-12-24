@@ -219,7 +219,8 @@ describe('an install from git', () => {
 
         expect(tracked).toEqual(expect.arrayContaining(['src/index.ts', 'src/grid.ts', 'src/theme.css', '.storybook/fake-adapter.ts']));
         expect(tracked.filter((path) => !packed.has(path))).toEqual([]);
-    });
+        // npm pack takes a second or two alone, and passed 20s on a busy machine.
+    }, 60_000);
 
     // npm before 12 runs a git dependency's prepare whatever ignore-scripts says. npm run checks devEngines, which asks
     // for the Node jsdom needs, so an app's install stopped there on Node 22.13. tsup needs less.
