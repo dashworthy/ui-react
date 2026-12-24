@@ -158,9 +158,10 @@ install, and the app reads the source:
 - a Storybook's fake adapter is `.storybook/fake-adapter.ts`.
 
 npm 10 and earlier run a git dependency's `prepare` whatever `ignore-scripts` says, and npm 11 and
-later run none under `ignore-scripts=true`. As the package has a `build` script, npm 10 and earlier
-still install its dev packages in a temporary clone first, then build nothing. An app that wants
-no install step of the package's to run at all installs with npm 11 or later.
+later run none under `ignore-scripts=true`. As the package has a `build` script, npm 10 and 11
+also install its dev packages in a temporary clone first, though no script runs there under
+`ignore-scripts`, and then build nothing. npm 12 and later skip that install, so an app that wants
+none of the package's install steps to run installs with npm 12 or later.
 
 A release leaves `src/`, but for `theme.css` and `docs.css`, and the fake adapter out.
 
