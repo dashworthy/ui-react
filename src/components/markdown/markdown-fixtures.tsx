@@ -78,7 +78,7 @@ The rest of the instructions still show.
  * Its children inside an open shadow root, with a copy of the page's
  * stylesheets in it, as an app that holds its UI in a web component draws
  * them. With `dark`, the host has the dark class, as theme.css's
- * :host(.dark) reads it.
+ * :host(.dark) reads it. A dashed line round the host marks the root's edge.
  */
 export function InShadowRoot({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
     const host = useRef<HTMLDivElement>(null);
@@ -95,7 +95,7 @@ export function InShadowRoot({ children, dark = false }: { children: ReactNode; 
     }, []);
 
     return (
-        <div ref={host} data-shadow-host="" className={dark ? 'dark' : undefined}>
+        <div ref={host} data-shadow-host="" className={`border-dashed border-border [border-width:1px]${dark ? ' dark' : ''}`}>
             {mount && createPortal(children, mount)}
         </div>
     );
