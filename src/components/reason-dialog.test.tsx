@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Button } from './button';
 import { ReasonDialog } from './reason-dialog';
-import type { ReasonDialogProps } from './reason-dialog';
+import type { ReasonDialogLabels, ReasonDialogProps } from './reason-dialog';
 
 /** A promise and the functions that settle it, for an `onConfirm` a test finishes by hand. */
 function deferred() {
@@ -491,6 +491,177 @@ describe('ReasonDialog', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
+    it('opens holding its defaultReason as each opening starts it, with the caret after it', () => {
+        const props = { title: 'Save version 4', confirmLabel: 'Save version 4', onConfirm: vi.fn() };
+        const { rerender } = render(<ReasonDialog {...props} defaultReason="A file" open />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+
+        expect(reason).toHaveValue('A file');
+        expect(reason).toHaveFocus();
+        expect(reason).toHaveProperty('selectionStart', 6);
+        expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+
+        // Read as an opening starts: a change while it is open leaves the reason alone.
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open />);
+        expect(reason).toHaveValue('A file');
+
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open={false} />);
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open />);
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveValue('Another file');
+    });
+
+    it('reopens holding the reason its host kept from a refused save, and nothing else from that opening', async () => {
+        // As a host does that closes the dialog when the server refuses another field, and shows the errors on its form.
+        const user = userEvent.setup({ delay: null });
+        const saves: string[] = [];
+        let refuse!: (reason: unknown) => void;
+
+        function Host() {
+            const [open, setOpen] = useState(false);
+            const [kept, setKept] = useState('');
+
+            return (
+                <>
+                    <Button onClick={() => setOpen(true)}>Save new version</Button>
+                    <ReasonDialog
+                        open={open}
+                        onOpenChange={setOpen}
+                        defaultReason={kept}
+                        title="Save a new version"
+                        confirmLabel="Save"
+                        onConfirm={(reason) => {
+                            saves.push(reason);
+
+                            return new Promise<void>((_, fail) => {
+                                refuse = (errors) => {
+                                    setKept(reason);
+                                    setOpen(false);
+                                    fail(errors);
+                                };
+                            });
+                        }}
+                    />
+                </>
+            );
+        }
+
+        render(<Host />);
+        await user.click(screen.getByRole('button', { name: 'Save new version' }));
+        expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveValue('');
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), '  A file ');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(screen.getByRole('status')).toHaveTextContent('Working…');
+        await act(async () => refuse({ reason: 'Not this one.', name: 'The name is taken.' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        await user.click(screen.getByRole('button', { name: 'Save new version' }));
+
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        expect(reason).toHaveValue('A file');
+        expect(reason).toHaveFocus();
+        expect(reason).toHaveProperty('selectionStart', 6);
+        expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('');
+        expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        expect(saves).toEqual(['A file', 'A file']);
+    });
+
+    it('empties a defaultReason, as any reason, after a resolved send that keeps it open', async () => {
+        const user = userEvent.setup({ delay: null });
+
+        const onConfirm = vi.fn();
+
+        render(<ReasonDialog defaultOpen keepOpen defaultReason="Note" title="Add a note" confirmLabel="Add the note" onConfirm={onConfirm} />);
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+
+        await user.click(screen.getByRole('button', { name: 'Add the note' }));
+
+        expect(onConfirm).toHaveBeenCalledWith('Note', SENT);
+        await waitFor(() => expect(reason).toHaveValue(''));
+    });
+
+    it('takes its built-in words from labels, and keeps the English for each it is not given', async () => {
+        const labels: ReasonDialogLabels = {
+            failed: 'Cela n’a pas marché. Réessayez.',
+            counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
+            tooShort: (minLength, invisibleNote) => `Donnez une raison d’au moins ${minLength} caractères.${invisibleNote === null ? '' : ` ${invisibleNote}`}`,
+            invisibleNote: 'Les caractères invisibles ne comptent pas.',
+            tooLong: (maxLength) => `Pas plus de ${maxLength} caractères.`,
+            working: 'En cours…',
+            sent: 'Envoyée.',
+            close: 'Fermer',
+        };
+        const pending = deferred();
+        const onConfirm = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined);
+        const { user, reason } = await openWithTrigger({ minLength: 5, maxLength: 10, keepOpen: true, labels, onConfirm });
+
+        expect(screen.getByText('0 caractères sur 10')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Fermer' })).toBeInTheDocument();
+
+        await user.type(reason(), 'Oui');
+        await user.click(confirmButton());
+        expect(screen.getByRole('alert')).toHaveTextContent('Donnez une raison d’au moins 5 caractères.');
+
+        fireEvent.change(reason(), { target: { value: 'Oui\u200B\u200B' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('Donnez une raison d’au moins 5 caractères. Les caractères invisibles ne comptent pas.');
+
+        fireEvent.change(reason(), { target: { value: 'Beaucoup trop long' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('Pas plus de 10 caractères.');
+
+        fireEvent.change(reason(), { target: { value: 'Correct' } });
+        await user.click(confirmButton());
+        expect(screen.getByRole('status')).toHaveTextContent('En cours…');
+        await act(async () => pending.reject({ status: 500 }));
+        expect(screen.getByRole('alert')).toHaveTextContent('Cela n’a pas marché. Réessayez.');
+
+        fireEvent.change(reason(), { target: { value: 'Correct!' } });
+        await user.click(confirmButton());
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Envoyée.'));
+    });
+
+    it('keeps the English for each built-in word its labels leave out', async () => {
+        const { user, reason } = await openWithTrigger({ maxLength: 10, labels: { counter: (length) => `${length} caractères` } });
+
+        expect(screen.getByText('0 caractères')).toBeInTheDocument();
+        await user.click(confirmButton());
+        expect(reason()).toHaveAccessibleDescription('0 caractères Give a reason.');
+        expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+    });
+
+    it("gives a host's tooShort its note on characters that draw nothing, to join as the host's language does", async () => {
+        const tooShort = vi.fn((_minLength: number, invisibleNote: string | null) => `理由を書いてください。${invisibleNote ?? ''}`);
+        const { user, reason } = await openWithTrigger({ labels: { tooShort, invisibleNote: '見えない文字は数えません。' } });
+
+        await user.click(confirmButton());
+        expect(reason()).toHaveAccessibleDescription('理由を書いてください。');
+        expect(tooShort).toHaveBeenLastCalledWith(1, null);
+
+        fireEvent.change(reason(), { target: { value: '\u200B' } });
+        expect(reason()).toHaveAccessibleDescription('理由を書いてください。見えない文字は数えません。');
+        expect(tooShort).toHaveBeenLastCalledWith(1, '見えない文字は数えません。');
+    });
+
+    it('gives its labels the limits as numbers, whatever the host passes', async () => {
+        const labels = {
+            counter: vi.fn((length: number, maxLength: number) => `${length}/${maxLength}`),
+            tooShort: vi.fn(() => 'Trop court.'),
+            tooLong: vi.fn(() => 'Trop long.'),
+        };
+        const { user, reason } = await openWithTrigger({ minLength: '5' as unknown as number, maxLength: '10' as unknown as number, labels });
+
+        await user.type(reason(), 'Oui');
+        await user.click(confirmButton());
+        expect(labels.counter).toHaveBeenLastCalledWith(3, 10);
+        expect(labels.tooShort).toHaveBeenLastCalledWith(5, null);
+
+        fireEvent.change(reason(), { target: { value: 'Beaucoup trop long' } });
+        expect(labels.tooLong).toHaveBeenLastCalledWith(10);
+        expect(screen.getByText('18/10')).toBeInTheDocument();
+    });
+
     it('keeps a long reason from pushing the title and buttons off screen', async () => {
         const { reason } = await openWithTrigger();
 
@@ -685,6 +856,24 @@ describe('ReasonDialog', () => {
         rerender(<ReasonDialog {...props} open />);
 
         expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveFocus();
+    });
+
+    it('holds its defaultReason as it is then, with the caret after it, when it reopens as it fades out', async () => {
+        const user = userEvent.setup({ delay: null });
+        const { exit } = stubExitAnimation();
+        const props = { title: 'Save version 4', confirmLabel: 'Save version 4', onConfirm: vi.fn() };
+        const { rerender } = render(<ReasonDialog {...props} defaultReason="A file" open />);
+
+        await user.type(screen.getByRole('textbox', { name: 'Reason' }), ' and more');
+        exit();
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open={false} />);
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+        rerender(<ReasonDialog {...props} defaultReason="Another file" open />);
+
+        const reason = screen.getByRole('textbox', { name: 'Reason' });
+        expect(reason).toHaveValue('Another file');
+        expect(reason).toHaveFocus();
+        expect(reason).toHaveProperty('selectionStart', 12);
     });
 
     it('stays open, emptied, for another reason after each resolved send when it keeps open', async () => {

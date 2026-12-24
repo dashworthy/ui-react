@@ -5,7 +5,7 @@ import { UiAdapterProvider } from '../../adapter';
 import { renderWithAdapter, testAdapter } from '../../test-support';
 import { TooltipProvider } from '../tooltip';
 import { VersionHistory } from './version-history';
-import type { PointerMove, VersionHistoryProps, VersionItem } from './version-history';
+import type { PointerMove, VersionHistoryLabels, VersionHistoryProps, VersionItem } from './version-history';
 
 const NOW = new Date(Date.UTC(2026, 11, 22, 15, 0, 0));
 
@@ -593,11 +593,11 @@ describe('VersionHistory', () => {
         expect(screen.getByText(/picked\.$/).textContent).not.toContain(flip);
         expect(screen.getByRole('list').textContent).not.toContain(flip);
 
-        const publish = screen.queryAllByRole('button', { name: /^Publish/ }).filter((b) => b.textContent !== 'Publish version 1');
+        const publish = screen.queryAllByRole('button', { name: /^Publish/ }).filter((b) => b !== screen.getByRole('button', { name: 'Publish version 1' }));
         expect(publish).not.toEqual([]);
 
         for (const button of publish) {
-            expect(button.textContent).not.toContain(flip);
+            expect(button).not.toHaveAccessibleName(new RegExp(flip));
             await user.click(button);
             expect(screen.getByRole('dialog').textContent).not.toContain(flip);
             await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -835,5 +835,178 @@ describe('VersionHistory', () => {
         expect(screen.getByRole('region', { name: 'Publishing history' }).textContent).toBe(
             'Publishing historyPublished version 1by Ann',
         );
+    });
+});
+
+/** Every word of the history in French, so a test can tell each from the English it replaces. */
+const FRENCH: VersionHistoryLabels = {
+    noVersions: 'Aucune version pour l’instant.',
+    version: (number) => `Version n° ${number}`,
+    published: 'Publiée',
+    draft: 'Brouillon',
+    savedBy: (author) => <>Enregistrée par {author}</>,
+    runs: (count) => (count === 0 ? 'Aucune exécution' : count === 1 ? '1 exécution' : `${count} exécutions`),
+    relativeTime: (thenMs, nowMs) => `il y a ${Math.floor((nowMs - thenMs) / 60_000)} min`,
+    dateTime: (ms, timeZone) => `le ${new Date(ms).toISOString().slice(0, 16)} (${timeZone})`,
+    compare: 'Comparer',
+    compareVersion: (number) => `Comparer la version ${number}`,
+    pickTwo: 'Choisissez deux versions à comparer.',
+    pickedOne: (number) => `Version ${number} choisie. Choisissez-en une autre.`,
+    pickedTwo: (older, newer) => `Versions ${older} et ${newer} choisies.`,
+    view: 'Voir',
+    viewVersion: (number) => `Voir la version ${number}`,
+    publish: 'Publier',
+    publishVersion: (number) => `Publier la version ${number}`,
+    rollBack: 'Revenir',
+    rollBackTo: (number) => `Revenir à la version ${number}`,
+    becomesPublished: (number) => `La version ${number} devient la version publiée.`,
+    replacesPublished: (number, from) => `La version ${number} remplace la version ${from}.`,
+    cannotPublish: (number) => `La version ${number} ne peut plus être publiée ici.`,
+    cannotRollBack: (number) => `On ne peut plus revenir à la version ${number} ici.`,
+    notNewer: (number) => `La version ${number} n’est plus plus récente que la version publiée.`,
+    notOlder: (number) => `La version ${number} n’est plus plus ancienne que la version publiée.`,
+    noneNowPublished: 'Aucune version n’est publiée maintenant.',
+    nowPublished: (number) => `La version publiée est maintenant la version ${number}.`,
+    cancel: 'Annuler',
+    reason: 'Raison',
+    reasonDialog: { counter: (length, maxLength) => `${length} caractères sur ${maxLength}` },
+    loadMore: 'Charger plus de versions',
+    loadFailed: 'Impossible de charger plus de versions.',
+    publishingHistory: 'Historique des publications',
+    nonePublished: 'Aucune version n’a été publiée.',
+    publishedMove: (to, from) => `Version ${to} publiée${from === null ? '' : ` (avant : ${from})`}`,
+    rolledBackMove: (to, from) => `Retour à la version ${to}${from === null ? '' : ` (avant : ${from})`}`,
+    movedBy: (by) => <>par {by}</>,
+};
+
+describe('VersionHistory in the words its labels give', () => {
+    /** The list item whose title is `title`. */
+    const titled = (title: string) => screen.getAllByRole('listitem').find((li) => within(li).queryByText(title)) as HTMLElement;
+
+    it('words its list, its badges, its actions, its compare hint and its publishing history from labels', async () => {
+        const onLoadMore = vi.fn(() => Promise.reject({ status: 500 }));
+        const { user } = renderHistory({
+            labels: FRENCH,
+            published: 2,
+            pointerLog: [
+                { kind: 'publish', from: null, to: 1, by: 'Ann', at: '2026-12-20T10:05:00Z', reason: '' },
+                { kind: 'publish', from: 1, to: 3, by: 'Ann', at: '2026-12-22T14:10:00Z', reason: '' },
+                { kind: 'rollback', from: 3, to: 2, by: 'Bo', at: '2026-12-22T14:40:00Z', reason: '' },
+            ],
+            onView: vi.fn(),
+            onCompare: vi.fn(),
+            onPublish: vi.fn(),
+            onRollback: vi.fn(),
+            hasMore: true,
+            onLoadMore,
+        });
+
+        const newest = titled('Version n° 3');
+        expect(newest).toHaveTextContent('Enregistrée par Ann · il y a 56 min · le 2026-12-22T14:03 (UTC) · Aucune exécution');
+        expect(newest.querySelector('bdi')).toHaveTextContent(/^Ann$/);
+        expect(within(newest).getByText('Brouillon')).toBeInTheDocument();
+        expect(titled('Version n° 2')).toHaveTextContent('1 exécution');
+        expect(within(titled('Version n° 2')).getByText('Publiée')).toBeInTheDocument();
+        expect(titled('Version n° 1')).toHaveTextContent('4 exécutions');
+
+        const view = within(newest).getByRole('button', { name: 'Voir la version 3' });
+        expect(view).toHaveTextContent(/^Voir$/);
+        expect(within(newest).getByRole('button', { name: 'Publier la version 3' })).toHaveTextContent(/^Publier$/);
+        expect(within(titled('Version n° 1')).getByRole('button', { name: 'Revenir à la version 1' })).toHaveTextContent(/^Revenir$/);
+
+        const compare = screen.getByRole('button', { name: 'Comparer' });
+        expect(compare).toHaveAccessibleDescription('Choisissez deux versions à comparer.');
+        await user.click(within(newest).getByRole('checkbox', { name: 'Comparer la version 3' }));
+        expect(compare).toHaveAccessibleDescription('Version 3 choisie. Choisissez-en une autre.');
+        await user.click(within(titled('Version n° 1')).getByRole('checkbox', { name: 'Comparer la version 1' }));
+        expect(compare).toHaveAccessibleDescription('Versions 1 et 3 choisies.');
+
+        const log = screen.getByRole('region', { name: 'Historique des publications' });
+        const moves = within(within(log).getByRole('list')).getAllByRole('listitem');
+        expect(moves.map((move) => move.textContent)).toEqual([
+            'Retour à la version 2 (avant : 3)par Bo · il y a 20 min · le 2026-12-22T14:40 (UTC)',
+            'Version 3 publiée (avant : 1)par Ann · il y a 50 min · le 2026-12-22T14:10 (UTC)',
+            'Version 1 publiéepar Ann · il y a 3175 min · le 2026-12-20T10:05 (UTC)',
+        ]);
+        expect(moves[0].querySelector('bdi')).toHaveTextContent(/^Bo$/);
+
+        await user.click(screen.getByRole('button', { name: 'Charger plus de versions' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de charger plus de versions.');
+    });
+
+    it('words an empty list and an empty publishing history from labels', () => {
+        renderHistory({ labels: FRENCH, versions: [], published: null, pointerLog: [] });
+
+        expect(screen.getByText('Aucune version pour l’instant.')).toBeInTheDocument();
+        expect(within(screen.getByRole('region', { name: 'Historique des publications' })).getByText('Aucune version n’a été publiée.')).toBeInTheDocument();
+    });
+
+    it('words its publish and roll back dialogs, and what they refuse, from labels', async () => {
+        const props = { labels: FRENCH, published: 2, onPublish: vi.fn(), onRollback: vi.fn(), reasonMaxLength: 100 };
+        const { user, rerender } = renderHistory(props);
+        const dialog = () => screen.getByRole('dialog');
+        const confirmIn = (name: string) => within(dialog()).getByRole('button', { name });
+        /** Presses Confirm after an edit of the reason, so a press is never one made before the last refusal showed. */
+        const confirm = async (name: string) => {
+            await user.type(within(dialog()).getByRole('textbox', { name: 'Raison' }), '.');
+            await user.click(confirmIn(name));
+        };
+
+        await user.click(screen.getByRole('button', { name: 'Publier la version 3' }));
+        expect(screen.getByRole('dialog', { name: 'Publier la version 3' })).toHaveAccessibleDescription('La version 3 remplace la version 2.');
+        expect(screen.getByText('0 caractères sur 100')).toBeInTheDocument();
+
+        rerender({ ...props, published: 1 });
+        await confirm('Publier la version 3');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('La version publiée est maintenant la version 1.');
+        expect(dialog()).toHaveAccessibleDescription('La version 3 remplace la version 1.');
+
+        rerender({ ...props, published: null });
+        await confirm('Publier la version 3');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('Aucune version n’est publiée maintenant.');
+        expect(dialog()).toHaveAccessibleDescription('La version 3 devient la version publiée.');
+
+        rerender({ ...props, published: 3 });
+        await confirm('Publier la version 3');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('La version 3 n’est plus plus récente que la version publiée.');
+
+        rerender({ ...props, published: null, onPublish: undefined });
+        await confirm('Publier la version 3');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('La version 3 ne peut plus être publiée ici.');
+        expect(props.onPublish).not.toHaveBeenCalled();
+
+        await user.click(within(dialog()).getByRole('button', { name: 'Annuler' }));
+        rerender(props);
+        await user.click(screen.getByRole('button', { name: 'Revenir à la version 1' }));
+        expect(screen.getByRole('dialog', { name: 'Revenir à la version 1' })).toBeInTheDocument();
+
+        rerender({ ...props, published: 1 });
+        await confirm('Revenir à la version 1');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('La version 1 n’est plus plus ancienne que la version publiée.');
+
+        rerender({ ...props, onRollback: undefined });
+        await confirm('Revenir à la version 1');
+        expect(within(dialog()).getByRole('alert')).toHaveTextContent('On ne peut plus revenir à la version 1 ici.');
+        expect(props.onRollback).not.toHaveBeenCalled();
+    });
+
+    it('gives each label a version number and a run count as numbers, whatever the host passes', () => {
+        const version = vi.fn((number: number) => `v${number}`);
+        const runs = vi.fn((count: number) => `${count} exécutions`);
+
+        renderHistory({ labels: { version, runs }, versions: [{ ...v3, number: '3' as unknown as number, runCount: '0' as unknown as number }] });
+
+        expect(version).toHaveBeenCalledWith(3);
+        expect(version).not.toHaveBeenCalledWith('3');
+        expect(runs).toHaveBeenCalledWith(0);
+        expect(runs).not.toHaveBeenCalledWith('0');
+    });
+
+    it('keeps the English for each word its labels leave out', () => {
+        renderHistory({ labels: { published: 'Publiée' }, published: 2 });
+
+        expect(within(item(2)).getByText('Publiée')).toBeInTheDocument();
+        expect(within(item(3)).getByText('Draft')).toBeInTheDocument();
+        expect(item(3)).toHaveTextContent('Saved by Ann · 56 minutes ago');
     });
 });

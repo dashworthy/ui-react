@@ -22,4 +22,19 @@ describe('DiffView past its limits', () => {
         expect(screen.getByText('name: build')).toBeVisible();
         expect(document.querySelectorAll('ins, del')).toHaveLength(0);
     });
+
+    it('says so in the words its labels give', () => {
+        render(
+            <DiffView
+                oldText={'run: npm test\nname: build\n'}
+                newText={'run: npm lint\nname: build\n'}
+                oldLabel="v1"
+                newLabel="v2"
+                labels={{ approximate: 'Ce diff est approché.', wordsApproximate: 'Certaines lignes modifiées sont marquées entières.' }}
+            />,
+        );
+
+        expect(screen.getByText('Ce diff est approché.')).toBeVisible();
+        expect(screen.getByText('Certaines lignes modifiées sont marquées entières.')).toBeVisible();
+    });
 });

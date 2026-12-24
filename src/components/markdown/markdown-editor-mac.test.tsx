@@ -35,6 +35,16 @@ describe('MarkdownEditor on a Mac', () => {
         expect(screen.getByRole('button', { name: 'Bold' })).toHaveAttribute('title', 'Bold (⌘B)');
     });
 
+    it('tells the shortcut label it is on a Mac, so a title in another language can say ⌘', () => {
+        const shortcut = vi.fn((label: string, key: string, mac: boolean) => `${label} — ${mac ? '⌘' : 'Ctrl+'}${key}`);
+
+        render(<MarkdownEditor aria-label="Instructions" labels={{ bold: 'Gras', italic: 'Italique', shortcut }} />);
+
+        expect(screen.getByRole('button', { name: 'Gras' })).toHaveAttribute('title', 'Gras — ⌘B');
+        expect(screen.getByRole('button', { name: 'Italique' })).toHaveAttribute('title', 'Italique — ⌘I');
+        expect(shortcut).toHaveBeenCalledWith('Gras', 'B', true);
+    });
+
     it('writes only a line break on ⌘Enter, keeping a tab indent as it is', () => {
         const onChange = vi.fn();
 

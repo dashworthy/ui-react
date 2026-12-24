@@ -72,7 +72,7 @@ const attribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, 
  */
 export function frameDocument(mermaidScript: string, runtimeScript: string, nonce: string, origin: string): string {
     if (ENDS_A_SCRIPT.test(mermaidScript) || ENDS_A_SCRIPT.test(runtimeScript)) {
-        throw new FrameDidNotStart('This version of mermaid cannot be put in the diagram frame: its script holds a script tag.');
+        throw new FrameDidNotStart('This version of mermaid cannot be put in the diagram frame: its script holds a script tag.', 'mermaidHoldsScriptTag');
     }
 
     return [
@@ -90,8 +90,18 @@ function newNonce(): string {
     return [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Why the frame did not start, by the name of MarkdownPreview's label for it, which the preview shows in place of the English. */
+export type FrameFailure = 'frameDidNotStart' | 'frameRemoved' | 'mermaidDidNotStart' | 'mermaidHoldsScriptTag';
+
 /** The frame did not start: it took longer than FRAME_START_LIMIT, or mermaid did not load in it. */
-export class FrameDidNotStart extends Error {}
+export class FrameDidNotStart extends Error {
+    readonly reason: FrameFailure;
+
+    constructor(message: string, reason: FrameFailure) {
+        super(message);
+        this.reason = reason;
+    }
+}
 
 /** A diagram took longer than the limit it was given. */
 export class TookTooLong extends Error {}
@@ -135,7 +145,7 @@ export class DiagramFrame {
         // In the viewport, but transparent and under the page: a browser throttles the timers of a cross-origin frame it sees as hidden or off the screen.
         Object.assign(this.element.style, { position: 'fixed', top: '0', left: '0', width: '16px', height: '16px', border: '0', opacity: '0', pointerEvents: 'none', zIndex: '-1' });
         this.element.srcdoc = html;
-        this.startTimer = setTimeout(() => this.start.reject(new FrameDidNotStart('The diagram frame did not start.')), FRAME_START_LIMIT);
+        this.startTimer = setTimeout(() => this.start.reject(new FrameDidNotStart('The diagram frame did not start.', 'frameDidNotStart')), FRAME_START_LIMIT);
         doc.defaultView?.addEventListener('message', this.listen);
         doc.body.append(this.element);
     }
@@ -157,7 +167,7 @@ export class DiagramFrame {
         clearTimeout(this.startTimer);
 
         if (typeof data.error === 'string') {
-            this.start.reject(new FrameDidNotStart(data.error));
+            this.start.reject(new FrameDidNotStart(data.error, 'mermaidDidNotStart'));
 
             return;
         }
@@ -225,6 +235,6 @@ export class DiagramFrame {
         this.port?.close();
         this.port = null;
         this.element.remove();
-        this.start.reject(new FrameDidNotStart('The diagram frame was removed.'));
+        this.start.reject(new FrameDidNotStart('The diagram frame was removed.', 'frameRemoved'));
     }
 }

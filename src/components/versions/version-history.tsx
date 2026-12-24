@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useUiAdapter } from '../../adapter';
 import { formatDateCell, momentMs } from '../../lib/grid/cell-format';
+import { withDefaults } from '../../lib/labels';
 import { rejectionMessage } from '../../lib/rejection-message';
 import { cn } from '../../lib/utils';
 import { relativeTime, useMinuteClock } from '../../lib/versions/relative-time';
@@ -11,6 +12,7 @@ import { Badge } from '../badge';
 import { Button } from '../button';
 import { Checkbox } from '../checkbox';
 import { ReasonDialog } from '../reason-dialog';
+import type { ReasonDialogLabels } from '../reason-dialog';
 
 /**
  * A moment as the host has it: an ISO 8601 string (no offset is UTC), epoch
@@ -104,6 +106,8 @@ export type VersionHistoryProps = {
      * Any thenable will do.
      */
     onLoadMore?: () => PromiseLike<unknown> | void;
+    /** The words the history writes itself, its dialog's included; each one left out is the English. */
+    labels?: Partial<VersionHistoryLabels>;
     /**
      * The time relative times are counted from. When absent, the real time,
      * read once the list has mounted and then each minute; until then only the
@@ -115,22 +119,147 @@ export type VersionHistoryProps = {
     className?: string;
 };
 
+/**
+ * The words `VersionHistory` writes itself. A word that takes a number or a
+ * name is a function of it. Version numbers come as numbers. Names (authors
+ * and movers) come already isolated, so a name cannot reorder the words around
+ * it: nodes to place in what the function returns, such as `<>par {by}</>`,
+ * not to write into a string. A button's text and its name are two words; the
+ * name contains the text, for those who say what they see to press it. The
+ * list's heading is the `heading` prop.
+ */
+export type VersionHistoryLabels = {
+    /** The list with no versions: `No versions yet.` */
+    noVersions: string;
+    /** A version's title: `Version 3`. */
+    version: (number: number) => string;
+    /** The published version's badge: `Published`. */
+    published: string;
+    /** A draft's badge: `Draft`. */
+    draft: string;
+    /** Who saved a version: `Saved by Ann`. */
+    savedBy: (author: ReactNode) => ReactNode;
+    /** How many runs used a version: `No runs`, `1 run`, `4 runs`. */
+    runs: (count: number) => string;
+    /** How long ago a moment was, from epoch milliseconds: `56 minutes ago`, `just now`. */
+    relativeTime: (thenMs: number, nowMs: number) => string;
+    /** A moment's date and time in the adapter's timezone: `Dec 22, 2026, 9:03 AM`. */
+    dateTime: (ms: number, timeZone: string) => string;
+    /** The button that compares two picked versions: `Compare`. */
+    compare: string;
+    /** A version's compare checkbox, for a screen reader: `Compare version 3`. */
+    compareVersion: (number: number) => string;
+    /** The compare hint with nothing picked: `Pick two versions to compare.` */
+    pickTwo: string;
+    /** The compare hint with one version picked: `Version 3 picked. Pick one more to compare.` */
+    pickedOne: (number: number) => string;
+    /** The compare hint with two versions picked, the older first: `Version 1 and version 3 picked.` */
+    pickedTwo: (older: number, newer: number) => string;
+    /** The view button's text: `View`. */
+    view: string;
+    /** The view button's name, which contains its text: `View version 3`. */
+    viewVersion: (number: number) => string;
+    /** The publish button's text: `Publish`. */
+    publish: string;
+    /** The publish button's name, which contains its text, and its dialog's title and confirm: `Publish version 3`. */
+    publishVersion: (number: number) => string;
+    /** The roll back button's text: `Roll back`. */
+    rollBack: string;
+    /** The roll back button's name, which contains its text, and its dialog's title and confirm: `Roll back to version 1`. */
+    rollBackTo: (number: number) => string;
+    /** The dialog's description with none published: `Version 3 becomes the published version.` */
+    becomesPublished: (number: number) => string;
+    /** The dialog's description: `Version 3 replaces version 2 as the published version.` */
+    replacesPublished: (number: number, from: number) => string;
+    /** A publish Confirm refuses as the host took `onPublish` away: `Version 3 can no longer be published here.` */
+    cannotPublish: (number: number) => string;
+    /** A roll back Confirm refuses as the host took `onRollback` away: `Version 1 can no longer be rolled back to here.` */
+    cannotRollBack: (number: number) => string;
+    /** A publish Confirm refuses: `Version 3 is no longer newer than the published version.` */
+    notNewer: (number: number) => string;
+    /** A roll back Confirm refuses: `Version 1 is no longer older than the published version.` */
+    notOlder: (number: number) => string;
+    /** Confirm refuses once as the pointer was taken away: `No version is published now.` */
+    noneNowPublished: string;
+    /** Confirm refuses once as the pointer moved: `The published version is now version 1.` */
+    nowPublished: (number: number) => string;
+    /** The dialog's cancel button: `Cancel`. */
+    cancel: string;
+    /** The dialog's reason field: `Reason`. */
+    reason: string;
+    /** The rest of the dialog's words, as `ReasonDialog`'s `labels`. */
+    reasonDialog: Partial<ReasonDialogLabels>;
+    /** The button that loads older versions: `Load more versions`. */
+    loadMore: string;
+    /** A refused load with no words of its own: `Couldn't load more versions. Try again.` */
+    loadFailed: string;
+    /** The publishing history's heading: `Publishing history`. */
+    publishingHistory: string;
+    /** The publishing history with no moves: `No version has been published.` */
+    nonePublished: string;
+    /** A publish in the history, `from` null for the first: `Published version 3 (was version 1)`. */
+    publishedMove: (to: number, from: number | null) => string;
+    /** A roll back in the history: `Rolled back to version 2 (was version 3)`. */
+    rolledBackMove: (to: number, from: number | null) => string;
+    /** Who moved the pointer: `by Bo`. */
+    movedBy: (by: ReactNode) => ReactNode;
+};
+
+/** ` (was version 1)` after a move, or nothing for the first publish. */
+const was = (from: number | null) => (from === null ? '' : ` (was version ${from})`);
+
+const LABELS: VersionHistoryLabels = {
+    noVersions: 'No versions yet.',
+    version: (number) => `Version ${number}`,
+    published: 'Published',
+    draft: 'Draft',
+    savedBy: (author) => <>Saved by {author}</>,
+    runs,
+    relativeTime,
+    dateTime: (ms, timeZone) => formatDateCell(new Date(ms).toISOString(), 'datetime', { timeZone }),
+    compare: 'Compare',
+    compareVersion: (number) => `Compare version ${number}`,
+    pickTwo: 'Pick two versions to compare.',
+    pickedOne: (number) => `Version ${number} picked. Pick one more to compare.`,
+    pickedTwo: (older, newer) => `Version ${older} and version ${newer} picked.`,
+    view: 'View',
+    viewVersion: (number) => `View version ${number}`,
+    publish: 'Publish',
+    publishVersion: (number) => `Publish version ${number}`,
+    rollBack: 'Roll back',
+    rollBackTo: (number) => `Roll back to version ${number}`,
+    becomesPublished: (number) => `Version ${number} becomes the published version.`,
+    replacesPublished: (number, from) => `Version ${number} replaces version ${from} as the published version.`,
+    cannotPublish: (number) => `Version ${number} can no longer be published here.`,
+    cannotRollBack: (number) => `Version ${number} can no longer be rolled back to here.`,
+    notNewer: (number) => `Version ${number} is no longer newer than the published version.`,
+    notOlder: (number) => `Version ${number} is no longer older than the published version.`,
+    noneNowPublished: 'No version is published now.',
+    nowPublished: (number) => `The published version is now version ${number}.`,
+    cancel: 'Cancel',
+    reason: 'Reason',
+    reasonDialog: {},
+    loadMore: 'Load more versions',
+    loadFailed: "Couldn't load more versions. Try again.",
+    publishingHistory: 'Publishing history',
+    nonePublished: 'No version has been published.',
+    publishedMove: (to, from) => `Published version ${to}${was(from)}`,
+    rolledBackMove: (to, from) => `Rolled back to version ${to}${was(from)}`,
+    movedBy: (by) => <>by {by}</>,
+};
+
 /** A publish or roll back whose dialog is open, with the published version as it opened. */
 type Action = { kind: 'publish' | 'rollback'; version: VersionItem; from: number | null };
-
-const LOAD_FAILED = "Couldn't load more versions. Try again.";
 
 /** Whether `value` can be awaited as a promise: a promise from any realm, or any thenable. */
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
     typeof (value as { then?: unknown } | null | undefined)?.then === 'function';
 
 /**
- * A version number as drawn: always a number, so a host's unchecked string cannot carry a direction
- * mark or other words into a label or a sentence.
+ * A version number or a run count as the labels get it: always a number, so a host's unchecked string
+ * cannot carry a direction mark or other words into a label or a sentence.
  */
-function numberText(number: number): string {
-    return String(Number(number));
-}
+const asNumber = (number: number): number => Number(number);
 
 /** "No runs", "1 run" or "4 runs". */
 function runs(count: number): string {
@@ -155,20 +284,18 @@ function Heading({ level, id, children }: { level: number; id: string; children:
  * When a moment was: how long ago (once there is a time to count from), and
  * the date and time in the adapter's timezone. Nothing for a moment it cannot read.
  */
-function When({ at, now, timeZone }: { at: VersionMoment; now: number | null; timeZone: string }) {
+function When({ at, now, timeZone, labels }: { at: VersionMoment; now: number | null; timeZone: string; labels: VersionHistoryLabels }) {
     const ms = momentMs(at);
 
     if (ms === null) {
         return null;
     }
 
-    const iso = new Date(ms).toISOString();
-
     return (
         <>
-            {now !== null && ` · ${relativeTime(ms, now)}`}
+            {now !== null && ` · ${labels.relativeTime(ms, now)}`}
             {' · '}
-            <time dateTime={iso}>{formatDateCell(iso, 'datetime', { timeZone })}</time>
+            <time dateTime={new Date(ms).toISOString()}>{labels.dateTime(ms, timeZone)}</time>
         </>
     );
 }
@@ -197,9 +324,11 @@ export function VersionHistory({
     reasonMaxLength,
     hasMore = false,
     onLoadMore,
+    labels,
     now,
     className,
 }: VersionHistoryProps) {
+    const words = withDefaults(LABELS, labels);
     const id = useId();
     const { timezone } = useUiAdapter();
     const nowMs = useMinuteClock(now);
@@ -249,19 +378,11 @@ export function VersionHistory({
         const send = kind === 'publish' ? onPublish : onRollback;
 
         if (send === undefined) {
-            throw new Error(
-                kind === 'publish'
-                    ? `Version ${numberText(version.number)} can no longer be published here.`
-                    : `Version ${numberText(version.number)} can no longer be rolled back to here.`,
-            );
+            throw new Error(kind === 'publish' ? words.cannotPublish(asNumber(version.number)) : words.cannotRollBack(asNumber(version.number)));
         }
 
         if (kind === 'publish' ? !isDraft(version.number) : !isOlder(version.number)) {
-            throw new Error(
-                kind === 'publish'
-                    ? `Version ${numberText(version.number)} is no longer newer than the published version.`
-                    : `Version ${numberText(version.number)} is no longer older than the published version.`,
-            );
+            throw new Error(kind === 'publish' ? words.notNewer(asNumber(version.number)) : words.notOlder(asNumber(version.number)));
         }
 
         // The pointer moved, but the action still makes sense: the dialog now says what it replaces,
@@ -271,11 +392,7 @@ export function VersionHistory({
         if (current !== from) {
             setAction((open) => (open === null ? null : { ...open, from: current }));
 
-            throw new Error(
-                current === null
-                    ? 'No version is published now.'
-                    : `The published version is now version ${numberText(current)}.`,
-            );
+            throw new Error(current === null ? words.noneNowPublished : words.nowPublished(asNumber(current)));
         }
 
         actionSent.current = true;
@@ -333,7 +450,7 @@ export function VersionHistory({
         }
 
         if (refused) {
-            setLoadError(rejectionMessage(rejection, LOAD_FAILED));
+            setLoadError(rejectionMessage(rejection, words.loadFailed));
         }
     };
 
@@ -342,14 +459,16 @@ export function VersionHistory({
 
     const compareHint =
         pickedVersions.length === 2
-            ? `Version ${numberText(pickedVersions[0].number)} and version ${numberText(pickedVersions[1].number)} ` +
-              'picked.'
+            ? words.pickedTwo(asNumber(pickedVersions[0].number), asNumber(pickedVersions[1].number))
             : pickedVersions.length === 1
-              ? `Version ${numberText(pickedVersions[0].number)} picked. Pick one more to compare.`
-              : 'Pick two versions to compare.';
+              ? words.pickedOne(asNumber(pickedVersions[0].number))
+              : words.pickTwo;
 
     const listName = `${id}-heading`;
     const logName = `${id}-log`;
+    /** An action's name: its button's, its dialog's title and its confirm's. */
+    const actionName = ({ kind, version }: Action) =>
+        kind === 'publish' ? words.publishVersion(asNumber(version.number)) : words.rollBackTo(asNumber(version.number));
 
     return (
         <section aria-labelledby={listName} className={cn('grid gap-4', className)}>
@@ -369,14 +488,14 @@ export function VersionHistory({
                             aria-describedby={`${id}-compare-hint`}
                             onClick={() => onCompare(pickedVersions[0], pickedVersions[1])}
                         >
-                            Compare
+                            {words.compare}
                         </Button>
                     </div>
                 )}
             </div>
 
             {sorted.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No versions yet.</p>
+                <p className="text-sm text-muted-foreground">{words.noVersions}</p>
             ) : (
                 <ol aria-labelledby={listName} aria-busy={loading} className="grid gap-2">
                     {sorted.map((version) => {
@@ -402,21 +521,21 @@ export function VersionHistory({
                                 <div className="flex flex-wrap items-center gap-2">
                                     {onCompare !== undefined && (
                                         <Checkbox
-                                            aria-label={`Compare version ${numberText(version.number)}`}
+                                            aria-label={words.compareVersion(asNumber(version.number))}
                                             checked={isPicked}
                                             disabled={!isPicked && picked.length === 2}
                                             onCheckedChange={(on) => togglePick(version.number, on === true)}
                                         />
                                     )}
-                                    <span className="font-medium">Version {numberText(version.number)}</span>
-                                    {isPublished && <Badge variant="success">Published</Badge>}
-                                    {draft && <Badge variant="outline">Draft</Badge>}
+                                    <span className="font-medium">{words.version(asNumber(version.number))}</span>
+                                    {isPublished && <Badge variant="success">{words.published}</Badge>}
+                                    {draft && <Badge variant="outline">{words.draft}</Badge>}
                                 </div>
                                 <p className="text-sm text-muted-foreground">
                                     {/* Isolated, so a name with a direction mark cannot reorder what follows it. */}
-                                    Saved by <bdi>{version.author}</bdi>
-                                    <When at={version.savedAt} now={nowMs} timeZone={timezone} />
-                                    {version.runCount !== undefined && ` · ${runs(version.runCount)}`}
+                                    {words.savedBy(<bdi>{version.author}</bdi>)}
+                                    <When at={version.savedAt} now={nowMs} timeZone={timezone} labels={words} />
+                                    {version.runCount !== undefined && ` · ${words.runs(asNumber(version.runCount))}`}
                                 </p>
                                 {visibleText(version.reason) !== '' && (
                                     <p className="text-sm break-words whitespace-pre-wrap">
@@ -426,26 +545,33 @@ export function VersionHistory({
                                 {(onView !== undefined || canPublish || canRollback) && (
                                     <div className="flex flex-wrap gap-2 pt-1">
                                         {onView !== undefined && (
-                                            <Button size="sm" variant="outline" onClick={() => onView(version)}>
-                                                View<span className="sr-only"> version {numberText(version.number)}</span>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                aria-label={words.viewVersion(asNumber(version.number))}
+                                                onClick={() => onView(version)}
+                                            >
+                                                {words.view}
                                             </Button>
                                         )}
                                         {canPublish && (
                                             <Button
                                                 size="sm"
                                                 variant="outline"
+                                                aria-label={words.publishVersion(asNumber(version.number))}
                                                 onClick={() => startAction('publish', version)}
                                             >
-                                                Publish<span className="sr-only"> version {numberText(version.number)}</span>
+                                                {words.publish}
                                             </Button>
                                         )}
                                         {canRollback && (
                                             <Button
                                                 size="sm"
                                                 variant="outline"
+                                                aria-label={words.rollBackTo(asNumber(version.number))}
                                                 onClick={() => startAction('rollback', version)}
                                             >
-                                                Roll back<span className="sr-only"> to version {numberText(version.number)}</span>
+                                                {words.rollBack}
                                             </Button>
                                         )}
                                     </div>
@@ -460,7 +586,7 @@ export function VersionHistory({
                 <div className="grid justify-items-start gap-2">
                     <Button variant="outline" size="sm" disabled={loading} onClick={() => void loadMore()}>
                         {loading && <Loader2Icon aria-hidden className="animate-spin" />}
-                        Load more versions
+                        {words.loadMore}
                     </Button>
                     {loadError !== null && (
                         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
@@ -473,10 +599,10 @@ export function VersionHistory({
             {pointerLog !== undefined && (
                 <section aria-labelledby={logName} className="grid gap-2">
                     <Heading level={headingLevel + 1} id={logName}>
-                        Publishing history
+                        {words.publishingHistory}
                     </Heading>
                     {pointerLog.length === 0 ? (
-                        <p className="text-sm text-muted-foreground">No version has been published.</p>
+                        <p className="text-sm text-muted-foreground">{words.nonePublished}</p>
                     ) : (
                         <ol className="grid gap-2">
                             {pointerLog
@@ -486,14 +612,14 @@ export function VersionHistory({
                                 .map(({ move, index }) => (
                                     <li key={index} className="grid gap-1 text-sm">
                                         <span className="font-medium">
-                                            {move.kind === 'publish'
-                                                ? `Published version ${numberText(move.to)}`
-                                                : `Rolled back to version ${numberText(move.to)}`}
-                                            {move.from !== null && ` (was version ${numberText(move.from)})`}
+                                            {(move.kind === 'publish' ? words.publishedMove : words.rolledBackMove)(
+                                                asNumber(move.to),
+                                                move.from === null ? null : asNumber(move.from),
+                                            )}
                                         </span>
                                         <span className="text-muted-foreground">
-                                            by <bdi>{move.by}</bdi>
-                                            <When at={move.at} now={nowMs} timeZone={timezone} />
+                                            {words.movedBy(<bdi>{move.by}</bdi>)}
+                                            <When at={move.at} now={nowMs} timeZone={timezone} labels={words} />
                                         </span>
                                         {visibleText(move.reason) !== '' && (
                                             <span className="break-words whitespace-pre-wrap">
@@ -516,23 +642,17 @@ export function VersionHistory({
                             setActionError(null);
                         }
                     }}
-                    title={
-                        action.kind === 'publish'
-                            ? `Publish version ${numberText(action.version.number)}`
-                            : `Roll back to version ${numberText(action.version.number)}`
-                    }
-                    confirmLabel={
-                        action.kind === 'publish'
-                            ? `Publish version ${numberText(action.version.number)}`
-                            : `Roll back to version ${numberText(action.version.number)}`
-                    }
+                    title={actionName(action)}
+                    confirmLabel={actionName(action)}
                     // What the dialog sends as `from`: the published version as it opened, or as a refusal last said.
                     description={
                         action.from === null
-                            ? `Version ${numberText(action.version.number)} becomes the published version.`
-                            : `Version ${numberText(action.version.number)} replaces version ` +
-                              `${numberText(action.from)} as the published version.`
+                            ? words.becomesPublished(asNumber(action.version.number))
+                            : words.replacesPublished(asNumber(action.version.number), asNumber(action.from))
                     }
+                    cancelLabel={words.cancel}
+                    reasonLabel={words.reason}
+                    labels={words.reasonDialog}
                     variant={action.kind === 'rollback' ? 'destructive' : 'default'}
                     minLength={reasonMinLength}
                     maxLength={reasonMaxLength}

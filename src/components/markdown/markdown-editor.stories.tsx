@@ -1,19 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
 
 import { InputError } from '../input-error';
 import { Label } from '../label';
 import { BROKEN_DIAGRAM, CODE_AND_TABLE, DIAGRAM, INSTRUCTIONS, InShadowRoot } from './markdown-fixtures';
 import { MarkdownEditor } from './markdown-editor';
-import type { MarkdownEditorProps } from './markdown-editor';
+import type { MarkdownEditorLabels, MarkdownEditorProps } from './markdown-editor';
 
 /** The editor as a form draws it: a label above, and an error below when there is one. */
-function Field({ error, ...props }: MarkdownEditorProps & { error?: string }) {
+function Field({ error, label = 'Worker instructions', ...props }: MarkdownEditorProps & { error?: string; label?: string }) {
     const [value, setValue] = useState(props.value ?? '');
 
     return (
         <div className="grid w-[44rem] max-w-full gap-2">
-            <Label id="instructions-label">Worker instructions</Label>
+            <Label id="instructions-label">{label}</Label>
             <MarkdownEditor
                 {...props}
                 id="instructions"
@@ -98,4 +99,61 @@ export const InAShadowRoot: Story = {
             <Field {...args} />
         </InShadowRoot>
     ),
+};
+
+/** Every word the editor writes, in French, as an app in another language gives them. */
+const FRENCH: Partial<MarkdownEditorLabels> = {
+    formatting: 'Mise en forme',
+    heading: 'Titre',
+    bold: 'Gras',
+    italic: 'Italique',
+    bulletList: 'Liste à puces',
+    numberedList: 'Liste numérotée',
+    inlineCode: 'Code en ligne',
+    codeBlock: 'Bloc de code',
+    link: 'Lien',
+    diagram: 'Diagramme',
+    write: 'Écrire',
+    preview: 'Aperçu',
+    nothingToPreview: 'Rien à afficher.',
+    newDiagram: 'flowchart TD\n    A[Début] --> B[Fin]',
+    linkAddress: 'adresse',
+    specialCharacter: (code) => `Caractère de contrôle U+${code.toString(16).toUpperCase().padStart(4, '0')}`,
+    selectionDeleted: 'Sélection supprimée',
+    markdownPreview: {
+        image: 'Image',
+        imageNotLoaded: (host) => `Une image de ${host}, non chargée ici`,
+        footnotes: 'Notes',
+        backToReference: (reference, citation) => `Retour à l’appel ${reference}${citation > 1 ? `-${citation}` : ''}`,
+        diagramFailed: 'Ce diagramme n’a pas pu être dessiné.',
+        diagramTookTooLong: (seconds) => `Ce diagramme a mis plus de ${seconds} secondes à se dessiner.`,
+        frameDidNotStart: 'Le cadre des diagrammes n’a pas démarré.',
+        frameRemoved: 'Le cadre des diagrammes a été retiré.',
+        mermaidDidNotStart: 'Mermaid n’a pas démarré dans le cadre des diagrammes.',
+        mermaidHoldsScriptTag: 'Cette version de mermaid ne peut pas aller dans le cadre des diagrammes : son script contient une balise script.',
+        mermaidGaveNoReason: 'Mermaid n’a donné aucune raison.',
+    },
+};
+
+/**
+ * Every word in French: the toolbar's names and titles (the shortcut title
+ * keeps its English form, built from the French name), the tabs, the
+ * Diagram button's flowchart, the dots' names and the Preview tab's words.
+ */
+export const InFrench: Story = {
+    args: {
+        label: 'Consignes de l’agent',
+        value: '## Les étapes\n\n1. Lancer les **tests**.\n2. Corriger ce qui échoue.[^1]\n\n[^1]: Sans toucher aux journaux.\n',
+        placeholder: 'Dites à l’agent quoi faire, en markdown',
+        labels: FRENCH,
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+
+        await expect(canvas.getByRole('toolbar', { name: 'Mise en forme' })).toBeInTheDocument();
+        await expect(canvas.getByRole('button', { name: 'Gras' }).title).toMatch(/^Gras \((⌘|Ctrl\+)B\)$/);
+        await userEvent.click(canvas.getByRole('tab', { name: 'Aperçu' }));
+        await expect(canvas.getByRole('heading', { level: 2, name: 'Les étapes' })).toBeInTheDocument();
+        await expect(canvas.getByRole('link', { name: 'Retour à l’appel 1' })).toBeInTheDocument();
+    },
 };

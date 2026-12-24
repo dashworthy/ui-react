@@ -168,21 +168,27 @@ function TagsChip({ marker }: { marker: Extract<HiddenMarker, { kind: 'tags' }> 
     );
 }
 
+/** The English on the button that draws more lines or rows: "Show 5,000 more lines", or "Show 5,000 earlier lines". */
+export const showMoreWords = (count: number, noun: 'line' | 'row' = 'line', earlier = false): string =>
+    `Show ${count.toLocaleString('en-US')} ${earlier ? 'earlier' : 'more'} ${count === 1 ? noun : `${noun}s`}`;
+
 /**
  * The button, in a row of its own, that draws more lines or rows: "Show 5,000 more lines" after
  * them, or "Show 5,000 earlier lines" before them. Side by side, a diff counts rows, as one row can
- * hold two lines.
+ * hold two lines. `words` replaces the English.
  */
 export function ShowMoreLines({
     count,
     onShow,
     noun = 'line',
     earlier = false,
+    words = showMoreWords(count, noun, earlier),
 }: {
     count: number;
     onShow: () => void;
     noun?: 'line' | 'row';
     earlier?: boolean;
+    words?: string;
 }): ReactNode {
     const Icon = earlier ? ChevronsUp : ChevronsDown;
 
@@ -193,7 +199,7 @@ export function ShowMoreLines({
             className="inline-flex items-center gap-1.5 rounded-sm px-1 font-sans text-xs text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-foreground"
         >
             <Icon aria-hidden className="size-3.5" />
-            Show {count.toLocaleString('en-US')} {earlier ? 'earlier' : 'more'} {count === 1 ? noun : `${noun}s`}
+            {words}
         </button>
     );
 }
@@ -319,14 +325,17 @@ export function overflow(model: LineModel, key: string, edge: Edge): number | un
     return edge.columns > 0 && columns > edge.columns ? columns : undefined;
 }
 
+/** The English on the cue at the right edge of a row: which line, and how wide it is. */
+export const pastEdgeWords = (line: number, columns: number): string =>
+    `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
+
 /**
  * The cue at the right edge of a row wider than its view: it stays at the edge (`position: sticky`)
  * while the row runs on past it, so a command pushed out of view by narrow characters is still
- * signalled. Its title and screen-reader text say which line, and how wide it is.
+ * signalled. Its title and screen-reader text are `words`, which say which line, and how wide it is
+ * (pastEdgeWords).
  */
-export function EdgeCue({ line, columns }: { line: number; columns: number }): ReactNode {
-    const words = `Line ${line.toLocaleString('en-US')} continues past the right edge (${columns.toLocaleString('en-US')} columns)`;
-
+export function EdgeCue({ words }: { words: string }): ReactNode {
     // border-solid: its own border style, so the border draws without Tailwind's inherited --tw-border-style.
     return (
         <span data-overflow="" title={words} className={cn(CHIP, 'sticky right-0 ml-1 border-solid bg-background align-middle')}>
@@ -451,43 +460,78 @@ function plainSample(marker: HiddenMarker): string {
     return marker.kind === 'tags' && marker.spells.length > MAX_SAMPLE ? `⟨tags: ${marker.spells.slice(0, MAX_SAMPLE)}…⟩` : markerPlainText(marker);
 }
 
+/** What the warning about hidden characters names, for its words. */
+export type HiddenCharactersWarning = {
+    /** The first marker, as drawn: `⟨U+202E⟩`. */
+    example: string;
+    /** How many runs past the budgets are drawn as plain text in their place; 0 for none. */
+    drawnAsText: number;
+    /** One of those, as drawn, such as `⟨U+0002⟩`; undefined when there is none to show. */
+    sample: string | undefined;
+    /** The most markers a view draws in its lines: 2,000. */
+    perView: number;
+    /** The most markers a label draws: 20. */
+    perLabel: number;
+};
+
+/** The warning's facts, from the first marker found and the runs drawn as plain text past the budgets. */
+export function hiddenCharactersWarning(first: HiddenMarker, asText?: { count: number; sample?: HiddenMarker }): HiddenCharactersWarning {
+    return {
+        example: markerText(first),
+        drawnAsText: asText?.count ?? 0,
+        sample: asText?.sample && plainSample(asText.sample),
+        perView: MAX_MARKERS_PER_VIEW,
+        perLabel: MAX_MARKERS_PER_TEXT,
+    };
+}
+
+/** The warning's English. With `messages`, as a view with messages words it: they share a pool of their own. */
+export function hiddenCharactersWords({ example, drawnAsText, sample, perView, perLabel }: HiddenCharactersWarning, messages = false): ReactNode {
+    return (
+        <>
+            This text has hidden or bidirectional Unicode characters, or long runs of whitespace, which can make it read differently from what
+            it holds. Each is shown as a marker, such as {example}.
+            {drawnAsText > 0 && (
+                <>
+                    {' '}
+                    {messages
+                        ? `Past the first ${perView.toLocaleString('en-US')} markers in the lines, ${perView.toLocaleString('en-US')} in the messages, or ${perLabel} in a label or a message,`
+                        : `Past the first ${perView.toLocaleString('en-US')} markers in the view, or ${perLabel} in a label,`}{' '}
+                    {drawnAsText.toLocaleString('en-US')} more {drawnAsText === 1 ? 'is' : 'are'} drawn as plain text in their place
+                    {sample !== undefined && <>, such as {sample}</>}.
+                </>
+            )}
+        </>
+    );
+}
+
 /**
  * The warning above a view whose text (or label, or message) has hidden or bidirectional
  * characters, or a run of whitespace wide enough to push text out of view; nothing when it has
  * none. A CRLF line break is not one, and a lone CR is. `first` is the first marker found. With runs
  * drawn as plain text past the view's or a label's budget, it says how many, and shows one.
+ * `words`, when given, replaces the English (hiddenCharactersWords); undefined is none given, and null draws no notice.
  */
 export function HiddenCharactersNotice({
     first,
     asText,
     messages = false,
+    words,
 }: {
     first: HiddenMarker | undefined;
     asText?: { count: number; sample?: HiddenMarker };
     /** Whether the view has messages, which share a pool of their own. */
     messages?: boolean;
+    words?: ReactNode;
 }): ReactNode {
-    if (!first) {
+    if (!first || words === null) {
         return null;
     }
 
     return (
         <p className="flex items-start gap-1.5 border-b bg-code-marker-warning/15 px-3 py-1.5 text-xs text-foreground">
             <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" />
-            <span>
-                This text has hidden or bidirectional Unicode characters, or long runs of whitespace, which can make it read differently from what
-                it holds. Each is shown as a marker, such as {markerText(first)}.
-                {asText && asText.count > 0 && (
-                    <>
-                        {' '}
-                        {messages
-                            ? `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the lines, ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} in the messages, or ${MAX_MARKERS_PER_TEXT} in a label or a message,`
-                            : `Past the first ${MAX_MARKERS_PER_VIEW.toLocaleString('en-US')} markers in the view, or ${MAX_MARKERS_PER_TEXT} in a label,`}{' '}
-                        {asText.count.toLocaleString('en-US')} more {asText.count === 1 ? 'is' : 'are'} drawn as plain text in their place
-                        {asText.sample && <>, such as {plainSample(asText.sample)}</>}.
-                    </>
-                )}
-            </span>
+            <span>{words === undefined ? hiddenCharactersWords(hiddenCharactersWarning(first, asText), messages) : words}</span>
         </p>
     );
 }

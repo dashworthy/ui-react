@@ -4,6 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import { Button } from './button';
 import { ReasonDialog } from './reason-dialog';
+import type { ReasonDialogLabels } from './reason-dialog';
 
 const meta = {
     title: 'UI/ReasonDialog',
@@ -161,5 +162,88 @@ export const Refused: Story = {
         await userEvent.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Fixes the summary prompt');
         await userEvent.click(dialog.getByRole('button', { name: 'Publish version 5' }));
         await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Someone published version 6 first.'));
+    },
+};
+
+/**
+ * A save the server refuses closes the dialog and shows why on the page; Save new version opens it
+ * again holding the reason sent before, as `defaultReason`. Nothing else of the earlier opening comes back.
+ */
+export const ReopensWithItsReason: Story = {
+    args: { defaultOpen: false, title: 'Save a new version', description: undefined, confirmLabel: 'Save' },
+    render: (args) => {
+        const [open, setOpen] = useState(false);
+        const [reason, setReason] = useState('');
+        const [refused, setRefused] = useState(false);
+
+        return (
+            <div className="grid justify-items-start gap-2">
+                <Button variant="outline" onClick={() => setOpen(true)}>
+                    Save new version
+                </Button>
+                {refused && <p className="text-sm text-red-600 dark:text-red-400">The instructions must not be empty.</p>}
+                <ReasonDialog
+                    {...args}
+                    open={open}
+                    onOpenChange={setOpen}
+                    defaultReason={reason}
+                    onConfirm={(sent) => {
+                        setReason(sent);
+                        setRefused(true);
+                    }}
+                />
+            </div>
+        );
+    },
+    play: async ({ canvasElement }) => {
+        const canvas = within(canvasElement);
+        const openDialog = async () => {
+            await userEvent.click(canvas.getByRole('button', { name: 'Save new version' }));
+
+            return within(await within(document.body).findByRole('dialog'));
+        };
+
+        const first = await openDialog();
+        await userEvent.type(first.getByRole('textbox', { name: 'Reason' }), 'A file');
+        await userEvent.click(first.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(within(document.body).queryByRole('dialog')).not.toBeInTheDocument());
+
+        const again = await openDialog();
+        await expect(again.getByRole('textbox', { name: 'Reason' })).toHaveValue('A file');
+    },
+};
+
+/** The words the dialog writes itself, in French. */
+const FRENCH: ReasonDialogLabels = {
+    close: 'Fermer',
+    counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
+    tooShort: (minLength, invisibleNote) =>
+        (minLength > 1 ? `Donnez une raison d’au moins ${minLength} caractères.` : 'Donnez une raison.') + (invisibleNote === null ? '' : ` ${invisibleNote}`),
+    invisibleNote: 'Les caractères qui ne s’affichent pas, comme les liants d’emoji, ne comptent pas.',
+    tooLong: (maxLength) => `Limitez la raison à ${maxLength} caractères.`,
+    failed: 'Cela n’a pas fonctionné. Réessayez.',
+    working: 'En cours…',
+    sent: 'Envoyé.',
+};
+
+/** In French: the host's own words for the title, the field and the buttons, and `labels` for the words the dialog writes itself. */
+export const InFrench: Story = {
+    args: {
+        title: 'Publier la version 5',
+        description: 'La version 5 remplace la version 3 comme version publiée.',
+        confirmLabel: 'Publier la version 5',
+        cancelLabel: 'Annuler',
+        reasonLabel: 'Raison',
+        minLength: 10,
+        maxLength: 280,
+        labels: FRENCH,
+    },
+    play: async () => {
+        const dialog = within(await within(document.body).findByRole('dialog'));
+
+        await userEvent.click(dialog.getByRole('button', { name: 'Publier la version 5' }));
+        await expect(dialog.getByRole('alert')).toHaveTextContent('Donnez une raison d’au moins 10 caractères.');
+        await expect(dialog.getByText('0 caractères sur 280')).toBeInTheDocument();
+        await expect(dialog.getByRole('button', { name: 'Fermer' })).toBeInTheDocument();
     },
 };

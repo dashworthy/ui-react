@@ -21,6 +21,7 @@ import {
     lineModel,
     lineText,
     overflow,
+    pastEdgeWords,
     textsDrawnAsText,
     useEdge,
 } from './code-tokens';
@@ -191,7 +192,7 @@ const CodeRow = memo(function CodeRow({
             {/* A row with characters outside the narrow set may draw wider than it counts: the view reads its drawn width (data-measure). */}
             <td className={cn('pr-4 align-top', wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre')} data-measure={model.narrow ? undefined : number}>
                 <CodeLine model={model} />
-                {cue !== undefined && <EdgeCue line={number} columns={cue} />}
+                {cue !== undefined && <EdgeCue words={pastEdgeWords(number, cue)} />}
                 {highlighted && <span className="sr-only select-none"> (highlighted)</span>}
             </td>
         </tr>
@@ -572,7 +573,9 @@ export function CodeView({
                         readOnly
                         aria-label="The code, to copy by hand"
                         aria-describedby={byHandNoteId}
-                        value={code}
+                        // As the textarea holds it, LF for each CR and CRLF: the code itself differs from that, and
+                        // React would write it again on each render, which drops the selection.
+                        value={code.replace(/\r\n?/g, '\n')}
                         onCopy={copyFromBox}
                         rows={Math.min(8, Math.max(2, lines.length))}
                         wrap="off"

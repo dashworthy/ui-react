@@ -1,6 +1,7 @@
 import { Loader2Icon } from 'lucide-react';
 import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactElement, ReactNode, RefObject } from 'react';
+import { withDefaults } from '../lib/labels';
 import { rejectionFieldMessage, rejectionMessage } from '../lib/rejection-message';
 import { visibleText } from '../lib/visible-text';
 import { Button } from './button';
@@ -28,6 +29,16 @@ export type ReasonDialogProps = {
     /** The reason field's label; `Reason` when absent. */
     reasonLabel?: ReactNode;
     placeholder?: string;
+    /**
+     * The reason each opening starts with, such as the one a save the host
+     * refused was sent with; empty when absent. It is read as an opening
+     * starts, so a change while the dialog is open does not reach the reason,
+     * and nothing else from an earlier opening reaches it either. The caret
+     * starts after it. With `keepOpen`, a resolved send still empties the reason.
+     */
+    defaultReason?: string;
+    /** The words the dialog writes itself, such as its messages and its counter; each one left out is the English. */
+    labels?: Partial<ReasonDialogLabels>;
     /** `destructive` styles the confirm button for an action such as a roll back or an archive. */
     variant?: 'default' | 'destructive';
     /**
@@ -50,7 +61,7 @@ export type ReasonDialogProps = {
      * shows, in order: the reason's message the rejection carries (see
      * `onConfirm`); this message, if it changed since the send; the
      * rejection's own words (an `Error`'s message, a string, or a plain
-     * object's `message`); and last "That didn't work. Try again."
+     * object's `message`); and last `labels.failed`, "That didn't work. Try again."
      *
      * A host that does not abort its request on `signal` drops a late result
      * itself, `if (!signal.aborted) setError(…)`: otherwise an abandoned
@@ -117,7 +128,47 @@ export type ReasonSend = {
     signal: AbortSignal;
 };
 
-const FAILED = "That didn't work. Try again.";
+/**
+ * The words `ReasonDialog` writes itself. A word that takes a number is a
+ * function of it. The title, the buttons and the field's label are props:
+ * `title`, `confirmLabel`, `cancelLabel` and `reasonLabel`.
+ */
+export type ReasonDialogLabels = {
+    /** The close button's name, for a screen reader: `Close`. */
+    close: string;
+    /** The counter `maxLength` shows: `12 of 255 characters`. */
+    counter: (length: number, maxLength: number) => string;
+    /**
+     * A reason short of `minLength`: `Give a reason.` for 1, and `Give a
+     * reason of at least 20 characters.` above. When the counter, which counts
+     * every character, shows the minimum met, `invisibleNote` is the note that
+     * says why it is not, for the message to hold as the language joins
+     * sentences; otherwise it is null. The English adds it after a space.
+     */
+    tooShort: (minLength: number, invisibleNote: string | null) => string;
+    /** The note `tooShort` gets when characters that draw nothing make up the counter: `Characters that draw nothing, such as emoji joiners, don't count.` */
+    invisibleNote: string;
+    /** A reason past `maxLength`: `Keep the reason to 255 characters.` */
+    tooLong: (maxLength: number) => string;
+    /** A refusal with no words of its own: `That didn't work. Try again.` */
+    failed: string;
+    /** The status while a send is pending, for a screen reader: `Working…`. */
+    working: string;
+    /** The status after a send `keepOpen` kept the dialog open for, for a screen reader: `Sent.` */
+    sent: string;
+};
+
+const LABELS: ReasonDialogLabels = {
+    close: 'Close',
+    counter: (length, maxLength) => `${length} of ${maxLength} characters`,
+    tooShort: (minLength, invisibleNote) =>
+        (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.') + (invisibleNote === null ? '' : ` ${invisibleNote}`),
+    invisibleNote: "Characters that draw nothing, such as emoji joiners, don't count.",
+    tooLong: (maxLength) => `Keep the reason to ${maxLength} characters.`,
+    failed: "That didn't work. Try again.",
+    working: 'Working…',
+    sent: 'Sent.',
+};
 
 /**
  * After a refusal, how long past its first frame a press, a click of any kind or a key, still counts
@@ -131,6 +182,12 @@ const SETTLE_MS = 500;
 /** A reason's length in characters (code points), as Laravel's `mb_strlen` counts it. */
 const characters = (text: string) => [...text].length;
 
+/** Focuses the reason with the caret after what it holds, as an opening starts. */
+function focusAtEnd(field: HTMLTextAreaElement | null) {
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+}
+
 /**
  * A dialog that asks why before it confirms an action: a save, a publish, a
  * roll back or an archive. The reason is required and trimmed; it is sent
@@ -143,6 +200,8 @@ export function ReasonDialog({
     cancelLabel = 'Cancel',
     reasonLabel = 'Reason',
     placeholder,
+    defaultReason = '',
+    labels,
     variant = 'default',
     minLength = 1,
     maxLength,
@@ -164,6 +223,7 @@ export function ReasonDialog({
     const [opening, setOpening] = useState(0);
     const [wasOpen, setWasOpen] = useState(isOpen);
     const hasTrigger = isValidElement(trigger);
+    const words = withDefaults(LABELS, labels);
     const field = useRef<HTMLTextAreaElement>(null);
     const content = useRef<HTMLDivElement>(null);
     // What had focus as the dialog opened, to give it back when there is no trigger to.
@@ -224,7 +284,7 @@ export function ReasonDialog({
                 }}
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
-                    field.current?.focus();
+                    focusAtEnd(field.current);
                 }}
                 onCloseAutoFocus={(event) => {
                     onCloseAutoFocus?.(event);
@@ -240,6 +300,7 @@ export function ReasonDialog({
 
                     opener.current = null;
                 }}
+                closeLabel={words.close}
                 // Radix links the description itself; with none, it is told there is none.
                 {...(description === undefined ? { 'aria-describedby': undefined } : {})}
             >
@@ -251,9 +312,12 @@ export function ReasonDialog({
                     cancelLabel={cancelLabel}
                     reasonLabel={reasonLabel}
                     placeholder={placeholder}
+                    defaultReason={defaultReason}
+                    labels={words}
                     variant={variant}
-                    minLength={Math.max(1, minLength)}
-                    maxLength={maxLength}
+                    // Numbers, whatever the host passed: the labels get them, and the checks compare with them.
+                    minLength={Math.max(1, Number(minLength))}
+                    maxLength={maxLength === undefined ? undefined : Number(maxLength)}
                     error={error}
                     onConfirm={onConfirm}
                     keepOpen={keepOpen}
@@ -271,11 +335,20 @@ export function ReasonDialog({
 type ReasonFormProps = Required<
     Pick<
         ReasonDialogProps,
-        'title' | 'confirmLabel' | 'cancelLabel' | 'reasonLabel' | 'variant' | 'minLength' | 'onConfirm' | 'keepOpen'
+        | 'title'
+        | 'confirmLabel'
+        | 'cancelLabel'
+        | 'reasonLabel'
+        | 'defaultReason'
+        | 'variant'
+        | 'minLength'
+        | 'onConfirm'
+        | 'keepOpen'
     >
 > &
     Pick<ReasonDialogProps, 'description' | 'placeholder' | 'maxLength'> & {
         error: string | null;
+        labels: ReasonDialogLabels;
         field: RefObject<HTMLTextAreaElement | null>;
         /** Set to this form's dismiss, for Escape, the close button and a press outside. */
         dismissRef: RefObject<(() => void) | null>;
@@ -301,6 +374,8 @@ function ReasonForm({
     cancelLabel,
     reasonLabel,
     placeholder,
+    defaultReason,
+    labels,
     variant,
     minLength,
     maxLength,
@@ -314,7 +389,8 @@ function ReasonForm({
     close,
 }: ReasonFormProps) {
     const id = useId();
-    const [reason, setReason] = useState('');
+    // Read once, as this opening starts.
+    const [reason, setReason] = useState(defaultReason);
     const [tried, setTried] = useState(false);
     const [pending, setPendingState] = useState(false);
     const [refusal, setRefusal] = useState<Refusal | null>(null);
@@ -429,7 +505,7 @@ function ReasonForm({
     // the form and removes the focused field.
     useEffect(() => {
         if (open) {
-            field.current?.focus();
+            focusAtEnd(field.current);
         }
         // Once, on mount.
     }, []);
@@ -451,17 +527,12 @@ function ReasonForm({
     const length = characters(trimmed);
     // Characters that draw nothing, such as zero-width spaces, neither fill a reason nor count towards its minimum.
     const visible = characters(visibleText(trimmed));
-    const tooShort =
-        visible < minLength
-            ? (minLength > 1 ? `Give a reason of at least ${minLength} characters.` : 'Give a reason.') +
-              // The counter counts every character, so it can show the minimum met: say why it is not.
-              (length >= minLength ? " Characters that draw nothing, such as emoji joiners, don't count." : '')
-            : null;
-    const problem =
-        tooShort ?? (maxLength !== undefined && length > maxLength ? `Keep the reason to ${maxLength} characters.` : null);
+    // The counter counts every character, so it can show the minimum met: then the message says why it is not.
+    const short = visible >= minLength ? null : labels.tooShort(minLength, length >= minLength ? labels.invisibleNote : null);
+    const problem = short ?? (maxLength !== undefined && length > maxLength ? labels.tooLong(maxLength) : null);
     // A host message that changed since this opening last sent.
     const hostNew = changedSinceSend ? error : null;
-    const refusalMessage = refusal === null ? hostNew : (refusal.field ?? hostNew ?? refusal.words ?? FAILED);
+    const refusalMessage = refusal === null ? hostNew : (refusal.field ?? hostNew ?? refusal.words ?? labels.failed);
     const message = (tried ? problem : null) ?? refusalMessage;
     // Without keepOpen, an opening whose send resolved sends no more.
     const finished = resolved > 0 && !keepOpen;
@@ -603,7 +674,7 @@ function ReasonForm({
                                     : 'text-xs text-muted-foreground'
                             }
                         >
-                            {length} of {maxLength} characters
+                            {labels.counter(length, maxLength)}
                         </p>
                     )}
                     {message !== null && (
@@ -648,7 +719,7 @@ function ReasonForm({
             </form>
             {/* Outside the busy form, so "Working…" and "Sent." are read as they change. */}
             <p role="status" className="sr-only">
-                {pending ? 'Working…' : keepOpen && announced ? 'Sent.' : ''}
+                {pending ? labels.working : keepOpen && announced ? labels.sent : ''}
             </p>
         </>
     );

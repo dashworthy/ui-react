@@ -570,6 +570,37 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   touched sends nothing. Cancel, Escape and the close button close it.
 - Each opening starts afresh, and focus goes to its reason, even when it reopens as it fades out.
   A host that closes the dialog during a send abandons it, as above.
+- `defaultReason` is the reason each opening starts with (empty when absent), with the caret after
+  it. It is read as the opening starts, so a change while the dialog is open does not reach the
+  reason; nothing else from an earlier opening does either. A host that closes the dialog when the
+  server refuses another field, and shows the errors on its form, passes the reason it sent, so the
+  next opening holds it. When the server refuses the reason itself, reject with the errors bag
+  instead, so the dialog stays open and says why: the next opening would hold the reason with no
+  message, as a message from before an opening sends never shows in it.
+
+  ```tsx
+  const [reason, setReason] = useState('');
+
+  <ReasonDialog
+    open={open}
+    onOpenChange={setOpen}
+    defaultReason={reason}
+    title="Save a new version"
+    confirmLabel="Save"
+    onConfirm={(sent) =>
+      new Promise((resolve, reject) =>
+        router.post(url, { ...form, reason: sent }, {
+          onSuccess: () => setReason(''),
+          // The reason refused: the dialog stays open and shows why. Another field refused: the form shows it.
+          onError: (errors) => (errors.reason ? reject(errors) : setReason(sent)),
+          onFinish: () => resolve(undefined), // after onError, so a rejection stands; otherwise the dialog closes
+        }),
+      )
+    }
+  />;
+  ```
+
+  With `keepOpen`, a resolved send still empties the reason.
 - `minLength` (at least 1) and `maxLength` count the trimmed reason in characters (code points),
   as Laravel's `min:` and `max:` count a string; `maxLength` also shows a counter.
 - Characters that draw nothing (zero-width spaces and joiners, direction marks and other format
@@ -586,7 +617,24 @@ import { Button, ReasonDialog } from '@dashworthy/ui-react';
   `onOpenChange`. With no trigger element (`false` and `null` included), it gives focus back to
   the element that had it as the dialog opened; `onCloseAutoFocus` lets the host move focus
   elsewhere instead.
-- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words.
+- `title`, `confirmLabel`, `cancelLabel`, `reasonLabel` and `placeholder` set its words. `labels`
+  sets the words it writes itself, for an app in another language; each one left out stays English.
+  `ReasonDialogLabels` lists them with their English: `close` (the close button's name), `failed`,
+  `working` and `sent` (the statuses a screen reader reads), and, as functions of the numbers they
+  hold, `counter(length, maxLength)`, `tooLong(maxLength)` and `tooShort(minLength,
+  invisibleNote)`. The limits come as numbers, whatever the host passed. When characters that draw
+  nothing make up the counter, `tooShort` gets the `invisibleNote` (null otherwise), and joins it
+  as its language joins sentences; the English adds it after a space. A `tooShort` that leaves its
+  second argument out drops the note:
+
+  ```tsx
+  labels={{
+    counter: (length, maxLength) => `${length} caractères sur ${maxLength}`,
+    tooShort: (minLength, invisibleNote) =>
+      (minLength > 1 ? `Au moins ${minLength} caractères.` : 'Donnez une raison.') + (invisibleNote ? ` ${invisibleNote}` : ''),
+    invisibleNote: 'Les caractères qui ne s’affichent pas ne comptent pas.',
+  }}
+  ```
 
 ## Version history
 
@@ -662,6 +710,24 @@ import { VersionHistory } from '@dashworthy/ui-react/versions';
   then only the date and time show. A client-only app's first paint has no relative times either:
   they appear a moment later. `now` fixes the time they count from and shows them on the first
   paint.
+- `labels` sets every word the history writes, its dialog's included, for an app in another
+  language; each one left out stays English. `VersionHistoryLabels` lists them with their English.
+  A word with a number is a function of it, and the number always comes as a number. `savedBy` and
+  `movedBy` get the name already isolated, as a node to place in the node they return, not to write
+  into a string. `relativeTime(thenMs, nowMs)` and `dateTime(ms, timeZone)` write the times (the
+  `InFrench` story writes them with `Intl`). A button's text and its name are two words, such as
+  `publish` ("Publish") and `publishVersion(n)` ("Publish version 3", also the dialog's title and
+  confirm): give both, and keep the text in the name, for those who say what they see to press it.
+  `cancel`, `reason` and `reasonDialog` (as `ReasonDialog`'s `labels`) word the dialog:
+
+  ```tsx
+  labels={{
+    savedBy: (author) => <>Enregistrée par {author}</>,
+    publish: 'Publier',
+    publishVersion: (n) => `Publier la version ${n}`,
+    reasonDialog: { failed: 'Cela n’a pas fonctionné. Réessayez.' },
+  }}
+  ```
 
 ## Headless hooks
 
@@ -1356,6 +1422,22 @@ import { DiffView } from '@dashworthy/ui-react/diff';
   coloured as the old version reads it; an unchanged or added line as the new version reads it.
 - Opening a fold moves focus to the first line it shows, once: a later change of layout, width or
   `context` leaves focus where it is.
+- `labels` sets the words the view writes, for an app in another language; each one left out stays
+  English. `DiffViewLabels` lists them with their English, such as `unified`, `split` and `layout`
+  for the toggle. A word with a number is a function of it, such as `showUnchanged(count)`,
+  `showMore(count, unit)` and `pastEdge(line, columns)`; one with a side's label gets the label as
+  the view draws it, hidden characters as markers, to place in the node it returns, as
+  `name(oldLabel, newLabel, label)`, `sides(oldLabel, newLabel)` (the header's `v6 → v7`, whose
+  arrow a right-to-left page may turn) and `lineColumn(side)` do (`lineColumn: (side) => <>Ligne de
+  {side}</>`, not a string). `hiddenCharacters(warning)` words the warning above a text with hidden
+  characters, such as French text with narrow no-break spaces. `warning` (`HiddenCharactersWarning`)
+  holds `example`, the first marker as drawn (`⟨U+202F⟩`); `drawnAsText`, how many runs past the
+  budgets are drawn as plain text, 0 for none; `sample`, one of those, or undefined; and the budgets,
+  `perView` (2,000 markers in the lines) and `perLabel` (20 in a label). What it gives replaces the
+  English. When it gives `null`, the warning is not drawn, and the characters are still marked;
+  when it gives `undefined`, as from a branch it missed, the English warning is drawn. The markers
+  themselves (`⟨U+202F⟩`, their titles and what a screen reader hears for them), which `CodeView`
+  draws too, stay English.
 
 `diffLines(oldText, newText)` is the diff the view draws, for use without it. It uses Myers'
 algorithm on lines in linear space; `diffWords` does the same on words inside a changed line, and
@@ -1514,6 +1596,34 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
   `@property` rule sets. Mermaid lays a diagram out in its frame, at the end of the document's
   body, and the SVG, with the style mermaid scopes to its id, is shown in the root.
+- `labels` sets the words the editor and the preview write, for an app in another language; each
+  one left out stays English. `MarkdownEditorLabels` and `MarkdownPreviewLabels` list them with
+  their English. A toolbar button's word, by its action (`heading`, `bold`, `bulletList`,
+  `codeBlock` and so on), is its name and its title; `shortcut(label, key, mac)` builds the title of
+  Bold and Italic from that word and the key, `Bold (⌘B)` on a Mac and `Bold (Ctrl+B)` elsewhere.
+  `formatting` names the toolbar, `write` and `preview` the tabs, and `nothingToPreview` fills a
+  blank preview. `newDiagram` is the mermaid the Diagram button inserts, whose node names are words.
+  `specialCharacter(code)` names a character drawn as a dot, as its title and for a screen reader
+  (`Control character carriage return`), and `selectionDeleted` is what a screen reader hears when
+  a selection is deleted. `linkAddress` is the placeholder Link writes for the address, selected to
+  type over (`url`). The editor gives `markdownPreview` to its Preview tab, as `MarkdownPreview`'s `labels`.
+  The preview's `image` and `imageNotLoaded(host)` word an image it does not load, and `footnotes`
+  and `backToReference(reference, citation)` word the footnotes' heading and links back, for a
+  screen reader. `diagramFailed` heads a diagram that cannot be drawn. Under it, mermaid's own
+  reason, such as a parse error, shows as mermaid wrote it, and each reason that is the preview's
+  own has a word: `diagramTookTooLong(seconds)`, `frameDidNotStart`, `frameRemoved`,
+  `mermaidDidNotStart`, `mermaidHoldsScriptTag` and `mermaidGaveNoReason`. Numbers come as numbers:
+
+  ```tsx
+  <MarkdownEditor
+    labels={{
+      bold: 'Gras',
+      preview: 'Aperçu',
+      newDiagram: 'flowchart TD\n    A[Début] --> B[Fin]',
+      markdownPreview: { diagramFailed: 'Ce diagramme n’a pas pu être dessiné.' },
+    }}
+  />
+  ```
 
 CodeMirror is used through its own packages (`@codemirror/view`, `state`, `commands`, `language`
 and `lang-markdown`), with no React wrapper: the editor needs its `root`, its read-only and

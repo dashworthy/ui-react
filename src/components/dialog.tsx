@@ -48,10 +48,13 @@ function DialogContent({
   className,
   children,
   container,
+  closeLabel = "Close",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   /** Where the dialog is drawn, such as the shadow root its trigger is in; the page's body by default. */
   container?: React.ComponentProps<typeof DialogPrimitive.Portal>["container"]
+  /** The close button's name, for a screen reader; `Close` by default. */
+  closeLabel?: string
 }) {
   return (
     <DialogPortal data-slot="dialog-portal" container={container}>
@@ -71,7 +74,7 @@ function DialogContent({
         */}
         <DialogPrimitive.Close className="data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 outline-none focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-foreground disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
           <XIcon />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{closeLabel}</span>
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPortal>
