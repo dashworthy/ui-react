@@ -93,9 +93,12 @@ describe('renderMermaid', () => {
 
     it('removes what mermaid put in the body itself when a diagram fails, and nothing else there', async () => {
         const app = document.createElement('div');
+        // An app's own graph, by the id mermaid's layouts use too.
+        const graph = document.createElement('div');
 
         app.id = 'app';
-        document.body.append(app);
+        graph.id = 'cy';
+        document.body.append(app, graph);
         stand.render = () => {
             const cy = document.createElement('div');
 
@@ -107,7 +110,7 @@ describe('renderMermaid', () => {
         };
 
         expect(await renderMermaid('mindmap\n  root', false, document, 0)).toEqual({ error: 'Could not create canvas of type 2d' });
-        expect([...document.body.children]).toEqual([app]);
+        expect([...document.body.children]).toEqual([app, graph]);
     });
 
     it('draws one diagram at a time, each in its own theme, as mermaid’s settings are global', async () => {

@@ -22,7 +22,6 @@ const SECURE = [
     'maxTextSize',
     'maxEdges',
     'htmlLabels',
-    'textPlacement',
     'dompurifyConfig',
     'arrowMarkerAbsolute',
     'themeCSS',
@@ -34,11 +33,9 @@ const SECURE = [
 /**
  * The settings every diagram is drawn with. Labels are SVG text, never
  * HTML: HTML in a label shows as the text it is, and makes no link, image or
- * form control (`strict` alone would keep most HTML). A journey's labels are
- * SVG text too, as its default puts them in a foreignObject. Nothing is
- * drawn on load, and a diagram that fails throws its error instead of
- * drawing mermaid's error diagram, so the preview shows the error in its own
- * words.
+ * form control (`strict` alone would keep most HTML). Nothing is drawn on
+ * load, and a diagram that fails throws its error instead of drawing
+ * mermaid's error diagram, so the preview shows the error in its own words.
  */
 export const MERMAID_CONFIG = {
     startOnLoad: false,
@@ -46,7 +43,6 @@ export const MERMAID_CONFIG = {
     suppressErrorRendering: true,
     htmlLabels: false,
     flowchart: { htmlLabels: false },
-    journey: { textPlacement: 'tspan' },
     secure: SECURE,
     fontFamily: 'ui-sans-serif, system-ui, sans-serif',
 } as const satisfies MermaidConfig;
@@ -83,7 +79,11 @@ function load(): Promise<Libraries> {
     return loading;
 }
 
-/** The tags the cleaned SVG never holds, though DOMPurify's SVG profile would keep some, and what they would do. */
+/**
+ * The tags the cleaned SVG never holds, and what they would do. DOMPurify's
+ * SVG profile keeps `a`, `image` and `feImage`; the others are outside it
+ * already, and are named so that no change of profile lets them in.
+ */
 const FORBID_TAGS = [
     'a', // follows a link: mermaid's click and link lines make these
     'image', // loads an image
