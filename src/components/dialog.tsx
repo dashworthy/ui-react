@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { DialogModalContext, useClosingPressGuard } from "../lib/closing-presses"
+import { DialogLayers } from "../lib/dialog-layers"
 import { cn } from "../lib/utils"
 
 function Dialog({
@@ -22,6 +23,11 @@ function DialogTrigger({
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
 }
 
+/**
+ * Radix's portal, which gives each child a portal of its own: an overlay that
+ * mounts again after the content would be drawn over it. DialogContent draws
+ * its overlay and itself in one portal, and needs none of this.
+ */
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
@@ -68,7 +74,9 @@ function DialogContent({
   const guard = useClosingPressGuard(React.useContext(DialogModalContext), ref, onPointerDownOutside)
 
   return (
-    <DialogPortal data-slot="dialog-portal" container={container}>
+    // One portal for the overlay and the content, so the overlay stays under the content when the dialog opens again
+    // once the overlay has faded out, as the content still fades: Radix's DialogPortal gives each a portal of its own.
+    <DialogLayers container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
@@ -90,7 +98,7 @@ function DialogContent({
           <span className="sr-only">{closeLabel}</span>
         </DialogPrimitive.Close>
       </DialogPrimitive.Content>
-    </DialogPortal>
+    </DialogLayers>
   )
 }
 

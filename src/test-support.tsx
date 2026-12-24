@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { act, getConfig, render } from '@testing-library/react';
+import { act, fireEvent, getConfig, render } from '@testing-library/react';
 import type { ComponentType, ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { vi } from 'vitest';
@@ -136,6 +136,34 @@ export function holdFadeOut(): () => void {
     document.head.append(style);
 
     return () => style.remove();
+}
+
+/**
+ * Gives a closing dialog's overlay an exit animation named `exit` too, as
+ * `holdFadeOut` does its content, so the test ends each fade on its own with
+ * `endFadeOut`, in the order the theme's durations end them: Dialog's overlay
+ * fades out in 150 ms and its content in 200 ms, so the overlay goes first.
+ * Without it, a closing overlay, which jsdom gives no animation, unmounts at
+ * once. The overlay is what Radix draws in the body beside the dialog with a
+ * state of its own: Dialog's, Sheet's and DocsSearch's alike. Returns what
+ * removes the style.
+ */
+export function holdOverlayFadeOut(): () => void {
+    const style = document.createElement('style');
+
+    style.textContent = 'body > [data-state="closed"]:not([role="dialog"]) { animation-name: exit; }';
+    document.head.append(style);
+
+    return () => style.remove();
+}
+
+/**
+ * Ends the fade `holdFadeOut` or `holdOverlayFadeOut` holds on `element`, as
+ * the browser does when its animation ends: Radix unmounts it. jsdom has no
+ * AnimationEvent, so the event carries the animation's name by hand.
+ */
+export function endFadeOut(element: Element) {
+    fireEvent(element, Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'exit' }));
 }
 
 /**

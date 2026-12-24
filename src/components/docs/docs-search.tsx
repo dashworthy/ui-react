@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, SyntheticEvent } from 'react';
 
 import { useClosingPressGuard } from '../../lib/closing-presses';
+import { DialogLayers } from '../../lib/dialog-layers';
 import { moveFocus, useHideOthers } from '../../lib/docs/shadow-focus';
 import { FOCUS } from '../../lib/docs/tokens';
 import { cn } from '../../lib/utils';
@@ -200,7 +201,8 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                     </kbd>
                 </button>
             </DialogPrimitive.Trigger>
-            <DialogPrimitive.Portal container={container ?? undefined}>
+            {/* One portal for the overlay and the dialog, so the overlay stays under it when it opens again once the overlay is gone. */}
+            <DialogLayers container={container}>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-docs-ink/30 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
                 <DialogPrimitive.Content
                     ref={guard.ref}
@@ -277,7 +279,7 @@ export function DocsSearch({ pages, version, listen = true, className }: DocsSea
                         </CommandPrimitive.List>
                     </CommandPrimitive>
                 </DialogPrimitive.Content>
-            </DialogPrimitive.Portal>
+            </DialogLayers>
         </DialogPrimitive.Root>
     );
 }

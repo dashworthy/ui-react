@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { Button } from './button';
 import {
@@ -117,6 +117,47 @@ export const ReopenedAsItFadesOut: Story = {
         await userEvent.click(trigger);
 
         await expect(page.getByRole('dialog')).toHaveAttribute('data-state', 'open');
+        await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Review flow');
+    },
+};
+
+/**
+ * Its trigger pressed again once its overlay is gone, as its content still
+ * fades out: the overlay fades out in 150 ms and the content in 200 ms. The
+ * overlay comes back under the content, in the same place, so the dialog is
+ * drawn on top and takes the presses meant for it.
+ */
+export const ReopenedOnceItsOverlayIsGone: Story = {
+    args: { defaultOpen: false },
+    render: ReopenedAsItFadesOut.render,
+    play: async ({ canvasElement }) => {
+        const trigger = within(canvasElement).getByRole('button', { name: 'Rename flow' });
+        const page = within(document.body);
+        const overlays = () => document.querySelectorAll('[data-slot="dialog-overlay"]');
+
+        await userEvent.click(trigger);
+        await userEvent.click(within(await page.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(overlays()).toHaveLength(0));
+        await expect(page.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+
+        await userEvent.click(trigger);
+
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toHaveAttribute('data-state', 'open');
+        await expect(overlays()).toHaveLength(1);
+        await expect(overlays()[0]!.compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        // In a browser, each of the dialog's buttons is what a press at its centre lands on. jsdom lays nothing out.
+        if (typeof document.elementFromPoint === 'function') {
+            for (const button of within(dialog).getAllByRole('button')) {
+                const { left, top, width, height } = button.getBoundingClientRect();
+
+                await expect(button.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true);
+            }
+        }
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
+        await expect(dialog).toHaveAttribute('data-state', 'open');
         await expect(page.getByRole('textbox', { name: 'Name' })).toHaveValue('Review flow');
     },
 };

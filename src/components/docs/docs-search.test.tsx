@@ -9,7 +9,7 @@ import { below, colorValue, docsColor, focusRingFaults } from '../../test-contra
 import { cpuMs } from '../../test-timing';
 import type { ContrastPair } from '../../test-contrast';
 import { inShadow } from '../../test-shadow';
-import { holdFadeOut, renderBetweenClickListeners } from '../../test-support';
+import { endFadeOut, holdFadeOut, holdOverlayFadeOut, renderBetweenClickListeners } from '../../test-support';
 import { DocsRouterProvider } from './docs-router';
 import { DocsSearch, docsSearchFilter } from './docs-search';
 import type { DocsSearchPage } from './docs-search';
@@ -183,6 +183,31 @@ describe('DocsSearch', () => {
         await user.click(searchButton());
 
         expect(screen.getByRole('dialog', { name: 'Search the docs' })).toHaveAttribute('data-state', 'open');
+    });
+
+    it('draws its overlay under it, and stays open, when its button opens it again once the overlay is gone, as it still fades out', async () => {
+        onTestFinished(holdFadeOut());
+        onTestFinished(holdOverlayFadeOut());
+        onTestFinished(renderBetweenClickListeners());
+        const { user } = await openSearch();
+        // The overlay: what Radix draws in the body beside the dialog, with a state of its own.
+        const overlays = () => document.querySelectorAll('body > [data-state]:not([role="dialog"])');
+
+        await user.click(screen.getByRole('button', { name: 'Close' }));
+        endFadeOut(overlays()[0]!);
+        expect(overlays()).toHaveLength(0);
+        expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('data-state', 'closed');
+
+        await user.click(searchButton());
+
+        const dialog = screen.getByRole('dialog', { name: 'Search the docs' });
+        expect(dialog).toHaveAttribute('data-state', 'open');
+        expect(overlays()).toHaveLength(1);
+        expect(overlays()[0]!.compareDocumentPosition(dialog) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        await user.paste('gates');
+        expect(within(dialog).getByRole('option', { name: /Gates/ })).toBeInTheDocument();
+        expect(dialog).toHaveAttribute('data-state', 'open');
     });
 });
 

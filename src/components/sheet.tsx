@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { DialogModalContext, useClosingPressGuard } from "../lib/closing-presses"
+import { DialogLayers } from "../lib/dialog-layers"
 import { cn } from "../lib/utils"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -24,12 +25,6 @@ function SheetClose({
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Close>) {
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
-}
-
-function SheetPortal({
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Portal>) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
 }
 
 function SheetOverlay({
@@ -62,7 +57,9 @@ function SheetContent({
   const guard = useClosingPressGuard(React.useContext(DialogModalContext), ref, onPointerDownOutside)
 
   return (
-    <SheetPortal>
+    // One portal for the overlay and the sheet, so the overlay stays under the sheet when it opens again once the
+    // overlay has faded out, as the sheet still slides out: Radix's DialogPortal gives each a portal of its own.
+    <DialogLayers>
       <SheetOverlay />
       <SheetPrimitive.Content
         data-slot="sheet-content"
@@ -88,7 +85,7 @@ function SheetContent({
           <span className="sr-only">Close</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
-    </SheetPortal>
+    </DialogLayers>
   )
 }
 
