@@ -182,12 +182,20 @@ does not install it for you, so an app that does not use the docs styles does no
 
 The `./markdown` entry's own dependencies are MIT (CodeMirror, Lezer, react-markdown, remark-gfm
 and mermaid), except DOMPurify, which is `MPL-2.0 OR Apache-2.0`: take it under Apache-2.0.
-Diagrams are drawn with mermaid's single-file build, `mermaid/dist/mermaid.min.js`, which holds
-mermaid's own dependencies. Among them is **elkjs** (`EPL-2.0 OR GPL-3.0-or-later`), the ELK layout
-a diagram asks for with `layout: elk`; the build does not keep elkjs's licence notice. The build is
-in a chunk that loads with the first diagram, and an app that imports `./markdown` ships it.
+Diagrams are drawn with mermaid's single-file build, `mermaid/dist/mermaid.min.js`, which bundles
+mermaid and every package it needs to run. Their licences are MIT, ISC (the d3 modules),
+BSD-3-Clause, Apache-2.0 (chevrotain), Unlicense (robust-predicates), `MPL-2.0 OR Apache-2.0`
+(DOMPurify's own copy) and `EPL-2.0 OR GPL-3.0-or-later` (**elkjs**, the ELK layout a diagram asks
+for with `layout: elk`). A release's `dist/` holds that build as text, in a chunk that loads with
+the first diagram, and an app that imports `./markdown` ships it. An app's licence tools read
+`node_modules`, so they see ui-react's own licence there, not those packages'. So a release ships
+**`dist/THIRD_PARTY_NOTICES.md`**, which the build writes: each of those packages, with its version
+and licence, and the licence text it ships. Ship it, or what it says, with your app. An app that
+installs ui-react from git bundles the same file from its own `node_modules/mermaid`, where its
+licence tools see mermaid and its packages; the notices file is in a release's `dist/` only.
 EPL-2.0 is a weak copyleft licence: an app that ships elkjs to browsers keeps its licence notice and
-says where its source is (<https://github.com/kieler/elkjs>), as it does for any EPL-2.0 code.
+says where its source is (<https://github.com/kieler/elkjs>), as it does for any EPL-2.0 code. The
+build itself keeps no elkjs notice; the notices file holds it.
 
 ## Theme
 
@@ -1476,12 +1484,16 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
     font, stylesheet, fetch, frame or worker, and no script but its own two, by a nonce. So an
     image shape cannot be drawn ("The source image cannot be decoded."), and an icon, or math,
     is left out.
-  - The page takes back only the frame's own messages, in the shape the frame sends, for the
-    diagram it sent, and cleans the SVG with DOMPurify before it is shown. It holds no link
+  - The page takes the frame's word that it is ready only from that frame, from an opaque origin,
+    and then hands it one end of a `MessageChannel`. Each diagram and each answer goes on that
+    channel, so no other `message` listener on the page sees mermaid's SVG before it is cleaned.
+    The page takes back an answer only in the shape the frame sends, for the diagram it sent, and
+    cleans the SVG with DOMPurify before it is shown. It holds no link
     (`click` and `link` lines do nothing), image, foreignObject, form control, frame, script or
     event handler, and no address but a `#fragment` of the diagram. Its CSS keeps `url()`,
     `src()` and `element()` only when they point at a `#fragment`, and never `image-set()`,
-    `-webkit-image-set()`, `image()` or `cross-fade()`, which list images to load.
+    `-webkit-image-set()`, `image()`, `cross-fade()` or `-webkit-cross-fade()`, which list images
+    to load.
   - Labels are SVG text (`htmlLabels: false`), so HTML in a label shows as the text it is.
   - A diagram's own `%%{init}%%` directive or front matter cannot change any of this, or its
     `securityLevel: 'strict'`, its limits, or its CSS, theme variables and fonts. Nothing is drawn
@@ -1492,8 +1504,10 @@ import { MarkdownEditor, MarkdownPreview } from '@dashworthy/ui-react/markdown';
   mermaid's own queue in it, so the next diagram draws in a new frame. One that mermaid could not
   load, or that took too long, is tried again when it is next shown. A srcdoc frame keeps its
   page's Content-Security-Policy as well as its own: on a page whose policy limits `script-src`,
-  the frame's two inline scripts are blocked, and each diagram shows "The diagram frame did not
-  start." after 20 seconds. `frame-ancestors` does not touch the frame.
+  the frame's two inline scripts are blocked. The first diagram then shows "The diagram frame did
+  not start." after 20 seconds, and the diagrams waiting with it show it at once. Showing them
+  again, as on the next view, tries the frame once more, with the same 20 seconds for the first.
+  `frame-ancestors` does not touch the frame.
 - **Shadow roots.** The editor and the preview work inside an open shadow root that holds the
   theme and Tailwind's CSS. CodeMirror mounts its own styles in that root, the toolbar and the tabs
   move focus there with the arrow keys, and every class reads no `--tw-*` variable that only an
