@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { RELEASE_FILES } from './release-tarball.mjs';
 
 interface Step {
     name?: string;
@@ -117,12 +118,13 @@ describe('the publish workflow', () => {
         expect(job.steps.indexOf(checkouts[0])).toBe(0);
     });
 
-    it("checks out in the publish job each file the release reads from git, and those are the files npm packs from outside dist/", () => {
+    // Of the files npm packs from outside dist/, the release keeps src/theme.css and src/docs.css, and leaves out the
+    // rest of src/ and the fake adapter, which npm packs for an install from git (src/package-manifest.test.ts).
+    it('checks out in the publish job each file the release reads from git', () => {
         const sparse = String(publish.steps.find(uses('actions/checkout'))?.with?.['sparse-checkout']).trim().split('\n');
-        const manifest = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { files: string[] };
-        const packed = manifest.files.filter((file) => file !== 'dist');
 
-        expect(sparse).toEqual(['/scripts/', '/package.json', '/README.md', '/LICENSE.md', ...packed.map((file) => `/${file}`)]);
+        expect(sparse).toEqual(['/scripts/', ...RELEASE_FILES.map((file) => `/${file}`)]);
+        expect(RELEASE_FILES).toEqual(['package.json', 'README.md', 'LICENSE.md', 'src/theme.css', 'src/docs.css']);
     });
 
     it('publishes through the release guard, from an absolute folder, and never runs npm publish itself', () => {

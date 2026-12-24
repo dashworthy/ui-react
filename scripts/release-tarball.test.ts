@@ -220,7 +220,7 @@ describe('canonicalRelease', () => {
     // *.gyp file, a start script from server.js, contributors from AUTHORS. src/theme.css and
     // src/docs.css are code to Tailwind, which runs the JavaScript an @plugin line names.
     describe('holds only package.json, dist/, src/theme.css, src/docs.css, and a README or LICENSE, each but dist/ from git', () => {
-        it.each(['binding.gyp', 'server.js', 'AUTHORS', 'index.js', 'src/index.ts', 'src/docs.ts', 'dist', 'CHANGELOG.md', 'README.md~'])(
+        it.each(['binding.gyp', 'server.js', 'AUTHORS', 'index.js', '.storybook/main.ts', '.storybook/preview.tsx', 'dist', 'CHANGELOG.md', 'README.md~'])(
             'refuses package/%s',
             (name) => {
                 const refusal = refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), entry(`package/${name}`, '{}')), onlyManifest));
@@ -232,6 +232,38 @@ describe('canonicalRelease', () => {
 
         it('refuses a folder outside dist/ and src/', () => {
             expectOneSentence(refusalOf(() => canonicalRelease(tarball(manifestEntry(manifest), entry('package/lib/', '', '5')), onlyManifest)).message);
+        });
+
+        // npm packs src/ and .storybook/fake-adapter.ts for an app that installs from git and reads the source. An app
+        // that installs a release reads dist/, so the release keeps only src/theme.css and src/docs.css of them.
+        describe('and leaves out what npm packs only for an install from git', () => {
+            const css = { 'package.json': packageJson, 'src/theme.css': '@theme {}\n', 'src/docs.css': '.docs-prose {}\n' };
+            const packedFromGit = tarball(
+                manifestEntry(manifest),
+                entry('package/src/', '', '5'),
+                entry('package/src/theme.css', '@theme {}\n'),
+                entry('package/src/docs.css', '.docs-prose {}\n'),
+                entry('package/src/index.ts', "export * from './components/button';\n"),
+                entry('package/src/components/', '', '5'),
+                entry('package/src/components/button.tsx', 'export const Button = 1;\n'),
+                entry('package/.storybook/fake-adapter.ts', 'export {};\n'),
+            );
+
+            it('the source under src/, its folders, and the fake adapter', () => {
+                expect(readEntries(canonicalRelease(packedFromGit, css)).map((item) => item.name)).toEqual([
+                    'package/package.json',
+                    'package/src/',
+                    'package/src/theme.css',
+                    'package/src/docs.css',
+                ]);
+            });
+
+            it('and still refuses a src/theme.css that is not the one from git', () => {
+                const refusal = refusalOf(() => canonicalRelease(packedFromGit, { ...css, 'src/theme.css': '@theme { --x: 1 }\n' }));
+
+                expect(refusal.message).toContain('src/theme.css');
+                expectOneSentence(refusal.message);
+            });
         });
 
         it('accepts a README and a LICENSE that are the ones from git', () => {
