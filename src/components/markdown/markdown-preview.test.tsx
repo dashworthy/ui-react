@@ -138,6 +138,18 @@ describe('MarkdownPreview', () => {
         }
     });
 
+    it('leaves to the browser a # link whose target is not in the preview, one it cannot read, and a Ctrl+click', () => {
+        try {
+            render(<MarkdownPreview markdown={'[top](#top), [broken](#%E0%A4%A) and a claim.[^1]\n\n[^1]: The source.'} />);
+
+            expect(fireEvent.click(screen.getByRole('link', { name: 'top' }))).toBe(true);
+            expect(fireEvent.click(screen.getByRole('link', { name: 'broken' }))).toBe(true);
+            expect(fireEvent.click(screen.getByRole('link', { name: '1' }), { ctrlKey: true })).toBe(true);
+        } finally {
+            window.history.replaceState(null, '', window.location.pathname);
+        }
+    });
+
     describe('images', () => {
         it('shows an image of the page’s own site, lazily and with no referrer', () => {
             const { container } = render(<MarkdownPreview markdown={'![the flow](/flow.png) ![a step](images/step.png)'} />);
@@ -162,6 +174,13 @@ describe('MarkdownPreview', () => {
             expect(status).toHaveAttribute('rel', 'noopener noreferrer');
             expect(status).toHaveAttribute('target', '_blank');
             expect(screen.getByRole('link', { name: 'Image (127.0.0.3)' })).toBeInTheDocument();
+        });
+
+        it('shows only the alt text of an image whose address markdown dropped, or that is no address', () => {
+            const { container } = render(<MarkdownPreview markdown={'![a script](javascript:alert(1)) ![a bad port](http://127.0.0.2:99999/x.png)'} />);
+
+            expect(container.querySelectorAll('img, a')).toHaveLength(0);
+            expect(container).toHaveTextContent('a script a bad port');
         });
 
         it('shows an image of another site whose origin is in imageOrigins', () => {
