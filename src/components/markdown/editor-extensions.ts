@@ -22,6 +22,27 @@ import type { MarkdownAction } from '../../lib/markdown/format';
 export const fromProps = Annotation.define<boolean>();
 
 /**
+ * The change that turns `from` into `to` and keeps what they share at the
+ * start and the end, so a cursor there keeps its place, and one past the
+ * new end moves back to it.
+ */
+export function changeTo(from: string, to: string): { from: number; to: number; insert: string } {
+    const shortest = Math.min(from.length, to.length);
+    let start = 0;
+    let end = 0;
+
+    while (start < shortest && from[start] === to[start]) {
+        start += 1;
+    }
+
+    while (end < shortest - start && from[from.length - 1 - end] === to[to.length - 1 - end]) {
+        end += 1;
+    }
+
+    return { from: start, to: from.length - end, insert: to.slice(start, to.length - end) };
+}
+
+/**
  * Runs a toolbar action on the editor's selection, as one undo step. It
  * does nothing in a read-only editor (CodeMirror's read-only state stops
  * typing, not code), and says so, so a shortcut there is left alone.
@@ -95,8 +116,10 @@ export function baseExtensions(onDocChange: (text: string) => void): Extension[]
             keymap.of([
                 { key: 'Mod-b', run: (view) => runAction(view, 'bold') },
                 { key: 'Mod-i', run: (view) => runAction(view, 'italic') },
-                // A bare line break: the default Enter would copy the line's indent, as spaces.
-                { key: 'Enter', run: insertNewline },
+                // A bare line break, from Enter, Shift+Enter and Mod+Enter alike: the default keymap's would copy the
+                // line's indent as spaces, and take the spaces after the cursor, or a line of only spaces, away.
+                { key: 'Enter', run: insertNewline, shift: insertNewline },
+                { key: 'Mod-Enter', run: insertNewline },
             ]),
         ),
         keymap.of([...defaultKeymap, ...historyKeymap]),

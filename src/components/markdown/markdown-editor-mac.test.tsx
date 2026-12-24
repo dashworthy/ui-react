@@ -34,4 +34,20 @@ describe('MarkdownEditor on a Mac', () => {
         expect(screen.getByRole('button', { name: key === 'b' ? 'Bold' : 'Italic' })).toHaveAttribute('aria-keyshortcuts', `Meta+${key.toUpperCase()}`);
         expect(screen.getByRole('button', { name: 'Bold' })).toHaveAttribute('title', 'Bold (⌘B)');
     });
+
+    it('writes only a line break on ⌘Enter, keeping a tab indent as it is', () => {
+        const onChange = vi.fn();
+
+        render(<MarkdownEditor aria-label="Instructions" defaultValue={'\t- a tab-indented item'} onChange={onChange} />);
+
+        const box = screen.getByRole('textbox', { name: 'Instructions' });
+        const view = EditorView.findFromDOM(box)!;
+
+        act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+        act(() => {
+            fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+        });
+
+        expect(onChange).toHaveBeenLastCalledWith('\t- a tab-indented item\n');
+    });
 });

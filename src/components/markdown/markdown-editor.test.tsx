@@ -71,6 +71,45 @@ describe('MarkdownEditor', () => {
         expect(box.closest('[data-slot="markdown-editor"]')).toHaveClass('border-control');
     });
 
+    it('puts aria-invalid and the description on the text box when the form gets an error after it mounted', () => {
+        const { rerender } = render(
+            <>
+                <span id="error">Write at least one line.</span>
+                <MarkdownEditor aria-label="Instructions" defaultValue="" />
+            </>,
+        );
+
+        rerender(
+            <>
+                <span id="error">Write at least one line.</span>
+                <MarkdownEditor aria-label="Instructions" defaultValue="" aria-invalid aria-describedby="error" />
+            </>,
+        );
+
+        const { box } = textBox();
+
+        expect(box).toHaveAttribute('aria-invalid', 'true');
+        expect(box).toHaveAccessibleDescription('Write at least one line.');
+        expect(box.closest('[data-slot="markdown-editor"]')).toHaveClass('border-destructive-foreground');
+    });
+
+    it('reads aria-invalid="true" as invalid, as the attribute is written', () => {
+        const { box } = renderEditor({ 'aria-invalid': 'true' });
+
+        expect(box).toHaveAttribute('aria-invalid', 'true');
+        expect(box.closest('[data-slot="markdown-editor"]')).toHaveClass('border-destructive-foreground');
+    });
+
+    it('marks the text box required with aria-required, and follows it as it changes', () => {
+        const { rerender } = render(<MarkdownEditor aria-label="Instructions" aria-required />);
+
+        expect(textBox().box).toHaveAttribute('aria-required', 'true');
+
+        rerender(<MarkdownEditor aria-label="Instructions" />);
+
+        expect(textBox().box).not.toHaveAttribute('aria-required');
+    });
+
     it('shows the placeholder while the text is empty', () => {
         const { box, container } = renderEditor({ placeholder: 'Tell the worker what to do' });
 
@@ -115,6 +154,36 @@ describe('MarkdownEditor', () => {
             });
 
             expect(onChange).toHaveBeenLastCalledWith('\t- a tab-indented item\n');
+        });
+
+        it.each([
+            ['Shift+Enter', { shiftKey: true }],
+            ['Ctrl+Enter', { ctrlKey: true }],
+        ])('writes only a line break on %s too', (_name, keys) => {
+            const { view, box, onChange } = renderEditor({ defaultValue: '\t- a tab-indented item' });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+            act(() => {
+                fireEvent.keyDown(box, { key: 'Enter', ...keys });
+            });
+
+            expect(onChange).toHaveBeenLastCalledWith('\t- a tab-indented item\n');
+        });
+
+        it('keeps the spaces after the cursor, and a line of only a tab, on Shift+Enter', () => {
+            const { view, box, onChange } = renderEditor({ defaultValue: 'a  b\n\t' });
+            const shiftEnter = () =>
+                act(() => {
+                    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+                });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(1) }));
+            shiftEnter();
+            expect(onChange).toHaveBeenLastCalledWith('a\n  b\n\t');
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+            shiftEnter();
+            expect(onChange).toHaveBeenLastCalledWith('a\n  b\n\t\n');
         });
 
         it('pastes exactly what was copied: an address over a selection stays an address, and CRLF stays CRLF', () => {
@@ -168,6 +237,89 @@ describe('MarkdownEditor', () => {
 
             expect(textBox().view.state.doc.toString()).toBe('two');
             expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it('takes a shorter value from the app while the cursor is past its end', () => {
+            const { rerender } = render(<MarkdownEditor aria-label="Instructions" value="a long first text" onChange={() => {}} />);
+            const { view } = textBox();
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length) }));
+            rerender(<MarkdownEditor aria-label="Instructions" value="short" onChange={() => {}} />);
+
+            expect(view.state.doc.toString()).toBe('short');
+            expect(view.state.selection.main.head).toBe(5);
+        });
+
+        it('shows and posts only the text the app takes, when the app holds it', () => {
+            function Capped() {
+                const [value, setValue] = useState('fixed');
+
+                return (
+                    <form>
+                        <MarkdownEditor aria-label="Instructions" name="instructions" value={value} onChange={(next) => setValue(next.slice(0, 7))} />
+                    </form>
+                );
+            }
+            const { container } = render(<Capped />);
+            const { view } = textBox();
+            const form = container.querySelector('form')!;
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(5) }));
+            type(view, '!');
+            type(view, '!');
+            type(view, '!');
+
+            expect(view.state.doc.toString()).toBe('fixed!!');
+            expect(posted(form)).toBe('fixed!!');
+        });
+
+        it('keeps its value when the app does not take a change', () => {
+            const { view, form, onChange } = renderEditor({ value: 'fixed' });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(5) }));
+            type(view, '!');
+
+            expect(onChange).toHaveBeenLastCalledWith('fixed!');
+            expect(view.state.doc.toString()).toBe('fixed');
+            expect(posted(form)).toBe('fixed');
+        });
+
+        it('goes back to its first text when its form is reset, as a textarea does, and says so', () => {
+            const { form, view, onChange } = renderEditor({ defaultValue: 'first' });
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(5) }));
+            type(view, ' edited');
+            expect(posted(form)).toBe('first edited');
+
+            act(() => form.reset());
+
+            expect(posted(form)).toBe('first');
+            expect(view.state.doc.toString()).toBe('first');
+            expect(onChange).toHaveBeenLastCalledWith('first');
+        });
+
+        it('asks the app for defaultValue when its form is reset and the app holds the text', () => {
+            function Host() {
+                const [value, setValue] = useState('saved');
+
+                return (
+                    <form>
+                        <MarkdownEditor aria-label="Instructions" name="instructions" value={value} defaultValue="saved" onChange={setValue} />
+                    </form>
+                );
+            }
+            const { container } = render(<Host />);
+            const { view } = textBox();
+            const form = container.querySelector('form')!;
+
+            act(() => view.dispatch({ selection: EditorSelection.cursor(5) }));
+            type(view, ' and a draft');
+            expect(posted(form)).toBe('saved and a draft');
+
+            act(() => form.reset());
+
+            expect(view.state.doc.toString()).toBe('saved');
+            expect(posted(form)).toBe('saved');
         });
 
         it('posts nothing when disabled, as a disabled field does not, and posts when read-only', () => {
@@ -271,6 +423,15 @@ describe('MarkdownEditor', () => {
             expect(onChange).toHaveBeenLastCalledWith('make **this** bold');
         });
 
+        it('goes on to the text on Tab: the Write panel is no Tab stop of its own', async () => {
+            const { box } = renderEditor({ defaultValue: 'x' });
+
+            act(() => screen.getByRole('button', { name: 'Diagram' }).focus());
+            await userEvent.tab();
+
+            expect(document.activeElement).toBe(box);
+        });
+
         it.each([{ disabled: true }, { readOnly: true }])('cannot be used when %o', (props) => {
             renderEditor({ defaultValue: 'x', ...props });
 
@@ -326,6 +487,17 @@ describe('MarkdownEditor', () => {
     });
 
     describe('Write and Preview', () => {
+        it('previews images as MarkdownPreview does, with the imageOrigins it is given', async () => {
+            renderEditor({ defaultValue: '![a](http://127.0.0.2/a.png) ![b](http://127.0.0.3/b.png)', imageOrigins: ['http://127.0.0.2'] });
+
+            await userEvent.click(screen.getByRole('tab', { name: 'Preview' }));
+
+            const panel = screen.getByRole('tabpanel', { name: 'Preview' });
+
+            expect([...panel.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['http://127.0.0.2/a.png']);
+            expect(within(panel).getByRole('link', { name: 'b (127.0.0.3)' })).toBeInTheDocument();
+        });
+
         it('shows the text drawn as markdown in Preview, without the toolbar, and keeps the editor as it was', async () => {
             const { view } = renderEditor({ defaultValue: '## Steps\n\n- run the **tests**' });
 

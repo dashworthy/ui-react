@@ -3,7 +3,7 @@ import type { Extension } from '@codemirror/state';
 import { EditorView, placeholder as placeholderText } from '@codemirror/view';
 import { Bold, Code, Heading, Italic, Link, List, ListOrdered, SquareCode, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
 
 import { moveFocus } from '../../lib/docs/shadow-focus';
@@ -12,15 +12,20 @@ import { enterInShadow, moveInShadow } from '../../lib/grid/shadow-keys';
 import type { MarkdownAction } from '../../lib/markdown/format';
 import { cn } from '../../lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../tabs';
-import { baseExtensions, fromProps, runAction } from './editor-extensions';
+import { baseExtensions, changeTo, fromProps, runAction } from './editor-extensions';
 import { MarkdownPreview } from './markdown-preview';
 
 export type MarkdownEditorTab = 'write' | 'preview';
 
 export type MarkdownEditorProps = {
-    /** The text, when the app holds it. It is shown and sent exactly as given: line breaks, tabs and trailing spaces included. */
+    /**
+     * The text, when the app holds it. It is shown and sent exactly as given:
+     * line breaks, tabs and trailing spaces included. The editor shows and
+     * posts only this: a change goes to `onChange`, and stays once the app
+     * passes it back as `value`.
+     */
     value?: string;
-    /** The first text, when the editor holds the text itself. */
+    /** The first text, when the editor holds the text itself. A form reset goes back to it. */
     defaultValue?: string;
     /** Called with the whole text, exactly as typed, after each change. */
     onChange?: (value: string) => void;
@@ -36,6 +41,8 @@ export type MarkdownEditorProps = {
     'aria-describedby'?: string;
     /** Marks the text as invalid: a red border, and aria-invalid on the text box. */
     'aria-invalid'?: boolean | 'true' | 'false';
+    /** Marks the text box as required, for a screen reader. */
+    'aria-required'?: boolean | 'true' | 'false';
     /** No editing, no focus, and the hidden input is disabled, so a form does not post it. */
     disabled?: boolean;
     /** No editing, but the text can be focused, selected and copied, and a form posts it. */
@@ -48,6 +55,8 @@ export type MarkdownEditorProps = {
     maxHeight?: string | number;
     /** The tab it opens on. Default `write`. */
     defaultTab?: MarkdownEditorTab;
+    /** The origins whose images the Preview tab shows, as MarkdownPreview's `imageOrigins`. Default none. */
+    imageOrigins?: readonly string[];
     className?: string;
 };
 
@@ -142,7 +151,8 @@ function Toolbar({ controls, disabled, mac, onAction }: { controls: string; disa
  * a formatting toolbar, and a Preview tab that draws the markdown as
  * `MarkdownPreview` does. The text is never changed on its way in or out.
  * It works in a form (`name`), with a label and an error (`id`,
- * `aria-labelledby`, `aria-describedby`, `aria-invalid`), and inside a
+ * `aria-labelledby`, `aria-describedby`, `aria-invalid`, `aria-required`),
+ * goes back to `defaultValue` when its form is reset, and works inside a
  * shadow root.
  */
 export function MarkdownEditor({
@@ -155,34 +165,54 @@ export function MarkdownEditor({
     'aria-label': label,
     'aria-describedby': describedBy,
     'aria-invalid': ariaInvalid,
+    'aria-required': ariaRequired,
     disabled = false,
     readOnly = false,
     placeholder,
     minHeight = '8rem',
     maxHeight = '24rem',
     defaultTab = 'write',
+    imageOrigins,
     className,
 }: MarkdownEditorProps) {
     const ownId = useId();
     const textId = id ?? `${ownId}-text`;
     const invalid = ariaInvalid === true || ariaInvalid === 'true';
+    const required = ariaRequired === true || ariaRequired === 'true';
     const mac = useSyncExternalStore(noSubscribe, isMac, () => false);
     const [tab, setTab] = useState<MarkdownEditorTab>(defaultTab);
-    const [text, setText] = useState(value ?? defaultValue ?? '');
-    const [given, setGiven] = useState(value);
+    const controlled = value !== undefined;
+    const [own, setOwn] = useState(defaultValue ?? '');
+    // The text shown, posted and previewed: the app's, when it holds the text, or else the editor's own.
+    const text = controlled ? value : own;
+    // Draws the editor again after a change, so a change the app did not take is put back.
+    const [, redraw] = useReducer((count: number) => count + 1, 0);
+    const outer = useRef<HTMLDivElement>(null);
     const host = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
     const [settings] = useState(() => new Compartment());
 
-    // A new value from the app replaces the text.
-    if (value !== undefined && value !== given) {
-        setGiven(value);
-        setText(value);
-    }
-
     const changed = useEffectEvent((next: string) => {
-        setText(next);
+        if (controlled) {
+            redraw();
+        } else {
+            setOwn(next);
+        }
+
         onChange?.(next);
+    });
+
+    // A form reset puts defaultValue back, as it does a textarea's: the editor's own text, or the app's through onChange.
+    const reset = useEffectEvent(() => {
+        const initial = defaultValue ?? '';
+
+        if (!controlled) {
+            setOwn(initial);
+        }
+
+        if (text !== initial) {
+            onChange?.(initial);
+        }
     });
 
     /** The settings that follow the props: the text box's attributes, read-only, editable and the placeholder. */
@@ -194,6 +224,7 @@ export function MarkdownEditor({
             'aria-label': label,
             'aria-describedby': describedBy,
             'aria-invalid': invalid ? 'true' : undefined,
+            'aria-required': required ? 'true' : undefined,
             'aria-disabled': disabled ? 'true' : undefined,
         })) {
             if (value) {
@@ -232,21 +263,32 @@ export function MarkdownEditor({
     // settingsOf reads these props.
     useEffect(() => {
         view.current?.dispatch({ effects: settings.reconfigure(settingsOf()) });
-    }, [textId, labelledBy, label, describedBy, invalid, disabled, readOnly, placeholder, settings]);
+    }, [textId, labelledBy, label, describedBy, invalid, required, disabled, readOnly, placeholder, settings]);
+
+    // After each render the editor shows `text`: a new value from the app, or the app's value again after a change it
+    // did not take. Only the part that differs is replaced, so the selection keeps its place.
+    useLayoutEffect(() => {
+        const editor = view.current;
+        const shown = editor?.state.doc.toString();
+
+        if (editor && shown !== undefined && shown !== text) {
+            editor.dispatch({ changes: changeTo(shown, text), annotations: fromProps.of(true) });
+        }
+    });
 
     useEffect(() => {
-        const editor = view.current;
+        const form = outer.current?.closest('form');
 
-        if (editor && editor.state.doc.toString() !== text) {
-            const { main } = editor.state.selection;
-
-            editor.dispatch({
-                changes: { from: 0, to: editor.state.doc.length, insert: text },
-                selection: { anchor: Math.min(main.anchor, text.length), head: Math.min(main.head, text.length) },
-                annotations: fromProps.of(true),
-            });
+        if (!form) {
+            return;
         }
-    }, [text]);
+
+        const onReset = () => reset();
+
+        form.addEventListener('reset', onReset);
+
+        return () => form.removeEventListener('reset', onReset);
+    }, []);
 
     const act = (action: MarkdownAction) => {
         const editor = view.current;
@@ -262,6 +304,7 @@ export function MarkdownEditor({
 
     return (
         <div
+            ref={outer}
             data-slot="markdown-editor"
             data-invalid={invalid || undefined}
             data-disabled={disabled || undefined}
@@ -307,7 +350,7 @@ export function MarkdownEditor({
                     className={cn('overflow-y-auto px-3 py-2 focus-visible:-outline-offset-2', FOCUS)}
                     style={{ minHeight: 'var(--markdown-editor-min-height)', maxHeight: 'var(--markdown-editor-max-height)' }}
                 >
-                    {text.trim() === '' ? <p className="text-sm text-muted-foreground">Nothing to preview.</p> : <MarkdownPreview markdown={text} />}
+                    {text.trim() === '' ? <p className="text-sm text-muted-foreground">Nothing to preview.</p> : <MarkdownPreview markdown={text} imageOrigins={imageOrigins} />}
                 </TabsContent>
             </Tabs>
             {name !== undefined && <input type="hidden" name={name} value={text} disabled={disabled} />}
