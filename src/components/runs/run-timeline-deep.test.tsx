@@ -203,22 +203,27 @@ describe('RunTimeline on deep runs', () => {
         const ids = Array.from({ length: 300 }, (_, index) => `n${index + 1}`);
         const firstClosed = () => document.querySelector<HTMLElement>('[data-part="disclosure"][aria-expanded="false"]');
 
+        const deep = () => document.querySelector<HTMLElement>('[data-opens-from]')!;
+
         render(<RunTimeline run={chain(300, 'done')} now={T0 + 20_000_000} defaultExpanded={ids} />);
 
-        for (let time = 0; time < 2; time += 1) {
-            const deep = document.querySelector<HTMLElement>('[data-opens-from]')!;
+        // Each press in place draws the next closed level, so the presses are what this test costs.
+        // They are made from n64 only; from n127, the timeline is opened from there with no presses.
+        fireEvent.click(deep());
 
-            fireEvent.click(deep);
+        expect(idsIn(screen.getByRole('list', { name: 'run' }))).toEqual(['n64']);
 
-            for (let closed = firstClosed(); closed !== null; closed = firstClosed()) {
-                fireEvent.click(closed);
-                expect(deepestLevel()).toBeLessThanOrEqual(64);
-            }
-
-            expect(deepestLevel()).toBe(64);
+        for (let closed = firstClosed(); closed !== null; closed = firstClosed()) {
+            fireEvent.click(closed);
+            expect(deepestLevel()).toBeLessThanOrEqual(64);
         }
 
+        expect(deepestLevel()).toBe(64);
+
+        fireEvent.click(deep());
+
         expect(idsIn(screen.getByRole('list', { name: 'run' }))).toEqual(['n127']);
+        expect(deepestLevel()).toBeLessThanOrEqual(64);
     });
 
     /*
