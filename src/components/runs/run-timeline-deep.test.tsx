@@ -255,9 +255,12 @@ describe('RunTimeline on deep runs', () => {
 
     /*
      | A tick writes again only the times shown, whatever is nested out of
-     | sight: one at depth 2,000 takes about what one at depth 500 does.
+     | sight: one at depth 2,000 takes about what one at depth 500 does. A
+     | ratio cannot see a cost both depths share, such as drawing every shown
+     | step again on each tick (about 10 ms, against 0.5 to 0.7 ms measured
+     | on a busy machine), so a tick also takes under 5 ms of CPU time.
      */
-    it('takes about as long to tick a live chain 2,000 deep as one 500 deep', () => {
+    it('takes about as long to tick a live chain 2,000 deep as one 500 deep, and under 5 ms of CPU time', () => {
         const tick = (depth: number) => {
             const run = chain(depth, 'running');
             const { rerender, unmount } = render(<RunTimeline run={run} now={T0 + 10_000_000} />);
@@ -280,6 +283,7 @@ describe('RunTimeline on deep runs', () => {
 
         console.info(`timeline tick, in CPU time: chain 500 ${t500.toFixed(2)} ms, 2000 ${t2000.toFixed(2)} ms`);
         expect(t2000).toBeLessThan(Math.max(t500, 2) * 5);
+        expect(t2000).toBeLessThan(5);
         expect(screen.queryByRole('list')).toBeNull();
     });
 });
