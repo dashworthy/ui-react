@@ -16,17 +16,13 @@ export type MarkdownPreviewProps = {
     className?: string;
 };
 
-/** A fenced block's language and code, read from the `<pre>` markdown turned it into. */
+/** A fenced block's language and code, read from the `<code>` in the `<pre>` markdown turned it into. */
 function blockOf(node: ExtraProps['node']): { lang: string; code: string } {
     const code = node?.children.find((child) => child.type === 'element' && child.tagName === 'code');
-
-    if (!code || code.type !== 'element') {
-        return { lang: '', code: '' };
-    }
-
-    const classes = Array.isArray(code.properties.className) ? code.properties.className.map(String) : [];
+    const element = code?.type === 'element' ? code : undefined;
+    const classes = Array.isArray(element?.properties.className) ? element.properties.className.map(String) : [];
     const lang = classes.find((name) => name.startsWith('language-'))?.slice('language-'.length) ?? '';
-    const text = code.children.map((child) => (child.type === 'text' ? child.value : '')).join('');
+    const text = (element?.children ?? []).map((child) => (child.type === 'text' ? child.value : '')).join('');
 
     return { lang, code: text.replace(/\n$/, '') };
 }

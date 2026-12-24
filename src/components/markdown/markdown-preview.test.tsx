@@ -64,6 +64,24 @@ describe('MarkdownPreview', () => {
         expect(screen.getByRole('link', { name: 'https://example.com/runs' })).toHaveAttribute('href', 'https://example.com/runs');
     });
 
+    it('draws every heading level, a rule, and an image that loads lazily and sends no referrer', () => {
+        const { container } = render(
+            <MarkdownPreview markdown={'# one\n## two\n### three\n#### four\n##### five\n###### six\n\n---\n\n![a diagram of the flow](/flow.png)'} />,
+        );
+
+        expect(screen.getAllByRole('heading').map((heading) => [heading.tagName, heading.textContent])).toEqual([
+            ['H1', 'one'],
+            ['H2', 'two'],
+            ['H3', 'three'],
+            ['H4', 'four'],
+            ['H5', 'five'],
+            ['H6', 'six'],
+        ]);
+        expect(container.querySelector('hr')).not.toBeNull();
+        expect(screen.getByRole('img', { name: 'a diagram of the flow' })).toHaveAttribute('loading', 'lazy');
+        expect(screen.getByRole('img', { name: 'a diagram of the flow' })).toHaveAttribute('referrerpolicy', 'no-referrer');
+    });
+
     it('draws a task item with its box in place of the bullet, and the list’s other items with theirs', () => {
         render(<MarkdownPreview markdown={'- plain item\n- [ ] task item'} />);
 
