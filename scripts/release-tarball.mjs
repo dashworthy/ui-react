@@ -47,9 +47,9 @@ const ROOT_DOCUMENT = /^(readme|license|licence)(\..*[^~$])?$/i;
 export const RELEASE_FILES = ['package.json', 'README.md', 'LICENSE.md', 'src/theme.css', 'src/docs.css'];
 
 /**
- * What "files" names only for an app that installs the package from git: npm then runs no prepare
- * when the app sets ignore-scripts, so there is no dist/, and the app reads the source and the fake
- * adapter of its Storybook. A release leaves them out, but for src/theme.css and src/docs.css.
+ * What "files" names only for an app that installs the package from git: the package has no
+ * prepare, so no npm builds dist/ there, and the app reads the source and the fake adapter of its
+ * Storybook. A release leaves them out, but for src/theme.css and src/docs.css.
  */
 export const GIT_INSTALL_FILES = ['src', '.storybook/fake-adapter.ts'];
 const SEGMENT = /^[A-Za-z0-9._@+~-]+$/;

@@ -106,7 +106,6 @@
   ],
   "scripts": {
     "build": "tsup",
-    "prepare": "tsup",
     "prepublishOnly": "node scripts/release-guard.mjs prepublish",
     "dev": "tsup --watch",
     "test": "npm run typecheck && vitest run && npm run build && npm run build-storybook -- --quiet",
