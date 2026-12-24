@@ -204,11 +204,11 @@ describe('package manifest', () => {
 });
 
 // An app can install the package from git, pinned to a commit. npm packs a git dependency by "files", as it packs a
-// release. With ignore-scripts set, npm 12 runs no prepare, so the package has no dist/ and the app reads src/.
+// release. The package has no prepare, so no npm builds dist/ there, and the app reads src/.
 describe('an install from git', () => {
     const root = resolve(__dirname, '..');
 
-    it('holds every file git has under src/, and the Storybook fake adapter, with no script run', () => {
+    it('holds every file git has under src/, and the Storybook fake adapter', () => {
         const tracked = execFileSync('git', ['ls-files', '-z', '--', 'src', '.storybook/fake-adapter.ts'], { cwd: root, encoding: 'utf8' })
             .split('\0')
             .filter((path) => path !== '');
@@ -222,11 +222,13 @@ describe('an install from git', () => {
         // npm pack takes a second or two alone, and passed 20s on a busy machine.
     }, 60_000);
 
-    // npm before 12 runs a git dependency's prepare whatever ignore-scripts says. npm run checks devEngines, which asks
-    // for the Node jsdom needs, so an app's install stopped there on Node 22.13. tsup needs less.
-    it('builds dist/ in prepare with tsup itself, not through npm run', () => {
+    // npm 10 and earlier run a git dependency's prepare whatever ignore-scripts says, and npm pack runs it too, so a
+    // prepare would run the package's build, and its tsup.config.ts, on the app's machine. With none, an install from
+    // git runs none of the package's code. The release builds dist/ itself: npm test runs npm run build.
+    it('has no prepare or install script, and the release builds dist/ in npm test', () => {
+        expect(['preinstall', 'install', 'postinstall', 'prepare'].filter((name) => manifest.scripts?.[name] !== undefined)).toEqual([]);
         expect(manifest.scripts?.build).toBe('tsup');
-        expect(manifest.scripts?.prepare).toBe('tsup');
+        expect(manifest.scripts?.test?.split(' && ')).toContain('npm run build');
     });
 });
 
