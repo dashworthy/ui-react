@@ -99,13 +99,14 @@ const fixturePackage = {
     private: true,
     type: 'module',
     files: ['dist', 'src/theme.css'],
-    scripts: { build: 'node build.mjs', test: 'npm run build && node build.mjs --check' },
+    scripts: { build: 'node build.mjs', test: 'node build.mjs && node build.mjs --check' },
     publishConfig: { registry: 'https://npm.pkg.github.com' },
 };
 const packageJson = `${JSON.stringify(fixturePackage, null, 2)}\n`;
 
 // What a release's checkout holds, beside the release scripts. npm test builds dist/, as the real
-// package's runs its tsup build, and npm ci and npm pack build nothing.
+// package's runs its tsup build, and npm ci and npm pack build nothing. The fixture's test runs
+// node itself, as the stub npm runs no npm run.
 const SOURCE: Record<string, string> = {
     'package.json': packageJson,
     'package-lock.json': `${JSON.stringify({ name: fixturePackage.name, version: fixturePackage.version, lockfileVersion: 3, requires: true, packages: { '': { name: fixturePackage.name, version: fixturePackage.version, license: 'MIT' } } }, null, 2)}\n`,
